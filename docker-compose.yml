@@ -1,0 +1,129 @@
+services:
+  db:
+    image: postgres:18.6-alpine
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: gateway
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    environment:
+      CLICKHOUSE_DB: gateway
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "8123:8123"
+    volumes:
+      - chdata:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Mediates access to the Docker daemon so the gateway never holds the raw
+  # socket. Only the API sections the gateway needs are exposed, and the proxy
+  # is kept OFF the mcp-gateway-net network so spawned MCP containers cannot
+  # reach the daemon through it.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      # Allow-list of Docker API sections (everything else stays denied).
+      CONTAINERS: "1"
+      IMAGES: "1"
+      NETWORKS: "1"
+      VOLUMES: "1"
+      INFO: "1"
+      POST: "1"
+      DELETE: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - default
+    restart: unless-stopped
+
+  app:
+    build: .
+    image: mcp-gateway:latest
+    ports:
+      - "8001:8000"
+    networks:
+      - default
+      - mcp-gateway-net
+    environment:
+      GATEWAY_DATABASE_URL: postgresql+asyncpg://gateway:gateway@db:5432/gateway
+      GATEWAY_CLICKHOUSE_URL: http://clickhouse:8123
+      GATEWAY_CLICKHOUSE_DATABASE: gateway
+      GATEWAY_FRONTEND_MODE: dist
+      GATEWAY_WEB_DIST_DIR: /app/web/dist
+      # Docker access goes through socket-proxy (see above), not the raw socket.
+      GATEWAY_DOCKER_SOCKET: tcp://socket-proxy:2375
+      DOCKER_HOST: tcp://socket-proxy:2375
+      GATEWAY_MCP_GATEWAY_NETWORK: mcp-gateway-net
+      # OAuth2 / MCP spec — values come from .env (see .env.example) so no
+      # secrets are committed to the repository.
+      GATEWAY_AGENT_AUTH_MODE: ${GATEWAY_AGENT_AUTH_MODE:-oauth2}
+      GATEWAY_OIDC_ISSUER_URL: ${GATEWAY_OIDC_ISSUER_URL:?set GATEWAY_OIDC_ISSUER_URL in .env}
+      GATEWAY_OIDC_AUDIENCE: ${GATEWAY_OIDC_AUDIENCE:-mcp-gateway}
+      GATEWAY_OIDC_ROLE_CLAIM: ${GATEWAY_OIDC_ROLE_CLAIM:-groups}
+      GATEWAY_OIDC_CLIENT_ID: ${GATEWAY_OIDC_CLIENT_ID:-mcp-gateway}
+      GATEWAY_OIDC_CLIENT_SECRET: ${GATEWAY_OIDC_CLIENT_SECRET:?set GATEWAY_OIDC_CLIENT_SECRET in .env}
+      GATEWAY_OIDC_REDIRECT_URI: ${GATEWAY_OIDC_REDIRECT_URI:-http://localhost:8001/api/auth/oidc/callback}
+      GATEWAY_PUBLIC_BASE_URL: ${GATEWAY_PUBLIC_BASE_URL:-http://localhost:8001}
+      # M6: OIDC_SSL_VERIFY defaults to true (set false only in dev with self-signed certs)
+      GATEWAY_OIDC_SSL_VERIFY: "${GATEWAY_OIDC_SSL_VERIFY:-true}"
+      # Trusted CAs are shared with MCP containers via this named volume
+      # (mounted at /etc/mcp-gateway in both the gateway and the MCPs).
+      GATEWAY_CA_BUNDLE_VOLUME: mcp-gateway-ca
+      # Fail-open audit spool: rows buffered here when ClickHouse is down, so
+      # they survive app-container recreation until the relay drains them.
+      GATEWAY_AUDIT_SPOOL_DIR: /var/lib/mcp-gateway/spool
+      # Container runtime backend (auto probes docker, then podman). Swapping
+      # to podman also means pointing the socket/DOCKER_HOST above at podman.
+      GATEWAY_CONTAINER_RUNTIME: ${GATEWAY_CONTAINER_RUNTIME:-auto}
+      # Observability: Prometheus is always on at /metrics; traces ship over
+      # OTLP only when an endpoint is configured.
+      GATEWAY_ENVIRONMENT: ${GATEWAY_ENVIRONMENT:-production}
+      GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT: ${GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL: ${GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL:-grpc}
+    volumes:
+      - ca_bundle:/etc/mcp-gateway
+      - audit_spool:/var/lib/mcp-gateway/spool
+    depends_on:
+      db:
+        condition: service_healthy
+      # Fail-open: the audit store may be down at boot (or forever) — the
+      # gateway starts degraded and buffers audit rows to the spool, so the
+      # app must not be gated on ClickHouse being healthy.
+      clickhouse:
+        condition: service_started
+      socket-proxy:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  chdata:
+  audit_spool:
+  # Explicit name so the gateway can reference it when spawning MCP containers.
+  ca_bundle:
+    name: mcp-gateway-ca
+
+networks:
+  # Shared with spawned MCP containers so the containerized gateway can resolve
+  # http-transport MCPs by name (stdio containers only need a network if they
+  # dial back out, but join it anyway for uniformity).
+  mcp-gateway-net:
+    name: mcp-gateway-net

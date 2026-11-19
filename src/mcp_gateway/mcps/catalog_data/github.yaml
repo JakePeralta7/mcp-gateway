@@ -1,0 +1,14 @@
+key: github
+name: GitHub
+description: "GitHub API access: issues, PRs, repos, and more."
+# Docker's packaged GitHub server (archived upstream; the official standalone
+# image is ghcr.io/github/github-mcp-server). Kept as-is deliberately.
+image: mcp/github
+# No default readOnlyHint: this server mixes read-only tools (get_*, list_*,
+# search_*) with writers (create_/update_/merge_), so a blanket hint would
+# mark write tools cacheable. Without hints nothing is cached.
+env:
+  - name: GITHUB_PERSONAL_ACCESS_TOKEN
+    description: "GitHub personal access token (repo, read:org, read:user scope)"
+    required: true
+    secret: true

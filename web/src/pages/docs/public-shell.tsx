@@ -1,0 +1,46 @@
+import { Link } from "@tanstack/react-router";
+import { BookOpen, Moon, Sun, Zap } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTheme, useIsDark } from "../../lib/theme";
+
+/** Minimal chrome for anonymous visitors reading the public docs. */
+export function PublicDocsShell({ children }: { children: ReactNode }) {
+  const { setPreference } = useTheme();
+  const dark = useIsDark();
+
+  return (
+    <div className="flex min-h-screen flex-col bg-bg-app">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-default bg-bg-surface px-4 lg:px-6">
+        <Link to="/docs" className="flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-600 text-accent-fg">
+            <Zap className="h-4 w-4" />
+          </span>
+          <span className="text-sm font-semibold text-fg">mcp-gateway</span>
+          <span className="hidden items-center gap-1 text-sm text-fg-subtle sm:flex">
+            <BookOpen className="h-3.5 w-3.5" />
+            docs
+          </span>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setPreference(dark ? "light" : "dark")}
+            className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
+            title={dark ? "Switch to light theme" : "Switch to dark theme"}
+            aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+          <Link
+            to="/login"
+            className="focus-ring rounded-md px-3 py-1.5 text-sm font-medium text-accent-600 hover:bg-bg-muted"
+          >
+            Sign in
+          </Link>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-6">{children}</main>
+    </div>
+  );
+}

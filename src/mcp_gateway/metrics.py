@@ -1,0 +1,246 @@
+"""Prometheus metrics for mcp-gateway.
+
+Provides a `/metrics` endpoint and core metrics for observability.
+"""
+
+from __future__ import annotations
+
+from prometheus_client import Counter, Gauge, Histogram, generate_latest
+from prometheus_client.core import CollectorRegistry
+from starlette.responses import Response
+
+# Create a dedicated registry for this application
+registry = CollectorRegistry()
+
+# Tool call metrics
+gateway_tool_call_duration_seconds = Histogram(
+    "gateway_tool_call_duration_seconds",
+    "Duration of tool calls proxied through the gateway",
+    ["workspace", "mcp", "tool", "status"],
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+    registry=registry,
+)
+
+gateway_tool_call_total = Counter(
+    "gateway_tool_call_total",
+    "Total number of tool calls proxied through the gateway",
+    ["workspace", "mcp", "tool", "status"],
+    registry=registry,
+)
+
+# Cache metrics
+gateway_cache_hit_total = Counter(
+    "gateway_cache_hit_total",
+    "Total number of tool cache hits",
+    ["workspace", "mcp"],
+    registry=registry,
+)
+
+gateway_cache_miss_total = Counter(
+    "gateway_cache_miss_total",
+    "Total number of tool cache misses",
+    ["workspace", "mcp"],
+    registry=registry,
+)
+
+gateway_grant_cache_hit_total = Counter(
+    "gateway_grant_cache_hit_total",
+    "Total number of grant cache hits",
+    ["workspace"],
+    registry=registry,
+)
+
+gateway_grant_cache_miss_total = Counter(
+    "gateway_grant_cache_miss_total",
+    "Total number of grant cache misses",
+    ["workspace"],
+    registry=registry,
+)
+
+# MCP status metrics
+gateway_mcp_status = Gauge(
+    "gateway_mcp_status",
+    "Current status of MCP connections (1=connected, 0=disconnected, -1=error)",
+    ["workspace", "mcp"],
+    registry=registry,
+)
+
+gateway_mcp_connection_events_total = Counter(
+    "gateway_mcp_connection_events_total",
+    "Total number of MCP connection lifecycle events",
+    ["workspace", "mcp", "event", "status"],
+    registry=registry,
+)
+
+# Audit metrics
+gateway_audit_spool_size = Gauge(
+    "gateway_audit_spool_size",
+    "Number of audit log entries in the spool waiting for ClickHouse",
+    registry=registry,
+)
+
+gateway_audit_write_total = Counter(
+    "gateway_audit_write_total",
+    "Total number of audit log write attempts",
+    ["status"],
+    registry=registry,
+)
+
+gateway_audit_write_duration_seconds = Histogram(
+    "gateway_audit_write_duration_seconds",
+    "Duration of audit log writes to ClickHouse",
+    buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0),
+    registry=registry,
+)
+
+# HITL metrics
+gateway_hitl_approval_duration_seconds = Histogram(
+    "gateway_hitl_approval_duration_seconds",
+    "Time a tool call waited for a HITL approval decision",
+    ["workspace", "status"],
+    buckets=(1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1800.0, 3600.0),
+    registry=registry,
+)
+
+gateway_hitl_approval_total = Counter(
+    "gateway_hitl_approval_total",
+    "Total number of HITL approval requests",
+    ["workspace", "status"],
+    registry=registry,
+)
+
+# MCP phase timing metrics
+gateway_mcp_phase_duration_seconds = Histogram(
+    "gateway_mcp_phase_duration_seconds",
+    "Duration of MCP connection phases",
+    ["workspace", "mcp", "phase", "status"],
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0),
+    registry=registry,
+)
+
+# Agent auth metrics
+gateway_agent_auth_total = Counter(
+    "gateway_agent_auth_total",
+    "Total number of agent authentication attempts",
+    ["mode", "status"],
+    registry=registry,
+)
+
+# HTTP request metrics
+gateway_http_requests_total = Counter(
+    "gateway_http_requests_total",
+    "Total number of HTTP requests",
+    ["method", "endpoint", "status"],
+    registry=registry,
+)
+
+gateway_http_request_duration_seconds = Histogram(
+    "gateway_http_request_duration_seconds",
+    "Duration of HTTP requests",
+    ["method", "endpoint"],
+    buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+    registry=registry,
+)
+
+
+def metrics_endpoint(request=None) -> Response:  # request is injected by Starlette
+    """Return Prometheus metrics in text format."""
+    return Response(
+        content=generate_latest(registry),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
+def record_tool_call(
+    workspace: str,
+    mcp: str,
+    tool: str,
+    status: str,
+    duration: float,
+) -> None:
+    """Record a tool call metric."""
+    gateway_tool_call_duration_seconds.labels(
+        workspace=workspace, mcp=mcp, tool=tool, status=status
+    ).observe(duration)
+    gateway_tool_call_total.labels(
+        workspace=workspace, mcp=mcp, tool=tool, status=status
+    ).inc()
+
+
+def record_cache_hit(workspace: str, mcp: str) -> None:
+    """Record a tool cache hit."""
+    gateway_cache_hit_total.labels(workspace=workspace, mcp=mcp).inc()
+
+
+def record_cache_miss(workspace: str, mcp: str) -> None:
+    """Record a tool cache miss."""
+    gateway_cache_miss_total.labels(workspace=workspace, mcp=mcp).inc()
+
+
+def record_grant_cache_hit(workspace: str) -> None:
+    """Record a grant cache hit."""
+    gateway_grant_cache_hit_total.labels(workspace=workspace).inc()
+
+
+def record_grant_cache_miss(workspace: str) -> None:
+    """Record a grant cache miss."""
+    gateway_grant_cache_miss_total.labels(workspace=workspace).inc()
+
+
+def set_mcp_status(workspace: str, mcp: str, status: int) -> None:
+    """Set MCP connection status (1=connected, 0=disconnected, -1=error)."""
+    gateway_mcp_status.labels(workspace=workspace, mcp=mcp).set(status)
+
+
+def record_mcp_connection_event(
+    workspace: str, mcp: str, event: str, status: str
+) -> None:
+    """Record an MCP connection lifecycle event."""
+    gateway_mcp_connection_events_total.labels(
+        workspace=workspace, mcp=mcp, event=event, status=status
+    ).inc()
+
+
+def set_audit_spool_size(size: int) -> None:
+    """Set the audit spool size gauge."""
+    gateway_audit_spool_size.set(size)
+
+
+def record_audit_write(status: str, duration: float) -> None:
+    """Record an audit write attempt."""
+    gateway_audit_write_total.labels(status=status).inc()
+    gateway_audit_write_duration_seconds.observe(duration)
+
+
+def record_hitl_approval(
+    workspace: str, status: str, duration: float
+) -> None:
+    """Record an HITL approval resolution."""
+    gateway_hitl_approval_duration_seconds.labels(
+        workspace=workspace, status=status
+    ).observe(duration)
+    gateway_hitl_approval_total.labels(workspace=workspace, status=status).inc()
+
+
+def record_mcp_phase(
+    workspace: str, mcp: str, phase: str, status: str, duration: float
+) -> None:
+    """Record an MCP connection phase duration."""
+    gateway_mcp_phase_duration_seconds.labels(
+        workspace=workspace, mcp=mcp, phase=phase, status=status
+    ).observe(duration)
+
+
+def record_agent_auth(mode: str, status: str) -> None:
+    """Record an agent authentication attempt."""
+    gateway_agent_auth_total.labels(mode=mode, status=status).inc()
+
+
+def record_http_request(method: str, endpoint: str, status: int, duration: float) -> None:
+    """Record an HTTP request."""
+    gateway_http_requests_total.labels(
+        method=method, endpoint=endpoint, status=str(status)
+    ).inc()
+    gateway_http_request_duration_seconds.labels(
+        method=method, endpoint=endpoint
+    ).observe(duration)

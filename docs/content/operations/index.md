@@ -1,0 +1,54 @@
+# Operations
+
+## Compose stack
+
+`docker compose up -d --build` starts:
+
+| Service | Purpose | Host port |
+| --- | --- | --- |
+| `app` | FastAPI gateway + admin UI + docs | `8001` → `8000` |
+| `db` | Postgres | `5433` → `5432` |
+| `clickhouse` | Audit store | `8123` |
+| `socket-proxy` | Allow-listed Docker API | internal only |
+
+## Quick reference
+
+| Task | Command |
+|------|---------|
+| Start stack | `docker compose up -d --build` |
+| View logs | `docker compose logs -f app` |
+| Health check | `curl http://localhost:8001/healthz` |
+| Force MCP reconnect | `POST /api/admin/mcps/{id}/reconnect` |
+| Pull MCP image | `POST /api/admin/mcps/{id}/pull-image` |
+| View MCP logs | `GET /api/admin/mcps/{id}/container-logs` |
+
+## Key topics
+
+- [Configuration](configuration.md) — complete `GATEWAY_*` reference
+- [Observability](observability.md) — Prometheus metrics and OpenTelemetry traces
+- [Database](database.md) — migrations, backup, restore
+- [Troubleshooting](troubleshooting.md) — common issues and fixes
+
+## Audit fail-open
+
+Audit writes go to ClickHouse only. Every operation is bounded by a 5-second
+timeout because the client's retry/DNS behavior can otherwise stall a request.
+If ClickHouse is unavailable:
+
+1. Rows are spooled as JSONL to `GATEWAY_AUDIT_SPOOL_DIR`.
+2. A background relay drains the spool every 30 seconds once ClickHouse
+   recovers.
+3. The app still boots (compose uses `service_started`, not
+   `service_healthy`), and the audit viewer returns `503`.
+
+There is no TTL: audit rows are retained forever.
+
+## Documentation
+
+The docs pages are Markdown in `docs/content/`, bundled into the web app and
+served at `/docs`. They render inside the admin UI when you are signed in and
+in a public shell otherwise, so editing them means rebuilding the frontend
+(`docker compose up -d --build app`, or `pnpm build` for a bare-metal deploy).
+
+Add a page by creating `docs/content/<section>/<page>.md` and listing it in
+`web/src/docs/nav.ts`.

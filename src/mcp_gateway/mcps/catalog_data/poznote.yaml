@@ -1,0 +1,47 @@
+key: poznote
+name: Poznote
+description: "Note management for a Poznote instance: search, read and write notes, tasks, folders, tags and reminders."
+# ContainerConfig.image_ref() tolerates a tag in the image.
+image: ghcr.io/timothepoznanski/poznote-mcp:latest
+# The image's default CMD starts an HTTP MCP server; the gateway dials it over
+# Streamable HTTP instead of wiring up stdio pipes.
+transport: http
+# Single source of truth for the container's listen port: the gateway dials
+# this port directly (manager.py builds `http://<name>:<container_port><path>`).
+# Upstream's POZNOTE_MCP_PORT only controls the host-side publish in Poznote's
+# own compose and is irrelevant to the gateway.
+container_port: 8045
+path: /mcp
+# The image reads its outbound Poznote API token from
+# /var/www/html/data/.mcp_token (the POZNOTE_SERVICE_TOKEN_FILE default). A
+# persistent volume mounted at that path holds the file across container
+# restarts; seed it once with the instance's generated token.
+# POZNOTE_SERVICE_TOKEN_FILE is deliberately not declared: its image default is
+# exactly /var/www/html/data/.mcp_token, matching this data_path.
+persistent: true
+data_path: /var/www/html/data
+# Deliberately NO tool_annotations: the gateway's tool cache trusts
+# readOnlyHint, and Poznote notes/tasks change constantly, so any annotated
+# tool would serve stale cached results. Without hints nothing is cached.
+# Caveat: if the upstream poznote-mcp server ever emits readOnlyHint on its
+# own tools, the gateway cache would engage again — re-check tools/list on
+# image bumps and, if needed, switch to an explicit tool_cache: false flag.
+env:
+  - name: POZNOTE_API_URL
+    description: "Base URL of the Poznote REST API, ending in /api/v1 (e.g. https://notes.example.com/api/v1) — not the MCP endpoint"
+    required: true
+  - name: POZNOTE_MCP_AUTH_TOKEN
+    description: "Inbound bearer token. Leave empty when the endpoint stays on the gateway's loopback interface."
+    required: false
+    secret: true
+  - name: POZNOTE_USER_ID
+    description: "Numeric profile id the server acts as by default (1 = first admin); non-numeric values are ignored"
+    required: false
+  - name: POZNOTE_DEBUG
+    description: "Set to true for debug logging; only the exact values true/false are recognized"
+    required: false
+# Sent by the gateway on every request to the container. The header is dropped
+# entirely when POZNOTE_MCP_AUTH_TOKEN is unset, which matches Poznote's own
+# default of an open endpoint published on 127.0.0.1 only.
+headers:
+  Authorization: "Bearer ${POZNOTE_MCP_AUTH_TOKEN}"

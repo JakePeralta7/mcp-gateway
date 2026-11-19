@@ -1,0 +1,6 @@
+key: sequential-thinking
+name: Sequential Thinking
+description: "Structured, step-by-step reasoning and planning."
+image: mcp/sequentialthinking
+# No tool_annotations: reasoning state is sequential/mutable across calls, so
+# nothing here is safely cacheable; without hints nothing is cached.

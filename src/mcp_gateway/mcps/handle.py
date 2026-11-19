@@ -1,0 +1,64 @@
+"""Per-MCP connection handle and container-naming helpers.
+
+``McpHandle`` is the runtime state the manager keeps for one connected MCP:
+the persistent client session, connection status, tool list, and reconnect /
+backoff bookkeeping. The naming helpers produce the deterministic container and
+volume names used to run each MCP's container and to tear it down.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from mcp import ClientSession
+from mcp.types import Tool
+
+from mcp_gateway.db.models import Mcp
+
+_CONTAINER_PREFIX = "mcp-gw-"
+
+
+def mcp_slug(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug or "mcp"
+
+
+def container_name(ws_slug: str, mcp_slug_: str) -> str:
+    return f"{_CONTAINER_PREFIX}{ws_slug}-{mcp_slug_}"
+
+
+def data_volume_name(ws_slug: str, mcp_slug_: str) -> str:
+    return f"{_CONTAINER_PREFIX}{ws_slug}-{mcp_slug_}-data"
+
+
+@dataclass
+class McpHandle:
+    """Runtime state for a single connected MCP."""
+
+    mcp: Mcp
+    status: str = "registered"  # registered | connecting | connected | failed | stopped
+    phase: str = "registered"
+    session: ClientSession | None = None
+    tools: list[Tool] = field(default_factory=list)
+    error: str | None = None
+    diagnostic_code: str | None = None
+    diagnostic_message: str | None = None
+    attempt_id: str | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
+    last_seen: float | None = None
+    reconnect_at: float | None = None
+    slug: str = ""
+    ws_slug: str = ""
+    container_name: str = ""
+    container_status: str | None = None
+    _task: asyncio.Task[Any] | None = None
+    _stop: asyncio.Event = field(default_factory=asyncio.Event)
+    desired_key: str = ""
+
+    @property
+    def connected(self) -> bool:
+        return self.status == "connected" and self.session is not None

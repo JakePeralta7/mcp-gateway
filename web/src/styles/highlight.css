@@ -1,0 +1,72 @@
+/*
+ * Token-mapped highlight.js theme: code colours follow the app's light/dark
+ * design tokens instead of shipping a fixed palette.
+ */
+.hljs {
+  color: hsl(var(--fg-default));
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: hsl(var(--fg-subtle));
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-name,
+.hljs-tag {
+  color: hsl(var(--accent-600));
+}
+
+.hljs-string,
+.hljs-title,
+.hljs-section,
+.hljs-attribute,
+.hljs-literal,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-addition {
+  color: hsl(var(--success-500));
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-meta,
+.hljs-link {
+  color: hsl(var(--warn-500));
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: hsl(var(--fg-muted));
+}
+
+.hljs-deletion {
+  color: hsl(var(--danger-500));
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* Heading permalinks (rehype-autolink-headings) keep the heading style. */
+.prose :is(h1, h2, h3, h4, h5, h6) a {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.prose pre code.hljs {
+  background: transparent;
+  padding: 0;
+}

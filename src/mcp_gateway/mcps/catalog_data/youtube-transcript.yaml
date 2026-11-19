@@ -1,0 +1,9 @@
+key: youtube-transcript
+name: YouTube Transcript
+description: "Fetch YouTube video transcripts, timed captions, and metadata. No API key required."
+image: mcp/youtube-transcript
+# Explicit readOnlyHint: transcript/metadata reads never mutate state, so the
+# gateway tool cache may cache them (captions are effectively immutable).
+tool_annotations:
+  default:
+    readOnlyHint: true

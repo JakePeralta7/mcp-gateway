@@ -1,0 +1,141 @@
+import { useMemo } from "react";
+import {
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { AuditEntry } from "../../api/types";
+
+interface TimelineBucket {
+  time: string;
+  timestamp: number;
+  count: number;
+}
+
+export function TimelineSparkline({
+  items,
+  onBucketClick,
+}: {
+  items: AuditEntry[];
+  onBucketClick?: (startTs: number, endTs: number) => void;
+}) {
+  const { buckets, bucketSize } = useMemo(() => {
+    if (!items || items.length === 0) {
+      return { buckets: [] as TimelineBucket[], bucketSize: 60 };
+    }
+
+    const minTs = Math.min(...items.map((item) => item.ts));
+    const maxTs = Math.max(...items.map((item) => item.ts));
+    const duration = maxTs - minTs;
+
+    let size = 60;
+    if (duration > 24 * 60 * 60) {
+      size = 60 * 60;
+    } else if (duration > 60 * 60) {
+      size = 10 * 60;
+    } else if (duration < 300) {
+      size = 10;
+    }
+
+    const bucketMap = new Map<number, number>();
+    items.forEach((item) => {
+      const bucketKey = Math.floor(item.ts / size) * size;
+      bucketMap.set(bucketKey, (bucketMap.get(bucketKey) ?? 0) + 1);
+    });
+
+    const computed = Array.from(bucketMap.entries())
+      .map(([timestamp, count]) => ({
+        timestamp,
+        count,
+        time: new Date(timestamp * 1000).toLocaleTimeString(undefined, {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }),
+      }))
+      .sort((a, b) => a.timestamp - b.timestamp);
+
+    return { buckets: computed, bucketSize: size };
+  }, [items]);
+
+  const maxCount = useMemo(() => {
+    return Math.max(1, ...buckets.map((bucket) => bucket.count));
+  }, [buckets]);
+
+  const handleBarClick = (bucket: TimelineBucket) => {
+    if (!onBucketClick) return;
+    onBucketClick(bucket.timestamp, bucket.timestamp + bucketSize);
+  };
+
+  if (buckets.length === 0) {
+    return (
+      <div className="h-12 rounded-md border border-border-default bg-bg-surface px-3 py-2 text-center text-xs text-fg-muted">
+        No events to display
+      </div>
+    );
+  }
+
+  const busiest = Math.max(...buckets.map((bucket) => bucket.count));
+
+  return (
+    <div
+      className="rounded-md border border-border-default bg-bg-surface p-3"
+      role="group"
+      aria-label={`Event timeline. ${items.length} loaded events across ${buckets.length} intervals, busiest interval has ${busiest} events.`}
+    >
+      <ResponsiveContainer width="100%" height={50}>
+        <BarChart
+          data={buckets}
+          margin={{ top: 0, right: 0, left: 0, bottom: 0 }}
+          accessibilityLayer
+        >
+          <XAxis dataKey="time" height={0} tick={false} />
+          <YAxis width={0} tick={false} />
+          <Tooltip
+            cursor={{ fill: "hsl(var(--fg-default) / 0.08)" }}
+            contentStyle={{
+              backgroundColor: "hsl(var(--bg-surface))",
+              border: "1px solid hsl(var(--border-default))",
+              borderRadius: "4px",
+              padding: "4px 8px",
+              color: "hsl(var(--fg-default))",
+              fontSize: 12,
+            }}
+            labelStyle={{ color: "hsl(var(--fg-muted))" }}
+            formatter={(value) => [`${value} events`, "Count"]}
+            labelFormatter={(label) => `${label}`}
+          />
+          <Bar
+            dataKey="count"
+            fill="hsl(var(--accent-500))"
+            radius={[2, 2, 0, 0]}
+            className="cursor-pointer"
+            onClick={(_data, index) => {
+              const bucket = buckets[index];
+              if (bucket) handleBarClick(bucket);
+            }}
+          >
+            {buckets.map((bucket, index) => (
+              <Cell
+                key={`bar-${bucket.timestamp}-${index}`}
+                fill={
+                  bucket.count > maxCount * 0.7
+                    ? "hsl(var(--danger-500))"
+                    : "hsl(var(--accent-500))"
+                }
+              />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+      <p className="mt-1 text-center text-xs text-fg-muted">
+        {items.length} loaded events
+        {onBucketClick ? " · Click a bar to filter to that interval" : ""}
+      </p>
+    </div>
+  );
+}

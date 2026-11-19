@@ -1,0 +1,81 @@
+# Security
+
+## Admin sessions
+
+- The admin UI uses a signed session cookie (`GATEWAY_SESSION_COOKIE_NAME`).
+- Sessions expire after `GATEWAY_SESSION_TTL_HOURS` and are purged in the
+  background.
+- Set `GATEWAY_SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+- The first login bootstraps the admin user; the bootstrap and login endpoints
+  are rate-limited to 5 requests per 60 seconds per client.
+
+## RBAC
+
+- Workspaces contain MCPs, agents, policies, and memberships.
+- Policies grant `(mcp_id, tool_name)` permissions to agents.
+- `tools/list` is filtered per agent and `tools/call` is enforced server-side.
+- Grant caches are invalidated when roles, policies, or agents change.
+
+Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
+
+## Middlewares
+
+| Middleware | Effect |
+| --- | --- |
+| Trace ID | Attaches a request trace ID for logs and audits |
+| Transport security | Enforces HTTPS/header policy in production |
+| Request size limit | Rejects bodies over `GATEWAY_MAX_REQUEST_SIZE_MB` |
+| Rate limit | Throttles login and bootstrap |
+| Metrics | Counts requests/latency with bounded labels (no body/PII) |
+
+`GET /metrics` is deliberately unauthenticated so Prometheus can scrape it.
+Expose it only on an internal network or behind your reverse proxy's ACL; it
+carries counts and timings, never tool arguments or credentials.
+
+## MCP containers
+
+Containers are hardened by default:
+
+- `--cap-drop=ALL`
+- `--security-opt no-new-privileges`
+- `--read-only` root filesystem with `tmpfs` for `/tmp` and `/var/tmp`
+- `--init`
+- Memory, CPU, and PID limits (see [Configuration](../operations/configuration.md))
+
+The gateway process environment is scrubbed before spawning the Docker CLI:
+`GATEWAY_*`, `UV_*`, `VIRTUAL_ENV`, `PYTHONHOME`, `PYTHONPATH`, and `.venv`
+PATH entries never reach MCP containers.
+
+MCP environment variables are delivered through a private `0600` env file that
+is removed after the container starts.
+
+## Docker access
+
+The shipped compose stack never mounts the raw Docker socket into the app. A
+`socket-proxy` service holds it and allow-lists only the API sections the
+gateway needs: containers, images, networks, volumes, and info. The gateway
+reaches it at `DOCKER_HOST=tcp://socket-proxy:2375`.
+
+Local Unix sockets and Windows named pipes still work for bare-metal runs.
+
+## Trusted CAs
+
+Trusted CA certificates are stored in the database and written to a bundle at
+startup. The bundle is shared with MCP containers through the
+`mcp-gateway-ca` named volume (mounted at `/etc/mcp-gateway`). HTTP MCP
+connections use the bundle when verifying TLS.
+
+## Secrets
+
+- Never commit `.env` or real credentials.
+- Store credentials in catalog entries as secret env vars.
+- Documentation must use placeholders such as `<catalog env>` or
+  `<data volume token>` — never real tokens.
+
+## See also
+
+- [Users, groups & workspace sharing](users-groups-sharing.md) — identities,
+  teams, and role-based workspace access
+- [HITL approvals](approvals.md) — human-in-the-loop tool approval
+- [Agent authentication](../agent-auth.md) — API keys and OIDC
+- [Operations → Configuration](../operations/configuration.md) — security-related settings

@@ -1,0 +1,461 @@
+"""Admin API: MCP (downstream server) management + builtin catalog."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from mcp_gateway.api.schemas.mcps import (
+    McpCatalogEntryOut,
+    McpConnectionEventOut,
+    McpDiagnosticOut,
+    McpIn,
+    McpOut,
+    McpPreflightOut,
+    McpTestOut,
+)
+from mcp_gateway.api.services import (
+    admin_audit_ctx,
+    catalog_entry_out,
+    get_manager,
+    mcp_cfg,
+    mcp_to_out,
+)
+from mcp_gateway.auth.dependencies import require_admin
+from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
+from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.catalog import entry_config, get_catalog, list_catalog
+from mcp_gateway.mcps.runtime import ImageNotAvailable, ImagePullFailed
+from mcp_gateway.proxy.audit import details, record_audit
+
+router = APIRouter(
+    prefix="/api/admin/mcps", tags=["admin-mcps"], dependencies=[Depends(require_admin)]
+)
+
+
+async def _load_mcp(db: AsyncSession, mcp_id: int) -> Mcp | None:
+    stmt = select(Mcp).where(Mcp.id == mcp_id).options(selectinload(Mcp.workspace))
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, str] | None:
+    """Fold a request payload into the stored env, protecting secrets.
+
+    The response path never returns secret values, so a round-trip edit is
+    always missing them. Without this merge, saving a form would silently wipe
+    every credential the admin never saw. Therefore:
+
+    * a key present in ``env`` is set, including ``""`` (an explicit clear);
+    * a key absent from ``env`` keeps its stored value;
+    * ``clear_secrets`` drops those stored secrets unconditionally.
+
+    ``clear_secrets`` is restricted to secrets so a client cannot clear a
+    plain-text value it can already see by naming it there.
+    """
+    secret_names = entry.secret_env
+    invalid = [name for name in body.clear_secrets if name not in secret_names]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "clear_secrets may only name secret env vars of the catalog entry: "
+                + ", ".join(sorted(invalid))
+            ),
+        )
+    merged = dict(mcp.env or {})
+    merged.update(body.env or {})
+    for name in body.clear_secrets:
+        merged.pop(name, None)
+    return merged or None
+
+
+def _resolve_cfg(body: McpIn):
+    """Resolve the launch spec from a catalog entry."""
+    entry = get_catalog(body.catalog_key)
+    if entry is None:
+        raise HTTPException(status_code=400, detail="unknown catalog entry")
+    return entry, entry_config(entry, body.env)
+
+
+# -- builtin catalog -----------------------------------------------------
+
+
+@router.get("/catalog", response_model=list[McpCatalogEntryOut])
+async def list_catalog_entries() -> list[McpCatalogEntryOut]:
+    return [catalog_entry_out(e) for e in list_catalog()]
+
+
+@router.get("/catalog/{key}", response_model=McpCatalogEntryOut)
+async def get_catalog_entry(key: str) -> McpCatalogEntryOut:
+    entry = get_catalog(key)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="catalog entry not found")
+    return catalog_entry_out(entry)
+
+
+# -- CRUD ----------------------------------------------------------------
+
+
+@router.get("", response_model=list[McpOut])
+async def list_mcps(
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    workspace_id: int = Query(..., ge=1),
+) -> list[McpOut]:
+    stmt = (
+        select(Mcp)
+        .where(Mcp.workspace_id == workspace_id)
+        .options(selectinload(Mcp.workspace))
+        .order_by(Mcp.name)
+    )
+    mcps = (await db.execute(stmt)).scalars().all()
+    return [await mcp_to_out(m, request, with_tools=True) for m in mcps]
+
+
+@router.post("", status_code=201, response_model=McpOut)
+async def create_mcp(
+    body: McpIn,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> McpOut:
+    workspace = await db.get(Workspace, body.workspace_id)
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    if body.clear_secrets:
+        # There is nothing to clear yet; ignoring it would hide a client bug.
+        raise HTTPException(
+            status_code=400, detail="clear_secrets is only meaningful on update"
+        )
+
+    existing = (
+        await db.execute(
+            select(Mcp).where(Mcp.name == body.name, Mcp.workspace_id == body.workspace_id)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="mcp name already exists in workspace")
+
+    entry, cfg = _resolve_cfg(body)
+    mcp = Mcp(
+        name=body.name,
+        description=body.description,
+        transport=entry.transport,
+        container_json=cfg.model_dump(),
+        env=body.env or None,
+        catalog_key=entry.key,
+        workspace_id=body.workspace_id,
+        persistent=entry.persistent,
+        data_path=entry.data_path,
+        enabled=body.enabled,
+    )
+    db.add(mcp)
+    await db.commit()
+    await db.refresh(mcp)
+
+    ctx = admin_audit_ctx(request)
+    await record_audit(
+        ctx=ctx,
+        operation="mcp_created",
+        workspace_id=mcp.workspace_id,
+        details=details(
+            mcp_id=mcp.id,
+            mcp_name=mcp.name,
+            catalog_key=mcp.catalog_key,
+            workspace_id=mcp.workspace_id,
+            image=cfg.image_ref(),
+            transport=entry.transport,
+            enabled=mcp.enabled,
+        ),
+    )
+    await get_manager(request).tick()
+    return await mcp_to_out(mcp, request)
+
+
+@router.get("/{mcp_id}", response_model=McpOut)
+async def get_mcp(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> McpOut:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+    return await mcp_to_out(mcp, request, with_tools=True)
+
+
+@router.get("/{mcp_id}/events", response_model=list[McpConnectionEventOut])
+async def list_mcp_events(
+    mcp_id: int,
+    db: AsyncSession = Depends(get_session),
+    limit: int = 20,
+) -> list[McpConnectionEventOut]:
+    mcp = await db.get(Mcp, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+    limit = max(1, min(limit, 100))
+    events = (
+        (
+            await db.execute(
+                select(McpConnectionEvent)
+                .where(McpConnectionEvent.mcp_id == mcp_id)
+                .order_by(desc(McpConnectionEvent.ts), desc(McpConnectionEvent.id))
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [McpConnectionEventOut.model_validate(e) for e in events]
+
+
+@router.put("/{mcp_id}", response_model=McpOut)
+async def update_mcp(
+    mcp_id: int,
+    body: McpIn,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> McpOut:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+    if body.workspace_id != mcp.workspace_id:
+        raise HTTPException(status_code=400, detail="mcp workspace is immutable")
+
+    clash = (
+        await db.execute(
+            select(Mcp).where(
+                Mcp.name == body.name,
+                Mcp.workspace_id == mcp.workspace_id,
+                Mcp.id != mcp_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if clash is not None:
+        raise HTTPException(status_code=409, detail="mcp name already exists in workspace")
+
+    entry, cfg = _resolve_cfg(body)
+    # Resolved before mutating anything: _merge_env rejects bad clear_secrets.
+    merged_env = _merge_env(entry, body, mcp)
+    mcp.name = body.name
+    mcp.description = body.description
+    mcp.transport = entry.transport
+    mcp.container_json = cfg.model_dump()
+    mcp.env = merged_env
+    mcp.catalog_key = entry.key
+    mcp.persistent = entry.persistent
+    mcp.data_path = entry.data_path
+    mcp.enabled = body.enabled
+    await db.commit()
+    await db.refresh(mcp)
+
+    ctx = admin_audit_ctx(request)
+    await record_audit(
+        ctx=ctx,
+        operation="mcp_updated",
+        workspace_id=mcp.workspace_id,
+        details=details(
+            mcp_id=mcp.id,
+            mcp_name=mcp.name,
+            catalog_key=mcp.catalog_key,
+            workspace_id=mcp.workspace_id,
+            image=cfg.image_ref(),
+            transport=entry.transport,
+            enabled=mcp.enabled,
+        ),
+    )
+    await get_manager(request).tick()
+    return await mcp_to_out(mcp, request)
+
+
+@router.delete("/{mcp_id}", status_code=204)
+async def delete_mcp(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> None:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    previous_name = mcp.name
+    workspace_id = mcp.workspace_id
+    await db.delete(mcp)
+    await db.commit()
+
+    await record_audit(
+        ctx=admin_audit_ctx(request),
+        operation="mcp_deleted",
+        workspace_id=workspace_id,
+        details=details(mcp_id=mcp_id, mcp_name=previous_name, workspace_id=workspace_id),
+    )
+    await get_manager(request).tick()
+
+
+@router.post("/{mcp_id}/preflight", response_model=McpPreflightOut)
+async def preflight_mcp(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> McpPreflightOut:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    result = await get_manager(request).preflight_connection(mcp)
+    await record_audit(
+        ctx=admin_audit_ctx(request),
+        operation="mcp_preflight",
+        status="ok" if result.ok else "error",
+        reason=result.diagnostic.code,
+        workspace_id=mcp.workspace_id,
+        details=details(
+            mcp_id=mcp.id,
+            mcp_name=mcp.name,
+            diagnostic=result.diagnostic.to_dict(),
+        ),
+    )
+    return McpPreflightOut(
+        ok=result.ok,
+        diagnostic=McpDiagnosticOut(**result.diagnostic.to_dict()),
+        executable_path=result.executable_path,
+        started_at=result.started_at,
+        finished_at=result.finished_at,
+    )
+
+
+@router.post("/{mcp_id}/test", response_model=McpTestOut)
+async def test_mcp(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> McpTestOut:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    manager = get_manager(request)
+    try:
+        tools, diagnostic = await manager.test_connection(mcp)
+        await record_audit(
+            ctx=admin_audit_ctx(request),
+            operation="mcp_tested",
+            status="ok" if diagnostic.status == "ok" else "error",
+            reason=diagnostic.code,
+            workspace_id=mcp.workspace_id,
+            details=details(
+                mcp_id=mcp.id,
+                mcp_name=mcp.name,
+                tool_count=len(tools),
+                diagnostic=diagnostic.to_dict(),
+            ),
+        )
+        return McpTestOut(
+            ok=diagnostic.status == "ok",
+            tools=[t.name for t in tools],
+            diagnostic=McpDiagnosticOut(**diagnostic.to_dict()),
+        )
+    except Exception as exc:  # noqa: BLE001
+        await record_audit(
+            ctx=admin_audit_ctx(request),
+            operation="mcp_tested",
+            status="error",
+            reason="exception",
+            workspace_id=mcp.workspace_id,
+            details=details(mcp_id=mcp.id, mcp_name=mcp.name, error=str(exc)),
+        )
+        return McpTestOut(
+            ok=False,
+            tools=[],
+            diagnostic=McpDiagnosticOut(
+                code="run_failed",
+                message=str(exc),
+                phase="test",
+                status="error",
+                executable=mcp_cfg(mcp).image_ref(),
+            ),
+        )
+
+
+@router.post("/{mcp_id}/reconnect")
+async def reconnect_mcp(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> dict:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    manager = get_manager(request)
+    if mcp.enabled:
+        await manager.reconnect(mcp)
+    else:
+        handle = manager.handle(mcp_id)
+        if handle is not None:
+            await manager.disconnect(handle)
+
+    handle = manager.handle(mcp_id)
+    new_status = handle.status if handle else "disabled"
+
+    await record_audit(
+        ctx=admin_audit_ctx(request),
+        operation="mcp_reconnected",
+        status="ok" if new_status in ("connecting", "connected") else "error",
+        workspace_id=mcp.workspace_id,
+        details=details(
+            mcp_id=mcp.id,
+            mcp_name=mcp.name,
+            lifecycle_status=new_status,
+        ),
+    )
+    return {"id": mcp.id, "status": new_status}
+
+
+@router.post("/{mcp_id}/pull-image")
+async def pull_mcp_image(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+) -> dict:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    cfg = mcp_cfg(mcp).model_copy(update={"pull_policy": "always"})
+    manager = get_manager(request)
+    try:
+        await manager.runtime.ensure_image(cfg)
+    except ImageNotAvailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ImagePullFailed as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    await record_audit(
+        ctx=admin_audit_ctx(request),
+        operation="mcp_image_pulled",
+        status="ok",
+        workspace_id=mcp.workspace_id,
+        details=details(mcp_id=mcp.id, mcp_name=mcp.name, image=cfg.image_ref()),
+    )
+    return {"id": mcp.id, "image": cfg.image_ref(), "status": "pulled"}
+
+
+@router.get("/{mcp_id}/container-logs")
+async def mcp_container_logs(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    tail: int = 200,
+) -> dict:
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    handle = get_manager(request).handle(mcp_id)
+    if handle is None or not handle.container_name:
+        return {"logs": ""}
+    tail = max(1, min(tail, 5000))
+    logs = await get_manager(request).runtime.logs(handle.container_name, tail=tail)
+    return {"logs": logs}

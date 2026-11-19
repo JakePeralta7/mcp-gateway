@@ -1,0 +1,546 @@
+import { useMemo, useRef, useState } from "react";
+import Editor from "@monaco-editor/react";
+import type { Monaco, OnMount } from "@monaco-editor/react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Copy, Database, Pencil, Play, Save, Settings2, Trash2, Calendar, Clock } from "lucide-react";
+import { Card, CardBody, CardHeader } from "../../components/ui/card";
+import { Button } from "../../components/ui/button";
+import { ConfirmDialog, Dialog } from "../../components/ui/dialog";
+import { Field } from "../../components/ui/field";
+import { useToast } from "../../components/ui/toast";
+import { getAuditColumns } from "../../api/endpoints";
+import { useIsDark } from "../../lib/theme";
+import { useSavedQueries, isDefaultSavedQuery } from "./saved-queries";
+import { TIME_RANGES, applyTimeBounds, type TimeRangeValue } from "./audit-range";
+
+export function QueryEditor({
+  query,
+  onQueryChange,
+  onExecute,
+  isLoading,
+  preset,
+  onPresetChange,
+  onPresetOnlyChange,
+}: {
+  query: string;
+  onQueryChange: (query: string) => void;
+  onExecute: (query?: string) => void;
+  isLoading: boolean;
+  preset: TimeRangeValue;
+  onPresetChange: (value: TimeRangeValue) => void;
+  onPresetOnlyChange: (value: TimeRangeValue) => void;
+}) {
+  const { toast } = useToast();
+  const dark = useIsDark();
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const { queries, saveQuery, deleteQuery, renameQuery } = useSavedQueries();
+
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+
+  // Time range picker dialog state (Grafana-style: single dialog with presets + custom)
+  const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [savedCustomFrom, setSavedCustomFrom] = useState("");
+  const [savedCustomTo, setSavedCustomTo] = useState("");
+
+  // Parse datetime-local value (YYYY-MM-DDTHH:mm) to epoch seconds
+  const parseDateTimeLocal = (value: string): number | null => {
+    if (!value) return null;
+    const parsed = Date.parse(value);
+    if (Number.isNaN(parsed)) return null;
+    return Math.floor(parsed / 1000);
+  };
+
+  // Format datetime-local for display
+  const formatDateTimeLocal = (iso: string): string => {
+    try {
+      const d = new Date(iso);
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return iso;
+    }
+  };
+
+  // Get current range display label
+  const rangeLabel = useMemo(() => {
+    if (preset === "custom" && savedCustomFrom) {
+      const from = formatDateTimeLocal(savedCustomFrom);
+      const to = savedCustomTo ? formatDateTimeLocal(savedCustomTo) : "now";
+      return `Custom: ${from} – ${to}`;
+    }
+    const range = TIME_RANGES.find((r) => r.value === preset);
+    return range?.label ?? "Last 24 hours";
+  }, [preset, savedCustomFrom, savedCustomTo]);
+
+  // Apply a preset range (runs query immediately)
+  const handlePresetApply = (value: TimeRangeValue) => {
+    if (value === "custom") return;
+    onPresetChange(value);
+    setRangePickerOpen(false);
+  };
+
+  // Apply custom range from dialog
+  const handleCustomApply = () => {
+    const fromSec = parseDateTimeLocal(customFrom);
+    const toSec = parseDateTimeLocal(customTo);
+
+    const currentQuery = editorRef.current?.getValue() ?? query;
+    const nextQuery = applyTimeBounds(currentQuery, {
+      from: fromSec ?? undefined,
+      to: toSec ?? undefined,
+    });
+    onQueryChange(nextQuery);
+    onExecute(nextQuery);
+
+    // Persist custom range
+    setSavedCustomFrom(customFrom);
+    setSavedCustomTo(customTo);
+
+    // Update preset to "custom" so label shows descriptive range
+    onPresetOnlyChange("custom");
+    setRangePickerOpen(false);
+    setCustomFrom("");
+    setCustomTo("");
+  };
+
+  const handleCustomCancel = () => {
+    setRangePickerOpen(false);
+    setCustomFrom("");
+    setCustomTo("");
+  };
+
+  // Open dialog with saved custom range prefilled
+  const openRangePicker = () => {
+    setCustomFrom(savedCustomFrom);
+    setCustomTo(savedCustomTo);
+    setRangePickerOpen(true);
+  };
+
+  const handleEditorMount: OnMount = (editor, monaco) => {
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      onExecute();
+    });
+  };
+
+  const copyQuery = async () => {
+    try {
+      await navigator.clipboard.writeText(query);
+      setCopied(true);
+      toast("success", "Query copied to clipboard");
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast("error", "Could not copy query", "Your browser blocked clipboard access.");
+    }
+  };
+
+  const handleSaveQuery = () => {
+    const name = saveName.trim();
+    if (!name || !query.trim()) return;
+    saveQuery(name, query);
+    setSaveName("");
+    setSaveOpen(false);
+    toast("success", "Query saved", name);
+  };
+
+  const handleSelectSaved = (savedQuery: string) => {
+    onQueryChange(savedQuery);
+    editorRef.current?.focus();
+  };
+
+  const insertAtCursor = (text: string) => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (editor && monaco) {
+      const position = editor.getPosition();
+      if (position) {
+        editor.executeEdits("schema-insert", [
+          {
+            range: new monaco.Range(
+              position.lineNumber,
+              position.column,
+              position.lineNumber,
+              position.column,
+            ),
+            text,
+            forceMoveMarkers: true,
+          },
+        ]);
+      }
+      editor.focus();
+      return;
+    }
+    onQueryChange(`${query} ${text}`);
+  };
+
+  const columnsQuery = useQuery({
+    queryKey: ["audit", "columns"],
+    queryFn: getAuditColumns,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  return (
+    <Card>
+      <CardHeader
+        title="SQL query"
+        actions={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* Time range button (Grafana-style) */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-48 text-left justify-start gap-2"
+              onClick={openRangePicker}
+              aria-label={`Time range: ${rangeLabel}. Click to change.`}
+            >
+              <Calendar className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+              <span className="truncate flex-1">{rangeLabel}</span>
+              <Clock className="h-4 w-4 flex-shrink-0 opacity-50" aria-hidden="true" />
+            </Button>
+
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => onExecute()}
+              loading={isLoading}
+              title="Execute query (Ctrl/Cmd+Enter)"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              Run
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={copyQuery}
+              title="Copy query"
+              aria-label="Copy query"
+            >
+              {copied ? (
+                <Check className="h-4 w-4 text-success-500" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setSaveOpen(true)}
+              title="Save as query"
+              aria-label="Save as query"
+              disabled={!query.trim()}
+            >
+              <Save className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setManageOpen(true)}
+              title="Manage saved queries"
+              aria-label="Manage saved queries"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        }
+      />
+
+      <CardBody className="space-y-3 p-0">
+        <div className="border-b border-border-default">
+          <Editor
+            onMount={handleEditorMount}
+            height="200px"
+            language="sql"
+            value={query}
+            onChange={(value) => onQueryChange(value || "")}
+            theme={dark ? "vs-dark" : "light"}
+            aria-label="SQL query editor"
+            options={{
+              ariaLabel: "SQL query editor",
+              minimap: { enabled: false },
+              fontSize: 14,
+              wordWrap: "on",
+              scrollBeyondLastLine: false,
+              formatOnPaste: true,
+              autoClosingBrackets: "always",
+              autoClosingQuotes: "always",
+              lineNumbers: "on",
+              folding: false,
+              renderLineHighlight: "line",
+            }}
+          />
+        </div>
+
+        <div className="px-4 pb-1">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">
+            Saved queries
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {queries.map((saved) => {
+              const active = saved.query.trim() === query.trim();
+              return (
+                <Button
+                  key={saved.id}
+                  size="sm"
+                  variant={active ? "primary" : "secondary"}
+                  onClick={() => handleSelectSaved(saved.query)}
+                  title={`${saved.name} — ${saved.query}`}
+                  aria-pressed={active}
+                >
+                  {saved.name}
+                </Button>
+              );
+            })}
+            {queries.length === 0 ? (
+              <span className="text-xs text-fg-muted">No saved queries yet.</span>
+            ) : null}
+          </div>
+        </div>
+
+        <details className="border-t border-border-default px-4 py-3">
+          <summary className="focus-ring cursor-pointer text-xs font-semibold uppercase tracking-wide text-fg-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5" aria-hidden="true" />
+              Available columns
+            </span>
+          </summary>
+          {columnsQuery.isLoading ? (
+            <p className="mt-2 text-xs text-fg-muted">Loading columns…</p>
+          ) : columnsQuery.isError ? (
+            <p className="mt-2 text-xs text-danger-500">Could not load column metadata.</p>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {(columnsQuery.data?.columns ?? []).map((column) => (
+                <button
+                  key={column.name}
+                  type="button"
+                  onClick={() => insertAtCursor(column.name)}
+                  title={`${column.type} — ${column.description}`}
+                  className="focus-ring rounded border border-border-default bg-bg-muted px-2 py-0.5 font-mono text-[11px] text-fg hover:border-border-strong"
+                >
+                  {column.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </details>
+      </CardBody>
+
+      <Dialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        title="Save query"
+        description="Saved queries stay in this browser."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setSaveOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveQuery} disabled={!saveName.trim()}>
+              Save
+            </Button>
+          </>
+        }
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSaveQuery();
+          }}
+        >
+          <Field label="Query name" htmlFor="audit-save-name">
+            <input
+              id="audit-save-name"
+              autoFocus
+              value={saveName}
+              onChange={(event) => setSaveName(event.target.value)}
+              placeholder="e.g. Denied tool calls"
+              className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-subtle"
+            />
+          </Field>
+          <pre className="mt-3 max-h-32 overflow-auto rounded-md bg-bg-muted p-2 font-mono text-xs text-fg-muted">
+            {query.slice(0, 300)}
+          </pre>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={manageOpen}
+        onOpenChange={setManageOpen}
+        title="Saved queries"
+        description="Rename or delete queries saved in this browser."
+        maxWidth="max-w-xl"
+        footer={
+          <Button variant="secondary" onClick={() => setManageOpen(false)}>
+            Done
+          </Button>
+        }
+      >
+        <ul className="divide-y divide-border-default">
+          {queries.map((saved) => {
+            const isDefault = isDefaultSavedQuery(saved.id);
+            return (
+              <li key={saved.id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-fg">{saved.name}</p>
+                  <p className="truncate font-mono text-xs text-fg-muted">{saved.query}</p>
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Rename ${saved.name}`}
+                  title="Rename"
+                  onClick={() => setRenaming({ id: saved.id, name: saved.name })}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Delete ${saved.name}`}
+                  title={isDefault ? "Built-in queries cannot be deleted" : "Delete"}
+                  disabled={isDefault}
+                  onClick={() => setDeleting({ id: saved.id, name: saved.name })}
+                >
+                  <Trash2 className="h-4 w-4 text-danger-500" aria-hidden="true" />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Delete saved query?"
+        description={deleting ? `"${deleting.name}" will be removed from this browser.` : undefined}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (deleting) deleteQuery(deleting.id);
+          setDeleting(null);
+        }}
+      />
+
+      <Dialog
+        open={!!renaming}
+        onOpenChange={(open) => !open && setRenaming(null)}
+        title="Rename saved query"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRenaming(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (renaming && renaming.name.trim()) {
+                  renameQuery(renaming.id, renaming.name.trim());
+                  setRenaming(null);
+                }
+              }}
+              disabled={!renaming?.name.trim()}
+            >
+              Save
+            </Button>
+          </>
+        }
+      >
+        <Field label="Query name" htmlFor="audit-rename-name">
+          <input
+            id="audit-rename-name"
+            autoFocus
+            value={renaming?.name ?? ""}
+            onChange={(event) =>
+              setRenaming((current) => (current ? { ...current, name: event.target.value } : current))
+            }
+            className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
+          />
+        </Field>
+      </Dialog>
+
+      {/* Time Range Picker Dialog (Grafana-style: presets + custom) */}
+      <Dialog
+        open={rangePickerOpen}
+        onOpenChange={setRangePickerOpen}
+        title="Time range"
+        description="Select a preset or define a custom range."
+        maxWidth="max-w-md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={handleCustomCancel}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {/* Presets section */}
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted mb-2">Quick ranges</p>
+            <div className="grid grid-cols-2 gap-2">
+              {TIME_RANGES.filter((r) => r.value !== "custom").map((range) => (
+                <Button
+                  key={range.value}
+                  variant={preset === range.value ? "primary" : "secondary"}
+                  size="sm"
+                  className="h-8 text-left justify-start"
+                  onClick={() => handlePresetApply(range.value)}
+                >
+                  {range.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="relative">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-border-default" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase tracking-wide text-fg-muted px-4">
+              <span className="bg-bg-surface px-2">Custom range</span>
+            </div>
+          </div>
+
+          {/* Custom range section */}
+          <div className="space-y-3">
+            <Field label="From (optional)" htmlFor="custom-from">
+              <input
+                id="custom-from"
+                type="datetime-local"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
+                step="60"
+              />
+            </Field>
+            <Field label="To (optional)" htmlFor="custom-to">
+              <input
+                id="custom-to"
+                type="datetime-local"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
+                step="60"
+              />
+            </Field>
+            <p className="text-xs text-fg-muted">
+              Leave empty for no bound. Times are in your local timezone.
+            </p>
+            <Button className="w-full" onClick={handleCustomApply}>
+              Apply custom range
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </Card>
+  );
+}

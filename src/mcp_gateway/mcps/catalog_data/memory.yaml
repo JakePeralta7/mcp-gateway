@@ -1,0 +1,14 @@
+key: memory
+name: Memory
+description: "Knowledge-graph style persistent memory for agents."
+image: mcp/memory
+# No default readOnlyHint: the tools mix reads (read_graph, search_nodes) with
+# writes (create_entities, add_observations), so a blanket hint would cache
+# mutating calls. Without hints nothing is cached.
+persistent: true
+data_path: /data
+env:
+  - name: MEMORY_FILE_PATH
+    description: "Path to the memory JSON file"
+    required: false
+    default: /data/memory.json

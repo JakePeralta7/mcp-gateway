@@ -1,0 +1,10 @@
+key: fetch
+name: Fetch
+description: "Fetch a URL from the internet and extract its contents as markdown."
+image: mcp/fetch
+# Explicit readOnlyHint: fetching a URL does not mutate anything, so the
+# gateway tool cache may cache the extracted content (a short TTL bounds
+# staleness if the page changes).
+tool_annotations:
+  default:
+    readOnlyHint: true

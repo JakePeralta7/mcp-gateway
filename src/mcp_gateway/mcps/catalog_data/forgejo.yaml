@@ -1,0 +1,23 @@
+key: forgejo
+name: Forgejo
+description: "Forgejo REST API access: repositories, issues, pull requests, files, commits, CI/CD workflows, and organizations."
+image: ghcr.io/jakeperalta7/forgejo-mcp:latest
+env:
+  - name: FORGEJO_URL
+    description: "Forgejo instance base URL (e.g., https://codeberg.org)"
+    required: true
+  - name: FORGEJO_ACCESS_TOKEN
+    description: "Personal access token with appropriate scopes (create at Settings → Applications → Access Tokens)"
+    required: true
+    secret: true
+  - name: FORGEJO_TIMEOUT
+    description: "HTTP request timeout in seconds"
+    required: false
+    default: "30"
+  - name: FORGEJO_USER_AGENT
+    description: "Custom HTTP User-Agent header"
+    required: false
+  - name: FORGEJO_TLS_INSECURE
+    description: "Disable TLS certificate verification for self-signed certificates (true/false)"
+    required: false
+    default: "false"

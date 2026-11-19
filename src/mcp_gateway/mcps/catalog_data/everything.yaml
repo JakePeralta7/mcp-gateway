@@ -1,0 +1,6 @@
+key: everything
+name: Everything
+description: "Reference/test server exercising the full MCP protocol."
+image: mcp/everything
+# No tool_annotations: reference/test server with mixed read, write, and
+# dynamic tools; without hints nothing is cached.

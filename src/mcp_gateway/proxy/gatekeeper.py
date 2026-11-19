@@ -1,0 +1,768 @@
+"""Execution gatekeeper for the MCP tool-call path.
+
+Every ``tools/call`` from an agent passes through the gatekeeper, which enforces
+the tool-existence and RBAC gate, checks the response cache, and invokes the
+downstream MCP. Caching only applies to tools that declare a read-only or
+idempotent hint in their MCP annotations, so stateful tools are never cached.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import mcp.types as types
+from mcp.types import CallToolResult, TextContent
+
+from mcp_gateway.db.enums import ApprovalStatus
+from mcp_gateway.db.models import ToolApproval
+from mcp_gateway.db.retry import run_with_fresh_session
+from mcp_gateway.mcps.manager import McpManager
+from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
+from mcp_gateway.proxy.approval_notifier import notifier
+from mcp_gateway.proxy.audit import AuditContext, details, hash_args, record_audit
+from mcp_gateway.proxy.cache import TTLCache
+from mcp_gateway.proxy.rbac import (
+    AgentPrincipal,
+    get_agent_with_grants,
+    resolve_grant,
+)
+from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
+from mcp_gateway.proxy.tool_search import (
+    GATEWAY_CALL_TOOL,
+    GATEWAY_SEARCH_TOOL,
+    GATEWAY_TOOL_NAMES,
+    ToolSearcher,
+    synthetic_tools,
+)
+from mcp_gateway.proxy.webhook import send_approval_request
+from mcp_gateway.security.approval_tokens import sign_approval_token
+
+logger = logging.getLogger(__name__)
+
+HITL_TIMEOUT_SECONDS = 300.0  # 5 minutes default
+HITL_POLL_INTERVAL = 1.0  # 1 second
+
+# Slug pattern: lowercase alphanumeric and hyphens only
+SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
+
+
+def _error_result(message: str) -> types.ServerResult:
+    return types.ServerResult(
+        CallToolResult(content=[TextContent(type="text", text=message)], isError=True)
+    )
+
+
+@dataclass
+class ToolCallOutcome:
+    """Structured result of a gatekeeper check so callers can audit it."""
+
+    result: types.ServerResult
+    status: str  # ok | denied | error | unavailable
+    mcp_id: int | None
+    tool: str | None
+    cached: bool = False
+    args_hash: str | None = None
+    reason: str | None = None
+    policy_version: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolCallContext:
+    """Outcome fields shared by every branch of a single gatekeeper call.
+
+    Factories keep the audit fields identical across the deny/error/unavailable
+    paths while removing the repeated eight-line ``ToolCallOutcome(...)`` blocks.
+    """
+
+    mcp_id: int | None
+    tool: str | None
+    args_hash: str | None = None
+    policy_version: str | None = None
+
+    def outcome(
+        self,
+        result: types.ServerResult,
+        status: str,
+        *,
+        reason: str | None = None,
+        cached: bool = False,
+    ) -> ToolCallOutcome:
+        return ToolCallOutcome(
+            result,
+            status,
+            self.mcp_id,
+            self.tool,
+            cached=cached,
+            args_hash=self.args_hash,
+            reason=reason,
+            policy_version=self.policy_version,
+        )
+
+    def denied(self, message: str, *, reason: str | None = None) -> ToolCallOutcome:
+        return self.outcome(_error_result(message), "denied", reason=reason)
+
+    def error(self, message: str, *, reason: str | None = None) -> ToolCallOutcome:
+        return self.outcome(_error_result(message), "error", reason=reason)
+
+    def unavailable(self, message: str) -> ToolCallOutcome:
+        return self.outcome(_error_result(message), "unavailable", reason="mcp_unavailable")
+
+    def ok(self, result: types.ServerResult, *, cached: bool = False) -> ToolCallOutcome:
+        return self.outcome(result, "ok", cached=cached)
+
+
+def _gateway_tool_name(ws_slug: str, mcp_slug: str, tool_name: str) -> str:
+    return f"{ws_slug}__{mcp_slug}__{tool_name}"
+
+
+def _parse_tool_name(name: str) -> tuple[str, str, str] | None:
+    # Workspace and MCP slugs are always [a-z0-9-] (no "__"), so the FIRST two
+    # separators bound them and the tool name is allowed to contain "__"
+    # itself (M2: rsplit would misparse "ws__mcp__a__b").
+    parts = name.split("__", 2)
+    if len(parts) != 3:
+        return None
+    ws_slug, mcp_slug, tool_name = parts
+    if not SLUG_PATTERN.match(ws_slug) or not SLUG_PATTERN.match(mcp_slug):
+        return None
+    return ws_slug, mcp_slug, tool_name
+
+
+class Gatekeeper:
+    def __init__(
+        self,
+        manager: McpManager,
+        db_factory: Any,
+        cache: TTLCache | None = None,
+        *,
+        settings: ProxySettings | None = None,
+        **legacy: Any,  # old keyword arguments stay supported
+    ) -> None:
+        cfg = resolve_proxy_settings(settings, **legacy)
+        self.manager = manager
+        self.db_factory = db_factory
+        self.cache = cache if cache is not None else TTLCache()
+        self.cache_ttl_seconds = max(0.0, cfg.cache_ttl_seconds)
+        self.hitl_timeout_seconds = max(1.0, cfg.hitl_timeout_seconds)
+        self.public_base_url = cfg.public_base_url.rstrip("/")
+        self.default_exposure_mode = (
+            cfg.tool_exposure_mode if cfg.tool_exposure_mode in {"full", "search"} else "full"
+        )
+        self.tool_search_min_tools = max(0, cfg.tool_search_min_tools)
+        self.tool_search_pinned = {
+            name.strip() for name in cfg.tool_search_always_visible.split(",") if name.strip()
+        }
+        for name in sorted(self.tool_search_pinned):
+            if _parse_tool_name(name) is None:
+                logger.warning(
+                    "tool_search_always_visible_invalid",
+                    extra={"name": name},
+                )
+        self.searcher = ToolSearcher(
+            strategy=cfg.tool_search_strategy,
+            max_results=cfg.tool_search_max_results,
+            result_format=cfg.tool_search_result_format,
+        )
+
+    # -- tools/list --------------------------------------------------------
+
+    async def _visible_tools(
+        self, principal: AgentPrincipal
+    ) -> tuple[Any | None, list[types.Tool]]:
+        """The agent's RBAC-filtered, namespaced catalog (and its agent row)."""
+        async with self.db_factory() as db:
+            agent = await get_agent_with_grants(db, principal.agent_id)
+            if agent is None:
+                return None, []
+            grant = await resolve_grant(db, agent)
+        tools: list[types.Tool] = []
+        for handle in self.manager.connected_handles():
+            if handle.mcp.workspace_id != principal.workspace_id:
+                continue
+            for tool in handle.tools:
+                if grant.allows(handle.mcp.id, tool.name):
+                    tools.append(
+                        types.Tool(
+                            name=_gateway_tool_name(handle.ws_slug, handle.slug, tool.name),
+                            description=tool.description,
+                            inputSchema=tool.inputSchema,
+                            outputSchema=tool.outputSchema,
+                            annotations=tool.annotations,
+                        )
+                    )
+        return agent, tools
+
+    def _effective_exposure_mode(self, agent: Any) -> str:
+        mode = getattr(agent, "tool_exposure_mode", None) or self.default_exposure_mode
+        return mode if mode in {"full", "search"} else "full"
+
+    def _search_active(self, agent: Any, tools: list[types.Tool]) -> bool:
+        if self._effective_exposure_mode(agent) != "search":
+            return False
+        return len(tools) >= self.tool_search_min_tools
+
+    async def list_tools(self, principal: AgentPrincipal | None) -> list[types.Tool]:
+        if principal is None:
+            return []
+        agent, tools = await self._visible_tools(principal)
+        if agent is None:
+            return []
+        if self._search_active(agent, tools):
+            pinned = [t for t in tools if t.name in self.tool_search_pinned]
+            return [*pinned, *synthetic_tools()]
+        return tools
+
+    async def _handle_search(
+        self, principal: AgentPrincipal, arguments: dict[str, Any]
+    ) -> ToolCallOutcome:
+        ctx = ToolCallContext(None, GATEWAY_SEARCH_TOOL, hash_args(arguments))
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return ctx.denied("query is required", reason="bad_request")
+        _, tools = await self._visible_tools(principal)
+        matched = await self.searcher.search(tools, query)
+        text = self.searcher.render(matched)
+        return ctx.ok(
+            types.ServerResult(CallToolResult(content=[TextContent(type="text", text=text)]))
+        )
+
+    async def _handle_call_proxy(
+        self,
+        principal: AgentPrincipal,
+        info: dict[str, str | None],
+        arguments: dict[str, Any],
+        name: str,
+    ) -> ToolCallOutcome:
+        ctx = ToolCallContext(None, name, hash_args(arguments))
+        inner_name = arguments.get("name")
+        if not isinstance(inner_name, str) or inner_name in GATEWAY_TOOL_NAMES:
+            return ctx.denied(
+                "name must be an exact tool name returned by search", reason="bad_request"
+            )
+        inner_args = arguments.get("arguments") or {}
+        if not isinstance(inner_args, dict):
+            return ctx.denied("arguments must be an object", reason="bad_request")
+        # Delegate to the normal path so RBAC/IP/HITL/cache/audit all apply and
+        # the audit entry records the real tool that was called.
+        return await self.call_tool(principal, info, inner_name, inner_args)
+
+    # -- tools/call ---------------------------------------------------------
+
+    async def call_tool(
+        self,
+        principal: AgentPrincipal,
+        info: dict[str, str | None],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> ToolCallOutcome:
+        # Synthetic meta-tools for search exposure mode. Their names are not
+        # namespaced (two "__"-parts) so they can never collide with a real
+        # "{ws}__{mcp}__{tool}" name.
+        if name == GATEWAY_SEARCH_TOOL:
+            return await self._handle_search(principal, arguments)
+        if name == GATEWAY_CALL_TOOL:
+            return await self._handle_call_proxy(principal, info, arguments, name)
+
+        parsed = _parse_tool_name(name)
+        if parsed is None:
+            return ToolCallContext(None, name, hash_args(arguments)).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+        ws_slug, mcp_slug_, tool_name = parsed
+
+        handle = self.manager.handle_by_namespace(ws_slug, mcp_slug_)
+        if handle is None or handle.mcp.workspace_id != principal.workspace_id:
+            return ToolCallContext(None, name, hash_args(arguments)).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+
+        native = next((t for t in handle.tools if t.name == tool_name), None)
+        if native is None:
+            return ToolCallContext(handle.mcp.id, name, hash_args(arguments)).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+
+        hitl_approval_id: int | None = None
+        hitl_data: dict[str, Any] | None = None
+
+        async with self.db_factory() as db:
+            agent = await get_agent_with_grants(db, principal.agent_id)
+            if agent is None:
+                return ToolCallContext(None, name).denied(
+                    "unauthenticated", reason="unauthenticated"
+                )
+            grant = await resolve_grant(db, agent)
+            ctx = ToolCallContext(
+                handle.mcp.id, native.name, hash_args(arguments), grant.policy_version
+            )
+            if not grant.allows(handle.mcp.id, native.name):
+                logger.warning(
+                    "tool_call_denied",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "agent_name": principal.agent_name,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "tool": name,
+                        "reason": "no_permission",
+                    },
+                )
+                return ctx.denied(f"tool not allowed: {name}", reason="no_permission")
+
+            # IP restriction check
+            if not grant.check_ip(info.get("ip")):
+                logger.warning(
+                    "tool_call_denied",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "agent_name": principal.agent_name,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "tool": name,
+                        "reason": "ip_restricted",
+                        "client_ip": info.get("ip"),
+                    },
+                )
+                return ctx.denied(f"tool not allowed from this IP: {name}", reason="ip_restricted")
+
+            # HITL check - use grant.hitl_tools instead of re-scanning policies
+            hitl_webhook_url = None
+            hitl_policy_id = None
+            hitl_policy_name = None
+            if grant.hitl_tools and (handle.mcp.id, native.name) in grant.hitl_tools:
+                # Find the policy with the webhook URL
+                for policy in agent.policies:
+                    if policy.workspace_id != agent.workspace_id:
+                        continue
+                    if not policy.hitl_webhook_url:
+                        continue
+                    for perm in policy.permissions:
+                        if perm.requires_hitl and (
+                            perm.mcp_id == handle.mcp.id
+                            and (perm.tool_name is None or perm.tool_name == native.name)
+                        ):
+                            hitl_webhook_url = policy.hitl_webhook_url
+                            hitl_policy_id = policy.id
+                            hitl_policy_name = policy.name
+                            break
+                    if hitl_webhook_url:
+                        break
+
+            if hitl_webhook_url and hitl_policy_id:
+                logger.info(
+                    "hitl_triggered",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "agent_name": principal.agent_name,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "tool": native.name,
+                        "policy_id": hitl_policy_id,
+                        "policy_name": hitl_policy_name or "",
+                    },
+                )
+                hitl_approval_id = await self._create_hitl_approval(
+                    db=db,
+                    agent_id=agent.id,
+                    workspace_id=principal.workspace_id,
+                    policy_id=hitl_policy_id,
+                    mcp_id=handle.mcp.id,
+                    tool_name=native.name,
+                    arguments=arguments,
+                    webhook_url=hitl_webhook_url,
+                    info=info,
+                    agent_name=agent.name,
+                    mcp_name=handle.mcp.name,
+                    policy_name=hitl_policy_name or "",
+                )
+                hitl_data = {
+                    "handle": handle,
+                    "native": native,
+                    "arguments": arguments,
+                    "mcp_id": handle.mcp.id,
+                    "tool_name": native.name,
+                }
+
+        # If HITL was triggered, wait for approval outside the DB session
+        if hitl_approval_id is not None and hitl_data is not None:
+            return await self._wait_for_hitl_approval(
+                approval_id=hitl_approval_id,
+                handle=hitl_data["handle"],
+                native=hitl_data["native"],
+                arguments=hitl_data["arguments"],
+                mcp_id=hitl_data["mcp_id"],
+                tool_name=hitl_data["tool_name"],
+                policy_version=grant.policy_version,
+            )
+
+        if not handle.connected:
+            return ctx.unavailable(f"mcp '{handle.mcp.name}' is not connected")
+
+        args_hash = ctx.args_hash
+        cacheable = self._cacheable(native) and self.cache_ttl_seconds > 0
+        key = (principal.agent_id, handle.mcp.id, native.name, args_hash)
+        if cacheable:
+            cached = await self.cache.get(key, scope=principal.workspace_id)
+            if cached is not None:
+                record_cache_hit(str(principal.workspace_id), handle.slug)
+                logger.debug(
+                    "cache_hit",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "tool": native.name,
+                    },
+                )
+                return ctx.ok(cached, cached=True)
+            else:
+                record_cache_miss(str(principal.workspace_id), handle.slug)
+                logger.debug(
+                    "cache_miss",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "tool": native.name,
+                    },
+                )
+
+        try:
+            result = await self.manager.call_tool(handle, native.name, arguments)
+        except Exception as exc:  # noqa: BLE001  (errors surface to the agent as tool errors)
+            logger.error(
+                "tool_call_error",
+                extra={
+                    "agent_id": principal.agent_id,
+                    "workspace_id": principal.workspace_id,
+                    "mcp_id": handle.mcp.id,
+                    "tool": native.name,
+                    "error": str(exc),
+                },
+            )
+            return ctx.error(f"tool call failed: {exc}")
+
+        status = "error" if isinstance(result, CallToolResult) and result.isError else "ok"
+        if cacheable and status == "ok":
+            await self.cache.set(key, types.ServerResult(result), scope=principal.workspace_id)
+            logger.debug(
+                "cache_store",
+                extra={
+                    "agent_id": principal.agent_id,
+                    "workspace_id": principal.workspace_id,
+                    "mcp_id": handle.mcp.id,
+                    "tool": native.name,
+                },
+            )
+        logger.info(
+            "tool_call_completed",
+            extra={
+                "agent_id": principal.agent_id,
+                "workspace_id": principal.workspace_id,
+                "mcp_id": handle.mcp.id,
+                "mcp_name": handle.mcp.name,
+                "tool": native.name,
+                "status": status,
+                "cached": False,
+            },
+        )
+        return ctx.outcome(types.ServerResult(result), status)
+
+    async def _create_hitl_approval(
+        self,
+        db: Any,
+        agent_id: int,
+        workspace_id: int | None,
+        policy_id: int,
+        mcp_id: int,
+        tool_name: str,
+        arguments: dict[str, Any],
+        webhook_url: str,
+        info: dict[str, str | None],
+        agent_name: str,
+        mcp_name: str,
+        policy_name: str,
+    ) -> int:
+        """Create a HITL approval record and send webhook notification.
+        
+        Runs within an active DB session. Returns the approval ID.
+        """
+        args_hash = hash_args(arguments)
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=self.hitl_timeout_seconds)
+
+        approval = ToolApproval(
+            agent_id=agent_id,
+            policy_id=policy_id,
+            mcp_id=mcp_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            args_hash=args_hash,
+            status=ApprovalStatus.PENDING,
+            webhook_url=webhook_url,
+            expires_at=expires_at,
+        )
+        db.add(approval)
+        await db.commit()
+        await db.refresh(approval)
+
+        # The request itself is an auditable event — decisions are recorded by
+        # the approval callbacks, but a request that never gets a decision must
+        # still leave a row in ClickHouse.
+        await record_audit(
+            ctx=AuditContext(
+                actor_type="agent",
+                actor_id=str(agent_id),
+                actor_name=agent_name,
+                ip=info.get("ip"),
+                user_agent=info.get("user_agent"),
+                mcp_session_id=info.get("mcp_session_id"),
+            ),
+            operation="tool_approval_requested",
+            workspace_id=workspace_id,
+            details=details(
+                approval_id=approval.id,
+                agent_id=agent_id,
+                agent_name=agent_name,
+                mcp_id=mcp_id,
+                mcp_name=mcp_name,
+                tool_name=tool_name,
+                policy_id=policy_id,
+                policy_name=policy_name,
+                args_hash=args_hash,
+                expires_at=expires_at.isoformat(),
+            ),
+        )
+
+        # Send webhook notification with one-time signed decision links: the
+        # approval endpoints are unauthenticated, so the token (bound to id,
+        # action and expiry) is the only thing authorizing a decision.
+        base_url = self.public_base_url or "http://localhost:8000"
+        approve_token = await sign_approval_token(
+            db, approval_id=approval.id, action="approve", expires_at=expires_at
+        )
+        reject_token = await sign_approval_token(
+            db, approval_id=approval.id, action="reject", expires_at=expires_at
+        )
+        approve_url = f"{base_url}/api/approvals/{approval.id}/approve?token={approve_token}"
+        reject_url = f"{base_url}/api/approvals/{approval.id}/reject?token={reject_token}"
+
+        await send_approval_request(
+            webhook_url=webhook_url,
+            approval_id=approval.id,
+            agent_name=agent_name,
+            tool_name=tool_name,
+            mcp_name=mcp_name,
+            policy_name=policy_name,
+            arguments=arguments,
+            ip_address=info.get("ip"),
+            approve_url=approve_url,
+            reject_url=reject_url,
+            expires_at=expires_at.isoformat(),
+        )
+
+        logger.info(
+            "hitl_approval_created",
+            extra={
+                "approval_id": approval.id,
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "mcp_id": mcp_id,
+                "mcp_name": mcp_name,
+                "tool": tool_name,
+                "policy_id": policy_id,
+                "policy_name": policy_name,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+
+        return approval.id
+
+    async def _wait_for_hitl_approval(
+        self,
+        approval_id: int,
+        handle: Any,
+        native: Any,
+        arguments: dict[str, Any],
+        mcp_id: int,
+        tool_name: str,
+        policy_version: str | None = None,
+    ) -> ToolCallOutcome:
+        """Poll for HITL approval decision using fresh DB sessions.
+        
+        Does not hold a DB session during the polling wait.
+        """
+        ctx = ToolCallContext(mcp_id, tool_name, hash_args(arguments), policy_version)
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        deadline = start + self.hitl_timeout_seconds
+
+        async def _fetch_approval(db: Any) -> ToolApproval | None:
+            return await db.get(ToolApproval, approval_id)
+
+        def _record_decision(status: str) -> None:
+            record_hitl_approval(
+                workspace=getattr(handle, "ws_slug", "") or "",
+                status=status,
+                duration=loop.time() - start,
+            )
+
+        while loop.time() < deadline:
+            # Wake immediately when the decision lands on any replica (Postgres
+            # NOTIFY); the timeout keeps a bounded fallback poll so a missed
+            # notification cannot strand the caller.
+            event = notifier.subscribe(approval_id)
+            try:
+                timeout = max(0.0, min(HITL_POLL_INTERVAL, deadline - loop.time()))
+                await asyncio.wait_for(event.wait(), timeout=timeout)
+            except TimeoutError:
+                pass
+            finally:
+                notifier.unsubscribe(approval_id, event)
+
+            approval = await run_with_fresh_session(
+                self.db_factory, _fetch_approval, operation_name="fetch HITL approval"
+            )
+            if approval is None:
+                logger.error(
+                    "hitl_approval_not_found",
+                    extra={"approval_id": approval_id},
+                )
+                _record_decision("not_found")
+                return ctx.error("approval record not found", reason="approval_not_found")
+
+            if approval.status == ApprovalStatus.APPROVED:
+                logger.info(
+                    "hitl_approved",
+                    extra={
+                        "approval_id": approval_id,
+                        "mcp_id": mcp_id,
+                        "tool": tool_name,
+                    },
+                )
+                # Proceed with tool execution
+                if handle.connected:
+                    try:
+                        result = await self.manager.call_tool(
+                            handle,
+                            tool_name,
+                            arguments,
+                        )
+                        is_error = isinstance(result, CallToolResult) and result.isError
+                        status = "error" if is_error else "ok"
+                        _record_decision("approved" if not is_error else "failed")
+                        return ctx.outcome(types.ServerResult(result), status)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(
+                            "hitl_tool_call_error",
+                            extra={
+                                "approval_id": approval_id,
+                                "mcp_id": mcp_id,
+                                "tool": tool_name,
+                                "error": str(exc),
+                            },
+                        )
+                        # Mark approval as FAILED since tool execution failed after approval
+                        await self._mark_approval_failed(approval_id, str(exc))
+                        _record_decision("failed")
+                        return ctx.error(f"tool call failed: {exc}")
+                logger.warning(
+                    "hitl_mcp_unavailable",
+                    extra={
+                        "approval_id": approval_id,
+                        "mcp_id": mcp_id,
+                        "tool": tool_name,
+                    },
+                )
+                _record_decision("unavailable")
+                return ctx.unavailable("mcp is not connected after approval")
+            elif approval.status == ApprovalStatus.REJECTED:
+                logger.info(
+                    "hitl_rejected",
+                    extra={
+                        "approval_id": approval_id,
+                        "mcp_id": mcp_id,
+                        "tool": tool_name,
+                        "rejection_reason": approval.rejection_reason,
+                    },
+                )
+                reason = approval.rejection_reason or "tool call rejected by approver"
+                _record_decision("rejected")
+                return ctx.denied(reason, reason="hitl_rejected")
+            elif approval.status == ApprovalStatus.EXPIRED:
+                logger.info(
+                    "hitl_expired",
+                    extra={
+                        "approval_id": approval_id,
+                        "mcp_id": mcp_id,
+                        "tool": tool_name,
+                    },
+                )
+                _record_decision("expired")
+                return ctx.denied("tool call approval timed out", reason="hitl_timeout")
+            elif approval.status == ApprovalStatus.FAILED:
+                logger.warning(
+                    "hitl_approval_failed",
+                    extra={
+                        "approval_id": approval_id,
+                        "mcp_id": mcp_id,
+                        "tool": tool_name,
+                    },
+                )
+                _record_decision("failed")
+                return ctx.error(
+                    "previous tool execution failed after approval", reason="hitl_failed"
+                )
+
+        # Timeout - mark as expired
+        async def _mark_expired(db: Any) -> None:
+            approval = await db.get(ToolApproval, approval_id)
+            if approval and approval.status == ApprovalStatus.PENDING:
+                approval.status = ApprovalStatus.EXPIRED
+                await db.commit()
+
+        await run_with_fresh_session(
+            self.db_factory, _mark_expired, operation_name="mark HITL approval expired"
+        )
+
+        logger.warning(
+            "hitl_timeout",
+            extra={
+                "approval_id": approval_id,
+                "mcp_id": mcp_id,
+                "tool": tool_name,
+            },
+        )
+        _record_decision("timeout")
+        return ctx.denied("tool call approval timed out", reason="hitl_timeout")
+
+    async def _mark_approval_failed(self, approval_id: int, error: str) -> None:
+        """Mark a HITL approval as FAILED after tool execution error."""
+
+        async def _update_approval(db: Any) -> None:
+            approval = await db.get(ToolApproval, approval_id)
+            if approval and approval.status == ApprovalStatus.APPROVED:
+                approval.status = ApprovalStatus.FAILED
+                await db.commit()
+
+        await run_with_fresh_session(
+            self.db_factory, _update_approval, operation_name="mark HITL approval failed"
+        )
+
+    @staticmethod
+    def _cacheable(tool: types.Tool) -> bool:
+        annotations = tool.annotations
+        if annotations is None:
+            return False
+        return bool(
+            getattr(annotations, "readOnlyHint", None)
+            or getattr(annotations, "idempotentHint", None)
+        )

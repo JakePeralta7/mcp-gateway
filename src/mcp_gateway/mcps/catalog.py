@@ -1,0 +1,272 @@
+"""Builtin MCP catalog: the set of well-known ``mcp/*`` container images admins can start from.
+
+Each entry is a static pick-list item: a display name, description, and the
+Docker image to launch. All launch configuration (tag, command override, env,
+network, mounts, volumes, user, pull policy) is dynamic and lives on the MCP
+instance itself, editable through the admin API at any time — the catalog only
+enumerates what images are available.
+
+Entries are loaded from YAML files shipped under ``catalog_data/`` (see
+:func:`load_catalog`). Adding a new entry means dropping a new YAML file and
+restarting — no code changes required.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from mcp_gateway.config import settings
+from mcp_gateway.mcps.runtime import ContainerConfig, HttpTarget
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EnvVarSpec:
+    """Declaration of an environment variable the MCP container requires.
+
+    ``secret`` marks a credential that must be masked in the admin UI and never
+    echoed back out of the API. Non-secret values (URLs, timeouts, regions) stay
+    visible so they can be proofread before saving.
+    """
+
+    name: str
+    description: str = ""
+    required: bool = True
+    default: str | None = None
+    secret: bool = False
+
+
+@dataclass(frozen=True)
+class McpCatalogEntry:
+    """A known-good ``mcp/*`` image admins can instantiate an MCP from.
+
+    The entry is the full launch spec for the image: the base image, an
+    optional command override, environment variables, and (optionally) a
+    declaration that the MCP needs persistent storage via ``data_path``.
+
+    ``transport`` selects how the gateway talks to the container: ``stdio``
+    wires the container's pipes into the MCP session, while ``http`` expects
+    the image's default CMD to start an HTTP MCP server reachable at
+    ``http://<host>:<container_port><path>``.
+    """
+
+    key: str
+    name: str
+    description: str
+    image: str
+    command: tuple[str, ...] = ()
+    env: tuple[EnvVarSpec, ...] = ()
+    persistent: bool = False
+    data_path: str | None = None
+    tool_annotations: dict[str, dict[str, bool]] = field(default_factory=dict)
+    transport: str = "stdio"
+    container_port: int | None = None
+    path: str = "/mcp"
+    publish: bool = True
+    network: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_http(self) -> bool:
+        return self.transport == "http"
+
+    @property
+    def secret_env(self) -> frozenset[str]:
+        """Names of env vars declared ``secret: true``.
+
+        Used to mask values in the UI, redact them from API responses, and
+        accept ``clear_secrets`` on update.
+        """
+        return frozenset(v.name for v in self.env if v.secret)
+
+
+# --- YAML loader ---------------------------------------------------------
+
+
+class _EnvVarModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str = ""
+    required: bool = True
+    default: str | None = None
+    secret: bool = False
+
+    @model_validator(mode="after")
+    def _secret_must_not_declare_default(self) -> _EnvVarModel:
+        # A secret baked into the YAML ships to everyone who reads the repo.
+        if self.secret and self.default is not None:
+            raise ValueError(
+                f"env var {self.name!r} is a secret but declares a default "
+                f"({self.default!r}); a secret default would be committed to git"
+            )
+        return self
+
+
+class _EntryModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    name: str
+    description: str = ""
+    image: str
+    command: list[str] = []
+    env: list[_EnvVarModel] = []
+    persistent: bool = False
+    data_path: str | None = None
+    tool_annotations: dict[str, dict[str, bool]] = {}
+    transport: Literal["stdio", "http"] = "stdio"
+    container_port: int | None = Field(default=None, ge=1, le=65535)
+    path: str = "/mcp"
+    publish: bool = True
+    network: str | None = None
+    headers: dict[str, str] = {}
+
+    @model_validator(mode="after")
+    def _http_fields_present(self) -> _EntryModel:
+        if self.transport == "http" and self.container_port is None:
+            raise ValueError("container_port is required when transport is 'http'")
+        return self
+
+
+_CATALOG_DATA_PACKAGE = "mcp_gateway.mcps.catalog_data"
+
+
+def _catalog_data_dir() -> Path:
+    """Return the on-disk path to the shipped catalog YAML directory."""
+    return Path(resources.files(_CATALOG_DATA_PACKAGE))  # type: ignore[arg-type]
+
+
+def load_catalog(directory: Path | str | None = None) -> dict[str, McpCatalogEntry]:
+    """Load catalog entries from ``*.yaml`` / ``*.yml`` files.
+
+    Invalid files are logged and skipped so one bad entry cannot prevent the
+    gateway from starting. The returned dict is keyed by ``entry.key``.
+    """
+    base = Path(directory) if directory is not None else _catalog_data_dir()
+    if not base.is_dir():
+        logger.warning("catalog directory not found: %s", base)
+        return {}
+
+    catalog: dict[str, McpCatalogEntry] = {}
+    for path in sorted(base.glob("*.y*ml")):
+        try:
+            entry = _load_entry_file(path)
+        except (yaml.YAMLError, ValidationError, ValueError, OSError) as exc:
+            logger.warning("skipping invalid catalog file %s: %s", path.name, exc)
+            continue
+        if entry.key in catalog:
+            logger.warning(
+                "duplicate catalog key %r (file %s); keeping first occurrence",
+                entry.key,
+                path.name,
+            )
+            continue
+        catalog[entry.key] = entry
+    return catalog
+
+
+def _load_entry_file(path: Path) -> McpCatalogEntry:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"top-level YAML must be a mapping, got {type(raw).__name__}")
+    model = _EntryModel.model_validate(raw)
+
+    stem = path.stem
+    if model.key != stem:
+        raise ValueError(f"key {model.key!r} does not match filename stem {stem!r}")
+
+    return McpCatalogEntry(
+        key=model.key,
+        name=model.name,
+        description=model.description,
+        image=model.image,
+        command=tuple(model.command),
+        env=tuple(
+            EnvVarSpec(
+                name=v.name,
+                description=v.description,
+                required=v.required,
+                default=v.default,
+                secret=v.secret,
+            )
+            for v in model.env
+        ),
+        persistent=model.persistent,
+        data_path=model.data_path,
+        tool_annotations=dict(model.tool_annotations),
+        transport=model.transport,
+        container_port=model.container_port,
+        path=model.path,
+        publish=model.publish,
+        network=model.network,
+        headers=dict(model.headers),
+    )
+
+
+CATALOG: dict[str, McpCatalogEntry] = load_catalog()
+
+
+def list_catalog() -> list[McpCatalogEntry]:
+    return [CATALOG[key] for key in sorted(CATALOG)]
+
+
+def get_catalog(key: str) -> McpCatalogEntry | None:
+    return CATALOG.get(key)
+
+
+def merge_env(entry: McpCatalogEntry, env: dict[str, str]) -> dict[str, str]:
+    """Build the final env dict: catalog defaults + user overrides."""
+    merged: dict[str, str] = {}
+    for spec in entry.env:
+        if spec.default is not None:
+            merged[spec.name] = spec.default
+    merged.update(env)
+    return merged
+
+
+def http_target(entry: McpCatalogEntry) -> HttpTarget:
+    """Build the :class:`HttpTarget` for an http-transport catalog entry.
+
+    Shared by the manager and the admin API so both resolve an entry's endpoint
+    (port, path, request headers) the same way.
+    """
+    if entry.container_port is None:
+        raise ValueError(f"catalog entry {entry.key!r} has no container_port")
+    return HttpTarget(
+        container_port=entry.container_port,
+        path=entry.path,
+        publish=entry.publish,
+        headers=dict(entry.headers),
+    )
+
+
+def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> ContainerConfig:
+    """Build the container launch spec for a catalog entry plus env overrides.
+
+    An ``http`` entry additionally gets its HTTP target and is placed on the
+    shared user-defined network — the only network kind that resolves container
+    names. Shared by the admin API (which snapshots the spec onto the row) and
+    the manager (which re-resolves it on every launch) so the two always agree.
+    """
+    cfg = ContainerConfig(
+        image=entry.image,
+        command=list(entry.command),
+        env=merge_env(entry, env or {}),
+    )
+    if not entry.is_http:
+        return cfg
+    return cfg.model_copy(
+        update={
+            "http": http_target(entry),
+            "network": entry.network or settings.mcp_gateway_network,
+        }
+    )

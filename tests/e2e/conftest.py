@@ -1,0 +1,403 @@
+"""E2E test fixtures: real Docker runtime, real Postgres, full stack."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from typing import Any
+
+_TEST_DB_URL = os.environ.get(
+    "GATEWAY_TEST_DATABASE_URL",
+    "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test",
+)
+_TEST_CH_URL = os.environ.get("GATEWAY_TEST_CLICKHOUSE_URL", "http://127.0.0.1:8123")
+
+os.environ["GATEWAY_DATABASE_URL"] = _TEST_DB_URL
+os.environ["GATEWAY_CLICKHOUSE_URL"] = _TEST_CH_URL
+os.environ["GATEWAY_CLICKHOUSE_DATABASE"] = "gateway_test"
+os.environ["GATEWAY_AUDIT_SPOOL_DIR"] = os.path.join(
+    os.environ.get("TEMP", "/tmp"), "mcp_gateway_audit_spool_test"
+)
+os.environ["GATEWAY_FRONTEND_MODE"] = "dist"
+os.environ["GATEWAY_MCP_HEARTBEAT_INTERVAL_SECONDS"] = "1"
+# Force api_key mode so a developer's .env (shipped compose uses oauth2) cannot
+# leak into the suite; tests that exercise OAuth construct the app explicitly.
+os.environ["GATEWAY_AGENT_AUTH_MODE"] = "api_key"
+
+# ruff: noqa: E402  (app imports must come after GATEWAY_* env vars are set)
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.pool import NullPool
+
+from mcp_gateway.db.session import configure_engine
+from mcp_gateway.main import create_app
+from mcp_gateway.mcps.runtime import DockerContainerRuntime
+
+ADMIN_USER = "admin"
+ADMIN_PASS = "password123"
+
+
+def _native_enum_types() -> dict[str, Any]:
+    """Native Postgres enum types declared by the ORM (create_type=False).
+
+    Derived from the model metadata so the schema the tests build can never
+    drift from ``db/models.py``: adding a new enum (or value) needs no edit to
+    the test fixtures.
+    """
+    from sqlalchemy import Enum as SAEnum
+
+    from mcp_gateway.db import models
+
+    enums: dict[str, SAEnum] = {}
+    for table in models.Base.metadata.tables.values():
+        for column in table.columns:
+            column_type = column.type
+            if isinstance(column_type, SAEnum) and column_type.native_enum and column_type.name:
+                enums.setdefault(column_type.name, column_type)
+    return enums
+
+
+async def _reset_clickhouse() -> None:
+    """Truncate the ClickHouse audit_logs table for a clean test state."""
+    import clickhouse_connect
+
+    try:
+        # The database must exist before a client can bind to it (client init
+        # validates it), so bootstrap with an unbound client first.
+        bootstrap = await clickhouse_connect.get_async_client(host="127.0.0.1", port=8123)
+        await bootstrap.command("CREATE DATABASE IF NOT EXISTS gateway_test")
+        await bootstrap.close()
+
+        client = await clickhouse_connect.get_async_client(
+            host="127.0.0.1", port=8123, database="gateway_test"
+        )
+        # Use the production DDL so the test table can never drift from the
+        # columns the writer inserts.
+        from mcp_gateway.audit.clickhouse import _DDL
+
+        await client.command(_DDL)
+        await client.command("TRUNCATE TABLE audit_logs")
+        await client.close()
+    except Exception as exc:
+        import warnings
+
+        warnings.warn(
+            f"ClickHouse reset failed (tests may have stale audit data): {exc}",
+            stacklevel=2,
+        )
+
+    # Drop any rows a degraded writer spooled to disk in an earlier test so
+    # they cannot drain into this test's table mid-run.
+    from pathlib import Path
+
+    spool_file = (
+        Path(os.environ["GATEWAY_AUDIT_SPOOL_DIR"]) / "mcp_gateway_audit_spool.jsonl"
+    )
+    spool_file.unlink(missing_ok=True)
+
+
+async def _reset_db() -> None:
+    from alembic.script import ScriptDirectory
+
+    from mcp_gateway.db import migrate as db_migrate
+    from mcp_gateway.db import models  # noqa: F401
+    from mcp_gateway.db.session import engine
+
+    assert engine is not None
+    head = ScriptDirectory.from_config(db_migrate.alembic_config()).get_current_head()
+    enum_types = _native_enum_types()
+
+    async with engine.begin() as conn:
+        # Drop enum types first (they persist after drop_all because the ORM
+        # declares them with create_type=False).
+        for name in enum_types:
+            await conn.execute(text(f'DROP TYPE IF EXISTS "{name}" CASCADE'))
+
+        await conn.run_sync(models.Base.metadata.drop_all)
+
+        # Re-create enum types explicitly, deriving the labels from the ORM
+        # metadata so this list can never drift from db/models.py.
+        for name, enum_type in enum_types.items():
+            labels = ", ".join(f"'{value}'" for value in enum_type.enums)
+            await conn.execute(text(f'CREATE TYPE "{name}" AS ENUM ({labels})'))
+
+        await conn.run_sync(models.Base.metadata.create_all)
+
+        # Mark the schema as fully migrated so the app's startup migration is a no-op.
+        await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+        await conn.execute(
+            text(
+                "CREATE TABLE alembic_version "
+                "(version_num VARCHAR(32) NOT NULL, PRIMARY KEY (version_num))"
+            )
+        )
+        await conn.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": head}
+        )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_db():
+    configure_engine(_TEST_DB_URL, poolclass=NullPool)
+    asyncio.run(_reset_db())
+    asyncio.run(_reset_clickhouse())
+    yield
+
+
+@pytest.fixture
+def app():
+    return create_app(container_runtime=DockerContainerRuntime())
+
+
+@pytest.fixture
+def client(app):
+    with TestClient(app) as c:
+        yield c
+
+
+def audit_rows_from_clickhouse() -> list[tuple[str, str, str | None]]:
+    """Query ClickHouse for audit rows ordered by ts (for test assertions)."""
+    import clickhouse_connect
+
+    client = clickhouse_connect.get_client(
+        host="127.0.0.1", port=8123, database="gateway_test"
+    )
+    result = client.query(
+        "SELECT operation, actor_type, actor_id FROM audit_logs ORDER BY ts"
+    )
+    return [(row[0], row[1], row[2]) for row in result.result_rows]
+
+
+def bootstrap_and_login(
+    client: TestClient, username: str = ADMIN_USER, password: str = ADMIN_PASS
+) -> None:
+    status = client.get("/api/admin/bootstrap-status").json()
+    if status["needs_bootstrap"]:
+        resp = client.post(
+            "/api/admin/bootstrap", json={"username": username, "password": password}
+        )
+        assert resp.status_code == 201, resp.text
+    resp = client.post("/api/auth/login", json={"login": username, "password": password})
+    assert resp.status_code == 204, resp.text
+
+
+def get_workspace(client: TestClient, name: str = "default") -> dict:
+    for ws in client.get("/api/admin/workspaces").json():
+        if ws["name"] == name:
+            return ws
+    raise AssertionError(f"workspace {name!r} not found")
+
+
+def create_workspace(client: TestClient, name: str) -> dict:
+    resp = client.post("/api/admin/workspaces", json={"name": name})
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def create_mcp(
+    client: TestClient,
+    name: str,
+    workspace_id: int,
+    catalog_key: str = "everything",
+    enabled: bool = True,
+) -> dict:
+    body = {
+        "name": name,
+        "catalog_key": catalog_key,
+        "workspace_id": workspace_id,
+        "enabled": enabled,
+    }
+    resp = client.post("/api/admin/mcps", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def wait_mcp_status(
+    client: TestClient, mcp_id: int, status: str, timeout: float = 60.0
+) -> dict:
+    deadline = time.time() + timeout
+    data: dict = {}
+    while time.time() < deadline:
+        resp = client.get(f"/api/admin/mcps/{mcp_id}")
+        assert resp.status_code == 200
+        data = resp.json()
+        if data["status"] == status:
+            return data
+        time.sleep(0.5)
+    raise AssertionError(f"mcp {mcp_id} never reached status {status!r}: {data}")
+
+
+def create_policy(
+    client: TestClient,
+    name: str,
+    permissions: list[dict],
+    workspace_id: int,
+) -> dict:
+    resp = client.post(
+        "/api/admin/policies",
+        json={"name": name, "permissions": permissions, "workspace_id": workspace_id},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def create_agent(
+    client: TestClient,
+    name: str,
+    policy_ids: list[int],
+    workspace_id: int,
+    tool_exposure_mode: str | None = None,
+) -> dict:
+    body: dict = {
+        "name": name,
+        "policy_ids": policy_ids,
+        "workspace_id": workspace_id,
+    }
+    if tool_exposure_mode is not None:
+        body["tool_exposure_mode"] = tool_exposure_mode
+    resp = client.post("/api/admin/agents", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def create_oidc_user(client: TestClient, username: str, *, enabled: bool = True) -> dict:
+    """Create an OIDC user directly in the DB and return its public dict."""
+    import asyncio
+
+    from mcp_gateway.db.models import User
+    from mcp_gateway.db.session import session_factory
+
+    async def _create() -> dict:
+        assert session_factory is not None
+        async with session_factory() as db:
+            user = User(
+                username=username,
+                oidc_subject=f"sub-{username}",
+                display_name=username.title(),
+                email=f"{username}@example.com",
+                enabled=enabled,
+            )
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+            return {
+                "id": user.id,
+                "username": user.username,
+                "oidc_subject": user.oidc_subject,
+                "display_name": user.display_name,
+                "email": user.email,
+                "enabled": user.enabled,
+            }
+
+    return asyncio.run(_create())
+
+
+def login_oidc_user(client: TestClient, user_id: int) -> None:
+    """Set a valid user session cookie on the TestClient for ``user_id``."""
+    import asyncio
+
+    from mcp_gateway.auth.sessions import create_user_session
+    from mcp_gateway.config import settings
+    from mcp_gateway.db.models import User
+    from mcp_gateway.db.session import session_factory
+
+    async def _login() -> str:
+        assert session_factory is not None
+        async with session_factory() as db:
+            user = await db.get(User, user_id)
+            assert user is not None
+            return await create_user_session(db, user, ip="127.0.0.1", user_agent="test")
+
+    raw = asyncio.run(_login())
+    client.cookies.set(settings.session_cookie_name, raw)
+
+
+class McpClient:
+    """Minimal JSON-RPC client over the gateway's /mcp/{guid} Streamable HTTP endpoint."""
+
+    PROTOCOL = "2025-03-26"
+
+    def __init__(self, client: TestClient, api_key: str, agent_guid: str | None = None) -> None:
+        self.client = client
+        self.api_key = api_key
+        self.agent_guid = agent_guid
+        self.session_id: str | None = None
+        self._request_id = 0
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+            headers["Mcp-Protocol-Version"] = self.PROTOCOL
+        return headers
+
+    @staticmethod
+    def _parse_sse(body: str) -> list[dict]:
+        events: list[dict] = []
+        data_lines: list[str] = []
+        for line in body.splitlines():
+            if line.startswith("data: "):
+                data_lines.append(line[6:])
+            elif not line.strip() and data_lines:
+                events.append(json.loads("\n".join(data_lines)))
+                data_lines = []
+        if data_lines:
+            events.append(json.loads("\n".join(data_lines)))
+        return events
+
+    @property
+    def _mcp_url(self) -> str:
+        if self.agent_guid:
+            return f"/mcp/{self.agent_guid}"
+        return "/mcp"
+
+    def initialize(self) -> dict:
+        resp = self.client.post(
+            self._mcp_url,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": self.PROTOCOL,
+                    "capabilities": {},
+                    "clientInfo": {"name": "test-client", "version": "1.0"},
+                },
+            },
+            headers=self._headers(),
+        )
+        assert resp.status_code in (200, 202), resp.text
+        self.session_id = resp.headers.get("mcp-session-id")
+        events = self._parse_sse(resp.text)
+        assert events, f"empty initialize response: {resp.text!r}"
+        result = events[-1]
+        assert "result" in result, result
+        return result
+
+    def initialized(self) -> None:
+        resp = self.client.post(
+            self._mcp_url,
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers=self._headers(),
+        )
+        assert resp.status_code == 202, resp.text
+
+    def request(self, method: str, params: dict) -> tuple[dict, int]:
+        self._request_id += 1
+        rid = self._request_id
+        resp = self.client.post(
+            self._mcp_url,
+            json={"jsonrpc": "2.0", "id": rid, "method": method, "params": params},
+            headers=self._headers(),
+        )
+        assert resp.status_code in (200, 202), resp.text
+        events = self._parse_sse(resp.text)
+        assert events, f"empty response for {method}: {resp.text!r}"
+        return events[-1], resp.status_code

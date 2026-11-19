@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light;
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, "Noto Sans", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+
+  --bg-app: 222 100% 97%;
+  --bg-surface: 0 0% 100%;
+  --bg-muted: 222 25% 95%;
+  --bg-inset: 222 30% 92%;
+
+  --fg-default: 222 30% 12%;
+  --fg-muted: 222 15% 38%;
+  --fg-subtle: 222 10% 45%;
+  --fg-on-accent: 0 0% 100%;
+
+  --border-default: 222 20% 88%;
+  --border-strong: 222 15% 78%;
+  --border-focus: 216 100% 55%;
+
+  --accent-50: 216 100% 97%;
+  --accent-100: 216 90% 90%;
+  --accent-500: 216 95% 55%;
+  --accent-600: 216 92% 48%;
+  --accent-700: 216 90% 40%;
+  --accent-fg: 0 0% 100%;
+
+  --danger-500: 0 75% 55%;
+  --danger-fg: 0 0% 100%;
+  --success-500: 145 65% 40%;
+  --warn-500: 38 90% 50%;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-md: 0 2px 8px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 8px 24px rgb(0 0 0 / 0.12);
+
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --bg-app: 222 25% 7%;
+  --bg-surface: 222 20% 11%;
+  --bg-muted: 222 18% 15%;
+  --bg-inset: 222 22% 9%;
+
+  --fg-default: 220 20% 92%;
+  --fg-muted: 220 15% 68%;
+  --fg-subtle: 220 12% 55%;
+  --fg-on-accent: 0 0% 100%;
+
+  --border-default: 222 15% 22%;
+  --border-strong: 222 12% 32%;
+  --border-focus: 216 100% 65%;
+
+  --accent-50: 216 45% 18%;
+  --accent-100: 216 40% 26%;
+  --accent-500: 216 90% 60%;
+  --accent-600: 216 85% 55%;
+  --accent-700: 216 80% 48%;
+  --accent-fg: 0 0% 100%;
+
+  --danger-500: 0 65% 55%;
+  --danger-fg: 0 0% 100%;
+  --success-500: 145 55% 45%;
+  --warn-500: 38 90% 55%;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 2px 8px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 8px 24px rgb(0 0 0 / 0.6);
+}

@@ -1,0 +1,812 @@
+"""Downstream MCP lifecycle manager.
+
+Owns one persistent MCP client session per enabled MCP. Each MCP runs as its
+own Docker container, reached over one of two transports selected by the
+launch spec: ``stdio`` (spawned via ``docker run -i --rm`` as the stdio child,
+the default) or ``http`` (started detached via ``docker run -d`` and dialled
+over Streamable HTTP). The manager reconciles running sessions against the
+desired state in the DB, exposes the aggregated tool catalog, and proxies tool
+calls to the owning MCP.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from mcp import ClientSession
+from mcp.types import (
+    CallToolResult,
+    ClientRequest,
+    PingRequest,
+    ServerResult,
+    Tool,
+    ToolAnnotations,
+)
+
+from mcp_gateway.config import settings
+from mcp_gateway.db import session as db_session
+from mcp_gateway.db.models import Mcp, McpConnectionEvent
+from mcp_gateway.db.retry import run_with_fresh_session
+from mcp_gateway.mcps.ca_bundle import CONTAINER_CA_DIR, CONTAINER_CA_PATH, ca_env_vars
+from mcp_gateway.mcps.catalog import McpCatalogEntry, entry_config, get_catalog
+from mcp_gateway.mcps.connection import (
+    HttpMcpConnection,
+    McpConnection,
+    McpConnectionFailed,
+    StdioMcpConnection,
+    resolve_http_endpoint,
+)
+from mcp_gateway.mcps.diagnostics import (
+    McpDiagnostic,
+    McpPreflightResult,
+    preflight_container,
+    resolve_env,
+)
+from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
+from mcp_gateway.mcps.runtime import (
+    ContainerConfig,
+    ContainerMount,
+    ContainerRuntime,
+    ContainerStartFailed,
+    ContainerVolume,
+    ImageNotAvailable,
+    ImagePullFailed,
+    McpEndpointNotReady,
+    runs_in_container,
+)
+from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
+from mcp_gateway.metrics import record_mcp_connection_event, set_mcp_status
+
+logger = logging.getLogger(__name__)
+
+_PHASE_FAILURE_CODES = {
+    "run": "run_failed",
+    "container_start": "container_start_failed",
+    "initialize": "initialize_failed",
+    "list_tools": "list_tools_failed",
+}
+
+
+def diagnostic_for_exception(
+    exc: Exception, cfg: ContainerConfig, phase: str, generic_code: str | None = None
+) -> McpDiagnostic:
+    """Map a launch/connection exception to a structured diagnostic.
+
+    ``phase`` is the phase the caller was in; ``generic_code`` refines the
+    fallback for unexpected errors (connect uses phase-specific codes, test
+    always uses ``run_failed``).
+    """
+    if isinstance(exc, McpConnectionFailed):
+        return exc.diagnostic
+    if isinstance(exc, ImageNotAvailable):
+        code = "image_not_found"
+    elif isinstance(exc, ImagePullFailed):
+        code = "image_pull_failed"
+    elif isinstance(exc, (ContainerStartFailed, McpEndpointNotReady)):
+        code = (
+            "container_start_failed"
+            if isinstance(exc, ContainerStartFailed)
+            else "container_not_ready"
+        )
+    else:
+        code = generic_code or "run_failed"
+    image = cfg.image_ref()
+    return McpDiagnostic(
+        code=code,
+        message=str(exc),
+        phase=phase,
+        executable=image,
+        container={"image": image},
+    )
+
+
+class McpManager:
+    def __init__(self, runtime: ContainerRuntime | None = None) -> None:
+        self._handles: dict[int, McpHandle] = {}
+        self._lock = asyncio.Lock()
+        self.runtime: ContainerRuntime = runtime or DockerContainerRuntime(
+            docker_socket=settings.docker_socket,
+            compose_project=settings.compose_project,
+        )
+        self.reconnect_delay = 5.0
+        self.tick_interval = 5.0
+        self._tick_task: asyncio.Task[Any] | None = None
+        # Whether this gateway process itself runs inside a container. Decides
+        # if Docker's internal DNS is usable for reaching HTTP MCPs; cached
+        # because the answer cannot change without a restart.
+        self._in_container: bool | None = None
+        # Host path of the trusted-CA bundle to mount into containers (None =
+        # no custom CAs configured). Set at startup and on CA CRUD; see
+        # ca_bundle.refresh_ca_bundle.
+        self.ca_bundle_path: str | None = None
+
+    def set_ca_bundle_path(self, path: str | None) -> None:
+        """Point new container launches at the given host CA bundle (or none).
+
+        Affects future launches only — running containers pick up changes on
+        their next reconnect.
+        """
+        self.ca_bundle_path = path
+
+    # -- launch spec resolution ------------------------------------------
+    #
+    # The catalog YAML is the single source of truth: every launch resolves the
+    # container spec (image, command, env) and persistence (data_path) from the
+    # catalog entry named by ``catalog_key``. The ``container_json`` /
+    # ``persistent`` / ``data_path`` snapshot on the DB row is only a fallback
+    # for MCPs whose catalog entry no longer exists, so stale snapshots self-
+    # heal and catalog edits reach existing MCPs without manual re-saves.
+
+    def _catalog_entry(self, mcp: Mcp) -> McpCatalogEntry | None:
+        if not mcp.catalog_key:
+            return None
+        return get_catalog(mcp.catalog_key)
+
+    def _catalog_config(self, mcp: Mcp) -> ContainerConfig | None:
+        entry = self._catalog_entry(mcp)
+        if entry is None:
+            return None
+        return entry_config(entry, mcp.env)
+
+    def _catalog_persistence(self, mcp: Mcp) -> tuple[bool, str | None]:
+        entry = self._catalog_entry(mcp)
+        if entry is not None:
+            return entry.persistent, entry.data_path
+        return mcp.persistent, mcp.data_path
+
+    def _desired_key(self, mcp: Mcp) -> str:
+        cfg = self._catalog_config(mcp)
+        if cfg is not None:
+            cfg_json = json.dumps(cfg.model_dump(), sort_keys=True, default=str)
+        else:
+            cfg_json = json.dumps(mcp.container_json, sort_keys=True, default=str)
+        persistent, data_path = self._catalog_persistence(mcp)
+        return f"{mcp.transport}|{mcp.workspace_id}|{persistent}|{data_path}|{cfg_json}"
+
+    # -- reconciliation ---------------------------------------------------
+
+    async def reconcile(self, mcps: list[Mcp]) -> None:
+        """Diff desired DB state against running handles."""
+        async with self._lock:
+            desired = {m.id: m for m in mcps if m.enabled}
+
+            for mid, handle in list(self._handles.items()):
+                mcp = desired.get(mid)
+                if mcp is None or handle.desired_key != self._desired_key(mcp):
+                    await self._disconnect(
+                        handle,
+                        status="stopped" if mcp is None else "failed",
+                        drop_volume=mcp is None,
+                    )
+                    if mcp is None:
+                        self._handles.pop(mid, None)
+                    else:
+                        # Adopt the new desired state and retry promptly instead
+                        # of parking a config-changed handle in "failed" with no
+                        # reconnect deadline.
+                        handle.mcp = mcp
+                        handle.desired_key = self._desired_key(mcp)
+                        handle.slug = mcp_slug(mcp.name)
+                        handle.reconnect_at = 0.0
+
+            for mcp in desired.values():
+                handle = self._handles.get(mcp.id)
+                if handle is None:
+                    ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+                    handle = McpHandle(
+                        mcp=mcp,
+                        slug=mcp_slug(mcp.name),
+                        ws_slug=ws_slug,
+                        desired_key=self._desired_key(mcp),
+                        container_name=container_name(ws_slug, mcp_slug(mcp.name)),
+                    )
+                    self._handles[mcp.id] = handle
+                    await self._connect(handle)
+                elif (
+                    handle.status == "failed"
+                    and handle.reconnect_at is not None
+                    and time.time() >= handle.reconnect_at
+                ):
+                    await self._connect(handle)
+
+    async def tick(self) -> None:
+        """Reconcile on a timer; reconnects failed MCPs with backoff."""
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
+
+        from mcp_gateway.db.session import session_factory
+
+        assert session_factory is not None
+        async with session_factory() as db:
+            result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
+            mcps = list(result.scalars().all())
+        await self.reconcile(mcps)
+
+    async def start(self) -> None:
+        await self.tick()
+        self._tick_task = asyncio.create_task(self._tick_loop())
+
+    async def _tick_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.tick_interval)
+            try:
+                await self.tick()
+            except Exception:  # pragma: no cover
+                logger.exception("mcp reconcile tick failed")
+
+    async def shutdown(self) -> None:
+        if self._tick_task is not None:
+            self._tick_task.cancel()
+            try:
+                await self._tick_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        async with self._lock:
+            for handle in list(self._handles.values()):
+                await self._disconnect(handle, status="stopped")
+
+    # -- connection management -------------------------------------------
+
+    async def _connect(self, handle: McpHandle) -> None:
+        if handle._task and not handle._task.done():
+            return
+        handle._stop = asyncio.Event()
+        handle.status = "connecting"
+        handle.error = None
+        handle.reconnect_at = None
+        handle._task = asyncio.create_task(self._run(handle))
+
+    async def _disconnect(
+        self, handle: McpHandle, status: str = "stopped", drop_volume: bool = False
+    ) -> None:
+        handle._stop.set()
+        if handle._task:
+            handle._task.cancel()
+            try:
+                await handle._task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            handle._task = None
+
+        handle.session = None
+        handle.status = status
+        if handle.container_name:
+            try:
+                await self.runtime.remove(handle.container_name)
+            except Exception:  # noqa: BLE001  (best-effort cleanup)
+                logger.debug("container cleanup skipped for %s", handle.container_name)
+        if drop_volume and handle.mcp.persistent:
+            vol_name = data_volume_name(handle.ws_slug, handle.slug)
+            try:
+                await self.runtime.remove_volume(vol_name)
+            except Exception:  # noqa: BLE001  (best-effort cleanup)
+                logger.debug("volume cleanup skipped for %s", vol_name)
+
+    async def disconnect(self, handle: McpHandle) -> None:
+        async with self._lock:
+            await self._disconnect(handle, status="stopped")
+
+    async def reconnect(self, mcp: Mcp) -> McpHandle:
+        """Force a reconnect of an MCP regardless of its current status.
+
+        Replaces any existing handle (tearing down the old container/session)
+        and immediately starts a fresh connection attempt. Unlike ``reconcile``
+        this also works for handles parked in ``stopped``.
+        """
+        async with self._lock:
+            if mcp.id in self._handles:
+                await self._disconnect(self._handles[mcp.id], status="stopped")
+            ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+            handle = McpHandle(
+                mcp=mcp,
+                slug=mcp_slug(mcp.name),
+                ws_slug=ws_slug,
+                desired_key=self._desired_key(mcp),
+                container_name=container_name(ws_slug, mcp_slug(mcp.name)),
+            )
+            self._handles[mcp.id] = handle
+            await self._connect(handle)
+            return handle
+
+    def _container_config(self, mcp: Mcp) -> ContainerConfig:
+        return ContainerConfig(**mcp.container_json)
+
+    def _with_ca_trust(self, cfg: ContainerConfig) -> ContainerConfig:
+        """Mount the trusted-CA bundle and set the standard trust env vars.
+
+        No-op when no bundle is configured (or the file is gone). Trust env
+        vars are only applied for keys the catalog/user did not set explicitly.
+        """
+        path = self.ca_bundle_path
+        if not path or not Path(path).is_file():
+            return cfg
+        updates: dict[str, Any] = {}
+        volume = settings.ca_bundle_volume
+        if volume:
+            # Gateway runs containerized: bind-mount sources are resolved on
+            # the host, so share the bundle via a named volume instead — it is
+            # mounted at /etc/mcp-gateway in both the gateway and MCP containers.
+            if not any(v.name == volume for v in cfg.volumes):
+                updates["volumes"] = [
+                    *cfg.volumes,
+                    ContainerVolume(name=volume, container=CONTAINER_CA_DIR, ro=True),
+                ]
+        elif not any(m.container == CONTAINER_CA_PATH for m in cfg.mounts):
+            updates["mounts"] = [
+                *cfg.mounts,
+                ContainerMount(host=path, container=CONTAINER_CA_PATH, ro=True),
+            ]
+        env = {**ca_env_vars(), **cfg.env}
+        if env != cfg.env:
+            updates["env"] = env
+        if not updates:
+            return cfg
+        return cfg.model_copy(update=updates)
+
+    def _launch_config(self, mcp: Mcp, ws_slug: str = "") -> ContainerConfig:
+        """Resolve the launch spec, appending the persistent data volume.
+
+        The catalog entry named by ``mcp.catalog_key`` is authoritative: image,
+        command, env, and persistence (``data_path``) are re-resolved from the
+        YAML on every launch so catalog edits reach existing MCPs and stale DB
+        snapshots self-heal. ``container_json`` is only used when the catalog
+        entry no longer exists.
+        """
+        cfg = self._catalog_config(mcp)
+        if cfg is None:
+            cfg = self._container_config(mcp)
+        cfg = self._with_ca_trust(cfg)
+        persistent, data_path = self._catalog_persistence(mcp)
+        if not persistent or not data_path:
+            return cfg
+        if not ws_slug:
+            ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+        vol = ContainerVolume(
+            name=data_volume_name(ws_slug, mcp_slug(mcp.name)),
+            container=data_path,
+        )
+        if any(v.name == vol.name for v in cfg.volumes):
+            return cfg
+        return cfg.model_copy(update={"volumes": [*cfg.volumes, vol]})
+
+    # -- transports -------------------------------------------------------
+    #
+    # stdio wires the container's pipes into a subprocess and is the default.
+    # http starts the container detached and dials it over Streamable HTTP, so
+    # the image's default CMD must start an HTTP MCP server. The transport is
+    # chosen by ``Mcp.transport`` (part of the desired-state key, so changing it
+    # forces a reconnect) and the launch spec carries the matching target.
+
+    def _is_http(self, mcp: Mcp, cfg: ContainerConfig) -> bool:
+        return mcp.transport == "http"
+
+    def _validate_transport(self, mcp: Mcp, cfg: ContainerConfig) -> None:
+        if self._is_http(mcp, cfg) and cfg.http is None:
+            raise ValueError(
+                f"mcp {mcp.name!r} declares transport 'http' but its launch spec has no HTTP target"
+            )
+
+    def _create_connection(
+        self, mcp: Mcp, cfg: ContainerConfig, name: str, ws_slug: str = ""
+    ) -> McpConnection:
+        """Factory method to create the appropriate transport connection."""
+        if self._is_http(mcp, cfg):
+            return HttpMcpConnection(
+                self.runtime, cfg, name, ws_slug, ca_bundle_path=self.ca_bundle_path
+            )
+        return StdioMcpConnection(self.runtime, cfg, name, ws_slug)
+
+    def _http_address_mode(self) -> str:
+        mode = (settings.mcp_http_address_mode or "auto").strip().lower()
+        return mode if mode in ("auto", "network", "published") else "auto"
+
+    def _runs_in_container(self) -> bool:
+        """Whether this gateway process itself runs inside a container.
+
+        A gateway on the host cannot resolve container names through Docker's
+        internal DNS, so it must dial the published loopback port instead.
+        """
+        if self._in_container is None:
+            self._in_container = runs_in_container()
+        return self._in_container
+
+    async def resolve_endpoint(self, cfg: ContainerConfig, name: str) -> str:
+        """Resolve the Streamable HTTP URL the gateway dials for a container."""
+        return await resolve_http_endpoint(
+            self.runtime,
+            cfg,
+            name,
+            address_mode=self._http_address_mode(),
+            in_container=self._runs_in_container(),
+        )
+
+    async def _run(self, handle: McpHandle) -> None:
+        m = handle.mcp
+        cfg: ContainerConfig | None = None
+        handle.attempt_id = str(time.time_ns())
+        handle.started_at = time.time()
+        handle.finished_at = None
+        handle.container_status = None
+        try:
+            cfg = self._launch_config(m, handle.ws_slug)
+        except Exception as exc:  # noqa: BLE001
+            await self._fail_attempt(
+                handle,
+                McpDiagnostic(
+                    code="invalid_container_config",
+                    message=f"Invalid container config: {exc}",
+                    phase="preflight",
+                ),
+                "connect",
+                handle.started_at,
+            )
+            return
+
+        handle.phase = "preflight"
+        runtime_diag = await self.runtime.preflight(cfg)
+        if runtime_diag is not None:
+            await self._fail_attempt(handle, runtime_diag, "connect", handle.started_at)
+            return
+
+        preflight = preflight_container(cfg)
+        if not preflight.ok:
+            await self._fail_attempt(handle, preflight.diagnostic, "connect", preflight.started_at)
+            return
+
+        # The MCP's own env vars are injected into the container via its launch
+        # spec; the docker child itself is isolated from the gateway's
+        # environment by scrub_gateway_env() inside the connection template.
+        try:
+            handle.phase = "image_pull"
+            self._validate_transport(m, cfg)
+            handle.phase = "run"
+
+            conn = self._create_connection(m, cfg, handle.container_name, handle.ws_slug)
+            async with conn.connect() as result:
+                handle.session = result.session
+                handle.tools = result.tools
+
+                entry = self._catalog_entry(m)
+                if entry and entry.tool_annotations:
+                    for tool in handle.tools:
+                        ann = entry.tool_annotations.get(
+                            tool.name, entry.tool_annotations.get("default")
+                        )
+                        if ann:
+                            if tool.annotations is None:
+                                tool.annotations = ToolAnnotations(**ann)
+                            else:
+                                for k, v in ann.items():
+                                    setattr(tool.annotations, k, v)
+
+                handle.status = "connected"
+                handle.phase = "connected"
+                handle.error = None
+                set_mcp_status(handle.ws_slug, handle.slug, 1)
+                record_mcp_connection_event(handle.ws_slug, handle.slug, "connect", "ok")
+                handle.diagnostic_code = result.diagnostic.code
+                handle.diagnostic_message = result.diagnostic.message
+                handle.container_status = "running"
+                handle.finished_at = time.time()
+                handle.last_seen = time.time()
+
+                await self._record_event(
+                    mcp_id=m.id,
+                    operation="connect",
+                    diagnostic=result.diagnostic,
+                    started_at=handle.started_at,
+                    finished_at=handle.finished_at,
+                    tool_count=len(handle.tools),
+                )
+                logger.info("mcp %s connected (%d tools)", m.name, len(handle.tools))
+
+                # Race a deliberate disconnect (_stop) against the transport
+                # watchdog: the SDK's stdio_client does not signal when the
+                # downstream process dies, so without this a crashed MCP would
+                # hang in "connected" forever.
+                stop_task = asyncio.create_task(handle._stop.wait())
+                watch_task = asyncio.create_task(
+                    self._watch_connection(handle, handle.session)
+                )
+                try:
+                    await asyncio.wait(
+                        {stop_task, watch_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for task in (stop_task, watch_task):
+                        if not task.done():
+                            task.cancel()
+        except asyncio.CancelledError:
+            raise
+        except (McpConnectionFailed, ImageNotAvailable, ImagePullFailed) as exc:
+            diag = diagnostic_for_exception(exc, cfg, handle.phase)
+            await self._fail_attempt(handle, diag, "connect", handle.started_at)
+        except (ContainerStartFailed, McpEndpointNotReady) as exc:
+            diag = diagnostic_for_exception(exc, cfg, handle.phase)
+            await self._fail_attempt(handle, diag, "connect", handle.started_at)
+        except Exception as exc:  # noqa: BLE001
+            if not handle._stop.is_set():
+                code = _PHASE_FAILURE_CODES.get(handle.phase, "run_failed")
+                await self._fail_attempt(
+                    handle,
+                    diagnostic_for_exception(exc, cfg, handle.phase, code),
+                    "connect",
+                    handle.started_at,
+                )
+                logger.warning("mcp %s failed: %s", m.name, exc)
+        finally:
+            handle.session = None
+            if handle.status not in ("failed", "stopped"):
+                if handle._stop.is_set():
+                    handle.status = "stopped"
+                else:
+                    # Unexpected exit: not a deliberate disconnect (nothing set
+                    # _stop), so treat it as a failure, schedule a backoff
+                    # retry, and record a connection event instead of parking
+                    # the MCP in "stopped" forever.
+                    diagnostic = McpDiagnostic(
+                        code="disconnected",
+                        message="MCP disconnected unexpectedly.",
+                        phase="disconnected",
+                        status="error",
+                        executable=cfg.image_ref() if cfg is not None else None,
+                        container=({"image": cfg.image_ref()} if cfg is not None else None),
+                    )
+                    self._mark_failed(handle, diagnostic)
+                    await self._record_event(
+                        mcp_id=handle.mcp.id,
+                        operation="connect",
+                        diagnostic=diagnostic,
+                        started_at=handle.started_at,
+                        finished_at=handle.finished_at,
+                        retry_at=handle.reconnect_at,
+                    )
+                    logger.warning("mcp %s exited unexpectedly; will retry", m.name)
+            set_mcp_status(
+                handle.ws_slug,
+                handle.slug,
+                1 if handle.status == "connected" else (0 if handle.status == "stopped" else -1),
+            )
+
+    async def _watch_connection(self, handle: McpHandle, session: ClientSession) -> None:
+        """Return when the downstream connection is lost.
+
+        Periodically pings the MCP. Over stdio the SDK offers no process-exit
+        signal at all, so this ping is the only way the manager notices a
+        crashed MCP; over http it also covers a server that stops answering
+        without closing the stream. Disabled when the interval is 0.
+        """
+        interval = settings.mcp_heartbeat_interval_seconds
+        if interval <= 0:
+            await handle._stop.wait()
+            return
+        timeout = settings.mcp_heartbeat_timeout_seconds
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                await session.send_request(
+                    ClientRequest(PingRequest()),
+                    ServerResult,
+                    request_read_timeout_seconds=timedelta(seconds=timeout),
+                )
+            except Exception:  # noqa: BLE001  connection lost
+                return
+
+    def _mark_failed(self, handle: McpHandle, diagnostic: McpDiagnostic) -> None:
+        """Apply the failure-state mutations shared by every failed attempt."""
+        handle.status = "failed"
+        handle.phase = diagnostic.phase
+        handle.error = diagnostic.message
+        handle.diagnostic_code = diagnostic.code
+        handle.diagnostic_message = diagnostic.message
+        handle.finished_at = time.time()
+        handle.reconnect_at = time.time() + self.reconnect_delay
+
+    async def _fail_attempt(
+        self,
+        handle: McpHandle,
+        diagnostic: McpDiagnostic,
+        operation: str,
+        started_at: float | None,
+    ) -> None:
+        self._mark_failed(handle, diagnostic)
+        set_mcp_status(handle.ws_slug, handle.slug, -1)
+        record_mcp_connection_event(handle.ws_slug, handle.slug, operation, "error")
+        await self._record_event(
+            mcp_id=handle.mcp.id,
+            operation=operation,
+            diagnostic=diagnostic,
+            started_at=started_at,
+            finished_at=handle.finished_at,
+            retry_at=handle.reconnect_at,
+        )
+
+    async def _record_event(
+        self,
+        *,
+        mcp_id: int,
+        operation: str,
+        diagnostic: McpDiagnostic,
+        started_at: float | None,
+        finished_at: float | None,
+        tool_count: int | None = None,
+        retry_at: float | None = None,
+    ) -> None:
+        if db_session.session_factory is None:
+            return
+        duration_ms = None
+        if started_at is not None and finished_at is not None:
+            duration_ms = max(0, int((finished_at - started_at) * 1000))
+
+        async def _write_event(db: Any) -> None:
+            db.add(
+                McpConnectionEvent(
+                    mcp_id=mcp_id,
+                    operation=operation,
+                    status=diagnostic.status,
+                    phase=diagnostic.phase,
+                    code=diagnostic.code,
+                    message=diagnostic.message,
+                    duration_ms=duration_ms,
+                    tool_count=tool_count,
+                    retry_at=datetime.fromtimestamp(retry_at) if retry_at else None,
+                )
+            )
+            await db.commit()
+
+        await run_with_fresh_session(
+            db_session.session_factory,
+            _write_event,
+            operation_name="record MCP connection event",
+        )
+
+    # -- catalog + routing ------------------------------------------------
+
+    def connected_handles(self) -> list[McpHandle]:
+        return [h for h in self._handles.values() if h.connected]
+
+    def handle_by_namespace(self, ws_slug: str, mcp_slug_: str) -> McpHandle | None:
+        for handle in self._handles.values():
+            if handle.ws_slug == ws_slug and handle.slug == mcp_slug_:
+                return handle
+        return None
+
+    def handle(self, mcp_id: int) -> McpHandle | None:
+        return self._handles.get(mcp_id)
+
+    def status_all(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for handle in self._handles.values():
+            out.append(
+                {
+                    "id": handle.mcp.id,
+                    "name": handle.mcp.name,
+                    "workspace_id": handle.mcp.workspace_id,
+                    "status": handle.status,
+                    "error": handle.error,
+                    "phase": handle.phase,
+                    "diagnostic_code": handle.diagnostic_code,
+                    "tools": len(handle.tools),
+                    "last_seen": handle.last_seen,
+                    "container_status": handle.container_status,
+                }
+            )
+        return out
+
+    async def call_tool(
+        self, handle: McpHandle, name: str, arguments: dict[str, Any]
+    ) -> CallToolResult:
+        if not handle.connected or handle.session is None:
+            raise RuntimeError(f"mcp {handle.mcp.name} is not connected")
+        return await handle.session.call_tool(name, arguments)
+
+    async def test_connection(
+        self,
+        mcp: Mcp,
+        ws_slug: str = "",
+    ) -> tuple[list[Tool], McpDiagnostic]:
+        """Spawn an MCP container briefly, list its tools, then tear it down.
+
+        A stdio container dies with its child process; an http container is
+        detached, so it is removed explicitly before returning.
+        """
+        started_at = time.time()
+        cfg = self._launch_config(mcp, ws_slug)
+        mcp_id = mcp.id
+        runtime_diag = await self.runtime.preflight(cfg)
+        if runtime_diag is not None:
+            await self._record_event(
+                mcp_id=mcp_id,
+                operation="test",
+                diagnostic=runtime_diag,
+                started_at=started_at,
+                finished_at=time.time(),
+            )
+            return [], runtime_diag
+
+        preflight = preflight_container(cfg)
+        if not preflight.ok:
+            await self._record_event(
+                mcp_id=mcp_id,
+                operation="test",
+                diagnostic=preflight.diagnostic,
+                started_at=preflight.started_at,
+                finished_at=preflight.finished_at,
+            )
+            return [], preflight.diagnostic
+
+        name = container_name(f"test-{mcp_id}", "run")
+        try:
+            conn = self._create_connection(mcp, cfg, name, ws_slug)
+            async with conn.connect() as result:
+                diagnostic = result.diagnostic
+                diagnostic.message = "MCP test connected successfully."
+
+                await self._record_event(
+                    mcp_id=mcp_id,
+                    operation="test",
+                    diagnostic=diagnostic,
+                    started_at=started_at,
+                    finished_at=time.time(),
+                    tool_count=len(result.tools),
+                )
+                return result.tools, diagnostic
+        except McpConnectionFailed as exc:
+            diagnostic = exc.diagnostic
+        except (ImageNotAvailable, ImagePullFailed) as exc:
+            diagnostic = diagnostic_for_exception(exc, cfg, "image_pull")
+        except (ContainerStartFailed, McpEndpointNotReady) as exc:
+            diagnostic = diagnostic_for_exception(exc, cfg, "run")
+        except Exception as exc:  # noqa: BLE001
+            diagnostic = diagnostic_for_exception(exc, cfg, "run")
+        finally:
+            if self._is_http(mcp, cfg):
+                # A detached container outlives the transport, unlike a stdio
+                # child which docker removes with it.
+                await self._teardown_test_container(name)
+        await self._record_event(
+            mcp_id=mcp_id,
+            operation="test",
+            diagnostic=diagnostic,
+            started_at=started_at,
+            finished_at=time.time(),
+        )
+        return [], diagnostic
+
+    async def _teardown_test_container(self, name: str) -> None:
+        """Best-effort removal of the throwaway container used by a test run."""
+        try:
+            await self.runtime.remove(name)
+        except Exception:  # noqa: BLE001  (best-effort cleanup)
+            logger.debug("test container cleanup skipped for %s", name)
+
+    async def preflight_connection(self, mcp: Mcp, ws_slug: str = ""):
+        cfg = self._launch_config(mcp, ws_slug)
+        mcp_id = mcp.id
+        runtime_diag = await self.runtime.preflight(cfg)
+        if runtime_diag is not None:
+            result = McpPreflightResult(
+                ok=False,
+                diagnostic=runtime_diag,
+                env=resolve_env(cfg.env),
+                executable_path=None,
+                started_at=time.time(),
+                finished_at=time.time(),
+            )
+        else:
+            result = preflight_container(cfg)
+        await self._record_event(
+            mcp_id=mcp_id,
+            operation="preflight",
+            diagnostic=result.diagnostic,
+            started_at=result.started_at,
+            finished_at=result.finished_at,
+        )
+        return result

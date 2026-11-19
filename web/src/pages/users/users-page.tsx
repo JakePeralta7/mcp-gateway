@@ -1,0 +1,238 @@
+import { Pencil, Trash2, Users } from "lucide-react";
+import { useState } from "react";
+import {
+  useDeleteUser,
+  useUpdateUser,
+  useUser,
+  useUsers,
+} from "../../api/hooks";
+import type { UserOut } from "../../api/types";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Dialog } from "../../components/ui/dialog";
+import { Field, Input } from "../../components/ui/field";
+import { EmptyState } from "../../components/ui/empty-state";
+import { PageHeader } from "../../components/ui/page-header";
+import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
+import { Switch } from "../../components/ui/switch";
+import { type Column } from "../../components/ui/table";
+import { useToast } from "../../components/ui/toast";
+import { errorDetail, formatDateTime } from "../../lib/utils";
+
+export function UsersPage() {
+  const { toast } = useToast();
+  const users = useUsers();
+  const deleteUser = useDeleteUser();
+  const [editing, setEditing] = useState<UserOut | null>(null);
+  const [deleting, setDeleting] = useState<UserOut | null>(null);
+
+  const columns: Column<UserOut>[] = [
+    {
+      key: "username",
+      header: "Username",
+      render: (u) => <span className="font-medium text-fg">{u.username}</span>,
+    },
+    {
+      key: "display_name",
+      header: "Display name",
+      render: (u) => <span className="text-fg-muted">{u.display_name ?? "—"}</span>,
+    },
+    {
+      key: "email",
+      header: "Email",
+      render: (u) => <span className="text-fg-muted">{u.email ?? "—"}</span>,
+    },
+    {
+      key: "enabled",
+      header: "Status",
+      render: (u) => (
+        <Badge tone={u.enabled ? "success" : "danger"}>
+          {u.enabled ? "Enabled" : "Disabled"}
+        </Badge>
+      ),
+    },
+    {
+      key: "workspace_count",
+      header: "Workspaces",
+      render: (u) => <span className="text-fg-muted">{u.workspace_count ?? 0}</span>,
+    },
+    {
+      key: "created_at",
+      header: "Created",
+      render: (u) => <span className="text-fg-muted">{formatDateTime(u.created_at)}</span>,
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      className: "text-right",
+      render: (u) => (
+        <div className="flex items-center justify-end gap-1">
+          <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(u)}>
+            <Pencil className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Delete"
+            onClick={() => setDeleting(u)}
+          >
+            <Trash2 className="h-4 w-4 text-danger-500" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-6">
+      <PageHeader
+        title="Users"
+        description="Manage OIDC-authenticated users and their access"
+      />
+
+      <ResourceCard
+        title="Users"
+        countLabel={`${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`}
+        columns={columns}
+        rows={users.data ?? []}
+        rowKey={(u) => u.id}
+        loading={users.isLoading}
+        emptyState={
+          <EmptyState
+            icon={<Users className="h-8 w-8" />}
+            title="No users yet"
+            description="Users appear here after they log in with OIDC for the first time."
+          />
+        }
+      />
+
+      {editing ? (
+        <EditUserDialog
+          userId={editing.id}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            toast("success", "User updated");
+            setEditing(null);
+          }}
+        />
+      ) : null}
+
+      <DeleteDialog
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        mutation={deleteUser}
+        title={(u) => `Delete ${u.username}?`}
+        description="This removes the user, their sessions, and all their workspace memberships. This cannot be undone."
+        successMessage="User deleted"
+      />
+    </div>
+  );
+}
+
+function EditUserDialog({
+  userId,
+  onClose,
+  onSaved,
+}: {
+  userId: number;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const user = useUser(userId);
+  const updateUser = useUpdateUser();
+  const [enabled, setEnabled] = useState(user.data?.enabled ?? true);
+  const [displayName, setDisplayName] = useState(user.data?.display_name ?? "");
+  const [email, setEmail] = useState(user.data?.email ?? "");
+  const [initialized, setInitialized] = useState(false);
+
+  if (!initialized && user.data) {
+    setEnabled(user.data.enabled);
+    setDisplayName(user.data.display_name ?? "");
+    setEmail(user.data.email ?? "");
+    setInitialized(true);
+  }
+
+  if (!user.data) return null;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={`Edit ${user.data.username}`}
+      description="OIDC identity fields are read-only; you can manage access here."
+    >
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await updateUser.mutateAsync({
+              id: userId,
+              body: {
+                enabled,
+                display_name: displayName || null,
+                email: email || null,
+              },
+            });
+            onSaved();
+          } catch (err) {
+            toast("error", "Update failed", errorDetail(err));
+          }
+        }}
+      >
+        <div className="rounded-md bg-bg-muted px-3 py-2">
+          <p className="text-xs font-medium text-fg-muted">OIDC subject</p>
+          <code className="text-xs text-fg">{user.data.oidc_subject}</code>
+        </div>
+
+        <Field label="Display name" htmlFor="edit-display-name">
+          <Input
+            id="edit-display-name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+        </Field>
+        <Field label="Email" htmlFor="edit-email">
+          <Input
+            id="edit-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </Field>
+        <div className="flex items-center justify-between rounded-md border border-border-default px-3 py-2">
+          <div>
+            <p className="text-sm font-medium text-fg">Account enabled</p>
+            <p className="text-xs text-fg-muted">
+              Disabling revokes all active sessions immediately.
+            </p>
+          </div>
+          <Switch checked={enabled} onCheckedChange={setEnabled} />
+        </div>
+
+        {user.data.workspaces.length ? (
+          <div>
+            <p className="text-xs font-medium text-fg-muted">Workspace memberships</p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {user.data.workspaces.map((m) => (
+                <Badge key={m.workspace_id} tone="neutral">
+                  {m.workspace_name} · {m.role}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={updateUser.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

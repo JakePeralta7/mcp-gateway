@@ -1,0 +1,28 @@
+key: s3
+name: S3
+description: "Generic S3-compatible object storage (RustFS, MinIO, R2, B2, AWS): buckets, objects, presigned URLs."
+image: ghcr.io/jakeperalta7/s3-mcp:latest
+env:
+  - name: S3_ENDPOINT_URL
+    description: "S3-compatible endpoint URL (omit to target real AWS)"
+    required: false
+  - name: AWS_REGION
+    description: "Signing region"
+    required: false
+    default: us-east-1
+  - name: AWS_ACCESS_KEY_ID
+    description: "S3 access key ID"
+    required: true
+    secret: true
+  - name: AWS_SECRET_ACCESS_KEY
+    description: "S3 secret access key"
+    required: true
+    secret: true
+  - name: S3_PATH_STYLE
+    description: "Path-style addressing (required by most non-AWS stores)"
+    required: false
+    default: "true"
+  - name: S3_TLS_INSECURE
+    description: "Skip TLS certificate verification (for self-signed endpoints)"
+    required: false
+    default: "false"

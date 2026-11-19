@@ -1,0 +1,147 @@
+"""User-facing, read-only access to workspace resources.
+
+Every route is gated by ``require_workspace_role("member")`` so an OIDC user
+can only read resources in workspaces they belong to. Superadmins bypass the
+check. All write operations stay on the admin-only routers.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from mcp_gateway.api.audit_log import query_audit
+from mcp_gateway.api.schemas.agents import AgentOut
+from mcp_gateway.api.schemas.mcps import McpCatalogEntryOut, McpOut
+from mcp_gateway.api.schemas.policies import PolicyOut
+from mcp_gateway.api.services import (
+    agent_out,
+    catalog_entry_out,
+    load_mcps,
+    mcp_to_out,
+    policy_out,
+)
+from mcp_gateway.auth.dependencies import require_workspace_role
+from mcp_gateway.db.models import Agent, Mcp, Policy
+from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.catalog import list_catalog
+
+router = APIRouter(prefix="/api/workspaces", tags=["user-resources"])
+
+
+@router.get("/{workspace_id}/mcp-catalog", response_model=list[McpCatalogEntryOut])
+async def list_workspace_mcp_catalog(
+    workspace_id: int,
+    membership=Depends(require_workspace_role("member")),
+) -> list[McpCatalogEntryOut]:
+    """Read the MCP catalog from within a workspace the caller belongs to."""
+    return [catalog_entry_out(entry) for entry in list_catalog()]
+
+
+@router.get("/{workspace_id}/mcps", response_model=list[McpOut])
+async def list_workspace_mcps(
+    workspace_id: int,
+    request: Request,
+    membership=Depends(require_workspace_role("member")),
+    db: AsyncSession = Depends(get_session),
+) -> list[McpOut]:
+    """List MCPs configured in a workspace the caller belongs to."""
+    stmt = (
+        select(Mcp)
+        .where(Mcp.workspace_id == workspace_id)
+        .options(selectinload(Mcp.workspace))
+        .order_by(Mcp.name)
+    )
+    mcps = (await db.execute(stmt)).scalars().all()
+    return [await mcp_to_out(m, request, with_tools=True) for m in mcps]
+
+
+@router.get("/{workspace_id}/agents", response_model=list[AgentOut])
+async def list_workspace_agents(
+    workspace_id: int,
+    membership=Depends(require_workspace_role("member")),
+    db: AsyncSession = Depends(get_session),
+) -> list[AgentOut]:
+    """List agents in a workspace the caller belongs to (no plaintext keys)."""
+    stmt = (
+        select(Agent)
+        .where(Agent.workspace_id == workspace_id)
+        .options(
+            selectinload(Agent.workspace),
+            selectinload(Agent.policies).selectinload(Policy.permissions),
+            selectinload(Agent.owner),
+        )
+        .order_by(Agent.name)
+    )
+    agents = (await db.execute(stmt)).scalars().all()
+    return [agent_out(a) for a in agents]
+
+
+@router.get("/{workspace_id}/policies", response_model=list[PolicyOut])
+async def list_workspace_policies(
+    workspace_id: int,
+    membership=Depends(require_workspace_role("member")),
+    db: AsyncSession = Depends(get_session),
+) -> list[PolicyOut]:
+    """List policies in a workspace the caller belongs to."""
+    stmt = (
+        select(Policy)
+        .where(Policy.workspace_id == workspace_id)
+        .options(
+            selectinload(Policy.workspace),
+            selectinload(Policy.permissions),
+            selectinload(Policy.agents),
+        )
+        .order_by(Policy.name)
+    )
+    policies = (await db.execute(stmt)).scalars().all()
+    mcps = await load_mcps(db, workspace_id)
+    return [policy_out(p, mcps) for p in policies]
+
+
+@router.get("/{workspace_id}/cache/stats")
+async def workspace_cache_stats(
+    workspace_id: int,
+    request: Request,
+    membership=Depends(require_workspace_role("member")),
+) -> dict:
+    """Cached tool-response entry count for a workspace the caller belongs to."""
+    cache = request.app.state.tool_cache
+    return {"entries": cache.size(scope=workspace_id)}
+
+
+@router.get("/{workspace_id}/audit")
+async def list_workspace_audit(
+    workspace_id: int,
+    operation: str | None = None,
+    status: str | None = None,
+    severity: str | None = None,
+    dataset: str | None = None,
+    category: str | None = None,
+    action: str | None = None,
+    mcp_id: int | None = None,
+    tool: str | None = None,
+    ts_from: int | None = None,
+    ts_to: int | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    membership=Depends(require_workspace_role("member")),
+) -> dict:
+    """Audit rows for this workspace only — the path id is the sole scope."""
+    return await query_audit(
+        workspace_id=workspace_id,
+        operation=operation,
+        status=status,
+        severity=severity,
+        dataset=dataset,
+        category=category,
+        action=action,
+        mcp_id=mcp_id,
+        tool=tool,
+        ts_from=ts_from,
+        ts_to=ts_to,
+        limit=limit,
+        offset=offset,
+    )
