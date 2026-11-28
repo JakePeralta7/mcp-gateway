@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Verifies the icon registry in src/lib/icons.ts against the SVGs shipped in
- * public/icons/, and that every literal <Icon name="…" /> in src/ exists.
+ * Verifies the icon registry in src/lib/icons.ts against the flat SVGs served
+ * from the shared `web/icons` submodule, and that every literal
+ * <Icon name="…" /> in src/ exists.
  *
  * Run with `pnpm check:icons`.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const publicDir = join(root, "public", "icons");
+const iconsDir = join(root, "icons");
 const srcDir = join(root, "src");
 
 const errors = [];
@@ -21,8 +22,8 @@ function registryList(name) {
   return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
-function filesIn(category) {
-  return readdirSync(join(publicDir, category))
+function filesIn() {
+  return readdirSync(iconsDir)
     .filter((file) => file.endsWith(".svg"))
     .map((file) => file.slice(0, -4));
 }
@@ -33,10 +34,10 @@ const categories = {
   brand: registryList("BRAND_ICONS"),
 };
 
+const onDisk = new Set(filesIn());
 for (const [category, names] of Object.entries(categories)) {
-  const onDisk = new Set(filesIn(category));
   for (const name of names) {
-    if (!onDisk.has(name)) errors.push(`${category}: registry lists "${name}" but ${category}/${name}.svg is missing`);
+    if (!onDisk.has(name)) errors.push(`${category}: "${name}.svg" is missing from web/icons`);
   }
 }
 
@@ -44,11 +45,8 @@ for (const [category, names] of Object.entries(categories)) {
 const iconsSource = readFileSync(join(srcDir, "lib", "icons.ts"), "utf8");
 const themedBlock = iconsSource.match(/MCP_THEME_FILES[^{]*\{([\s\S]*?)\n\};/);
 if (themedBlock) {
-  const mcpFiles = new Set(filesIn("mcp"));
   for (const match of themedBlock[1].matchAll(/(light|dark):\s*"([^"]+)"/g)) {
-    if (!mcpFiles.has(match[2])) {
-      errors.push(`mcp: theme variant "${match[2]}" does not exist`);
-    }
+    if (!onDisk.has(match[2])) errors.push(`mcp: theme variant "${match[2]}.svg" does not exist`);
   }
 }
 

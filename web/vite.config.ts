@@ -21,11 +21,13 @@ function gatewayThemeInit() {
 // the dev server needs permission to read one level up.
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const uiRoot = fileURLToPath(new URL("./ui-components/src", import.meta.url));
+const iconsDir = fileURLToPath(new URL("./icons", import.meta.url));
 const rootReact = fileURLToPath(new URL("./node_modules/react", import.meta.url));
 const rootReactDom = fileURLToPath(new URL("./node_modules/react-dom", import.meta.url));
 
 export default defineConfig({
   plugins: [gatewayThemeInit(), react(), tailwindcss()],
+  publicDir: iconsDir,
   resolve: {
     // Sources imported from the ui-components submodule resolve their peer deps
     // from the submodule's own node_modules unless explicitly deduped; a second

@@ -11,6 +11,7 @@ web/dist
 web/*.tsbuildinfo
 web/ui-components/node_modules
 web/ui-components/storybook-static
+web/icons/.git
 web/ui-components/dist
 web/ui-components/*.tsbuildinfo
 tests

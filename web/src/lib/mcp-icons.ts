@@ -1,8 +1,8 @@
 import type { McpIconName } from "./icons";
 
 /**
- * Maps an MCP catalog key or display name to its vendored brand icon
- * (`web/public/icons/mcp/`, sourced from
+ * Maps an MCP catalog key or display name to its vendored brand icon in the
+ * shared `web/icons` submodule (sourced from
  * https://github.com/homarr-labs/dashboard-icons).
  */
 export function getMcpIcon(key: string): McpIconName {
