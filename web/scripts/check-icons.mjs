@@ -50,6 +50,12 @@ if (themedBlock) {
   }
 }
 
+// Validate standalone exported icon URLs (e.g. the shared footer icon).
+for (const match of iconsSource.matchAll(/export const \w+ = "(\/[^"]+\.svg)";/g)) {
+  const name = match[1].slice(1, -4);
+  if (!onDisk.has(name)) errors.push(`shared: "${match[1]}" does not exist in web/icons`);
+}
+
 function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const path = join(dir, entry);

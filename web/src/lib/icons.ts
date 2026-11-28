@@ -66,6 +66,9 @@ export const MCP_ICONS = [
 
 export const BRAND_ICONS = ["favicon", "logo", "logo-mark"] as const;
 
+/** Footer repository link icon, shared with Ampy3's sidebar. */
+export const REPOSITORY_ICON_URL = "/ampy3-github.svg";
+
 export type UiIconName = (typeof UI_ICONS)[number];
 export type McpIconName = (typeof MCP_ICONS)[number];
 export type BrandIconName = (typeof BRAND_ICONS)[number];
