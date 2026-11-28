@@ -89,13 +89,13 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
 
   const columns: Column<WorkspaceMemberOut>[] = [
     {
-      key: "username",
+      id: "username",
       header: "User",
-      render: (m) => (
+      cell: (m) => (
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-fg">{m.username}</span>
           {m.source_group_id ? (
-            <Badge tone="neutral" title="Managed through group sharing">
+            <Badge variant="neutral" title="Managed through group sharing">
               via {m.source_group_name ?? `group #${m.source_group_id}`}
             </Badge>
           ) : null}
@@ -103,24 +103,24 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
       ),
     },
     {
-      key: "email",
+      id: "email",
       header: "Email",
-      render: (m) => <span className="text-fg-muted">{m.email ?? "—"}</span>,
+      cell: (m) => <span className="text-fg-muted">{m.email ?? "—"}</span>,
     },
     {
-      key: "role",
+      id: "role",
       header: "Role",
-      render: (m) => (
-        <Badge tone={m.role === "owner" ? "success" : m.role === "admin" ? "warn" : "neutral"}>
+      cell: (m) => (
+        <Badge variant={m.role === "owner" ? "success" : m.role === "admin" ? "warning" : "neutral"}>
           {m.role}
         </Badge>
       ),
     },
     {
-      key: "actions",
+      id: "actions",
       header: "",
       className: "text-right",
-      render: (m) => (
+      cell: (m) => (
         <div className="flex items-center justify-end gap-1">
           {m.source_group_id ? (
             <span className="text-xs text-fg-subtle">Managed by group</span>
@@ -236,8 +236,8 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
 
       <DataTable
         columns={columns}
-        rows={members.data ?? []}
-        rowKey={(m) => m.user_id}
+        data={members.data ?? []}
+        keyExtractor={(m) => m.user_id}
         loading={members.isLoading}
         error={members.error}
         onRetry={() => members.refetch()}
@@ -332,20 +332,20 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
       <DataTable
         columns={[
           {
-            key: "name",
+            id: "name",
             header: "Group",
-            render: (g) => <span className="font-medium text-fg">{g.name}</span>,
+            cell: (g) => <span className="font-medium text-fg">{g.name}</span>,
           },
           {
-            key: "slug",
+            id: "slug",
             header: "Slug",
-            render: (g) => <code className="text-xs text-fg-muted">{g.slug}</code>,
+            cell: (g) => <code className="text-xs text-fg-muted">{g.slug}</code>,
           },
           {
-            key: "actions",
+            id: "actions",
             header: "",
             className: "text-right",
-            render: (g) => (
+            cell: (g) => (
               <Button
                 variant="ghost"
                 size="icon"
@@ -364,8 +364,8 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
             ),
           },
         ]}
-        rows={shared.data ?? []}
-        rowKey={(g) => g.id}
+        data={shared.data ?? []}
+        keyExtractor={(g) => g.id}
         loading={shared.isLoading}
         error={shared.error}
         onRetry={() => shared.refetch()}

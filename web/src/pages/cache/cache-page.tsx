@@ -54,7 +54,7 @@ export function CachePage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
                   <Zap className="h-6 w-6" />
                 </div>
                 <div>
@@ -63,7 +63,7 @@ export function CachePage() {
                 </div>
               </div>
               <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-green-50 text-green-600">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-success-50 text-success-600">
                   <Activity className="h-6 w-6" />
                 </div>
                 <div>
@@ -72,7 +72,7 @@ export function CachePage() {
                 </div>
               </div>
               <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-danger-50 text-danger-600">
                   <Activity className="h-6 w-6" />
                 </div>
                 <div>

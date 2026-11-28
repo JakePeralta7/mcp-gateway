@@ -8,7 +8,7 @@ import {
   type UiIconName,
 } from "../../lib/icons";
 import { useIsDark } from "../../lib/theme";
-import { cn } from "../../lib/utils";
+import { cn } from "@ui";
 
 interface IconBaseProps {
   /** Size in pixels (default: 24) */

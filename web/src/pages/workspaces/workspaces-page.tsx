@@ -32,9 +32,9 @@ export function WorkspacesPage() {
 
   const columns: Column<WorkspaceOut>[] = [
     {
-      key: "name",
+      id: "name",
       header: "Name",
-      render: (w) => (
+      cell: (w) => (
         <div className="flex items-center gap-2">
           <p className="font-medium text-fg">{w.name}</p>
           {current?.id === w.id ? (
@@ -46,29 +46,29 @@ export function WorkspacesPage() {
       ),
     },
     {
-      key: "slug",
+      id: "slug",
       header: "Slug",
-      render: (w) => (
+      cell: (w) => (
         <code className="rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">
           {w.slug}
         </code>
       ),
     },
     {
-      key: "description",
+      id: "description",
       header: "Description",
-      render: (w) => <span className="text-fg-muted">{w.description ?? "—"}</span>,
+      cell: (w) => <span className="text-fg-muted">{w.description ?? "—"}</span>,
     },
     {
-      key: "created_at",
+      id: "created_at",
       header: "Created",
-      render: (w) => <span className="text-fg-muted">{formatDateTime(w.created_at)}</span>,
+      cell: (w) => <span className="text-fg-muted">{formatDateTime(w.created_at)}</span>,
     },
     {
-      key: "actions",
+      id: "actions",
       header: "Actions",
       className: "text-right",
-      render: (w) => (
+      cell: (w) => (
         <div className="flex items-center justify-end gap-1">
           {canManageAccess(w.id) ? (
             <Button
@@ -115,8 +115,8 @@ export function WorkspacesPage() {
         caption="Workspaces"
         countLabel={workspaces.isError ? "—" : `${workspaces.data?.length ?? 0} workspace(s)`}
         columns={columns}
-        rows={workspaces.data ?? []}
-        rowKey={(w) => w.id}
+        data={workspaces.data ?? []}
+        keyExtractor={(w) => w.id}
         loading={workspaces.isLoading}
         error={workspaces.error}
         onRetry={() => workspaces.refetch()}

@@ -15,7 +15,7 @@ import { Card, CardBody, CardHeader } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { ApiErrorView, ConflictPanel } from "@ui";
-import { Field, Input, Select, Textarea } from "@ui";
+import { CheckboxField, Field, Input, Select, Textarea } from "@ui";
 import { FormSection } from "@ui";
 import { RevisionBadge } from "@ui";
 import { Switch } from "@ui";
@@ -142,35 +142,35 @@ export function CatalogManager() {
 
   const columns: Column<AdminCatalogEntryOut>[] = [
     {
-      key: "key",
+      id: "key",
       header: "Key",
-      render: (row) => <code className="text-xs text-fg">{row.key}</code>,
+      cell: (row) => <code className="text-xs text-fg">{row.key}</code>,
     },
-    { key: "name", header: "Name", render: (row) => row.name },
+    { id: "name", header: "Name", cell: (row) => row.name },
     {
-      key: "image",
+      id: "image",
       header: "Image",
-      render: (row) => <code className="text-xs text-fg-muted">{row.image}</code>,
+      cell: (row) => <code className="text-xs text-fg-muted">{row.image}</code>,
     },
     {
-      key: "transport",
+      id: "transport",
       header: "Transport",
-      render: (row) => <Badge tone="neutral">{row.transport}</Badge>,
+      cell: (row) => <Badge variant="neutral">{row.transport}</Badge>,
     },
     {
-      key: "source",
+      id: "source",
       header: "Source",
-      render: (row) => (
+      cell: (row) => (
         <div className="flex items-center gap-1.5">
-          <Badge tone={row.source === "builtin" ? "neutral" : "success"}>{row.source}</Badge>
-          {row.drifted ? <Badge tone="warn">changed from shipped default</Badge> : null}
+          <Badge variant={row.source === "builtin" ? "neutral" : "success"}>{row.source}</Badge>
+          {row.drifted ? <Badge variant="warning">changed from shipped default</Badge> : null}
         </div>
       ),
     },
     {
-      key: "actions",
+      id: "actions",
       header: "",
-      render: (row) => (
+      cell: (row) => (
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
@@ -240,9 +240,9 @@ export function CatalogManager() {
           />
         ) : (
           <DataTable
-            rows={catalog.data?.entries ?? []}
+            data={catalog.data?.entries ?? []}
             columns={columns}
-            rowKey={(row) => row.key}
+            keyExtractor={(row) => row.key}
             loading={catalog.isLoading}
             caption="MCP catalog entries"
             emptyState={<EmptyState title="No catalog entries" />}
@@ -271,7 +271,7 @@ export function CatalogManager() {
         description="Remove this preset from the catalog. This action cannot be undone."
         error={
           deleteBlockers.length > 0 ? (
-            <div role="alert" className="rounded-lg border border-warn-500/40 bg-warn-500/10 p-3">
+            <div role="alert" className="rounded-lg border border-warning-500/40 bg-warning-500/10 p-3">
               <p className="text-sm font-medium text-fg">Remove these MCPs first:</p>
               <ul className="mt-1 list-disc pl-5 text-sm text-fg-muted">
                 {deleteBlockers.map((name) => (
@@ -405,34 +405,30 @@ function CatalogEntryDialog({
         />
       </Field>
       <div className="flex items-end gap-4 pb-2">
-        <label className="flex items-center gap-2 text-xs text-fg">
-          <input
-            type="checkbox"
-            checked={spec.required}
-            onChange={(e) => {
-              const env = [...draft.env];
-              env[index] = { ...spec, required: e.target.checked };
-              set("env", env);
-            }}
-          />
-          Required
-        </label>
-        <label className="flex items-center gap-2 text-xs text-fg">
-          <input
-            type="checkbox"
-            checked={Boolean(spec.secret)}
-            onChange={(e) => {
-              const env = [...draft.env];
-              env[index] = {
-                ...spec,
-                secret: e.target.checked,
-                default: e.target.checked ? null : spec.default,
-              };
-              set("env", env);
-            }}
-          />
-          Secret
-        </label>
+        <CheckboxField
+          id={`env-required-${index}`}
+          label="Required"
+          checked={spec.required}
+          onChange={(checked) => {
+            const env = [...draft.env];
+            env[index] = { ...spec, required: checked };
+            set("env", env);
+          }}
+        />
+        <CheckboxField
+          id={`env-secret-${index}`}
+          label="Secret"
+          checked={Boolean(spec.secret)}
+          onChange={(checked) => {
+            const env = [...draft.env];
+            env[index] = {
+              ...spec,
+              secret: checked,
+              default: checked ? null : spec.default,
+            };
+            set("env", env);
+          }}
+        />
         <Button
           type="button"
           variant="ghost"
@@ -471,7 +467,7 @@ function CatalogEntryDialog({
           </p>
         ) : null}
         {entry?.drifted ? (
-          <p className="rounded-lg bg-warn-500/10 p-3 text-xs text-warn-700">
+          <p className="rounded-lg bg-warning-500/10 p-3 text-xs text-warning-700">
             This built-in entry differs from the shipped default.
           </p>
         ) : null}

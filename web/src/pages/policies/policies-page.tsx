@@ -130,7 +130,7 @@ export function PoliciesPage() {
                           <p className="font-medium text-fg">{policy.name}</p>
                           <div className="flex gap-1">
                             {policy.allowed_ips && policy.allowed_ips.length > 0 && (
-                              <span className="rounded-full bg-warn-500/10 px-1.5 py-0.5 text-[10px] font-medium text-warn-500">
+                              <span className="rounded-full bg-warning-500/10 px-1.5 py-0.5 text-[10px] font-medium text-warning-500">
                                 IP
                               </span>
                             )}

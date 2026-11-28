@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Card, CardBody, CardFooter, CardHeader } from "@ui";
 import { Badge } from "@ui";
 import { Button } from "@ui";
-import { EmptyState, Loading } from "@ui";
+import { EmptyState, Input, Loading } from "@ui";
 import {
   ChevronDown,
   ChevronRight,
@@ -148,13 +148,12 @@ export function ResultsTable({
           <label htmlFor="audit-result-search" className="sr-only">
             Search loaded results
           </label>
-          <input
+          <Input
             id="audit-result-search"
             type="search"
             placeholder="Search loaded results…"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
-            className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-subtle"
           />
         </div>
       </CardHeader>
@@ -302,7 +301,7 @@ function FragmentRow({
   entry: AuditEntry;
   isExpanded: boolean;
   detailId: string;
-  statusMeta: { label: string; tone: "success" | "danger" | "warn" | "neutral" };
+  statusMeta: { label: string; tone: "success" | "danger" | "warning" | "neutral" };
   absoluteTime: string;
   onToggle: () => void;
 }) {
@@ -339,7 +338,7 @@ function FragmentRow({
           {truncate(entry.operation, 28)}
         </td>
         <td className="px-3 py-2 align-top">
-          <Badge tone={statusMeta.tone} className="text-xs">
+          <Badge variant={statusMeta.tone} className="text-xs">
             {statusMeta.label}
           </Badge>
         </td>

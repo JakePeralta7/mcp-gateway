@@ -30,16 +30,16 @@ interface CARow {
 }
 
 const caColumns: Column<CARow>[] = [
-  { key: "name", header: "Name", render: (row) => row.name },
+  { id: "name", header: "Name", cell: (row) => row.name },
   {
-    key: "fingerprint",
+    id: "fingerprint",
     header: "Fingerprint",
-    render: (row) => <code className="text-xs text-fg-muted">{row.fingerprint.slice(0, 16)}…</code>,
+    cell: (row) => <code className="text-xs text-fg-muted">{row.fingerprint.slice(0, 16)}…</code>,
   },
   {
-    key: "created_at",
+    id: "created_at",
     header: "Added",
-    render: (row) => new Date(row.created_at).toLocaleDateString(),
+    cell: (row) => new Date(row.created_at).toLocaleDateString(),
   },
 ];
 
@@ -53,9 +53,9 @@ export function TrustedCAsPage() {
   const [viewing, setViewing] = useState<TrustedCADetailOut | null>(null);
 
   const actionsCol: Column<CARow> = {
-    key: "actions",
+    id: "actions",
     header: "",
-    render: (row) => (
+    cell: (row) => (
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"
@@ -112,9 +112,9 @@ export function TrustedCAsPage() {
             />
           ) : (
             <DataTable
-              rows={cas.data ?? []}
+              data={cas.data ?? []}
               columns={[...caColumns, actionsCol]}
-              rowKey={(r) => r.id}
+              keyExtractor={(r) => r.id}
               loading={cas.isLoading}
               caption="Trusted CA certificates"
               emptyState={
@@ -243,7 +243,7 @@ function AddCADialog({
           <Button variant="secondary" type="button" onClick={() => fileRef.current?.click()}>
             Upload file
           </Button>
-          <input
+          <Input
             ref={fileRef}
             type="file"
             accept=".pem,.crt,.cer"

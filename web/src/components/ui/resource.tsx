@@ -90,8 +90,8 @@ export function ResourceCard<T>({
   title,
   countLabel,
   columns,
-  rows,
-  rowKey,
+  data,
+  keyExtractor,
   loading,
   error,
   onRetry,
@@ -104,8 +104,8 @@ export function ResourceCard<T>({
   title: string;
   countLabel: string;
   columns: Column<T>[];
-  rows: T[];
-  rowKey: (row: T) => string | number;
+  data: T[];
+  keyExtractor: (row: T) => string | number;
   loading?: boolean;
   error?: unknown;
   onRetry?: () => void;
@@ -121,8 +121,8 @@ export function ResourceCard<T>({
       <CardBody className="p-0">
         <DataTable
           columns={columns}
-          rows={rows}
-          rowKey={rowKey}
+          data={data}
+          keyExtractor={keyExtractor}
           loading={loading}
           error={error}
           onRetry={onRetry}

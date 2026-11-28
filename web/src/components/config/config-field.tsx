@@ -46,7 +46,7 @@ export function ConfigField({
   const id = `config-${entry.key}`;
   const hint = compact ? undefined : entry.description;
   const restartBadge = entry.restart_required ? (
-    <Badge tone={entry.pending_restart ? "warn" : "neutral"} className="mt-1">
+    <Badge variant={entry.pending_restart ? "warning" : "neutral"} className="mt-1">
       {entry.pending_restart ? "Restart pending" : "Restart required"}
     </Badge>
   ) : null;

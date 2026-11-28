@@ -46,7 +46,7 @@ export function LoginPage() {
               <div className="w-full border-t border-border-default" />
             </div>
             <div className="relative flex justify-center text-xs">
-              <span className="bg-bg px-2 text-fg-muted">or</span>
+              <span className="bg-bg-surface px-2 text-fg-muted">or</span>
             </div>
           </div>
           <form onSubmit={onSubmit} className="flex flex-col gap-4">

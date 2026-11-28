@@ -352,9 +352,9 @@ export function ConfiguredPage() {
 
   const columns: Column<McpOut>[] = [
     {
-      key: "name",
+      id: "name",
       header: "MCP",
-      render: (p) => {
+      cell: (p) => {
         const summary = healthSummary(p);
         const endpoint =
           p.endpoint ??
@@ -374,7 +374,7 @@ export function ConfiguredPage() {
                     {p.catalog_key}
                   </span>
                 ) : null}
-                {p.persistent ? <Badge tone="warn">persistent</Badge> : null}
+                {p.persistent ? <Badge variant="warning">persistent</Badge> : null}
               </div>
               {p.description ? (
                 <p className="truncate text-xs text-fg-muted" title={p.description}>
@@ -392,7 +392,7 @@ export function ConfiguredPage() {
                     summary.tone === "danger"
                       ? "mt-1 text-xs text-danger-500"
                       : summary.tone === "warn"
-                        ? "mt-1 text-xs text-warn-500"
+                        ? "mt-1 text-xs text-warning-500"
                         : "mt-1 text-xs text-fg-muted"
                   }
                   title={summary.text}
@@ -406,9 +406,9 @@ export function ConfiguredPage() {
       },
     },
     {
-      key: "status",
+      id: "status",
       header: "Health",
-      render: (p) => {
+      cell: (p) => {
         const op = lastOps[p.id];
         return (
           <div className="flex min-w-[11rem] flex-col gap-1">
@@ -435,18 +435,18 @@ export function ConfiguredPage() {
       },
     },
     {
-      key: "tools",
+      id: "tools",
       header: "Tools",
-      render: (p) => <span className="text-fg-muted">{p.tool_count ?? 0}</span>,
+      cell: (p) => <span className="text-fg-muted">{p.tool_count ?? 0}</span>,
     },
     {
-      key: "last_seen",
+      id: "last_seen",
       header: "Last seen",
-      render: (p) => (
+      cell: (p) => (
         <div className="flex flex-col">
           <span className="text-fg-muted">{formatEpochSec(p.last_seen)}</span>
           {p.next_retry_at && p.enabled && isRetrying(p) ? (
-            <span className="text-xs text-warn-500">Retry {formatRelative(p.next_retry_at)}</span>
+            <span className="text-xs text-warning-500">Retry {formatRelative(p.next_retry_at)}</span>
           ) : null}
           {p.last_attempt_at ? (
             <span className="text-[11px] text-fg-subtle">Last attempt {formatRelative(p.last_attempt_at)}</span>
@@ -455,9 +455,9 @@ export function ConfiguredPage() {
       ),
     },
     {
-      key: "enabled",
+      id: "enabled",
       header: "Enabled",
-      render: (p) => (
+      cell: (p) => (
         <div className="flex items-center gap-2">
           <Switch
             aria-label={`Enable ${p.name}`}
@@ -472,10 +472,10 @@ export function ConfiguredPage() {
       ),
     },
     {
-      key: "actions",
+      id: "actions",
       header: "Actions",
       className: "text-right",
-      render: (p) => {
+      cell: (p) => {
         const expanded = detailsId === p.id;
         const busyAny = isRowBusy(p.id);
         return (
@@ -771,8 +771,8 @@ export function ConfiguredPage() {
         }
         actions={headerActions}
         columns={columns}
-        rows={filtered}
-        rowKey={(p) => p.id}
+        data={filtered}
+        keyExtractor={(p) => p.id}
         loading={mcps.isLoading}
         error={mcps.error}
         onRetry={() => {
@@ -876,7 +876,7 @@ function SummaryChip({
     tone === "danger"
       ? "border-danger-500/30 bg-danger-500/10 text-danger-500"
       : tone === "warn"
-        ? "border-warn-500/30 bg-warn-500/10 text-warn-500"
+        ? "border-warning-500/30 bg-warning-500/10 text-warning-500"
         : tone === "success"
           ? "border-accent-500/30 bg-accent-500/10 text-accent-700"
           : "border-border-default bg-bg-surface text-fg";
@@ -1000,21 +1000,21 @@ function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) 
           {endpoint ? <code className="block break-all font-mono text-xs text-fg-muted">{endpoint}</code> : null}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <Badge tone={mcp.enabled ? "success" : "neutral"}>{mcp.enabled ? "enabled" : "disabled"}</Badge>
-          <Badge tone={mcp.persistent ? "warn" : "neutral"}>{mcp.persistent ? "persistent" : "ephemeral"}</Badge>
-          <Badge tone="neutral">{mcp.transport}</Badge>
-          {mcp.catalog_key ? <Badge tone="neutral">catalog: {mcp.catalog_key}</Badge> : null}
-          <Badge tone="neutral">network: {mcp.container.network ?? "default"}</Badge>
-          <Badge tone="neutral">pull: {mcp.container.pull_policy ?? "missing"}</Badge>
-          {mcp.container.user ? <Badge tone="neutral">user: {mcp.container.user}</Badge> : null}
-          {envCount ? <Badge tone="neutral">{envCount} env var(s)</Badge> : null}
+          <Badge variant={mcp.enabled ? "success" : "neutral"}>{mcp.enabled ? "enabled" : "disabled"}</Badge>
+          <Badge variant={mcp.persistent ? "warning" : "neutral"}>{mcp.persistent ? "persistent" : "ephemeral"}</Badge>
+          <Badge variant="neutral">{mcp.transport}</Badge>
+          {mcp.catalog_key ? <Badge variant="neutral">catalog: {mcp.catalog_key}</Badge> : null}
+          <Badge variant="neutral">network: {mcp.container.network ?? "default"}</Badge>
+          <Badge variant="neutral">pull: {mcp.container.pull_policy ?? "missing"}</Badge>
+          {mcp.container.user ? <Badge variant="neutral">user: {mcp.container.user}</Badge> : null}
+          {envCount ? <Badge variant="neutral">{envCount} env var(s)</Badge> : null}
           {(mcp.container.mounts ?? []).length ? (
-            <Badge tone="neutral">{(mcp.container.mounts ?? []).length} mount(s)</Badge>
+            <Badge variant="neutral">{(mcp.container.mounts ?? []).length} mount(s)</Badge>
           ) : null}
           {(mcp.container.volumes ?? []).length ? (
-            <Badge tone="neutral">{(mcp.container.volumes ?? []).length} volume(s)</Badge>
+            <Badge variant="neutral">{(mcp.container.volumes ?? []).length} volume(s)</Badge>
           ) : null}
-          {mcp.tool_count != null ? <Badge tone="neutral">{mcp.tool_count} tool(s)</Badge> : null}
+          {mcp.tool_count != null ? <Badge variant="neutral">{mcp.tool_count} tool(s)</Badge> : null}
         </div>
       </div>
 
@@ -1082,7 +1082,7 @@ function EventsTable({
               <td className="whitespace-nowrap px-3 py-2 text-fg-muted">{new Date(event.ts).toLocaleString()}</td>
               <td className="px-3 py-2 text-fg">{event.operation}</td>
               <td className="px-3 py-2">
-                <Badge tone={event.status === "ok" ? "success" : event.status === "error" ? "danger" : "warn"}>
+                <Badge variant={event.status === "ok" ? "success" : event.status === "error" ? "danger" : "warning"}>
                   {event.status}
                 </Badge>
               </td>

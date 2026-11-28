@@ -29,44 +29,44 @@ export function UsersPage() {
 
   const columns: Column<UserOut>[] = [
     {
-      key: "username",
+      id: "username",
       header: "Username",
-      render: (u) => <span className="font-medium text-fg">{u.username}</span>,
+      cell: (u) => <span className="font-medium text-fg">{u.username}</span>,
     },
     {
-      key: "display_name",
+      id: "display_name",
       header: "Display name",
-      render: (u) => <span className="text-fg-muted">{u.display_name ?? "—"}</span>,
+      cell: (u) => <span className="text-fg-muted">{u.display_name ?? "—"}</span>,
     },
     {
-      key: "email",
+      id: "email",
       header: "Email",
-      render: (u) => <span className="text-fg-muted">{u.email ?? "—"}</span>,
+      cell: (u) => <span className="text-fg-muted">{u.email ?? "—"}</span>,
     },
     {
-      key: "enabled",
+      id: "enabled",
       header: "Status",
-      render: (u) => (
-        <Badge tone={u.enabled ? "success" : "danger"}>
+      cell: (u) => (
+        <Badge variant={u.enabled ? "success" : "danger"}>
           {u.enabled ? "Enabled" : "Disabled"}
         </Badge>
       ),
     },
     {
-      key: "workspace_count",
+      id: "workspace_count",
       header: "Workspaces",
-      render: (u) => <span className="text-fg-muted">{u.workspace_count ?? 0}</span>,
+      cell: (u) => <span className="text-fg-muted">{u.workspace_count ?? 0}</span>,
     },
     {
-      key: "created_at",
+      id: "created_at",
       header: "Created",
-      render: (u) => <span className="text-fg-muted">{formatDateTime(u.created_at)}</span>,
+      cell: (u) => <span className="text-fg-muted">{formatDateTime(u.created_at)}</span>,
     },
     {
-      key: "actions",
+      id: "actions",
       header: "Actions",
       className: "text-right",
-      render: (u) => (
+      cell: (u) => (
         <div className="flex items-center justify-end gap-1">
           <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(u)}>
             <Pencil className="h-4 w-4" />
@@ -100,8 +100,8 @@ export function UsersPage() {
             : `${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`
         }
         columns={columns}
-        rows={users.data ?? []}
-        rowKey={(u) => u.id}
+        data={users.data ?? []}
+        keyExtractor={(u) => u.id}
         loading={users.isLoading}
         error={users.error}
         onRetry={() => users.refetch()}

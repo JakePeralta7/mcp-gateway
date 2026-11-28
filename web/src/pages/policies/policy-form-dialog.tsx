@@ -9,7 +9,8 @@ import { Field, Input, Select, Textarea } from "@ui";
 import { FormFooter, FormSection, RemoveButton } from "@ui";
 import { Switch } from "@ui";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
-import { cn, errorDetail } from "../../lib/utils";
+import { cn } from "@ui";
+import { errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { type IPDraft, type PermissionDraft, type PolicyDraft, toDraft, toPolicyInput, validateDraft } from "./policy-draft";
 

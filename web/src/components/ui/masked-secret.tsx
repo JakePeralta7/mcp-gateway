@@ -15,11 +15,11 @@ export function MaskedSecret({
       <code className="text-xs tracking-widest text-fg-subtle" aria-label="Secret value hidden">
         {configured ? "••••••••" : "—"}
       </code>
-      <Badge tone={configured ? "success" : "warn"}>
+      <Badge variant={configured ? "success" : "warning"}>
         {configured ? "Configured" : "Not set"}
       </Badge>
       {hint ? <span className="font-mono text-xs text-fg-muted">ends in {hint}</span> : null}
-      {restartRequired ? <Badge tone="warn">Restart required</Badge> : null}
+      {restartRequired ? <Badge variant="warning">Restart required</Badge> : null}
     </div>
   );
 }

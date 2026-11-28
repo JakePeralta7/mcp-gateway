@@ -40,29 +40,29 @@ export function GroupsPage() {
   const [newDescription, setNewDescription] = useState("");
 
   const columns: Column<GroupOut>[] = [
-    { key: "name", header: "Name", render: (g) => <span className="font-medium text-fg">{g.name}</span> },
+    { id: "name", header: "Name", cell: (g) => <span className="font-medium text-fg">{g.name}</span> },
     {
-      key: "slug",
+      id: "slug",
       header: "Slug",
-      render: (g) => (
+      cell: (g) => (
         <code className="rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">{g.slug}</code>
       ),
     },
     {
-      key: "description",
+      id: "description",
       header: "Description",
-      render: (g) => <span className="text-fg-muted">{g.description ?? "—"}</span>,
+      cell: (g) => <span className="text-fg-muted">{g.description ?? "—"}</span>,
     },
     {
-      key: "created_at",
+      id: "created_at",
       header: "Created",
-      render: (g) => <span className="text-fg-muted">{formatDateTime(g.created_at)}</span>,
+      cell: (g) => <span className="text-fg-muted">{formatDateTime(g.created_at)}</span>,
     },
     {
-      key: "actions",
+      id: "actions",
       header: "Actions",
       className: "text-right",
-      render: (g) => (
+      cell: (g) => (
         <div className="flex items-center justify-end gap-1">
           <Button variant="secondary" size="sm" onClick={() => setManaging(g)}>
             Members
@@ -93,8 +93,8 @@ export function GroupsPage() {
         caption="Groups"
         countLabel={groups.isError ? "—" : `${groups.data?.length ?? 0} group(s)`}
         columns={columns}
-        rows={groups.data ?? []}
-        rowKey={(g) => g.id}
+        data={groups.data ?? []}
+        keyExtractor={(g) => g.id}
         loading={groups.isLoading}
         error={groups.error}
         onRetry={() => groups.refetch()}
@@ -257,25 +257,25 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
         <DataTable
           columns={[
             {
-              key: "username",
+              id: "username",
               header: "User",
-              render: (m) => <span className="font-medium text-fg">{m.username}</span>,
+              cell: (m) => <span className="font-medium text-fg">{m.username}</span>,
             },
             {
-              key: "email",
+              id: "email",
               header: "Email",
-              render: (m) => <span className="text-fg-muted">{m.email ?? "—"}</span>,
+              cell: (m) => <span className="text-fg-muted">{m.email ?? "—"}</span>,
             },
             {
-              key: "role",
+              id: "role",
               header: "Role",
-              render: (m) => <Badge tone={m.role === "owner" ? "success" : "neutral"}>{m.role}</Badge>,
+              cell: (m) => <Badge variant={m.role === "owner" ? "success" : "neutral"}>{m.role}</Badge>,
             },
             {
-              key: "actions",
+              id: "actions",
               header: "",
               className: "text-right",
-              render: (m) => (
+              cell: (m) => (
                 <div className="flex items-center justify-end gap-1">
                   <Select
                     aria-label={`Role for ${m.username}`}
@@ -316,8 +316,8 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
               ),
             },
           ]}
-          rows={members.data ?? []}
-          rowKey={(m) => m.user_id}
+          data={members.data ?? []}
+          keyExtractor={(m) => m.user_id}
           loading={members.isLoading}
           error={members.error}
           onRetry={() => members.refetch()}

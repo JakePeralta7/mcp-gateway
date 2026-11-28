@@ -72,12 +72,12 @@ export function CatalogBrowser({
                   <div className="flex items-center gap-2">
                     <h3 className="font-medium text-fg">{entry.name}</h3>
                     {entry.persistent ? (
-                      <Badge tone="warn">
+                      <Badge variant="warning">
                         <Database className="mr-1 h-3 w-3" />
                         persistent
                       </Badge>
                     ) : (
-                      <Badge tone="neutral">ephemeral</Badge>
+                      <Badge variant="neutral">ephemeral</Badge>
                     )}
                   </div>
                 </div>

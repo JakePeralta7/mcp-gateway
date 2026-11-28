@@ -37,7 +37,7 @@
 .hljs-bullet,
 .hljs-meta,
 .hljs-link {
-  color: hsl(var(--warn-500));
+  color: hsl(var(--warning-500));
 }
 
 .hljs-variable,

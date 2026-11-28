@@ -7,7 +7,7 @@ import { Card, CardBody, CardHeader } from "@ui";
 import { Button } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
 import { ApiErrorView } from "@ui";
-import { Field } from "@ui";
+import { Field, Input } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { getAuditColumns } from "../../api/endpoints";
 import { useIsDark } from "../../lib/theme";
@@ -371,13 +371,12 @@ export function QueryEditor({
           }}
         >
           <Field label="Query name" htmlFor="audit-save-name">
-            <input
+            <Input
               id="audit-save-name"
               autoFocus
               value={saveName}
               onChange={(event) => setSaveName(event.target.value)}
               placeholder="e.g. Denied tool calls"
-              className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-subtle"
             />
           </Field>
           <pre className="mt-3 max-h-32 overflow-auto rounded-md bg-bg-muted p-2 font-mono text-xs text-fg-muted">
@@ -468,14 +467,13 @@ export function QueryEditor({
         }
       >
         <Field label="Query name" htmlFor="audit-rename-name">
-          <input
+          <Input
             id="audit-rename-name"
             autoFocus
             value={renaming?.name ?? ""}
             onChange={(event) =>
               setRenaming((current) => (current ? { ...current, name: event.target.value } : current))
             }
-            className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
           />
         </Field>
       </Dialog>
@@ -526,22 +524,20 @@ export function QueryEditor({
           {/* Custom range section */}
           <div className="space-y-3">
             <Field label="From (optional)" htmlFor="custom-from">
-              <input
+              <Input
                 id="custom-from"
                 type="datetime-local"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
-                className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
                 step="60"
               />
             </Field>
             <Field label="To (optional)" htmlFor="custom-to">
-              <input
+              <Input
                 id="custom-to"
                 type="datetime-local"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
-                className="focus-ring w-full rounded-md border border-border-default bg-bg-surface px-3 py-2 text-sm text-fg"
                 step="60"
               />
             </Field>

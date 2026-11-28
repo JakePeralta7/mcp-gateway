@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { cn } from "../../lib/utils";
+import { cn, Input } from "@ui";
 import { DocsLink } from "../../docs/link";
 import { searchDocs } from "../../docs/search";
 
@@ -13,12 +13,12 @@ export function DocsSearch({ className }: { className?: string }) {
     <div className={cn("space-y-2", className)}>
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" />
-        <input
+        <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search docs"
           aria-label="Search documentation"
-          className="focus-ring h-9 w-full rounded-md border border-border-default bg-bg-surface pl-8 pr-2 text-sm text-fg placeholder:text-fg-subtle"
+          className="h-9 pl-8"
         />
       </div>
 

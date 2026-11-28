@@ -71,9 +71,9 @@ export function AgentsPage() {
 
   const columns: Column<AgentOut>[] = [
     {
-      key: "name",
+      id: "name",
       header: "Name",
-      render: (a) => (
+      cell: (a) => (
         <p className="font-medium text-fg">
           {a.name}
           {!isAdmin && a.owner_user_id === me.data?.id ? (
@@ -83,9 +83,9 @@ export function AgentsPage() {
       ),
     },
     {
-      key: "auth_type",
+      id: "auth_type",
       header: "Auth",
-      render: (a) => (
+      cell: (a) => (
         <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
           {a.auth_type === "oidc" ? <ShieldCheck className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
           {a.auth_type === "oidc" ? "OIDC" : "API Key"}
@@ -93,9 +93,9 @@ export function AgentsPage() {
       ),
     },
     {
-      key: "mcp_url",
+      id: "mcp_url",
       header: "MCP URL",
-      render: (a) => {
+      cell: (a) => {
         const mcpUrl = a.mcp_url ? absoluteUrl(a.mcp_url) : "";
         return mcpUrl ? (
           <button
@@ -112,9 +112,9 @@ export function AgentsPage() {
       },
     },
     {
-      key: "policies",
+      id: "policies",
       header: "Policies",
-      render: (a) =>
+      cell: (a) =>
         a.policies.length > 0 ? (
           <div className="flex max-w-xs flex-wrap gap-1">
             {a.policies.map((p) => (
@@ -131,14 +131,14 @@ export function AgentsPage() {
         ),
     },
     {
-      key: "last_seen",
+      id: "last_seen",
       header: "Last seen",
-      render: (a) => <span className="text-fg-muted">{formatDateTime(a.last_seen_at)}</span>,
+      cell: (a) => <span className="text-fg-muted">{formatDateTime(a.last_seen_at)}</span>,
     },
     {
-      key: "enabled",
+      id: "enabled",
       header: "Enabled",
-      render: (a) => (
+      cell: (a) => (
         <Switch
           aria-label={`Enabled for ${a.name}`}
           checked={a.enabled}
@@ -148,10 +148,10 @@ export function AgentsPage() {
       ),
     },
     {
-      key: "actions",
+      id: "actions",
       header: "Actions",
       className: "text-right",
-      render: (a) => (
+      cell: (a) => (
         <div className="flex items-center justify-end gap-1">
           {canManageAgent(a) ? (
             <>
@@ -203,8 +203,8 @@ export function AgentsPage() {
         caption="Agents"
         countLabel={agents.isError ? "—" : `${agents.data?.length ?? 0} agent(s)`}
         columns={columns}
-        rows={agents.data ?? []}
-        rowKey={(a) => a.id}
+        data={agents.data ?? []}
+        keyExtractor={(a) => a.id}
         loading={agents.isLoading}
         error={agents.error}
         onRetry={() => agents.refetch()}

@@ -1,8 +1,8 @@
+import { cn, formatApiError as formatSharedApiError, type FormattedApiError } from "@ui";
 import { ApiError } from "../api/client";
 
-export function cn(...parts: Array<string | false | null | undefined>): string {
-  return parts.filter(Boolean).join(" ");
-}
+export { cn };
+export type { FormattedApiError };
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "-";
@@ -47,37 +47,22 @@ export function errorDetail(err: unknown): string {
   return String(err);
 }
 
-export interface FormattedApiError {
-  /** Actionable, user-facing message. Never contains raw backend internals. */
-  message: string;
-  /** Optional technical context, shown only inside a collapsed disclosure. */
-  detail?: string;
-}
-
 const TECHNICAL_DETAIL = /network_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
 
 /** Map API failures to an actionable primary message plus optional detail. */
 export function formatApiError(err: unknown): FormattedApiError {
   const status = err instanceof ApiError ? err.status : 0;
-  const raw = errorDetail(err);
-  const message =
-    status === 0
-      ? "Network unavailable. Check your connection and try again."
-      : status === 401
-        ? "Your session has expired. Sign in again."
-        : status === 403
-          ? "You don't have permission to do that."
-          : status === 404
-            ? "That item no longer exists. Refresh the page."
-            : status === 409
-              ? "Someone else changed this while you were editing. The latest server values were loaded."
-              : status === 429
-                ? "Too many attempts. Wait a moment and try again."
-                : status >= 500
-                  ? "The server could not complete the request. Try again shortly."
-                  : "The request could not be completed. Check your input and try again.";
-  const detail = TECHNICAL_DETAIL.test(raw) || raw === message ? undefined : raw.slice(0, 400);
-  return { message, detail };
+  if (status === 0) {
+    // Gateway-specific network fallback: the shared formatter keeps the raw
+    // message for generic errors, which is not actionable on these screens.
+    const raw = errorDetail(err);
+    const message = "Network unavailable. Check your connection and try again.";
+    return {
+      message,
+      detail: TECHNICAL_DETAIL.test(raw) || raw === message ? undefined : raw.slice(0, 400),
+    };
+  }
+  return formatSharedApiError(err);
 }
 
 export function isConflict(err: unknown): boolean {
@@ -161,11 +146,11 @@ export const AUDIT_ACTIONS: { code: string; label: string }[] = [
   { code: "cache_flushed", label: "Cache flushed" },
 ];
 
-export const AUDIT_STATUS_LABELS: Record<string, { label: string; tone: "success" | "danger" | "warn" | "neutral" }> = {
+export const AUDIT_STATUS_LABELS: Record<string, { label: string; tone: "success" | "danger" | "warning" | "neutral" }> = {
   ok: { label: "ok", tone: "success" },
   denied: { label: "denied", tone: "danger" },
   error: { label: "error", tone: "danger" },
-  invalid: { label: "invalid", tone: "warn" },
+  invalid: { label: "invalid", tone: "warning" },
 };
 
 export const AUDIT_REASON_LABELS: Record<string, string> = {
