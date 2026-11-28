@@ -1,7 +1,7 @@
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
 import { useMe } from "../../api/hooks";
-import { Spinner } from "@ui";
+import { LoadingSpinner } from "@ui";
 
 /**
  * Route guard for superadmin-only pages. The API already rejects non-admins;
@@ -11,11 +11,7 @@ export function AdminLayout() {
   const me = useMe();
 
   if (me.isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <Spinner />
-      </div>
-    );
+    return <LoadingSpinner fullPage />;
   }
 
   if (me.data?.role !== "admin") {

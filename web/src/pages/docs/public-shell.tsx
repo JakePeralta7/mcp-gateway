@@ -1,19 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { BookOpen, Moon, Sun, Zap } from "lucide-react";
+import { BookOpen, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
+import { Icon } from "../../components/ui/icon";
 import { useTheme, useIsDark } from "../../lib/theme";
 
 /** Minimal chrome for anonymous visitors reading the public docs. */
 export function PublicDocsShell({ children }: { children: ReactNode }) {
-  const { setPreference } = useTheme();
+  const { toggleTheme } = useTheme();
   const dark = useIsDark();
 
   return (
     <div className="flex min-h-screen flex-col bg-bg-app">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-default bg-bg-surface px-4 lg:px-6">
         <Link to="/docs" className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-600 text-accent-fg">
-            <Zap className="h-4 w-4" />
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-50">
+            <Icon name="logo-mark" category="brand" size={18} />
           </span>
           <span className="text-sm font-semibold text-fg">mcp-gateway</span>
           <span className="hidden items-center gap-1 text-sm text-fg-subtle sm:flex">
@@ -24,7 +25,7 @@ export function PublicDocsShell({ children }: { children: ReactNode }) {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setPreference(dark ? "light" : "dark")}
+            onClick={toggleTheme}
             className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
             title={dark ? "Switch to light theme" : "Switch to dark theme"}
             aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}

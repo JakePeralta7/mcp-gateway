@@ -1,15 +1,10 @@
 import { Activity, Zap } from "lucide-react";
+import { useState } from "react";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";
-import { Button } from "@ui";
-import { Card, CardBody, CardHeader } from "@ui";
-import { ConfirmDialog } from "@ui";
-import { Loading } from "@ui";
-import { ApiErrorView } from "@ui";
+import { Button, Card, CardBody, CardHeader, ConfirmDialog, PageLayout, StatCard } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
-import { PageHeader } from "@ui";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { useState } from "react";
 
 export function CachePage() {
   const { workspace } = useWorkspace();
@@ -29,10 +24,10 @@ export function CachePage() {
     }
   };
 
-  return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <PageHeader title="Cache" description="Tool-call response cache" />
+  const error = cache.isError ? "Could not load cache statistics" : undefined;
 
+  return (
+    <PageLayout title="Cache" subtitle="Tool-call response cache">
       <Card>
         <CardHeader
           title="Cache statistics"
@@ -43,45 +38,35 @@ export function CachePage() {
           }
         />
         <CardBody className="flex flex-col gap-6">
-          {cache.isLoading ? (
-            <Loading label="Loading cache statistics…" />
-          ) : cache.isError ? (
-            <ApiErrorView
-              error={cache.error}
-              title="Could not load cache statistics"
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard
+              label="cached entries"
+              value={cache.data?.entries ?? 0}
+              icon={<Zap className="h-5 w-5" />}
+              iconClassName="bg-accent-50 text-accent-600"
+              loading={cache.isLoading}
+              error={error}
               onRetry={() => cache.refetch()}
             />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
-                  <Zap className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-3xl font-semibold text-fg">{cache.data?.entries}</p>
-                  <p className="text-sm text-fg-muted">cached entries</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-success-50 text-success-600">
-                  <Activity className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-3xl font-semibold text-fg">{cache.data?.hits}</p>
-                  <p className="text-sm text-fg-muted">cache hits</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-danger-50 text-danger-600">
-                  <Activity className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-3xl font-semibold text-fg">{cache.data?.misses}</p>
-                  <p className="text-sm text-fg-muted">cache misses</p>
-                </div>
-              </div>
-            </div>
-          )}
+            <StatCard
+              label="cache hits"
+              value={cache.data?.hits ?? 0}
+              icon={<Activity className="h-5 w-5" />}
+              iconClassName="bg-success-50 text-success-600"
+              loading={cache.isLoading}
+              error={error}
+              onRetry={() => cache.refetch()}
+            />
+            <StatCard
+              label="cache misses"
+              value={cache.data?.misses ?? 0}
+              icon={<Activity className="h-5 w-5" />}
+              iconClassName="bg-danger-50 text-danger-600"
+              loading={cache.isLoading}
+              error={error}
+              onRetry={() => cache.refetch()}
+            />
+          </div>
           <div className="flex items-center gap-2">
             {isAdmin ? (
               <Button
@@ -114,6 +99,6 @@ export function CachePage() {
           onConfirm={onFlush}
         />
       ) : null}
-    </div>
+    </PageLayout>
   );
 }

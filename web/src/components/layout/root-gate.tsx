@@ -1,8 +1,7 @@
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
 import { useBootstrapStatus, useMe } from "../../api/hooks";
 import { formatApiError } from "../../lib/utils";
-import { Button, Spinner } from "@ui";
+import { ErrorState, LoadingSpinner } from "@ui";
 import { UiRouterBridge } from "./ui-router-bridge";
 
 export function RootGate() {
@@ -14,36 +13,24 @@ export function RootGate() {
   const isAuthPage = location.pathname === "/login" || location.pathname === "/setup";
 
   if (isLoading && isAuthPage === false && !isDocs) {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <Spinner />
-      </div>
-    );
+    return <LoadingSpinner fullPage />;
   }
 
   // Fail closed for protected pages. Auth pages still render so the user can
   // reach login/setup even if the status probe is temporarily unavailable.
   if (isError && isAuthPage === false && !isDocs) {
     return (
-      <div className="flex h-screen items-center justify-center p-4">
-        <div role="alert" className="flex max-w-md flex-col items-start gap-3 rounded-lg border border-border-default bg-bg-surface p-5">
-          <div className="flex items-center gap-2 text-sm font-medium text-danger-500">
-            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-            Could not check gateway setup status
-          </div>
-          <p className="text-sm text-fg-muted">
-            The admin API is unavailable. Check the connection and try again.
-          </p>
-          <Button size="sm" variant="secondary" onClick={() => void refetch()}>
-            Retry
-          </Button>
-          {formatApiError(error).detail ? (
-            <details className="text-xs text-fg-subtle">
-              <summary className="cursor-pointer">Technical details</summary>
-              <pre className="mt-1 whitespace-pre-wrap">{formatApiError(error).detail}</pre>
-            </details>
-          ) : null}
-        </div>
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <ErrorState
+          error={error}
+          title="Could not check gateway setup status"
+          className="max-w-md"
+          onRetry={() => void refetch()}
+          formatError={(err) => ({
+            message: "The admin API is unavailable. Check the connection and try again.",
+            detail: formatApiError(err).detail,
+          })}
+        />
       </div>
     );
   }

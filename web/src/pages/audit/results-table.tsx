@@ -345,7 +345,7 @@ function FragmentRow({
         <td className="px-3 py-2 align-top text-xs text-fg-muted">
           <span className="block">{entry.actor_type}</span>
           {entry.actor_id ? (
-            <span className="block max-w-[12rem] truncate font-mono text-[11px] text-fg-subtle">
+            <span className="block max-w-48 truncate font-mono text-[11px] text-fg-subtle">
               {entry.actor_id}
             </span>
           ) : null}

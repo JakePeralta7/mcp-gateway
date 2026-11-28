@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuditEntry } from "../../api/types";
-import { PageHeader } from "@ui";
+import { PageLayout } from "@ui";
 import { Button } from "@ui";
 import { Card, CardBody } from "@ui";
 import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
@@ -109,58 +109,59 @@ export function AuditPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-      <PageHeader
-        title="Audit Logs"
-        description="Explore tool calls and admin actions with SQL"
-      />
-
-      {/* SQL editor on top */}
-      <QueryEditor
-        query={query}
-        onQueryChange={setQuery}
-        onExecute={runSql}
-        isLoading={sqlMutation.isPending}
-        preset={preset}
-        onPresetChange={handlePresetChange}
-        onPresetOnlyChange={setPresetOnly}
-      />
-
-      {/* Results region: field discovery (derived from results) + results table */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-        <FieldDiscovery
-          rows={sqlRows}
-          onSelect={handleSelectField}
+    <PageLayout
+      title="Audit Logs"
+      subtitle="Explore tool calls and admin actions with SQL"
+      maxWidth="xl"
+    >
+      <div className="flex flex-col gap-6">
+          {/* SQL editor on top */}
+          <QueryEditor
+          query={query}
+          onQueryChange={setQuery}
+          onExecute={runSql}
           isLoading={sqlMutation.isPending}
+          preset={preset}
+          onPresetChange={handlePresetChange}
+          onPresetOnlyChange={setPresetOnly}
         />
 
-        <div className="min-w-0 flex-1">
-          <ResultsTable
-            mode="sql"
-            items={sqlRows}
-            total={sqlRows.length}
+        {/* Results region: field discovery (derived from results) + results table */}
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <FieldDiscovery
+            rows={sqlRows}
+            onSelect={handleSelectField}
             isLoading={sqlMutation.isPending}
-            error={sqlError}
-            onRetry={runSql}
-            onExport={handleExport}
-            descriptionOverride={sqlExecuted ? undefined : "Run the query to see results."}
-            emptyTitle={sqlExecuted ? "Query returned no rows" : "No results yet"}
-            emptyDescription={
-              sqlExecuted
-                ? "Adjust the query or widen its time bounds and run it again."
-                : "Click a field value on the left, or press Run to execute the query."
-            }
-            emptyAction={
-              sqlExecuted ? undefined : (
-                <Button size="sm" onClick={runSql} disabled={!query.trim()}>
-                  Run query
-                </Button>
-              )
-            }
           />
+
+          <div className="min-w-0 flex-1">
+            <ResultsTable
+              mode="sql"
+              items={sqlRows}
+              total={sqlRows.length}
+              isLoading={sqlMutation.isPending}
+              error={sqlError}
+              onRetry={runSql}
+              onExport={handleExport}
+              descriptionOverride={sqlExecuted ? undefined : "Run the query to see results."}
+              emptyTitle={sqlExecuted ? "Query returned no rows" : "No results yet"}
+              emptyDescription={
+                sqlExecuted
+                  ? "Adjust the query or widen its time bounds and run it again."
+                  : "Click a field value on the left, or press Run to execute the query."
+              }
+              emptyAction={
+                sqlExecuted ? undefined : (
+                  <Button size="sm" onClick={runSql} disabled={!query.trim()}>
+                    Run query
+                  </Button>
+                )
+              }
+            />
+          </div>
         </div>
       </div>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -188,15 +189,15 @@ function UserAuditView({
   const rows = audit.data?.items ?? [];
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-      <PageHeader
-        title="Audit Logs"
-        description={
-          workspaceName
-            ? `Read-only audit events for ${workspaceName}`
-            : "Read-only audit events for this workspace"
-        }
-      />
+    <PageLayout
+      title="Audit Logs"
+      subtitle={
+        workspaceName
+          ? `Read-only audit events for ${workspaceName}`
+          : "Read-only audit events for this workspace"
+      }
+      maxWidth="xl"
+    >
       <Card>
         <CardBody className="flex flex-col gap-4">
           <div className="flex items-center gap-2">
@@ -233,7 +234,7 @@ function UserAuditView({
           />
         </CardBody>
       </Card>
-    </div>
+    </PageLayout>
   );
 }
 

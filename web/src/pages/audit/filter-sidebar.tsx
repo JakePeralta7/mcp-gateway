@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
-import { Button } from "@ui";
+import { Button, Skeleton } from "@ui";
 import type { AuditEntry } from "../../api/types";
 
 // Display metadata for each discoverable field.
@@ -349,12 +349,10 @@ export function FieldDiscovery({
         </Button>
       </div>
 
-      <div className="max-h-[60vh] flex-1 overflow-y-auto">
+      <div className="max-h-120 flex-1 overflow-y-auto">
         {isLoading && !hasAnyField ? (
-          <div className="space-y-2 px-3 py-3">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-3 animate-pulse rounded bg-bg-muted" />
-            ))}
+          <div className="px-3 py-3">
+            <Skeleton lines={0} height="h-3" />
           </div>
         ) : !hasAnyField ? (
           <p className="px-3 py-3 text-xs text-fg-subtle">

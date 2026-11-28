@@ -19,7 +19,7 @@ import { Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { ApiErrorView } from "@ui";
 import { Field, Select } from "@ui";
-import { DataTable, type Column } from "@ui";
+import { DataTable, Tabs, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 
@@ -43,28 +43,15 @@ export function WorkspaceSharingDialog({
       maxWidth="max-w-3xl"
     >
       <div className="flex flex-col gap-4">
-        <div className="flex gap-1 border-b border-border-default">
-          <button
-            className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-              tab === "members"
-                ? "border-b-2 border-accent-600 text-accent-700"
-                : "text-fg-muted hover:text-fg"
-            }`}
-            onClick={() => setTab("members")}
-          >
-            Members
-          </button>
-          <button
-            className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-              tab === "groups"
-                ? "border-b-2 border-accent-600 text-accent-700"
-                : "text-fg-muted hover:text-fg"
-            }`}
-            onClick={() => setTab("groups")}
-          >
-            Groups
-          </button>
-        </div>
+        <Tabs
+          tabs={[
+            { id: "members", label: "Members" },
+            { id: "groups", label: "Groups" },
+          ]}
+          activeTab={tab}
+          onChange={(id) => setTab(id as Tab)}
+          label="Workspace access"
+        />
         {tab === "members" ? <MembersTab workspace={workspace} /> : <GroupsTab workspace={workspace} />}
       </div>
     </Dialog>

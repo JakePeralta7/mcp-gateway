@@ -10,13 +10,13 @@ import {
 } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import { ConfigField, SecretConfigRow, validateConfigValue } from "../../components/config/config-field";
-import { Button, Spinner } from "@ui";
+import { Button, LoadingSpinner } from "@ui";
 import { Card, CardBody, CardHeader } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { ApiErrorView, ConflictPanel } from "@ui";
 import { Field, Input } from "@ui";
-import { PageHeader } from "@ui";
+import { PageLayout } from "@ui";
 import { RevisionBadge } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { canonicalSection, formatSectionLabel } from "../../lib/settings-sections";
@@ -34,22 +34,16 @@ export function SettingsIndexRoute() {
 
   if (config.isError) {
     return (
-      <div className="mx-auto max-w-5xl">
+      <PageLayout title="Settings">
         <ApiErrorView
           error={config.error}
           title="Could not load configuration"
           onRetry={() => void config.refetch()}
         />
-      </div>
+      </PageLayout>
     );
   }
-  if (!first) {
-    return (
-      <div className="mx-auto flex max-w-5xl justify-center py-12">
-        <Spinner />
-      </div>
-    );
-  }
+  if (!first) return <LoadingSpinner fullPage />;
   return <Navigate to="/settings/$section" params={{ section: first }} replace />;
 }
 
@@ -188,152 +182,152 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6">
-      <PageHeader
-        title="Settings"
-        description="System-wide configuration, stored in Postgres and audited"
-        actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={reload.isPending}
-            onClick={async () => {
-              try {
-                const result = await reload.mutateAsync();
-                setRevision(result.revision);
-                await config.refetch();
-                toast("success", "Configuration reloaded");
-              } catch (err) {
-                toast("error", "Reload failed", errorDetail(err));
-              }
-            }}
-          >
-            <RotateCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-            Reload from DB
-          </Button>
-        }
-      />
+    <PageLayout
+      title="Settings"
+      subtitle="System-wide configuration, stored in Postgres and audited"
+      actions={
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={reload.isPending}
+          onClick={async () => {
+            try {
+              const result = await reload.mutateAsync();
+              setRevision(result.revision);
+              await config.refetch();
+              toast("success", "Configuration reloaded");
+            } catch (err) {
+              toast("error", "Reload failed", errorDetail(err));
+            }
+          }}
+        >
+          <RotateCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          Reload from DB
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-6">
+          <Card>
+            <CardHeader
+              title={active ? formatSectionLabel(active) : "Configuration"}
+            description='Changes marked "restart required" apply on next app start; others hot-reload across replicas.'
+            actions={<RevisionBadge revision={revision} />}
+          />
+          <CardBody>
+            {conflictNotice ? <ConflictPanel>{conflictNotice}</ConflictPanel> : null}
+            {config.isError ? (
+              <ApiErrorView
+                error={config.error}
+                title="Could not load configuration"
+                onRetry={() => void config.refetch()}
+              />
+            ) : config.isLoading ? (
+              <p className="text-sm text-fg-muted">Loading configuration…</p>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {values.length === 0 && secrets.length === 0 ? (
+                  <EmptyState icon={<SettingsIcon className="h-8 w-8" />} title="No settings in this section" />
+                ) : null}
 
-      <Card>
-        <CardHeader
-          title={active ? formatSectionLabel(active) : "Configuration"}
-          description='Changes marked "restart required" apply on next app start; others hot-reload across replicas.'
-          actions={<RevisionBadge revision={revision} />}
-        />
-        <CardBody>
-          {conflictNotice ? <ConflictPanel>{conflictNotice}</ConflictPanel> : null}
-          {config.isError ? (
-            <ApiErrorView
-              error={config.error}
-              title="Could not load configuration"
-              onRetry={() => void config.refetch()}
-            />
-          ) : config.isLoading ? (
-            <p className="text-sm text-fg-muted">Loading configuration…</p>
-          ) : (
-            <div className="flex flex-col gap-4">
-              {values.length === 0 && secrets.length === 0 ? (
-                <EmptyState icon={<SettingsIcon className="h-8 w-8" />} title="No settings in this section" />
-              ) : null}
-
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                {values.map((entry) => (
-                  <ConfigField
-                    key={entry.key}
-                    entry={entry}
-                    value={draft[entry.key]}
-                    error={fieldErrors[entry.key]}
-                    onChange={(value) => change(entry.key, value)}
-                  />
-                ))}
-              </div>
-
-              {secrets.length > 0 ? (
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-medium text-fg-muted">
-                    Secrets (encrypted in Postgres, write-only)
-                  </p>
-                  {secrets.map((entry) => (
-                    <SecretConfigRow
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  {values.map((entry) => (
+                    <ConfigField
                       key={entry.key}
                       entry={entry}
-                      onRotate={() => setRotating(entry)}
-                      onClear={() => setClearing(entry)}
+                      value={draft[entry.key]}
+                      error={fieldErrors[entry.key]}
+                      onChange={(value) => change(entry.key, value)}
                     />
                   ))}
                 </div>
-              ) : null}
 
-              {saveError ? (
-                <div role="alert" className="flex flex-wrap items-center gap-3">
-                  <p className="text-xs text-danger-500">{saveError}</p>
-                  <Button size="sm" variant="secondary" onClick={() => void config.refetch()}>
-                    Refresh values
-                  </Button>
-                </div>
-              ) : null}
-
-              <div className="flex items-center gap-2">
-                <Button onClick={save} loading={update.isPending} disabled={sectionDirty.length === 0}>
-                  Save section
-                </Button>
-                <Button variant="secondary" onClick={discard} disabled={dirty.size === 0}>
-                  Discard changes
-                </Button>
-                {sectionDirty.length > 0 ? (
-                  <span className="text-xs text-fg-muted">{sectionDirty.length} unsaved</span>
+                {secrets.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-xs font-medium text-fg-muted">
+                      Secrets (encrypted in Postgres, write-only)
+                    </p>
+                    {secrets.map((entry) => (
+                      <SecretConfigRow
+                        key={entry.key}
+                        entry={entry}
+                        onRotate={() => setRotating(entry)}
+                        onClear={() => setClearing(entry)}
+                      />
+                    ))}
+                  </div>
                 ) : null}
-              </div>
-            </div>
-          )}
-        </CardBody>
-      </Card>
 
-      {rotating ? (
-        <RotateSecretDialog
-          entry={rotating}
-          revision={revision}
-          onRevisionRefresh={refreshRevision}
-          onClose={() => setRotating(null)}
-          onSaved={(nextRevision) => {
-            setRevision(nextRevision);
-            setRotating(null);
-            void config.refetch();
-            toast("success", `${rotating.key} updated`);
+                {saveError ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-3">
+                    <p className="text-xs text-danger-500">{saveError}</p>
+                    <Button size="sm" variant="secondary" onClick={() => void config.refetch()}>
+                      Refresh values
+                    </Button>
+                  </div>
+                ) : null}
+
+                <div className="flex items-center gap-2">
+                  <Button onClick={save} loading={update.isPending} disabled={sectionDirty.length === 0}>
+                    Save section
+                  </Button>
+                  <Button variant="secondary" onClick={discard} disabled={dirty.size === 0}>
+                    Discard changes
+                  </Button>
+                  {sectionDirty.length > 0 ? (
+                    <span className="text-xs text-fg-muted">{sectionDirty.length} unsaved</span>
+                  ) : null}
+                </div>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+
+        {rotating ? (
+          <RotateSecretDialog
+            entry={rotating}
+            revision={revision}
+            onRevisionRefresh={refreshRevision}
+            onClose={() => setRotating(null)}
+            onSaved={(nextRevision) => {
+              setRevision(nextRevision);
+              setRotating(null);
+              void config.refetch();
+              toast("success", `${rotating.key} updated`);
+            }}
+          />
+        ) : null}
+
+        <ConfirmDialog
+          open={clearing !== null}
+          onOpenChange={(open) => !open && setClearing(null)}
+          title={`Clear ${clearing?.key ?? "secret"}?`}
+          description="The stored value will be removed. Downstream features that need it will fall back to defaults or be disabled."
+          confirmLabel="Clear secret"
+          loading={clearSecret.isPending}
+          onConfirm={() => {
+            if (!clearing) return;
+            void clearSecret
+              .mutateAsync({ key: clearing.key, expectedRevision: revision })
+              .then((result) => {
+                setRevision(result.revision);
+                setClearing(null);
+                void config.refetch();
+                toast("success", `${clearing.key} cleared`);
+              })
+              .catch(async (err) => {
+                if (isConflict(err) || isNotFound(err)) {
+                  const next = await refreshRevision();
+                  setConflictNotice(
+                    `Configuration changed (revision ${next}). Latest values are loaded; try clearing the secret again.`,
+                  );
+                  return;
+                }
+                toast("error", "Failed to clear secret", errorDetail(err));
+              });
           }}
         />
-      ) : null}
-
-      <ConfirmDialog
-        open={clearing !== null}
-        onOpenChange={(open) => !open && setClearing(null)}
-        title={`Clear ${clearing?.key ?? "secret"}?`}
-        description="The stored value will be removed. Downstream features that need it will fall back to defaults or be disabled."
-        confirmLabel="Clear secret"
-        loading={clearSecret.isPending}
-        onConfirm={() => {
-          if (!clearing) return;
-          void clearSecret
-            .mutateAsync({ key: clearing.key, expectedRevision: revision })
-            .then((result) => {
-              setRevision(result.revision);
-              setClearing(null);
-              void config.refetch();
-              toast("success", `${clearing.key} cleared`);
-            })
-            .catch(async (err) => {
-              if (isConflict(err) || isNotFound(err)) {
-                const next = await refreshRevision();
-                setConflictNotice(
-                  `Configuration changed (revision ${next}). Latest values are loaded; try clearing the secret again.`,
-                );
-                return;
-              }
-              toast("error", "Failed to clear secret", errorDetail(err));
-            });
-        }}
-      />
-    </div>
+      </div>
+    </PageLayout>
   );
 }
 

@@ -6,6 +6,7 @@
 @plugin "@tailwindcss/typography";
 
 @source "../../ui-components/src";
+@source not "../../ui-components/src/**/*.stories.tsx";
 @source "../";
 
 @theme inline {
@@ -39,9 +40,6 @@
   }
 
   body {
-    font-size: 0.875rem;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
     min-height: 100%;
   }
 
@@ -64,17 +62,5 @@
   .prose :where(pre code):not(:where([class~="not-prose"] *)) {
     background-color: transparent;
     padding: 0;
-  }
-}
-
-@layer components {
-  .focus-ring {
-    @apply outline-none focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-offset-1;
-  }
-}
-
-@layer utilities {
-  .scrollbar-thin {
-    scrollbar-width: thin;
   }
 }

@@ -18,10 +18,10 @@ export function CatalogPage() {
   const [selectedPresetKey, setSelectedPresetKey] = useState<string | undefined>();
 
   return (
-    <div className="flex flex-col gap-6">
+    <>
       {isAdmin ? (
         <>
-          <div className="flex items-center justify-between">
+          <div className="mb-6 flex items-center justify-between">
             <Button
               onClick={() => {
                 setSelectedPresetKey(undefined);
@@ -63,6 +63,6 @@ export function CatalogPage() {
             : undefined
         }
       />
-    </div>
+    </>
   );
 }

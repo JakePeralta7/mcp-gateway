@@ -17,7 +17,7 @@ import { Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { ApiErrorView } from "@ui";
 import { Field, Input, Select } from "@ui";
-import { PageHeader } from "@ui";
+import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
 import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
@@ -76,102 +76,102 @@ export function GroupsPage() {
   ];
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Groups"
-        description="Teams of users — share workspaces with an entire group at once"
-        actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Create group
-          </Button>
-        }
-      />
-
-      <ResourceCard
-        title="Groups"
-        caption="Groups"
-        countLabel={groups.isError ? "—" : `${groups.data?.length ?? 0} group(s)`}
-        columns={columns}
-        data={groups.data ?? []}
-        keyExtractor={(g) => g.id}
-        loading={groups.isLoading}
-        error={groups.error}
-        onRetry={() => groups.refetch()}
-        emptyState={
-          <EmptyState
-            icon={<UsersRound className="h-8 w-8" />}
-            title="No groups yet"
-            description="Create a group to share workspaces with multiple users at once."
-            action={
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                Create group
-              </Button>
-            }
-          />
-        }
-      />
-
-      {createOpen ? (
-        <Dialog
-          open
-          onOpenChange={setCreateOpen}
-          title="Create group"
-          description="Groups are globally unique."
-        >
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (await create(newName, newDescription)) {
-                setNewName("");
-                setNewDescription("");
-                setCreateOpen(false);
+    <PageLayout
+      title="Groups"
+      subtitle="Teams of users — share workspaces with an entire group at once"
+      actions={
+        <Button onClick={() => setCreateOpen(true)}>
+          <Plus className="h-4 w-4" />
+          Create group
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-6">
+          <ResourceCard
+          title="Groups"
+          caption="Groups"
+          countLabel={groups.isError ? "—" : `${groups.data?.length ?? 0} group(s)`}
+          columns={columns}
+          data={groups.data ?? []}
+          keyExtractor={(g) => g.id}
+          loading={groups.isLoading}
+          error={groups.error}
+          onRetry={() => groups.refetch()}
+          emptyState={
+            <EmptyState
+              icon={<UsersRound className="h-8 w-8" />}
+              title="No groups yet"
+              description="Create a group to share workspaces with multiple users at once."
+              action={
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  Create group
+                </Button>
               }
-            }}
+            />
+          }
+        />
+
+        {createOpen ? (
+          <Dialog
+            open
+            onOpenChange={setCreateOpen}
+            title="Create group"
+            description="Groups are globally unique."
           >
-            <Field label="Name" htmlFor="group-name">
-              <Input
-                id="group-name"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. engineering"
-                required
-              />
-            </Field>
-            <Field label="Description" htmlFor="group-description">
-              <Input
-                id="group-description"
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="Optional"
-              />
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={creating} disabled={!newName.trim()}>
-                Create
-              </Button>
-            </div>
-          </form>
-        </Dialog>
-      ) : null}
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (await create(newName, newDescription)) {
+                  setNewName("");
+                  setNewDescription("");
+                  setCreateOpen(false);
+                }
+              }}
+            >
+              <Field label="Name" htmlFor="group-name">
+                <Input
+                  id="group-name"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="e.g. engineering"
+                  required
+                />
+              </Field>
+              <Field label="Description" htmlFor="group-description">
+                <Input
+                  id="group-description"
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="Optional"
+                />
+              </Field>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={creating} disabled={!newName.trim()}>
+                  Create
+                </Button>
+              </div>
+            </form>
+          </Dialog>
+        ) : null}
 
-      {managing ? (
-        <GroupMembersDialog group={managing} onClose={() => setManaging(null)} />
-      ) : null}
+        {managing ? (
+          <GroupMembersDialog group={managing} onClose={() => setManaging(null)} />
+        ) : null}
 
-      <DeleteDialog
-        target={deleting}
-        onClose={() => setDeleting(null)}
-        mutation={deleteGroup}
-        title={(g) => `Delete ${g.name}?`}
-        description="This removes the group and revokes workspace access for all its members. Individual user memberships are not affected."
-        successMessage="Group deleted"
-      />
-    </div>
+        <DeleteDialog
+          target={deleting}
+          onClose={() => setDeleting(null)}
+          mutation={deleteGroup}
+          title={(g) => `Delete ${g.name}?`}
+          description="This removes the group and revokes workspace access for all its members. Individual user memberships are not affected."
+          successMessage="Group deleted"
+        />
+      </div>
+    </PageLayout>
   );
 }
 

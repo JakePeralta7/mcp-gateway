@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
 import type { Monaco, OnMount } from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, Database, Pencil, Play, Save, Settings2, Trash2, Calendar, Clock } from "lucide-react";
+import { Database, Pencil, Play, Save, Settings2, Trash2, Calendar, Clock } from "lucide-react";
+import { CopyButton } from "@ui";
 import { Card, CardBody, CardHeader } from "@ui";
 import { Button } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
@@ -44,7 +45,6 @@ export function QueryEditor({
   const [saveOpen, setSaveOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
-  const [copied, setCopied] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
 
@@ -139,17 +139,6 @@ export function QueryEditor({
     });
   };
 
-  const copyQuery = async () => {
-    try {
-      await navigator.clipboard.writeText(query);
-      setCopied(true);
-      toast("success", "Query copied to clipboard");
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      toast("error", "Could not copy query", "Your browser blocked clipboard access.");
-    }
-  };
-
   const handleSaveQuery = () => {
     const name = saveName.trim();
     if (!name || !query.trim()) return;
@@ -227,19 +216,11 @@ export function QueryEditor({
               <Play className="h-4 w-4" aria-hidden="true" />
               Run
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={copyQuery}
-              title="Copy query"
-              aria-label="Copy query"
-            >
-              {copied ? (
-                <Check className="h-4 w-4 text-success-500" aria-hidden="true" />
-              ) : (
-                <Copy className="h-4 w-4" aria-hidden="true" />
-              )}
-            </Button>
+            <CopyButton
+              value={query}
+              label="query"
+              className="rounded-md border border-border-default px-2 py-1.5"
+            />
             <Button
               size="sm"
               variant="secondary"

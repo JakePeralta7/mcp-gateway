@@ -9,6 +9,8 @@ import {
   YAxis,
 } from "recharts";
 import type { AuditEntry } from "../../api/types";
+import { graphColor } from "@ui";
+import { useIsDark } from "../../lib/theme";
 
 interface TimelineBucket {
   time: string;
@@ -66,6 +68,21 @@ export function TimelineSparkline({
     return Math.max(1, ...buckets.map((bucket) => bucket.count));
   }, [buckets]);
 
+  // Recharts needs raw colors; recompute them when the DOM theme class changes.
+  const isDark = useIsDark();
+  const colors = useMemo(
+    () => ({
+      accent: graphColor("--accent-500", "currentColor"),
+      danger: graphColor("--danger-500", "currentColor"),
+      surface: graphColor("--bg-surface", "currentColor"),
+      border: graphColor("--border-default", "currentColor"),
+      fg: graphColor("--fg-default", "currentColor"),
+      fgMuted: graphColor("--fg-muted", "currentColor"),
+      grid: graphColor("--bg-inset", "currentColor"),
+    }),
+    [isDark],
+  );
+
   const handleBarClick = (bucket: TimelineBucket) => {
     if (!onBucketClick) return;
     onBucketClick(bucket.timestamp, bucket.timestamp + bucketSize);
@@ -80,6 +97,7 @@ export function TimelineSparkline({
   }
 
   const busiest = Math.max(...buckets.map((bucket) => bucket.count));
+  const { accent, danger, surface, border, fg, fgMuted, grid } = colors;
 
   return (
     <div
@@ -96,22 +114,22 @@ export function TimelineSparkline({
           <XAxis dataKey="time" height={0} tick={false} />
           <YAxis width={0} tick={false} />
           <Tooltip
-            cursor={{ fill: "hsl(var(--fg-default) / 0.08)" }}
+            cursor={{ fill: grid }}
             contentStyle={{
-              backgroundColor: "hsl(var(--bg-surface))",
-              border: "1px solid hsl(var(--border-default))",
+              backgroundColor: surface,
+              border: `1px solid ${border}`,
               borderRadius: "4px",
               padding: "4px 8px",
-              color: "hsl(var(--fg-default))",
+              color: fg,
               fontSize: 12,
             }}
-            labelStyle={{ color: "hsl(var(--fg-muted))" }}
+            labelStyle={{ color: fgMuted }}
             formatter={(value) => [`${value} events`, "Count"]}
             labelFormatter={(label) => `${label}`}
           />
           <Bar
             dataKey="count"
-            fill="hsl(var(--accent-500))"
+            fill={accent}
             radius={[2, 2, 0, 0]}
             className="cursor-pointer"
             onClick={(_data, index) => {
@@ -122,11 +140,7 @@ export function TimelineSparkline({
             {buckets.map((bucket, index) => (
               <Cell
                 key={`bar-${bucket.timestamp}-${index}`}
-                fill={
-                  bucket.count > maxCount * 0.7
-                    ? "hsl(var(--danger-500))"
-                    : "hsl(var(--accent-500))"
-                }
+                fill={bucket.count > maxCount * 0.7 ? danger : accent}
               />
             ))}
           </Bar>

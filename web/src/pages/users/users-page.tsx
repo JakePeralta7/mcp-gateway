@@ -13,7 +13,7 @@ import { Dialog } from "@ui";
 import { ApiErrorView } from "@ui";
 import { Field, Input } from "@ui";
 import { EmptyState } from "@ui";
-import { PageHeader } from "@ui";
+import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { Switch } from "@ui";
 import { type Column } from "@ui";
@@ -85,55 +85,52 @@ export function UsersPage() {
   ];
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Users"
-        description="Manage OIDC-authenticated users and their access"
-      />
-
-      <ResourceCard
-        title="Users"
-        caption="Users"
-        countLabel={
-          users.isError
-            ? "—"
-            : `${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`
-        }
-        columns={columns}
-        data={users.data ?? []}
-        keyExtractor={(u) => u.id}
-        loading={users.isLoading}
-        error={users.error}
-        onRetry={() => users.refetch()}
-        emptyState={
-          <EmptyState
-            icon={<Users className="h-8 w-8" />}
-            title="No users yet"
-            description="Users appear here after they log in with OIDC for the first time."
-          />
-        }
-      />
-
-      {editing ? (
-        <EditUserDialog
-          userId={editing.id}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            toast("success", "User updated");
-            setEditing(null);
-          }}
+    <PageLayout title="Users" subtitle="Manage OIDC-authenticated users and their access">
+      <div className="flex flex-col gap-6">
+          <ResourceCard
+          title="Users"
+          caption="Users"
+          countLabel={
+            users.isError
+              ? "—"
+              : `${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`
+          }
+          columns={columns}
+          data={users.data ?? []}
+          keyExtractor={(u) => u.id}
+          loading={users.isLoading}
+          error={users.error}
+          onRetry={() => users.refetch()}
+          emptyState={
+            <EmptyState
+              icon={<Users className="h-8 w-8" />}
+              title="No users yet"
+              description="Users appear here after they log in with OIDC for the first time."
+            />
+          }
         />
-      ) : null}
 
-      <DeleteDialog
-        target={deleting}
-        onClose={() => setDeleting(null)}
-        mutation={deleteUser}
-        title={(u) => `Delete ${u.username}?`}
-        description="This removes the user, their sessions, and all their workspace memberships. This cannot be undone."
-        successMessage="User deleted"
-      />
-    </div>
+        {editing ? (
+          <EditUserDialog
+            userId={editing.id}
+            onClose={() => setEditing(null)}
+            onSaved={() => {
+              toast("success", "User updated");
+              setEditing(null);
+            }}
+          />
+        ) : null}
+
+        <DeleteDialog
+          target={deleting}
+          onClose={() => setDeleting(null)}
+          mutation={deleteUser}
+          title={(u) => `Delete ${u.username}?`}
+          description="This removes the user, their sessions, and all their workspace memberships. This cannot be undone."
+          successMessage="User deleted"
+        />
+      </div>
+    </PageLayout>
   );
 }
 

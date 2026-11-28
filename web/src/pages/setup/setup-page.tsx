@@ -18,7 +18,7 @@ import { ConfigField, validateConfigValue } from "../../components/config/config
 import { Button } from "@ui";
 import { ConflictPanel, ApiErrorView } from "@ui";
 import { Field, Input } from "@ui";
-import { Spinner } from "@ui";
+import { LoadingSpinner } from "@ui";
 import { RevisionBadge } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
@@ -46,13 +46,7 @@ export function SetupPage() {
   const bootstrapStatus = useBootstrapStatus();
   const me = useMe();
 
-  if (status.isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <Spinner />
-      </div>
-    );
-  }
+  if (status.isLoading) return <LoadingSpinner fullPage />;
 
   if (status.isError) {
     return (
@@ -337,11 +331,11 @@ function ConfigStep({
       wide
     >
       {config.isLoading ? (
-        <Spinner />
+        <LoadingSpinner />
       ) : config.isError ? (
         <ApiErrorView error={config.error} title="Could not load configuration" onRetry={() => void config.refetch()} />
       ) : (
-        <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
+        <div className="flex max-h-120 flex-col gap-3 overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-fg-muted">
               Choose how agents authenticate and where audit logs are written. You can change

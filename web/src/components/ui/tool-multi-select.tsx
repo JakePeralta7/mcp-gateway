@@ -63,7 +63,7 @@ export function ToolMultiSelect({
         <PopoverPrimitive.Content
           align="start"
           sideOffset={6}
-          className="z-50 min-w-[220px] rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
+          className="z-dropdown min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
         >
           <div className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted">
             <CheckboxField

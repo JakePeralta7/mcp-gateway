@@ -2,6 +2,20 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { themeInitScript } from "./ui-components/src/theme-init.ts";
+
+const THEME_STORAGE_KEY = "mcp-gateway:theme";
+
+/** Injects the shared pre-paint theme bootstrap with the gateway's storage key. */
+function gatewayThemeInit() {
+  return {
+    name: "gateway-theme-init",
+    transformIndexHtml(html: string) {
+      const script = `<script>${themeInitScript({ storageKey: THEME_STORAGE_KEY })}</script>`;
+      return html.replace("<!-- theme-init -->", script);
+    },
+  };
+}
 
 // Docs Markdown lives in the repo's docs/content/ directory (outside web/), so
 // the dev server needs permission to read one level up.
@@ -11,7 +25,7 @@ const rootReact = fileURLToPath(new URL("./node_modules/react", import.meta.url)
 const rootReactDom = fileURLToPath(new URL("./node_modules/react-dom", import.meta.url));
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [gatewayThemeInit(), react(), tailwindcss()],
   resolve: {
     // Sources imported from the ui-components submodule resolve their peer deps
     // from the submodule's own node_modules unless explicitly deduped; a second

@@ -4,7 +4,7 @@ import { useDeleteWorkspace, useMe, useWorkspacesForCurrentUser } from "../../ap
 import type { WorkspaceOut } from "../../api/types";
 import { Button } from "@ui";
 import { EmptyState } from "@ui";
-import { PageHeader } from "@ui";
+import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { type Column } from "@ui";
 import { formatDateTime } from "../../lib/utils";
@@ -96,70 +96,70 @@ export function WorkspacesPage() {
   ];
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Workspaces"
-        description="Isolated groups of MCP servers, roles, and agents"
-        actions={
-          me.data ? (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Create workspace
-            </Button>
-          ) : undefined
-        }
-      />
-
-      <ResourceCard
-        title="Workspaces"
-        caption="Workspaces"
-        countLabel={workspaces.isError ? "—" : `${workspaces.data?.length ?? 0} workspace(s)`}
-        columns={columns}
-        data={workspaces.data ?? []}
-        keyExtractor={(w) => w.id}
-        loading={workspaces.isLoading}
-        error={workspaces.error}
-        onRetry={() => workspaces.refetch()}
-        emptyState={
-          <EmptyState
-            icon={<Layers className="h-8 w-8" />}
-            title="No workspaces yet"
-            description="Create a workspace to organize MCP servers, roles, and agents."
-            action={
-              me.data ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
-                  Create workspace
-                </Button>
-              ) : undefined
-            }
-          />
-        }
-      />
-
-      {me.data ? <WorkspaceFormDialog open={createOpen} onOpenChange={setCreateOpen} /> : null}
-
-      {isAdmin && editing ? (
-        <WorkspaceFormDialog
-          open
-          onOpenChange={(open) => !open && setEditing(null)}
-          workspace={editing}
+    <PageLayout
+      title="Workspaces"
+      subtitle="Isolated groups of MCP servers, roles, and agents"
+      actions={
+        me.data ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Create workspace
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-6">
+          <ResourceCard
+          title="Workspaces"
+          caption="Workspaces"
+          countLabel={workspaces.isError ? "—" : `${workspaces.data?.length ?? 0} workspace(s)`}
+          columns={columns}
+          data={workspaces.data ?? []}
+          keyExtractor={(w) => w.id}
+          loading={workspaces.isLoading}
+          error={workspaces.error}
+          onRetry={() => workspaces.refetch()}
+          emptyState={
+            <EmptyState
+              icon={<Layers className="h-8 w-8" />}
+              title="No workspaces yet"
+              description="Create a workspace to organize MCP servers, roles, and agents."
+              action={
+                me.data ? (
+                  <Button size="sm" onClick={() => setCreateOpen(true)}>
+                    Create workspace
+                  </Button>
+                ) : undefined
+              }
+            />
+          }
         />
-      ) : null}
 
-      {sharing ? (
-        <WorkspaceSharingDialog workspace={sharing} onClose={() => setSharing(null)} />
-      ) : null}
+        {me.data ? <WorkspaceFormDialog open={createOpen} onOpenChange={setCreateOpen} /> : null}
 
-      <DeleteDialog
-        target={isAdmin ? deleting : null}
-        onClose={() => setDeleting(null)}
-        mutation={deleteWorkspace}
-        title={(w) => `Delete ${w.name}?`}
-        description={(w) =>
-          `All MCP servers, roles, and agents in "${w.name}" will be permanently removed, along with their containers and persistent data volumes.`
-        }
-        successMessage="Workspace deleted"
-      />
-    </div>
+        {isAdmin && editing ? (
+          <WorkspaceFormDialog
+            open
+            onOpenChange={(open) => !open && setEditing(null)}
+            workspace={editing}
+          />
+        ) : null}
+
+        {sharing ? (
+          <WorkspaceSharingDialog workspace={sharing} onClose={() => setSharing(null)} />
+        ) : null}
+
+        <DeleteDialog
+          target={isAdmin ? deleting : null}
+          onClose={() => setDeleting(null)}
+          mutation={deleteWorkspace}
+          title={(w) => `Delete ${w.name}?`}
+          description={(w) =>
+            `All MCP servers, roles, and agents in "${w.name}" will be permanently removed, along with their containers and persistent data volumes.`
+          }
+          successMessage="Workspace deleted"
+        />
+      </div>
+    </PageLayout>
   );
 }

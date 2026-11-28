@@ -14,7 +14,7 @@ import {
   EmptyState,
   Field,
   Input,
-  PageHeader,
+  PageLayout,
   Textarea,
   type Column,
 } from "@ui";
@@ -86,22 +86,20 @@ export function TrustedCAsPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6">
-      <PageHeader
-        title="Trusted CA Certificates"
-        description="Custom certificate authorities used for TLS verification."
-      />
-
+    <PageLayout
+      title="Trusted CA Certificates"
+      subtitle="Custom certificate authorities used for TLS verification."
+      actions={
+        <Button size="sm" onClick={() => setAddOpen(true)}>
+          <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          Add CA
+        </Button>
+      }
+    >
       <Card>
         <CardHeader
           title="Certificates"
           description="CAs used when verifying TLS for OIDC providers and HTTP MCPs."
-          actions={
-            <Button size="sm" onClick={() => setAddOpen(true)}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              Add CA
-            </Button>
-          }
         />
         <CardBody>
           {cas.isError ? (
@@ -168,7 +166,7 @@ export function TrustedCAsPage() {
           </div>
         </Dialog>
       ) : null}
-    </div>
+    </PageLayout>
   );
 }
 

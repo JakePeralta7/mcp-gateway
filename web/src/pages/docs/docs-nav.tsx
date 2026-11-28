@@ -63,7 +63,7 @@ function SectionHeader({
     >
       <ChevronRight
         className={cn(
-          "h-3.5 w-3.5 text-fg-subtle transition-transform duration-150",
+          "h-3.5 w-3.5 text-fg-subtle transition-transform duration-fast",
           isOpen && "rotate-90",
         )}
         aria-hidden="true"

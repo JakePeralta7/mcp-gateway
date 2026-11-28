@@ -1,4 +1,4 @@
-import { Bot, Copy, KeyRound, Link, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Bot, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   useAgents,
@@ -13,17 +13,15 @@ import type { AgentOut } from "../../api/types";
 import { Button } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
 import { EmptyState } from "@ui";
-import { PageHeader } from "@ui";
+import { CopyButton, PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
 import { Switch } from "@ui";
 import { type Column } from "@ui";
-import { useCopy } from "../../lib/use-copy";
 import { absoluteUrl, formatDateTime, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { AgentFormDialog } from "./agent-form-dialog";
 
 export function AgentsPage() {
-  const { copy } = useCopy();
   const { workspace } = useWorkspace();
   const { canManage } = useWorkspaceRole(workspace?.id);
   const { isAdmin } = useAuthRole();
@@ -98,14 +96,10 @@ export function AgentsPage() {
       cell: (a) => {
         const mcpUrl = a.mcp_url ? absoluteUrl(a.mcp_url) : "";
         return mcpUrl ? (
-          <button
-            className="inline-flex items-center gap-1 text-xs text-accent-600 hover:underline"
-            onClick={() => copy(mcpUrl)}
-            title="Copy MCP URL"
-          >
-            <Link className="h-3 w-3" />
-            {truncate(mcpUrl, 40)}
-          </button>
+          <div className="flex items-center gap-1 text-xs text-accent-600">
+            <span className="truncate">{truncate(mcpUrl, 40)}</span>
+            <CopyButton value={mcpUrl} label="MCP URL" />
+          </div>
         ) : (
           <span className="text-xs text-fg-subtle">—</span>
         );
@@ -184,108 +178,103 @@ export function AgentsPage() {
   ];
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Agents"
-        description="MCP clients granted access to gateway tools"
-        actions={
-          canManage ? (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Add agent
-            </Button>
-          ) : undefined
-        }
-      />
-
-      <ResourceCard
-        title="Agents"
-        caption="Agents"
-        countLabel={agents.isError ? "—" : `${agents.data?.length ?? 0} agent(s)`}
-        columns={columns}
-        data={agents.data ?? []}
-        keyExtractor={(a) => a.id}
-        loading={agents.isLoading}
-        error={agents.error}
-        onRetry={() => agents.refetch()}
-        emptyState={
-          <EmptyState
-            icon={<Bot className="h-8 w-8" />}
-            title="No agents yet"
-            description="Create an agent and assign policies so it can call gateway tools."
-            action={
-              canManage ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
-                  Add agent
-                </Button>
-              ) : undefined
-            }
-          />
-        }
-      />
-
-      <AgentFormDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onSaved={(apiKey) => {
-          if (apiKey) setNewKey(apiKey);
-        }}
-      />
-
-      {editing ? (
-        <AgentFormDialog
-          open
-          onOpenChange={(open) => !open && setEditing(null)}
-          agent={editing}
-          onSaved={() => {}}
+    <PageLayout
+      title="Agents"
+      subtitle="MCP clients granted access to gateway tools"
+      actions={
+        canManage ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Add agent
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-6">
+          <ResourceCard
+          title="Agents"
+          caption="Agents"
+          countLabel={agents.isError ? "—" : `${agents.data?.length ?? 0} agent(s)`}
+          columns={columns}
+          data={agents.data ?? []}
+          keyExtractor={(a) => a.id}
+          loading={agents.isLoading}
+          error={agents.error}
+          onRetry={() => agents.refetch()}
+          emptyState={
+            <EmptyState
+              icon={<Bot className="h-8 w-8" />}
+              title="No agents yet"
+              description="Create an agent and assign policies so it can call gateway tools."
+              action={
+                canManage ? (
+                  <Button size="sm" onClick={() => setCreateOpen(true)}>
+                    Add agent
+                  </Button>
+                ) : undefined
+              }
+            />
+          }
         />
-      ) : null}
 
-      <DeleteDialog
-        target={deleting}
-        onClose={() => setDeleting(null)}
-        mutation={deleteAgent}
-        title={(a) => `Delete ${a.name}?`}
-        description={(a) => `Agent "${a.name}" will be removed and its API key revoked.`}
-        successMessage="Agent deleted"
-      />
-
-      {rotateTarget ? (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => !open && setRotateTarget(null)}
-          title={`Rotate key for ${rotateTarget.name}?`}
-          description="The current API key will be invalidated immediately."
-          confirmLabel="Rotate key"
-          loading={rotating}
-          onConfirm={async () => {
-            const result = await rotate(rotateTarget.id);
-            if (result) {
-              setNewKey(result.api_key);
-              setRotateTarget(null);
-            }
+        <AgentFormDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onSaved={(apiKey) => {
+            if (apiKey) setNewKey(apiKey);
           }}
         />
-      ) : null}
 
-      {newKey ? (
-        <Dialog
-          open
-          onOpenChange={(open) => !open && setNewKey(null)}
-          title="API key"
-          description="Copy this key now. It will not be shown again."
-          footer={
-            <Button onClick={() => copy(newKey)}>
-              <Copy className="h-4 w-4" />
-              Copy key
-            </Button>
-          }
-        >
-          <div className="rounded-md border border-border-default bg-bg-inset p-3">
-            <code className="block break-all font-mono text-xs text-fg">{newKey}</code>
-          </div>
-        </Dialog>
-      ) : null}
-    </div>
+        {editing ? (
+          <AgentFormDialog
+            open
+            onOpenChange={(open) => !open && setEditing(null)}
+            agent={editing}
+            onSaved={() => {}}
+          />
+        ) : null}
+
+        <DeleteDialog
+          target={deleting}
+          onClose={() => setDeleting(null)}
+          mutation={deleteAgent}
+          title={(a) => `Delete ${a.name}?`}
+          description={(a) => `Agent "${a.name}" will be removed and its API key revoked.`}
+          successMessage="Agent deleted"
+        />
+
+        {rotateTarget ? (
+          <ConfirmDialog
+            open
+            onOpenChange={(open) => !open && setRotateTarget(null)}
+            title={`Rotate key for ${rotateTarget.name}?`}
+            description="The current API key will be invalidated immediately."
+            confirmLabel="Rotate key"
+            loading={rotating}
+            onConfirm={async () => {
+              const result = await rotate(rotateTarget.id);
+              if (result) {
+                setNewKey(result.api_key);
+                setRotateTarget(null);
+              }
+            }}
+          />
+        ) : null}
+
+        {newKey ? (
+          <Dialog
+            open
+            onOpenChange={(open) => !open && setNewKey(null)}
+            title="API key"
+            description="Copy this key now. It will not be shown again."
+            footer={<CopyButton value={newKey} label="API key" showLabel />}
+          >
+            <div className="rounded-md border border-border-default bg-bg-inset p-3">
+              <code className="block break-all font-mono text-xs text-fg">{newKey}</code>
+            </div>
+          </Dialog>
+        ) : null}
+      </div>
+    </PageLayout>
   );
 }

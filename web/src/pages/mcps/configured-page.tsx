@@ -46,7 +46,7 @@ import { Input, Select } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { StatusBadge } from "@ui";
 import { Switch } from "@ui";
-import { type Column } from "@ui";
+import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { getMcpIcon } from "../../lib/mcp-icons";
@@ -364,7 +364,7 @@ export function ConfiguredPage() {
               }`
             : null);
         return (
-          <div className="flex min-w-0 max-w-[28rem] items-start gap-2.5">
+          <div className="flex min-w-0 max-w-112 items-start gap-2.5">
             <Icon name={getMcpIcon(p.catalog_key ?? p.name)} category="mcp" size={20} className="mt-0.5 shrink-0" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -411,7 +411,7 @@ export function ConfiguredPage() {
       cell: (p) => {
         const op = lastOps[p.id];
         return (
-          <div className="flex min-w-[11rem] flex-col gap-1">
+          <div className="flex min-w-44 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge status={effectiveStatus(p)} />
               {!p.enabled ? <span className="text-xs text-fg-muted">intentional</span> : null}
@@ -1043,6 +1043,36 @@ function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) 
   );
 }
 
+const eventColumns: Column<McpConnectionEventOut>[] = [
+  {
+    id: "ts",
+    header: "Time",
+    cell: (event) => (
+      <span className="whitespace-nowrap text-fg-muted">{new Date(event.ts).toLocaleString()}</span>
+    ),
+  },
+  { id: "operation", header: "Operation", cell: (event) => event.operation },
+  {
+    id: "status",
+    header: "Status",
+    cell: (event) => (
+      <Badge
+        variant={
+          event.status === "ok" ? "success" : event.status === "error" ? "danger" : "warning"
+        }
+      >
+        {event.status}
+      </Badge>
+    ),
+  },
+  {
+    id: "code",
+    header: "Code",
+    cell: (event) => <span className="font-mono text-xs text-fg-muted">{event.code}</span>,
+  },
+  { id: "message", header: "Message", cell: (event) => <span className="text-fg-muted">{event.message}</span> },
+];
+
 function EventsTable({
   events,
   loading,
@@ -1065,33 +1095,12 @@ function EventsTable({
   }
   return (
     <div className="overflow-x-auto rounded border border-border-default">
-      <table className="w-full min-w-[720px] text-sm">
-        <caption className="sr-only">Recent MCP connection events</caption>
-        <thead className="bg-bg-muted/40">
-          <tr className="border-b border-border-default">
-            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Time</th>
-            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Operation</th>
-            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Status</th>
-            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Code</th>
-            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Message</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((event) => (
-            <tr key={event.id} className="border-b border-border-default last:border-0 align-top">
-              <td className="whitespace-nowrap px-3 py-2 text-fg-muted">{new Date(event.ts).toLocaleString()}</td>
-              <td className="px-3 py-2 text-fg">{event.operation}</td>
-              <td className="px-3 py-2">
-                <Badge variant={event.status === "ok" ? "success" : event.status === "error" ? "danger" : "warning"}>
-                  {event.status}
-                </Badge>
-              </td>
-              <td className="px-3 py-2 font-mono text-xs text-fg-muted">{event.code}</td>
-              <td className="break-words px-3 py-2 text-fg-muted">{event.message}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <DataTable
+        data={events}
+        columns={eventColumns}
+        keyExtractor={(event) => event.id}
+        caption="Recent MCP connection events"
+      />
     </div>
   );
 }
