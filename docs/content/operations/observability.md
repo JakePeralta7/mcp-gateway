@@ -19,6 +19,10 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 | `gateway_mcp_phase_duration_seconds` | histogram | `workspace`, `mcp`, `phase`, `status` | Connection phases |
 | `gateway_mcp_status` | gauge | `workspace`, `mcp` | 1 connected, 0 stopped, -1 error |
 | `gateway_mcp_connection_events_total` | counter | `workspace`, `mcp`, `event`, `status` | Lifecycle events |
+| `gateway_mcp_leases_owned` | gauge | `owner` | MCP runtimes leased by this replica |
+| `gateway_mcp_non_owner_responses_total` | counter | `workspace` | Retryable 503s from another replica owning the runtime |
+| `gateway_notifier_healthy` | gauge | `channel` | LISTEN connection health (`1`/`0`) |
+| `gateway_notifier_reconnects_total` | counter | `channel` | LISTEN reconnect attempts |
 | `gateway_audit_write_total` | counter | `status` (`ok`/`spooled`) | Audit inserts vs spooled rows |
 | `gateway_audit_write_duration_seconds` | histogram | — | Audit insert latency |
 | `gateway_audit_spool_size` | gauge | — | Buffered audit rows awaiting relay |
@@ -44,19 +48,29 @@ distinguishable from a slow downstream `initialize` in dashboards.
 
 ## OpenTelemetry traces
 
-Set an OTLP endpoint to ship spans to a collector:
+Set an OTLP endpoint in **Settings → Monitoring & audit** (stored in Postgres,
+not in an environment variable) to ship spans to a collector. The shipped Compose
+stack includes a Jaeger all-in-one service on `mcp-gateway-net`:
 
-```env
-GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
-GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL=grpc   # grpc (default) | http
-GATEWAY_ENVIRONMENT=production
-```
+| Setting | Value for the shipped Jaeger |
+| --- | --- |
+| `otel_exporter_otlp_endpoint` | `http://jaeger:4318/v1/traces` |
+| `otel_exporter_otlp_protocol` | `http` |
 
-When no endpoint is set, spans are written to the console — convenient for
-local development, noisy in production.
+Both settings require a gateway restart. Jaeger's UI is at
+`http://localhost:16686`; the OTLP receiver is internal to the Compose network
+(4317 gRPC, 4318 HTTP) unless you publish those ports yourself.
+
+When no endpoint is set, spans are still created (instrumentation and the
+Prometheus reader stay active) but nothing is exported. There is deliberately
+no console exporter: serialising every span to stdout saturates a CPU core
+under HTTPX/SQLAlchemy/asyncio auto-instrumentation.
 
 Auto-instrumentation covers FastAPI, SQLAlchemy (async), HTTPX, asyncio and
-logging. Custom helpers in `src/mcp_gateway/telemetry.py` add:
+logging. It is initialized before the FastAPI app is constructed, and its
+Prometheus reader publishes OTel instruments to the same registry as the gateway
+metrics above, so all series appear on `/metrics`. Custom helpers in
+`src/mcp_gateway/telemetry.py` add:
 
 | Span | When |
 | --- | --- |
@@ -75,8 +89,20 @@ adds the active trace id when tracing is enabled.
 
 ## Related scaling behaviour
 
-- **Audit writer** — every replica can insert; only the Postgres advisory-lock
-  leader drains the local JSONL spool.
+- **Config and catalog** — every replica listens for Postgres `NOTIFY`, polls
+  the singleton revision rows as a correctness fallback, and exports listener
+  health/reconnect metrics. Notifications are the fast path; polling converges
+  a snapshot after a lost notification or a long LISTEN outage.
+- **MCP runtime ownership** — a 30-second Postgres lease makes one replica the
+  owner of each MCP's container and local session. The owner renews it on every
+  5-second reconcile tick. A request reaching another replica gets `503` with
+  `Retry-After: 5` and the owner hint; point your load balancer at the owner or
+  retry until the lease is re-elected.
+- **Audit writer** — every replica inserts directly, keeps its own spool file,
+  and drains it independently every 30 seconds; there is no cluster-wide drain
+  leader. Spool replay renames the active file to `.draining-<uuid>` first,
+  checkpoints successful rows, and folds any leftover draining file back in at
+  startup. Replay is at-least-once, so ClickHouse inserts must stay idempotent.
 - **HITL approvals** — decisions are broadcast with Postgres `NOTIFY` on
   `mcp_gateway_approvals`, so a decision served by any replica wakes the
   waiting call immediately. A 1-second fallback poll bounds missed

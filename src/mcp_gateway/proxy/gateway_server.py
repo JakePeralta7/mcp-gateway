@@ -52,19 +52,17 @@ class GatewayServer:
             cache,
             settings=resolve_proxy_settings(settings, **legacy),
         )
-        self.server = Server("mcp-gateway", version="0.1.0")
-        self._register_handlers()
+        async def _list_tools(
+            _ctx: Any, _params: types.PaginatedRequestParams | None
+        ) -> types.ListToolsResult:
+            tools = await self.gatekeeper.list_tools(current_principal.get())
+            return types.ListToolsResult(tools=tools)
 
-    # -- handlers ---------------------------------------------------------
-
-    def _register_handlers(self) -> None:
-        @self.server.list_tools()
-        async def _list_tools(_req: types.ListToolsRequest) -> list[types.Tool]:
-            return await self.gatekeeper.list_tools(current_principal.get())
-
-        async def _call_tool(req: types.CallToolRequest) -> types.ServerResult:
-            name = req.params.name
-            arguments = req.params.arguments or {}
+        async def _call_tool(
+            _ctx: Any, params: types.CallToolRequestParams
+        ) -> types.CallToolResult:
+            name = params.name
+            arguments = params.arguments or {}
             principal = current_principal.get()
             info = current_request_info.get() or {"ip": None, "user_agent": None}
             if principal is None:
@@ -85,7 +83,12 @@ class GatewayServer:
                 )
             return outcome.result
 
-        self.server.request_handlers[types.CallToolRequest] = _call_tool
+        self.server = Server(
+            "mcp-gateway",
+            version="0.1.0",
+            on_list_tools=_list_tools,
+            on_call_tool=_call_tool,
+        )
 
     async def _record_call_audit(
         self,

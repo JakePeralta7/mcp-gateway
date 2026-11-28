@@ -12,7 +12,7 @@ directly or through the call-tool proxy. Ranking and serialization reuse
 FastMCP's search primitives (``_search`` / ``_BM25Index`` /
 ``_extract_searchable_text`` / ``serialize_tools_for_output_*``) so the gateway
 stays behaviourally consistent with FastMCP servers. This couples us to
-FastMCP internals; ``pyproject.toml`` pins ``fastmcp>=3.4,<4`` and
+FastMCP internals; ``pyproject.toml`` pins ``fastmcp>=4.2.4,<5`` and
 ``tests/e2e/test_tool_search.py`` guards the private API.
 """
 
@@ -50,7 +50,7 @@ def synthetic_tools() -> list[types.Tool]:
                 "and return the full definitions of the matching tools. Call a "
                 f"returned tool by its exact name, directly or via {GATEWAY_CALL_TOOL}."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -67,7 +67,7 @@ def synthetic_tools() -> list[types.Tool]:
                 "Execute a tool previously discovered via "
                 f"{GATEWAY_SEARCH_TOOL}, by its exact name."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "Exact tool name."},
@@ -89,7 +89,7 @@ def _to_fastmcp(tool: types.Tool) -> FastMCPTool:
     return FastMCPTool(
         name=tool.name,
         description=tool.description,
-        parameters=tool.inputSchema,
+        parameters=tool.input_schema,
     )
 
 

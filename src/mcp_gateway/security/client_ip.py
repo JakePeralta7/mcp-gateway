@@ -3,7 +3,7 @@
 The ASGI ``client`` tuple is the immediate TCP peer.  Behind nginx/traefik/
 haproxy that is always the proxy, which breaks per-IP rate limiting, audit
 trail IPs, and ``allowed_ips`` RBAC (H3).  ``X-Forwarded-For`` is honoured
-only when the peer itself is listed in ``GATEWAY_TRUSTED_PROXIES``; the chain
+only when the peer itself is listed in the ``trusted_proxies`` setting; the chain
 is then walked right-to-left past trusted hops so the first *untrusted* hop
 wins and a direct client cannot spoof its address by sending its own header.
 """
@@ -37,7 +37,7 @@ def _trusted_networks(spec: str) -> tuple[_Network, ...]:
         except ValueError:
             # Bad config must not silently widen trust; log-and-skip keeps the
             # remaining entries working while ignoring the typo.
-            logger.warning("Ignoring invalid GATEWAY_TRUSTED_PROXIES entry %r", entry)
+            logger.warning("Ignoring invalid trusted_proxies entry %r", entry)
     return tuple(networks)
 
 
@@ -53,7 +53,7 @@ def resolve_client_ip(
     """Return the client IP, honouring X-Forwarded-For only from trusted peers.
 
     ``peer`` is the direct TCP peer, ``forwarded_for`` the raw (comma-joined)
-    header value, ``trusted_proxies`` the ``GATEWAY_TRUSTED_PROXIES`` spec.
+    header value, ``trusted_proxies`` the configured proxy CIDR list.
     """
     if not peer:
         return None

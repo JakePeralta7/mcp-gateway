@@ -3,10 +3,10 @@ import { useAuthRole, useCreateAgent, useUpdateAgent, useUsers } from "../../api
 import type { AgentOut } from "../../api/types";
 import { errorDetail } from "../../lib/utils";
 import { useToast } from "../../components/ui/toast";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { Field, Input } from "../../components/ui/field";
-import { Switch } from "../../components/ui/switch";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { Field, Input } from "@ui";
+import { Switch } from "@ui";
 import { useWorkspace } from "../../contexts/workspace-context";
 
 export function AgentFormDialog({
@@ -25,7 +25,8 @@ export function AgentFormDialog({
   const createAgent = useCreateAgent();
   const updateAgent = useUpdateAgent();
   const { isAdmin } = useAuthRole();
-  const { data: users } = useUsers();
+  // /api/admin/users is superadmin-only; non-admins don't need the owner picker.
+  const { data: users } = useUsers(isAdmin);
   const isEdit = agent !== undefined;
   const [saving, setSaving] = useState(false);
 
@@ -124,7 +125,7 @@ export function AgentFormDialog({
             className="rounded-md border border-border-default bg-bg-inset px-3 py-2 text-sm text-fg"
           >
             <option value="api_key">API Key</option>
-            <option value="oidc">OIDC (Keycloak)</option>
+            <option value="oidc">OIDC</option>
           </select>
           <p className="text-xs text-fg-muted">
             {authType === "api_key"

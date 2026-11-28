@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 _TEST_DB_URL = os.environ.get(
@@ -13,20 +15,20 @@ _TEST_DB_URL = os.environ.get(
     "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test",
 )
 _TEST_CH_URL = os.environ.get("GATEWAY_TEST_CLICKHOUSE_URL", "http://127.0.0.1:8123")
+_TEST_SPOOL_DIR = str(Path(tempfile.gettempdir()) / "mcp_gateway_audit_spool_test")
 
-os.environ["GATEWAY_DATABASE_URL"] = _TEST_DB_URL
-os.environ["GATEWAY_CLICKHOUSE_URL"] = _TEST_CH_URL
-os.environ["GATEWAY_CLICKHOUSE_DATABASE"] = "gateway_test"
-os.environ["GATEWAY_AUDIT_SPOOL_DIR"] = os.path.join(
-    os.environ.get("TEMP", "/tmp"), "mcp_gateway_audit_spool_test"
+# The suite uses the real bootstrap contract: a TOML file with the test DSN and
+# a fixed master key. No GATEWAY_* application env vars exist any more.
+_BOOTSTRAP_PATH = Path(tempfile.gettempdir()) / f"mcp-gateway-test-bootstrap-{os.getpid()}.toml"
+_BOOTSTRAP_PATH.write_text(
+    '[bootstrap]\n'
+    f'database_url = "{_TEST_DB_URL}"\n'
+    'master_key = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="\n',
+    encoding="utf-8",
 )
-os.environ["GATEWAY_FRONTEND_MODE"] = "dist"
-os.environ["GATEWAY_MCP_HEARTBEAT_INTERVAL_SECONDS"] = "1"
-# Force api_key mode so a developer's .env (shipped compose uses oauth2) cannot
-# leak into the suite; tests that exercise OAuth construct the app explicitly.
-os.environ["GATEWAY_AGENT_AUTH_MODE"] = "api_key"
+os.environ["MCP_GATEWAY_BOOTSTRAP"] = _BOOTSTRAP_PATH.as_posix()
 
-# ruff: noqa: E402  (app imports must come after GATEWAY_* env vars are set)
+# ruff: noqa: E402  (app imports must come after the bootstrap file is written)
 
 import pytest
 from fastapi.testclient import TestClient
@@ -94,10 +96,8 @@ async def _reset_clickhouse() -> None:
     # they cannot drain into this test's table mid-run.
     from pathlib import Path
 
-    spool_file = (
-        Path(os.environ["GATEWAY_AUDIT_SPOOL_DIR"]) / "mcp_gateway_audit_spool.jsonl"
-    )
-    spool_file.unlink(missing_ok=True)
+    for spool_file in Path(_TEST_SPOOL_DIR).glob("mcp_gateway_audit_spool*.jsonl*"):
+        spool_file.unlink(missing_ok=True)
 
 
 async def _reset_db() -> None:
@@ -126,6 +126,33 @@ async def _reset_db() -> None:
             await conn.execute(text(f'CREATE TYPE "{name}" AS ENUM ({labels})'))
 
         await conn.run_sync(models.Base.metadata.create_all)
+
+        # Seed the DB config the suite needs. config_state being present stops
+        # ConfigStore from seeding env/default values; only these overrides are
+        # loaded, everything else falls back to static defaults.
+        await conn.execute(
+            models.ConfigState.__table__.insert().values(id=1, revision=1)
+        )
+        test_config = {
+            "clickhouse_url": _TEST_CH_URL,
+            "clickhouse_database": "gateway_test",
+            "audit_spool_dir": _TEST_SPOOL_DIR,
+            "frontend_mode": "dist",
+            "mcp_heartbeat_interval_seconds": 1.0,
+            "agent_auth_mode": "api_key",
+        }
+        await conn.execute(
+            models.AppConfig.__table__.insert(),
+            [
+                {
+                    "key": key,
+                    "value": value,
+                    "revision": 1,
+                    "updated_by": "test",
+                }
+                for key, value in test_config.items()
+            ],
+        )
 
         # Mark the schema as fully migrated so the app's startup migration is a no-op.
         await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
@@ -313,6 +340,10 @@ def login_oidc_user(client: TestClient, user_id: int) -> None:
             return await create_user_session(db, user, ip="127.0.0.1", user_agent="test")
 
     raw = asyncio.run(_login())
+    # Replace any admin/previous-user session; httpx keeps cookies with the
+    # same name but different domain/path attributes, which would otherwise let
+    # the stale admin session win in current_user_or_admin().
+    client.cookies.clear()
     client.cookies.set(settings.session_cookie_name, raw)
 
 

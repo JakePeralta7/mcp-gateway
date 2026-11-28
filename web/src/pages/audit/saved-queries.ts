@@ -22,72 +22,67 @@ const DEFAULT_QUERIES: SavedQuery[] = [
   {
     id: "all",
     name: "All Logs",
-    query: "SELECT * FROM audit_logs ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "errors",
     name: "Errors",
-    query: "SELECT * FROM audit_logs WHERE severity = 'error' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE severity = 'error' ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "warnings_errors",
     name: "Warnings & Errors",
-    query:
-      "SELECT * FROM audit_logs WHERE severity IN ('warning', 'error') ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE severity IN ('warning', 'error') ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "tool_activity",
     name: "Tool Activity",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "slow_tools",
     name: "Slow Tool Calls",
-    query:
-      "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND duration_ms >= 5000 ORDER BY duration_ms DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND duration_ms >= 5000 ORDER BY duration_ms DESC",
     createdAt: 0,
   },
   {
     id: "denied_calls",
     name: "Denied Tool Calls",
-    query:
-      "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND action IN ('deny', 'unavailable') ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND action IN ('deny', 'unavailable') ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "authentication",
     name: "Authentication",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'authentication' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'authentication' ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "config_changes",
     name: "Config Changes",
-    query:
-      "SELECT * FROM audit_logs WHERE dataset IN ('agent_change', 'policy_change', 'workspace_change', 'mcp_change', 'configuration_change') ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset IN ('agent_change', 'policy_change', 'workspace_change', 'mcp_change', 'configuration_change') ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "mcp_operations",
     name: "MCP Operations",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'mcp_operation' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'mcp_operation' ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "approvals",
     name: "Approvals",
-    query:
-      "SELECT * FROM audit_logs WHERE dataset = 'approval_decision' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'approval_decision' ORDER BY ts DESC",
     createdAt: 0,
   },
   {
     id: "cache_operations",
     name: "Cache Operations",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'cache_operation' ORDER BY ts DESC LIMIT 500",
+    query: "SELECT * FROM audit_logs WHERE dataset = 'cache_operation' ORDER BY ts DESC",
     createdAt: 0,
   },
 ];

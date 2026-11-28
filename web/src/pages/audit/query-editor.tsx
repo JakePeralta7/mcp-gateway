@@ -3,15 +3,16 @@ import Editor from "@monaco-editor/react";
 import type { Monaco, OnMount } from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Database, Pencil, Play, Save, Settings2, Trash2, Calendar, Clock } from "lucide-react";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-import { Button } from "../../components/ui/button";
-import { ConfirmDialog, Dialog } from "../../components/ui/dialog";
-import { Field } from "../../components/ui/field";
+import { Card, CardBody, CardHeader } from "@ui";
+import { Button } from "@ui";
+import { ConfirmDialog, Dialog } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Field } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { getAuditColumns } from "../../api/endpoints";
 import { useIsDark } from "../../lib/theme";
 import { useSavedQueries, isDefaultSavedQuery } from "./saved-queries";
-import { TIME_RANGES, applyTimeBounds, type TimeRangeValue } from "./audit-range";
+import { TIME_RANGES, applyTimeBounds, stripLimitOffset, type TimeRangeValue } from "./audit-range";
 
 export function QueryEditor({
   query,
@@ -34,6 +35,10 @@ export function QueryEditor({
   const dark = useIsDark();
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
+  // Monaco captures this command once at mount; keep the latest callback and
+  // pass the live editor value so the shortcut never executes a stale query.
+  const onExecuteRef = useRef(onExecute);
+  onExecuteRef.current = onExecute;
   const { queries, saveQuery, deleteQuery, renameQuery } = useSavedQueries();
 
   const [saveOpen, setSaveOpen] = useState(false);
@@ -92,7 +97,9 @@ export function QueryEditor({
     const toSec = parseDateTimeLocal(customTo);
 
     const currentQuery = editorRef.current?.getValue() ?? query;
-    const nextQuery = applyTimeBounds(currentQuery, {
+    // Strip any existing LIMIT/OFFSET before applying time bounds
+    const sanitizedQuery = stripLimitOffset(currentQuery);
+    const nextQuery = applyTimeBounds(sanitizedQuery, {
       from: fromSec ?? undefined,
       to: toSec ?? undefined,
     });
@@ -128,7 +135,7 @@ export function QueryEditor({
     monacoRef.current = monaco;
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      onExecute();
+      onExecuteRef.current(editor.getValue());
     });
   };
 
@@ -153,7 +160,9 @@ export function QueryEditor({
   };
 
   const handleSelectSaved = (savedQuery: string) => {
-    onQueryChange(savedQuery);
+    // Strip any LIMIT/OFFSET from saved queries as a safety measure
+    const sanitizedQuery = stripLimitOffset(savedQuery);
+    onQueryChange(sanitizedQuery);
     editorRef.current?.focus();
   };
 
@@ -316,7 +325,11 @@ export function QueryEditor({
           {columnsQuery.isLoading ? (
             <p className="mt-2 text-xs text-fg-muted">Loading columns…</p>
           ) : columnsQuery.isError ? (
-            <p className="mt-2 text-xs text-danger-500">Could not load column metadata.</p>
+            <ApiErrorView
+              error={columnsQuery.error}
+              title="Could not load column metadata"
+              onRetry={() => columnsQuery.refetch()}
+            />
           ) : (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {(columnsQuery.data?.columns ?? []).map((column) => (

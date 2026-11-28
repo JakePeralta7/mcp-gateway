@@ -1,169 +1,181 @@
 # Configuration reference
 
-All settings are `GATEWAY_*` environment variables, validated by pydantic-settings.
-Unknown variables are rejected, so a typo fails fast.
+Runtime configuration is stored in Postgres and edited in the admin UI. The
+only out-of-band input is `bootstrap.toml`, which supplies the Postgres DSN and
+the master key used to encrypt secrets. No environment variable (including a
+private prefix), dotenv file, or secret file can override application settings;
+`DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain deployment wiring for the
+container runtime.
 
-> Source of truth: `src/mcp_gateway/config.py`
+> Source of truth: `src/mcp_gateway/config_registry.py` (types/validation) and
+> the `app_config` / `app_secrets` tables (values). Static defaults live in
+> `src/mcp_gateway/config.py`.
 
-## Core
+Changes are validated and audited. Keys marked `restart_required` in the UI are
+applied on the next app start; other keys are hot-reloaded across replicas over
+Postgres `LISTEN/NOTIFY`. Secrets are write-only: the UI shows a masked hint,
+never the stored value.
 
-| Variable | Default | Purpose |
+Settings uses task-oriented sub-tabs in the admin sidebar. Old section URLs such
+as `/settings/auth`, `/settings/cache`, and `/settings/observability` redirect to
+their new equivalents. Deployment wiring is intentionally **not** shown in the
+Settings UI; see [Deployment-only keys](#deployment-only-keys-hidden-from-settings).
+
+## Settings → General
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_DATABASE_URL` | `postgresql+asyncpg://gateway:gateway@db:5432/gateway` | Postgres DSN |
-| `GATEWAY_CLICKHOUSE_URL` | `http://clickhouse:8123` | Audit-store endpoint |
-| `GATEWAY_CLICKHOUSE_DATABASE` | `gateway` | Audit database |
-| `GATEWAY_AUDIT_SPOOL_DIR` | platform temp dir | Fail-open audit spool (JSONL) |
-| `GATEWAY_HOST` | `127.0.0.1` | HTTP bind address |
-| `GATEWAY_PORT` | `8000` | HTTP bind port |
-| `GATEWAY_LOG_LEVEL` | `info` | Log level |
+| `app_name` | `mcp-gateway` | Name shown in the UI |
+| `public_base_url` | `""` | Public base URL for agent MCP URLs and RFC 9728 metadata |
+| `log_level` | `info` | Log level |
 
-## Admin sessions
+## Settings → Authentication
 
-| Variable | Default | Purpose |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_SESSION_COOKIE_NAME` | `mcp_admin_session` | Admin session cookie name |
-| `GATEWAY_SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
-| `GATEWAY_SESSION_TTL_HOURS` | `12` | Session lifetime |
+| `agent_auth_mode` | `api_key` | `api_key` or `oauth2` |
+| `session_cookie_name` | `mcp_admin_session` | Admin session cookie name |
+| `session_cookie_secure` | `false` | Set `true` behind HTTPS |
+| `session_ttl_hours` | `12` | Admin/user session lifetime |
+| `agent_key_prefix` | `mcpk_` | Prefix for generated agent API keys |
 
-## Agent authentication
+## Settings → SSO / OIDC
 
-| Variable | Default | Purpose |
+Used when `agent_auth_mode=oauth2`. The client secret is grouped here because it
+belongs to the AS facade, but it remains write-only.
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_AGENT_KEY_PREFIX` | `mcpk_` | Agent API key prefix |
-| `GATEWAY_AGENT_AUTH_MODE` | `api_key` | `api_key` or `oauth2` |
-| `GATEWAY_PUBLIC_BASE_URL` | `http://{host}:{port}` | Public URL for RFC 9728 metadata |
+| `oidc_issuer_url` | *required* | Provider issuer URL |
+| `oidc_audience` | `mcp-gateway` | Expected token audience |
+| `oidc_role_claim` | `groups` | JWT claim for role mapping |
+| `oidc_jwks_cache_ttl` | `3600` | JWKS cache TTL (seconds) |
+| `oidc_ssl_verify` | `true` | Verify provider TLS (set `false` for dev) |
+| `oidc_client_id` | *optional* | Enables the AS facade when set |
+| `oidc_client_secret` | *optional* | Provider client secret (write-only) |
+| `oidc_redirect_uri` | *optional* | Admin UI login callback URL |
+| `oidc_agent_redirect_uri` | *optional* | Loopback callback for MCP clients using the AS facade |
 
-### OIDC (when `agent_auth_mode=oauth2`)
+## Settings → Tools & discovery
 
-| Variable | Default | Purpose |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_OIDC_ISSUER_URL` | *required* | Provider issuer URL |
-| `GATEWAY_OIDC_AUDIENCE` | `mcp-gateway` | Expected token audience |
-| `GATEWAY_OIDC_ROLE_CLAIM` | `groups` | JWT claim for role mapping |
-| `GATEWAY_OIDC_JWKS_CACHE_TTL` | `3600` | JWKS cache TTL (seconds) |
-| `GATEWAY_OIDC_SSL_VERIFY` | `true` | Verify provider TLS (set `false` for dev) |
-| `GATEWAY_OIDC_CLIENT_ID` | *optional* | Enables AS facade when set |
-| `GATEWAY_OIDC_CLIENT_SECRET` | *optional* | Provider client secret |
-| `GATEWAY_OIDC_REDIRECT_URI` | *optional* | Callback URL |
+| `tool_exposure_mode` | `full` | `full` or `search` |
+| `tool_search_strategy` | `bm25` | `bm25` or `regex` |
+| `tool_search_max_results` | `5` | Max tools per search |
+| `tool_search_min_tools` | `0` | Min tools to engage search (0 = always) |
+| `tool_search_always_visible` | `""` | Comma-separated pinned tool names |
+| `tool_search_result_format` | `json` | `json` or `markdown` |
+| `tool_cache_ttl_seconds` | `3600` | Tool-list cache TTL (0 disables) |
+| `tool_cache_max_entries` | `10000` | Tool-list cache size bound |
 
-## Tool cache
+## Settings → MCP servers
 
-| Variable | Default | Purpose |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_TOOL_CACHE_TTL_SECONDS` | `3600` | Cache TTL (0 disables) |
-| `GATEWAY_TOOL_CACHE_MAX_ENTRIES` | `10000` | Cache size bound |
+| `mcp_heartbeat_interval_seconds` | `15` | Watchdog interval (0 disables) |
+| `mcp_heartbeat_timeout_seconds` | `5` | Watchdog timeout |
+| `mcp_http_address_mode` | `auto` | `auto` / `network` / `published` |
+| `mcp_env_delivery` | `auto` | `auto` / `env_file` / `argv` |
+| `mcp_http_connect_timeout_seconds` | `60` | HTTP MCP startup probe timeout |
+| `mcp_http_probe_interval_seconds` | `0.5` | HTTP MCP probe interval |
+| `mcp_http_request_timeout_seconds` | `30` | Outbound HTTP MCP request timeout |
+| `mcp_http_sse_read_timeout_seconds` | `300` | SSE read timeout |
 
-## Tool exposure / dynamic search
+## Settings → Containers & resources
 
-| Variable | Default | Purpose |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_TOOL_EXPOSURE_MODE` | `full` | `full` or `search` |
-| `GATEWAY_TOOL_SEARCH_STRATEGY` | `bm25` | `bm25` or `regex` |
-| `GATEWAY_TOOL_SEARCH_MAX_RESULTS` | `5` | Max tools per search |
-| `GATEWAY_TOOL_SEARCH_MIN_TOOLS` | `0` | Min tools to engage search (0 = always) |
-| `GATEWAY_TOOL_SEARCH_ALWAYS_VISIBLE` | `""` | Comma-separated pinned tool names |
-| `GATEWAY_TOOL_SEARCH_RESULT_FORMAT` | `json` | `json` or `markdown` |
+| `container_runtime` | `auto` | `docker`, `podman`, or `auto` (Docker first, then Podman) |
+| `docker_cli_timeout_seconds` | `30` | Upper bound for one container-runtime CLI call |
+| `docker_default_pull_policy` | `missing` | `missing` / `always` / `never` |
+| `docker_default_network` | `bridge` | `none` / `bridge` / `host`, or a custom network |
+| `mcp_memory_limit_mb` | `512` | Per-MCP memory limit (MB) |
+| `mcp_cpus_limit` | `1.0` | Per-MCP CPU limit |
+| `mcp_pids_limit` | `256` | Per-MCP PID limit |
+| `mcp_container_stop_timeout_seconds` | `10` | Grace period before a stopping MCP is killed |
 
-## MCP lifecycle
+Set a resource limit to `0` to disable it (not recommended for production).
+The runtime abstraction lives in `src/mcp_gateway/mcps/runtime/`; the Docker
+and Podman backends share one `ContainerRuntime` protocol.
 
-| Variable | Default | Purpose |
+## Settings → Security & approvals
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_MCP_HEARTBEAT_INTERVAL_SECONDS` | `15` | Watchdog interval (0 disables) |
-| `GATEWAY_MCP_HEARTBEAT_TIMEOUT_SECONDS` | `5` | Watchdog timeout |
-| `GATEWAY_MCP_HTTP_ADDRESS_MODE` | `auto` | `auto` / `network` / `published` |
-| `GATEWAY_MCP_ENV_DELIVERY` | `auto` | `auto` / `env_file` / `argv` |
-| `GATEWAY_MCP_GATEWAY_NETWORK` | `mcp-gateway-net` | Shared Docker network for HTTP MCPs |
-| `GATEWAY_MCP_HTTP_CONNECT_TIMEOUT_SECONDS` | `60` | HTTP MCP startup probe timeout |
-| `GATEWAY_MCP_HTTP_PROBE_INTERVAL_SECONDS` | `0.5` | HTTP MCP probe interval |
-| `GATEWAY_MCP_HTTP_REQUEST_TIMEOUT_SECONDS` | `30` | Outbound HTTP MCP request timeout |
-| `GATEWAY_MCP_HTTP_SSE_READ_TIMEOUT_SECONDS` | `300` | SSE read timeout |
-
-## Docker
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker endpoint (Windows: `npipe:////./pipe/docker_engine`) |
-| `GATEWAY_DOCKER_DEFAULT_PULL_POLICY` | `missing` | `missing` / `always` / `never` |
-| `GATEWAY_DOCKER_DEFAULT_NETWORK` | `bridge` | `none` / `bridge` / `host` |
-| `GATEWAY_COMPOSE_PROJECT` | *optional* | Label spawned containers into this compose project |
-
-## Container resource limits
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_MCP_MEMORY_LIMIT_MB` | `512` | Per-MCP memory limit (MB) |
-| `GATEWAY_MCP_CPUS_LIMIT` | `1.0` | Per-MCP CPU limit |
-| `GATEWAY_MCP_PIDS_LIMIT` | `256` | Per-MCP PID limit |
-
-Set to `0` to disable (not recommended for production).
-
-## Frontend
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_FRONTEND_MODE` | `auto` | `auto` / `dist` / `vite` |
-| `GATEWAY_VITE_DEV_URL` | `http://localhost:5173` | Dev frontend target |
-| `GATEWAY_WEB_DIST_DIR` | `web/dist` | Built frontend directory |
-
-## Security
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_MAX_REQUEST_SIZE_MB` | `50` | Max request body size |
-| `GATEWAY_ALLOWED_ORIGINS` | `["http://localhost:5173", ...]` | Allowed `Origin` headers (JSON array) |
-| `GATEWAY_ALLOWED_HOSTS` | `["localhost", "127.0.0.1", ...]` | Allowed `Host` headers (JSON array) |
-| `GATEWAY_TRUSTED_PROXIES` | `""` | Comma-separated CIDRs for `X-Forwarded-For` |
-| `GATEWAY_WEBHOOK_SECRET` | `""` | HMAC key for outbound HITL webhooks |
-| `GATEWAY_APPROVAL_SECRET` | *generated* | HMAC key for HITL approve/reject links |
-
-### Login rate limiting
-
-`POST /api/auth/login` and `POST /api/admin/bootstrap` are limited to **5 requests
-per 60 seconds per client IP**. The limiter is in-process, so the effective limit
-is multiplied by the number of gateway replicas. When running more than one
-replica, terminate TLS and enforce a shared rate limit at the load balancer or
-reverse proxy (for example nginx `limit_req` or your ingress controller).
-
-## Trusted CAs
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_CA_BUNDLE_PATH` | *temp file* | Host PEM bundle path (bare metal) |
-| `GATEWAY_CA_BUNDLE_VOLUME` | *optional* | Named Docker volume (containerized) |
-
-## HITL (Human-in-the-Loop)
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_HITL_TIMEOUT_SECONDS` | `300` | Approval waiting timeout (5 min) |
+| `max_request_size_mb` | `50` | Max request body size |
+| `allowed_origins` | local dev URLs | Comma-separated allowed `Origin` headers |
+| `allowed_hosts` | local dev hosts | Comma-separated allowed `Host` headers |
+| `trusted_proxies` | `""` | Comma-separated CIDRs for `X-Forwarded-For` |
+| `hitl_timeout_seconds` | `300` | Approval waiting timeout (5 min) |
+| `approval_secret` | *generated* | HMAC key for HITL approve/reject links (write-only) |
+| `webhook_secret` | `""` | HMAC key for outbound HITL webhooks (write-only) |
 
 Approvers may be served by any replica. Decisions are broadcast over Postgres
 `NOTIFY`; a 1-second fallback poll still runs, so no extra configuration is
 needed for multi-replica deployments.
 
-## Container runtime
+`POST /api/auth/login` and `POST /api/admin/bootstrap` are limited to **5 requests
+per 60 seconds per client IP**. The limiter is in-process, so the effective limit
+is multiplied by the number of gateway replicas. When running more than one
+replica, terminate TLS and enforce a shared rate limit at the load balancer or
+reverse proxy.
 
-| Variable | Default | Purpose |
+## Settings → Monitoring & audit
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_CONTAINER_RUNTIME` | `auto` | `docker`, `podman`, or `auto` (probe Docker first, then Podman) |
-
-The runtime abstraction lives in `src/mcp_gateway/mcps/runtime/`; the Docker
-and Podman backends share one `ContainerRuntime` protocol, so every other
-setting in this reference applies to both.
-
-## Observability
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | OTLP collector URL; empty keeps the console exporter |
-| `GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | `grpc` or `http` |
-| `GATEWAY_ENVIRONMENT` | `development` | `deployment.environment` resource attribute |
+| `clickhouse_url` | `http://clickhouse:8123` | ClickHouse HTTP endpoint for audit logs |
+| `clickhouse_database` | `gateway` | ClickHouse database for audit logs |
+| `environment` | `development` | `deployment.environment` resource attribute |
+| `otel_exporter_otlp_endpoint` | `""` | OTLP collector URL; empty keeps the console exporter |
+| `otel_exporter_otlp_protocol` | `grpc` | `grpc` or `http` |
 
 Prometheus metrics are always served at `/metrics` — see
 [Observability](observability.md).
 
-## Local overrides
+## Trusted CAs
 
-On Windows set `GATEWAY_DOCKER_SOCKET=npipe:////./pipe/docker_engine`.
-Check that a config loads with
+Private certificate authorities are managed as records in
+**Settings → Trusted CAs** (`/settings/trusted-cas`), not as scalar settings.
+The generated bundle is shared with HTTP MCP connections and with the gateway's
+OIDC discovery, token, userinfo, and JWKS requests. Adding or removing a CA does
+not require a restart.
+
+## Deployment-only keys (hidden from Settings)
+
+These keys remain in `config_registry.py`, load and validate normally, and are
+readable/writable through the admin config API. They are deliberately absent
+from the Settings UI because they are process/build/deployment wiring or
+low-level tuning that can diverge from Compose and usually needs a container
+recreate.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `bootstrap.toml` → `database_url` | `postgresql+asyncpg://gateway:gateway@db:5432/gateway` | Postgres DSN (bootstrap only) |
+| master key in `bootstrap.toml` | — | Encrypts `app_secrets` (bootstrap only) |
+| `host` | `127.0.0.1` | HTTP bind address |
+| `port` | `8000` | HTTP bind port |
+| `frontend_mode` | `auto` | `auto` / `dist` / `vite` |
+| `vite_dev_url` | `http://localhost:5173` | Dev frontend target |
+| `web_dist_dir` | `web/dist` | Built frontend directory |
+| `docker_socket` | `/var/run/docker.sock` | Docker endpoint (Windows: `npipe:////./pipe/docker_engine`) |
+| `compose_project` | *optional* | Compose label for spawned MCP containers |
+| `mcp_env_dir` | `/var/lib/mcp-gateway/env` | Shared directory for private MCP env files |
+| `mcp_gateway_network` | `mcp-gateway-net` | Docker network shared with HTTP MCPs |
+| `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
+| `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
+| `audit_spool_dir` | platform temp dir | Fail-open audit spool (JSONL) |
+| `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
+| `rbac_cache_ttl` | `300` | Grant cache TTL (legacy settings API compatibility) |
+| `db_retry_max_attempts` | `3` | Transient DB retry count |
+| `db_retry_base_delay_ms` | `100` | Base retry backoff |
+| `db_retry_max_delay_ms` | `5000` | Maximum retry backoff |
+
+On Windows local Docker, set `docker_socket=npipe:////./pipe/docker_engine`
+through the config API or a deployment-time import. Docker's own `DOCKER_HOST`
+variable is honoured by the container runtime and takes precedence over
+`docker_socket`.
+
+Check the effective in-process config with
 `uv run python -c "from mcp_gateway.config import settings; print(settings.model_dump())"`.

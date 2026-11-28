@@ -69,6 +69,45 @@ def test_update_agent_disable(client: TestClient) -> None:
     assert resp.json()["enabled"] is False
 
 
+def test_full_payload_toggle_preserves_oidc_owner_and_exposure(client: TestClient) -> None:
+    """The UI toggle sends the whole agent; OIDC owner/exposure must survive it."""
+    from tests.e2e.conftest import create_oidc_user
+
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "toggle-agent-ws")
+    owner = create_oidc_user(client, "toggle-owner")
+    created = client.post(
+        "/api/admin/agents",
+        json={
+            "name": "toggle-agent",
+            "workspace_id": ws["id"],
+            "auth_type": "oidc",
+            "owner_user_id": owner["id"],
+            "tool_exposure_mode": "search",
+        },
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+
+    resp = client.put(
+        f"/api/admin/agents/{agent['id']}",
+        json={
+            "name": agent["name"],
+            "workspace_id": ws["id"],
+            "enabled": False,
+            "auth_type": agent["auth_type"],
+            "owner_user_id": agent["owner_user_id"],
+            "tool_exposure_mode": agent["tool_exposure_mode"],
+            "policy_ids": [p["id"] for p in agent["policies"]],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    updated = resp.json()
+    assert updated["enabled"] is False
+    assert updated["owner_user_id"] == owner["id"]
+    assert updated["tool_exposure_mode"] == "search"
+
+
 def test_rotate_api_key(client: TestClient) -> None:
     bootstrap_and_login(client)
     ws = create_workspace(client, "rot-ag-ws")

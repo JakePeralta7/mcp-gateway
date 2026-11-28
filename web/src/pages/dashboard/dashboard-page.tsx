@@ -8,12 +8,14 @@ import {
   usePolicies,
 } from "../../api/hooks";
 import type { AuditEntry, McpOut } from "../../api/types";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-import { StatusBadge } from "../../components/ui/status-badge";
-import { StatCard } from "../../components/ui/stat-card";
+import { Card, CardBody, CardHeader } from "@ui";
+import { EmptyState, Loading } from "@ui";
+import { ApiErrorView } from "@ui";
+import { StatusBadge } from "@ui";
+import { StatCard } from "@ui";
 import { formatEpochSec } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { PageHeader } from "../../components/ui/page-header";
+import { PageHeader } from "@ui";
 
 export function DashboardPage() {
   const { workspace } = useWorkspace();
@@ -45,6 +47,7 @@ export function DashboardPage() {
           to="/mcps"
           loading={mcps.isLoading}
           error={mcps.isError ? "Could not load MCPs" : undefined}
+          onRetry={() => mcps.refetch()}
           hint={`${tools} tools exposed`}
         />
         <StatCard
@@ -54,6 +57,7 @@ export function DashboardPage() {
           to="/agents"
           loading={agents.isLoading}
           error={agents.isError ? "Could not load agents" : undefined}
+          onRetry={() => agents.refetch()}
         />
         <StatCard
           label="Policies"
@@ -62,6 +66,7 @@ export function DashboardPage() {
           to="/policies"
           loading={policies.isLoading}
           error={policies.isError ? "Could not load policies" : undefined}
+          onRetry={() => policies.refetch()}
         />
         <StatCard
           label="Cache"
@@ -70,6 +75,7 @@ export function DashboardPage() {
           to="/cache"
           loading={cache.isLoading}
           error={cache.isError ? "Could not load cache stats" : undefined}
+          onRetry={() => cache.refetch()}
           hint={`${cache.data?.hits ?? 0} hits · ${cache.data?.misses ?? 0} misses`}
         />
       </div>
@@ -86,13 +92,20 @@ export function DashboardPage() {
           />
           <CardBody className="p-0">
             {mcps.isLoading ? (
-              <p className="px-5 py-8 text-center text-sm text-fg-muted">Loading MCPs…</p>
+              <Loading label="Loading MCPs…" />
             ) : mcps.isError ? (
-              <p className="px-5 py-8 text-center text-sm text-danger-500">
-                Could not load MCPs. Try refreshing.
-              </p>
+              <div className="px-5 py-4">
+                <ApiErrorView
+                  error={mcps.error}
+                  title="Could not load MCPs"
+                  onRetry={() => mcps.refetch()}
+                />
+              </div>
             ) : mcpRows.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-fg-muted">No MCPs configured.</p>
+              <EmptyState
+                title="No MCPs configured"
+                description="Add an MCP from the catalog to see it here."
+              />
             ) : (
               <ul className="divide-y divide-border-default">
                 {mcpRows.slice(0, 5).map((p) => (
@@ -122,13 +135,20 @@ export function DashboardPage() {
           />
           <CardBody className="p-0">
             {audit.isLoading ? (
-              <p className="px-5 py-8 text-center text-sm text-fg-muted">Loading activity…</p>
+              <Loading label="Loading activity…" />
             ) : audit.isError ? (
-              <p className="px-5 py-8 text-center text-sm text-danger-500">
-                Could not load recent activity. Try refreshing.
-              </p>
+              <div className="px-5 py-4">
+                <ApiErrorView
+                  error={audit.error}
+                  title="Could not load recent activity"
+                  onRetry={() => audit.refetch()}
+                />
+              </div>
             ) : (audit.data?.items ?? []).length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-fg-muted">No activity yet.</p>
+              <EmptyState
+                title="No activity yet"
+                description="Tool calls and admin actions will appear here."
+              />
             ) : (
               <ul className="divide-y divide-border-default">
                 {(audit.data?.items ?? []).map((entry: AuditEntry) => {

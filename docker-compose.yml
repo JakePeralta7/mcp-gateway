@@ -33,6 +33,18 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Local OTLP collector and trace UI. The gateway exports spans over OTLP/HTTP
+  # to jaeger:4318 on mcp-gateway-net; the UI is published on the host.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+    networks:
+      - mcp-gateway-net
+    restart: unless-stopped
+
   # Mediates access to the Docker daemon so the gateway never holds the raw
   # socket. Only the API sections the gateway needs are exposed, and the proxy
   # is kept OFF the mcp-gateway-net network so spawned MCP containers cannot
@@ -48,6 +60,8 @@ services:
       INFO: "1"
       POST: "1"
       DELETE: "1"
+      # docker run --rm -i attaches stdio for stdio MCPs; EXEC is not used.
+      ATTACH: "1"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -57,50 +71,28 @@ services:
   app:
     build: .
     image: mcp-gateway:latest
+    # Without a fixed hostname, Compose assigns a new container hash on every
+    # recreate and the gateway's audit spool / HA lease identity changes with
+    # it, orphaning spool files. Multi-replica deployments must give each
+    # replica a distinct hostname (or MCP_GATEWAY_REPLICA_ID) instead.
+    hostname: mcp-gateway
     ports:
       - "8001:8000"
     networks:
       - default
       - mcp-gateway-net
+    # The gateway needs only the Docker CLI endpoint from the environment.
+    # All application configuration lives in Postgres; see bootstrap.toml.
     environment:
-      GATEWAY_DATABASE_URL: postgresql+asyncpg://gateway:gateway@db:5432/gateway
-      GATEWAY_CLICKHOUSE_URL: http://clickhouse:8123
-      GATEWAY_CLICKHOUSE_DATABASE: gateway
-      GATEWAY_FRONTEND_MODE: dist
-      GATEWAY_WEB_DIST_DIR: /app/web/dist
-      # Docker access goes through socket-proxy (see above), not the raw socket.
-      GATEWAY_DOCKER_SOCKET: tcp://socket-proxy:2375
       DOCKER_HOST: tcp://socket-proxy:2375
-      GATEWAY_MCP_GATEWAY_NETWORK: mcp-gateway-net
-      # OAuth2 / MCP spec — values come from .env (see .env.example) so no
-      # secrets are committed to the repository.
-      GATEWAY_AGENT_AUTH_MODE: ${GATEWAY_AGENT_AUTH_MODE:-oauth2}
-      GATEWAY_OIDC_ISSUER_URL: ${GATEWAY_OIDC_ISSUER_URL:?set GATEWAY_OIDC_ISSUER_URL in .env}
-      GATEWAY_OIDC_AUDIENCE: ${GATEWAY_OIDC_AUDIENCE:-mcp-gateway}
-      GATEWAY_OIDC_ROLE_CLAIM: ${GATEWAY_OIDC_ROLE_CLAIM:-groups}
-      GATEWAY_OIDC_CLIENT_ID: ${GATEWAY_OIDC_CLIENT_ID:-mcp-gateway}
-      GATEWAY_OIDC_CLIENT_SECRET: ${GATEWAY_OIDC_CLIENT_SECRET:?set GATEWAY_OIDC_CLIENT_SECRET in .env}
-      GATEWAY_OIDC_REDIRECT_URI: ${GATEWAY_OIDC_REDIRECT_URI:-http://localhost:8001/api/auth/oidc/callback}
-      GATEWAY_PUBLIC_BASE_URL: ${GATEWAY_PUBLIC_BASE_URL:-http://localhost:8001}
-      # M6: OIDC_SSL_VERIFY defaults to true (set false only in dev with self-signed certs)
-      GATEWAY_OIDC_SSL_VERIFY: "${GATEWAY_OIDC_SSL_VERIFY:-true}"
-      # Trusted CAs are shared with MCP containers via this named volume
-      # (mounted at /etc/mcp-gateway in both the gateway and the MCPs).
-      GATEWAY_CA_BUNDLE_VOLUME: mcp-gateway-ca
-      # Fail-open audit spool: rows buffered here when ClickHouse is down, so
-      # they survive app-container recreation until the relay drains them.
-      GATEWAY_AUDIT_SPOOL_DIR: /var/lib/mcp-gateway/spool
-      # Container runtime backend (auto probes docker, then podman). Swapping
-      # to podman also means pointing the socket/DOCKER_HOST above at podman.
-      GATEWAY_CONTAINER_RUNTIME: ${GATEWAY_CONTAINER_RUNTIME:-auto}
-      # Observability: Prometheus is always on at /metrics; traces ship over
-      # OTLP only when an endpoint is configured.
-      GATEWAY_ENVIRONMENT: ${GATEWAY_ENVIRONMENT:-production}
-      GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT: ${GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT:-}
-      GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL: ${GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL:-grpc}
     volumes:
+      # Required: copy bootstrap.toml.example to bootstrap.toml first.
+      - ./bootstrap.toml:/app/bootstrap.toml:ro
       - ca_bundle:/etc/mcp-gateway
       - audit_spool:/var/lib/mcp-gateway/spool
+      # Same absolute path on the Docker host and in the gateway, so
+      # `docker run --env-file` can read env files the gateway writes here.
+      - /var/lib/mcp-gateway/env:/var/lib/mcp-gateway/env
     depends_on:
       db:
         condition: service_healthy
@@ -108,6 +100,8 @@ services:
       # gateway starts degraded and buffers audit rows to the spool, so the
       # app must not be gated on ClickHouse being healthy.
       clickhouse:
+        condition: service_started
+      jaeger:
         condition: service_started
       socket-proxy:
         condition: service_started

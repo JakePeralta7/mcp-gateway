@@ -4,9 +4,10 @@
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `pydantic_settings.exceptions.SettingsError` | Unknown `GATEWAY_*` env var | Check spelling; all settings are `extra="forbid"` |
+| Bootstrap file missing/invalid | `bootstrap.toml` not found or bad master key | Copy `bootstrap.toml.example` and regenerate the key with `python -m mcp_gateway.bootstrap --generate` |
+| Config validation error | Invalid value in **Settings** | Fix the value in the admin UI; changes are validated before commit |
 | `alembic` migration fails | Model/migration drift | Run `uv run alembic upgrade head` locally; check `test_migrations.py` |
-| `docker.sock` permission denied | Socket proxy not running / wrong `GATEWAY_DOCKER_SOCKET` | Ensure `socket-proxy` is healthy; check `DOCKER_HOST` |
+| `docker.sock` permission denied | Socket proxy not running / wrong `docker_socket` | Ensure `socket-proxy` is healthy; check `DOCKER_HOST` |
 | `ClickHouse` connection refused | ClickHouse not ready | Compose uses `service_started` not `service_healthy`; app boots degraded |
 
 ## MCP container issues
@@ -14,10 +15,12 @@
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `preflight` fails: image not found | Image not pulled / wrong name | `POST /api/admin/mcps/{id}/pull-image` or check catalog `image` |
-| `preflight` fails: `container_port` missing | `transport: http` without port | Add `container_port` to catalog YAML |
+| `preflight` fails: `container_port` missing | `transport: http` without port | Add `container_port` in **MCPs → Catalog → Catalog management** |
+| New catalog entry doesn't appear | Another replica's snapshot is stale | Wait for `LISTEN/NOTIFY` or use **Reload from DB** |
+| Catalog delete returns `409` | An MCP still references the key | Remove or repoint that MCP, then retry |
 | Container crashes immediately | Entrypoint error / missing env | Check `GET /api/admin/mcps/{id}/container-logs` |
-| HTTP MCP: connection timeout | Wrong address mode | Check `GATEWAY_MCP_HTTP_ADDRESS_MODE` (auto/network/published) |
-| HTTP MCP: TLS error | CA bundle missing | Add CA to DB via UI or `GATEWAY_CA_BUNDLE_VOLUME` |
+| HTTP MCP: connection timeout | Wrong address mode | Check `mcp_http_address_mode` (auto/network/published) |
+| HTTP MCP: TLS error | CA bundle missing | Add CA to DB via UI or `ca_bundle_volume` |
 
 ## Agent authentication
 
@@ -25,7 +28,9 @@
 |---------|-------|-----|
 | `401 Missing bearer token` | No `Authorization` header | Include `Bearer <token>` |
 | `401 Invalid credentials` | Wrong API key / expired OIDC token | Rotate key (`POST /api/admin/agents/{id}/rotate-key`) or re-login |
-| `403` (OIDC) | `preferred_username` mismatch | JWT username must equal agent owner's username |
+| `401 Invalid credentials` (OIDC) | JWT `sub` does not match the agent/owner subject | Check `oidc_subject` on the agent and its owner; re-login if needed |
+| OIDC metadata returns HTML / `JSON Parse error` | `agent_auth_mode` is still `api_key`, so PRM/facade routes are absent | Set `agent_auth_mode=oauth2` and restart the gateway |
+| `redirect_uri is not allowed` | MCP client callback differs from `oidc_agent_redirect_uri` | Use the same loopback URI and port in the provider, gateway and client |
 | `404` on `/mcp/{guid}` | Agent GUID wrong / agent disabled | Verify GUID in UI; check `enabled=true` |
 
 ## Tool calls
@@ -41,7 +46,7 @@
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Viewer returns `503` | ClickHouse down | Check ClickHouse logs; rows spool to `GATEWAY_AUDIT_SPOOL_DIR` |
+| Viewer returns `503` | ClickHouse down | Check ClickHouse logs; rows spool to `audit_spool_dir` |
 | Audit rows missing | Spool not drained | Relay runs every 30s; check relay logs |
 | Query timeout | Large result set | Add filters (`workspace_id`, `ts_from`, `ts_to`); reduce `limit` |
 

@@ -10,15 +10,15 @@ import {
   useWorkspaceRole,
 } from "../../api/hooks";
 import type { AgentOut } from "../../api/types";
-import { Button } from "../../components/ui/button";
-import { ConfirmDialog, Dialog } from "../../components/ui/dialog";
-import { EmptyState } from "../../components/ui/empty-state";
-import { PageHeader } from "../../components/ui/page-header";
+import { Button } from "@ui";
+import { ConfirmDialog, Dialog } from "@ui";
+import { EmptyState } from "@ui";
+import { PageHeader } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { Switch } from "../../components/ui/switch";
-import { type Column } from "../../components/ui/table";
+import { Switch } from "@ui";
+import { type Column } from "@ui";
 import { useCopy } from "../../lib/use-copy";
-import { formatDateTime, truncate } from "../../lib/utils";
+import { absoluteUrl, formatDateTime, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { AgentFormDialog } from "./agent-form-dialog";
 
@@ -37,11 +37,16 @@ export function AgentsPage() {
     (agent: AgentOut, enabled: boolean) =>
       updateAgent.mutateAsync({
         id: agent.id,
+        // PUT replaces the whole agent: keep every mutable field so toggling
+        // cannot clear the OIDC owner, exposure mode or policy assignments.
         body: {
           name: agent.name,
           enabled,
           auth_type: agent.auth_type,
           workspace_id: workspace?.id ?? 0,
+          owner_user_id: agent.owner_user_id,
+          tool_exposure_mode: agent.tool_exposure_mode as "full" | "search" | null,
+          policy_ids: agent.policies.map((p) => p.id),
         },
       }),
     (agent, enabled) => `${agent.name} ${enabled ? "enabled" : "disabled"}`,
@@ -90,19 +95,21 @@ export function AgentsPage() {
     {
       key: "mcp_url",
       header: "MCP URL",
-      render: (a) =>
-        a.mcp_url ? (
+      render: (a) => {
+        const mcpUrl = a.mcp_url ? absoluteUrl(a.mcp_url) : "";
+        return mcpUrl ? (
           <button
             className="inline-flex items-center gap-1 text-xs text-accent-600 hover:underline"
-            onClick={() => copy(a.mcp_url!)}
+            onClick={() => copy(mcpUrl)}
             title="Copy MCP URL"
           >
             <Link className="h-3 w-3" />
-            {truncate(a.mcp_url, 40)}
+            {truncate(mcpUrl, 40)}
           </button>
         ) : (
           <span className="text-xs text-fg-subtle">—</span>
-        ),
+        );
+      },
     },
     {
       key: "policies",
@@ -133,6 +140,7 @@ export function AgentsPage() {
       header: "Enabled",
       render: (a) => (
         <Switch
+          aria-label={`Enabled for ${a.name}`}
           checked={a.enabled}
           onCheckedChange={(v) => void toggleEnabled(a, v)}
           disabled={!canManageAgent(a)}
@@ -147,14 +155,16 @@ export function AgentsPage() {
         <div className="flex items-center justify-end gap-1">
           {canManageAgent(a) ? (
             <>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Rotate API key"
-                onClick={() => setRotateTarget(a)}
-              >
-                <KeyRound className="h-4 w-4" />
-              </Button>
+              {a.auth_type !== "oidc" ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title="Rotate API key"
+                  onClick={() => setRotateTarget(a)}
+                >
+                  <KeyRound className="h-4 w-4" />
+                </Button>
+              ) : null}
               <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(a)}>
                 <Pencil className="h-4 w-4" />
               </Button>
@@ -190,11 +200,14 @@ export function AgentsPage() {
 
       <ResourceCard
         title="Agents"
-        countLabel={`${agents.data?.length ?? 0} agent(s)`}
+        caption="Agents"
+        countLabel={agents.isError ? "—" : `${agents.data?.length ?? 0} agent(s)`}
         columns={columns}
         rows={agents.data ?? []}
         rowKey={(a) => a.id}
         loading={agents.isLoading}
+        error={agents.error}
+        onRetry={() => agents.refetch()}
         emptyState={
           <EmptyState
             icon={<Bot className="h-8 w-8" />}

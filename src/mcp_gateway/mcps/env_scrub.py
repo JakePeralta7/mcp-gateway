@@ -6,11 +6,17 @@ import os
 
 # Vars whose presence would leak gateway internals into a spawned subprocess
 # (the docker CLI, which forwards its environment into MCP containers).
-# GATEWAY_* carries gateway config/secrets (e.g. database URL with credentials);
-# UV_* and VIRTUAL_ENV/PYTHONHOME/PYTHONPATH would bind a child Python to the
-# gateway's own .venv/site-packages.
-_GATEWAY_ENV_DROP_EXACT = {"VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"}
-_GATEWAY_ENV_DROP_PREFIX = ("GATEWAY_", "UV_")
+# GATEWAY_* and MCP_GATEWAY_INTERNAL_* are gateway config namespaces; the app
+# does not read them any more, but they may still be present in an operator's
+# shell. UV_* and VIRTUAL_ENV/PYTHONHOME/PYTHONPATH would bind a child Python
+# to the gateway's own .venv/site-packages.
+_GATEWAY_ENV_DROP_EXACT = {
+    "VIRTUAL_ENV",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "MCP_GATEWAY_BOOTSTRAP",
+}
+_GATEWAY_ENV_DROP_PREFIX = ("GATEWAY_", "MCP_GATEWAY_INTERNAL_", "UV_")
 
 
 def scrub_gateway_env() -> dict[str, str]:
@@ -18,7 +24,8 @@ def scrub_gateway_env() -> dict[str, str]:
 
     Used as the base environment when spawning the docker CLI (and thus MCP
     containers) so that:
-    - gateway secrets/config (GATEWAY_*) do not leak into downstream servers,
+    - gateway secrets/config (GATEWAY_*/MCP_GATEWAY_INTERNAL_*) do not leak into
+      downstream servers,
     - PATH entries that point into the gateway's venv are stripped so that the
       system `docker` CLI is used instead of a venv copy.
     """

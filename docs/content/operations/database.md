@@ -5,9 +5,9 @@
 The ORM owns the schema (`src/mcp_gateway/db/models.py`) and Alembic materializes it.
 
 At startup the app runs `alembic upgrade head`, serialized by a Postgres advisory
-lock. `0001_initial_schema` builds the database from empty;
-`0002_groups_and_source_group` is the current head (groups and workspace
-sharing).
+lock. `0001_initial_schema` builds the database from empty; later revisions add
+groups/workspace sharing, DB-backed config/catalog, and MCP runtime leases.
+`0005_mcp_runtime_leases` is the current head.
 
 ### Creating a migration
 
@@ -50,7 +50,36 @@ Or use `pg_dump`/`pg_restore` with custom format for large databases.
 # clickhouse-backup (https://github.com/AlexAkulov/clickhouse-backup)
 ```
 
-Audit rows are retained forever (no TTL). Plan storage accordingly.
+Audit rows are retained forever (no TTL). Plan storage accordingly. They include
+the **complete tool-call arguments**, so treat ClickHouse as a sensitive store.
+
+### Least-privilege ClickHouse roles
+
+The ad-hoc query API is admin-only and every statement is wrapped in a 1000-row
+cap, but application guards are not a substitute for database grants. In
+production, avoid the `default` account and create separate identities:
+
+```sql
+CREATE USER IF NOT EXISTS gateway_bootstrap;
+GRANT CREATE, ALTER ON gateway.* TO gateway_bootstrap;
+
+CREATE USER IF NOT EXISTS gateway_writer;
+GRANT INSERT, SELECT ON gateway.audit_logs TO gateway_writer;
+
+CREATE USER IF NOT EXISTS gateway_reader;
+GRANT SELECT ON gateway.audit_logs TO gateway_reader;
+```
+
+`gateway_bootstrap` is for one-time schema creation/upgrade only. Steady-state
+replicas need `INSERT` to write and `SELECT` on `id` to skip already-written rows
+when replaying spooled audit events; the audit viewer needs only `SELECT`.
+Neither steady-state role needs `ALTER`, `TRUNCATE`, `DROP`, or access to
+`system.*`. The gateway currently runs idempotent
+`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` during
+startup, so the boot identity still needs bootstrap rights until that schema
+bootstrap is moved to an explicit migration step. The shipped compose stack uses
+a single local account for simplicity; external deployments should map these
+roles through an authenticating proxy or per-identity ClickHouse credentials.
 
 ## Test databases
 
@@ -88,9 +117,9 @@ ClickHouse:
 
 - **Migrations** are serialised by a Postgres advisory lock, so every replica
   can safely run `alembic upgrade head` at startup.
-- **Audit writes** are independent per replica. Only the replica holding the
-  ClickHouse-spool advisory lock drains the local JSONL spool; leadership is
-  re-checked on a timer, so a dead leader is replaced without intervention.
+- **Audit writes** are independent per replica. Each replica drains only its
+  own JSONL spool every 30 seconds; a dead replica cannot block replay of the
+  survivors' spools. Replay is at-least-once, so inserts are idempotent.
 - **HITL approvals** use Postgres `LISTEN/NOTIFY` (`mcp_gateway_approvals`), so
   an approval decided on one replica wakes the blocked call on another. The
   fallback poll is one second.

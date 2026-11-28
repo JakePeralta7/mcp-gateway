@@ -1,23 +1,21 @@
-"""Builtin MCP catalog: the set of well-known ``mcp/*`` container images admins can start from.
+"""MCP catalog schema, shipped presets, and the in-process runtime snapshot.
 
-Each entry is a static pick-list item: a display name, description, and the
-Docker image to launch. All launch configuration (tag, command override, env,
-network, mounts, volumes, user, pull policy) is dynamic and lives on the MCP
-instance itself, editable through the admin API at any time — the catalog only
-enumerates what images are available.
-
-Entries are loaded from YAML files shipped under ``catalog_data/`` (see
-:func:`load_catalog`). Adding a new entry means dropping a new YAML file and
-restarting — no code changes required.
+The YAML files under ``catalog_data/`` are *presets*: they seed a fresh Postgres
+database once via :mod:`mcp_gateway.mcps.catalog_store`. After seeding, the
+database is authoritative and this module's ``CATALOG`` dict is a read-through
+snapshot for the synchronous manager/gatekeeper call sites. Admin writes reload
+that snapshot in place and notify other replicas.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -72,7 +70,15 @@ class McpCatalogEntry:
     path: str = "/mcp"
     publish: bool = True
     network: str | None = None
+    disable_network: bool = False
     headers: dict[str, str] = field(default_factory=dict)
+    # Catalog-store metadata. Shipped YAML entries carry a hash so drift from
+    # the packaged default can be surfaced in the admin UI.
+    source: str = "builtin"
+    seed_hash: str | None = None
+    revision: int = 0
+    updated_at: str | None = None
+    updated_by: str | None = None
 
     @property
     def is_http(self) -> bool:
@@ -128,13 +134,59 @@ class _EntryModel(BaseModel):
     path: str = "/mcp"
     publish: bool = True
     network: str | None = None
+    disable_network: bool = False
     headers: dict[str, str] = {}
 
     @model_validator(mode="after")
     def _http_fields_present(self) -> _EntryModel:
         if self.transport == "http" and self.container_port is None:
             raise ValueError("container_port is required when transport is 'http'")
+        if self.transport == "http" and self.disable_network:
+            raise ValueError("disable_network is not supported for http transport")
         return self
+
+
+# Public aliases reused by the admin API so YAML and UI writes validate
+# identically (extra="forbid", secret defaults rejected, http port required).
+EnvVarModel = _EnvVarModel
+CatalogEntryModel = _EntryModel
+
+
+def entry_payload(entry: McpCatalogEntry) -> dict[str, Any]:
+    """Serialize the editable fields of a catalog entry."""
+    return {
+        "key": entry.key,
+        "name": entry.name,
+        "description": entry.description,
+        "image": entry.image,
+        "command": list(entry.command),
+        "env": [
+            {
+                "name": v.name,
+                "description": v.description,
+                "required": v.required,
+                "default": v.default,
+                "secret": v.secret,
+            }
+            for v in entry.env
+        ],
+        "persistent": entry.persistent,
+        "data_path": entry.data_path,
+        "tool_annotations": dict(entry.tool_annotations),
+        "transport": entry.transport,
+        "container_port": entry.container_port,
+        "path": entry.path,
+        "publish": entry.publish,
+        "network": entry.network,
+        "disable_network": entry.disable_network,
+        "headers": dict(entry.headers),
+    }
+
+
+def entry_hash(entry: McpCatalogEntry) -> str:
+    """Stable fingerprint used to detect drift from the shipped YAML default."""
+    raw = json.dumps(entry_payload(entry), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 _CATALOG_DATA_PACKAGE = "mcp_gateway.mcps.catalog_data"
@@ -184,7 +236,7 @@ def _load_entry_file(path: Path) -> McpCatalogEntry:
     if model.key != stem:
         raise ValueError(f"key {model.key!r} does not match filename stem {stem!r}")
 
-    return McpCatalogEntry(
+    entry = McpCatalogEntry(
         key=model.key,
         name=model.name,
         description=model.description,
@@ -208,11 +260,19 @@ def _load_entry_file(path: Path) -> McpCatalogEntry:
         path=model.path,
         publish=model.publish,
         network=model.network,
+        disable_network=model.disable_network,
         headers=dict(model.headers),
     )
+    return replace(entry, seed_hash=entry_hash(entry))
 
 
 CATALOG: dict[str, McpCatalogEntry] = load_catalog()
+
+
+def replace_catalog(entries: dict[str, McpCatalogEntry]) -> None:
+    """Swap the process-wide snapshot in place (importers keep their reference)."""
+    CATALOG.clear()
+    CATALOG.update(entries)
 
 
 def list_catalog() -> list[McpCatalogEntry]:
@@ -261,6 +321,7 @@ def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> C
         image=entry.image,
         command=list(entry.command),
         env=merge_env(entry, env or {}),
+        disable_network=entry.disable_network,
     )
     if not entry.is_http:
         return cfg

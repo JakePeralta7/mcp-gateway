@@ -5,9 +5,9 @@ FROM node:26.13.0-slim AS frontend
 
 WORKDIR /build/web
 
-RUN npm install -g pnpm@12.14.0
+RUN npm install -g pnpm@12.21.0
 
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY web/ ./

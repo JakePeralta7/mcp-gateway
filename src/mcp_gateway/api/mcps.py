@@ -27,6 +27,7 @@ from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.catalog import entry_config, get_catalog, list_catalog
+from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.runtime import ImageNotAvailable, ImagePullFailed
 from mcp_gateway.proxy.audit import details, record_audit
 
@@ -38,6 +39,22 @@ router = APIRouter(
 async def _load_mcp(db: AsyncSession, mcp_id: int) -> Mcp | None:
     stmt = select(Mcp).where(Mcp.id == mcp_id).options(selectinload(Mcp.workspace))
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _ensure_slug_available(
+    db: AsyncSession, workspace_id: int, name: str, *, exclude_id: int | None = None
+) -> None:
+    """Reject names that would share a container/data-volume name."""
+    slug = mcp_slug(name)
+    stmt = select(Mcp.id, Mcp.name).where(Mcp.workspace_id == workspace_id)
+    if exclude_id is not None:
+        stmt = stmt.where(Mcp.id != exclude_id)
+    for _, other_name in (await db.execute(stmt)).all():
+        if mcp_slug(other_name) == slug:
+            raise HTTPException(
+                status_code=409,
+                detail="mcp name collides with another MCP's container name in this workspace",
+            )
 
 
 def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, str] | None:
@@ -77,6 +94,16 @@ def _resolve_cfg(body: McpIn):
     if entry is None:
         raise HTTPException(status_code=400, detail="unknown catalog entry")
     return entry, entry_config(entry, body.env)
+
+
+def _snapshot(cfg, entry) -> dict:
+    """Snapshot launch config without copying secret env values into the row."""
+    safe = cfg.model_copy(
+        update={
+            "env": {k: v for k, v in cfg.env.items() if k not in entry.secret_env},
+        }
+    )
+    return safe.model_dump()
 
 
 # -- builtin catalog -----------------------------------------------------
@@ -136,13 +163,14 @@ async def create_mcp(
     ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(status_code=409, detail="mcp name already exists in workspace")
+    await _ensure_slug_available(db, body.workspace_id, body.name)
 
     entry, cfg = _resolve_cfg(body)
     mcp = Mcp(
         name=body.name,
         description=body.description,
         transport=entry.transport,
-        container_json=cfg.model_dump(),
+        container_json=_snapshot(cfg, entry),
         env=body.env or None,
         catalog_key=entry.key,
         workspace_id=body.workspace_id,
@@ -234,6 +262,7 @@ async def update_mcp(
     ).scalar_one_or_none()
     if clash is not None:
         raise HTTPException(status_code=409, detail="mcp name already exists in workspace")
+    await _ensure_slug_available(db, mcp.workspace_id, body.name, exclude_id=mcp_id)
 
     entry, cfg = _resolve_cfg(body)
     # Resolved before mutating anything: _merge_env rejects bad clear_secrets.
@@ -241,7 +270,7 @@ async def update_mcp(
     mcp.name = body.name
     mcp.description = body.description
     mcp.transport = entry.transport
-    mcp.container_json = cfg.model_dump()
+    mcp.container_json = _snapshot(cfg, entry)
     mcp.env = merged_env
     mcp.catalog_key = entry.key
     mcp.persistent = entry.persistent
@@ -281,6 +310,8 @@ async def delete_mcp(
 
     previous_name = mcp.name
     workspace_id = mcp.workspace_id
+    # Drop the persistent volume even when this replica does not own the MCP.
+    await get_manager(request).delete_runtime(mcp)
     await db.delete(mcp)
     await db.commit()
 
@@ -390,7 +421,16 @@ async def reconnect_mcp(
 
     manager = get_manager(request)
     if mcp.enabled:
-        await manager.reconnect(mcp)
+        try:
+            await manager.reconnect(mcp)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "MCP is owned by another gateway replica; "
+                    "wait for lease expiry (~30s) or retry from the owning replica"
+                ),
+            ) from exc
     else:
         handle = manager.handle(mcp_id)
         if handle is not None:

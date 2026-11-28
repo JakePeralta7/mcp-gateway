@@ -2,7 +2,7 @@
 
 Handles the authorization code flow: redirect to the provider, callback,
 token exchange, and session creation.  Uses the same OIDC client as MCP
-agent auth (single Keycloak client).
+agent auth (single pre-registered provider client).
 """
 
 from __future__ import annotations
@@ -21,9 +21,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
+from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import User
 from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
 from mcp_gateway.proxy.audit import AuditContext, details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
 
@@ -55,12 +57,24 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def _fetch_discovery(issuer: str, ssl_verify: bool = True) -> dict:
-    url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
-    async with httpx.AsyncClient(timeout=10.0, verify=ssl_verify) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        return resp.json()
+def _verify(ssl_verify: bool | str | None) -> bool | str:
+    """Resolve deferred TLS verification (None -> trusted-CA bundle/settings)."""
+    return oidc_ssl_verify() if ssl_verify is None else ssl_verify
+
+
+async def _fetch_discovery(issuer: str, ssl_verify: bool | str | None = None) -> dict:
+    """Load discovery through the shared, issuer-validated helper.
+
+    ``OidcDiscovery.get()`` checks that the document's ``issuer`` matches the
+    configured issuer before any endpoint from the document is used.  Returning
+    the validated metadata keeps the existing dict-based call sites unchanged.
+    """
+    loader = OidcDiscovery(issuer, ssl_verify=ssl_verify)
+    try:
+        doc = await loader.get()
+    finally:
+        await loader.close()
+    return doc.metadata
 
 
 async def _exchange_code(
@@ -71,10 +85,10 @@ async def _exchange_code(
     client_id: str,
     client_secret: str,
     redirect_uri: str,
-    ssl_verify: bool = True,
+    ssl_verify: bool | str | None = None,
 ) -> dict:
     token_url = discovery["token_endpoint"]
-    async with httpx.AsyncClient(timeout=10.0, verify=ssl_verify) as client:
+    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
         resp = await client.post(
             token_url,
             data={
@@ -94,9 +108,9 @@ async def _fetch_userinfo(
     userinfo_endpoint: str,
     access_token: str,
     *,
-    ssl_verify: bool = True,
+    ssl_verify: bool | str | None = None,
 ) -> dict:
-    async with httpx.AsyncClient(timeout=10.0, verify=ssl_verify) as client:
+    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
         resp = await client.get(
             userinfo_endpoint,
             headers={"Authorization": f"Bearer {access_token}"},
@@ -115,9 +129,13 @@ async def oidc_authorize() -> Response:
     if not _issuer_enabled():
         raise HTTPException(status_code=404, detail="OIDC not configured")
 
-    discovery = await _fetch_discovery(
-        settings.oidc_issuer_url, ssl_verify=settings.oidc_ssl_verify
-    )
+    try:
+        discovery = await _fetch_discovery(
+            settings.oidc_issuer_url, ssl_verify=None
+        )
+    except DiscoveryError as exc:
+        logger.error("OIDC discovery failed: %s", exc)
+        raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
     verifier, challenge = _pkce_pair()
     nonce = secrets.token_urlsafe(16)
 
@@ -195,11 +213,17 @@ async def oidc_callback(
     if not state or not stored_state or not hmac.compare_digest(state, stored_state):
         raise HTTPException(status_code=400, detail="Invalid OIDC state parameter")
 
-    # Exchange code for tokens
+    # Load provider endpoints (issuer-validated) before exchanging the code.
     try:
         discovery = await _fetch_discovery(
-            settings.oidc_issuer_url, ssl_verify=settings.oidc_ssl_verify
+            settings.oidc_issuer_url, ssl_verify=None
         )
+    except DiscoveryError as exc:
+        logger.error("OIDC discovery failed: %s", exc)
+        raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
+
+    # Exchange code for tokens
+    try:
         token_data = await _exchange_code(
             code,
             verifier,
@@ -207,7 +231,7 @@ async def oidc_callback(
             client_id=settings.oidc_client_id,
             client_secret=settings.oidc_client_secret,
             redirect_uri=settings.oidc_redirect_uri,
-            ssl_verify=settings.oidc_ssl_verify,
+            ssl_verify=None,
         )
     except Exception as exc:
         logger.error("OIDC token exchange failed: %s", exc)
@@ -228,7 +252,7 @@ async def oidc_callback(
         issuer_url=settings.oidc_issuer_url,
         audience=settings.oidc_client_id,
         jwks_cache_ttl=settings.oidc_jwks_cache_ttl,
-        ssl_verify=settings.oidc_ssl_verify,
+        ssl_verify=oidc_ssl_verify(),
         jwks_uri=discovery.get("jwks_uri"),
     )
     try:
@@ -256,7 +280,7 @@ async def oidc_callback(
 
     try:
         userinfo = await _fetch_userinfo(
-            userinfo_endpoint, access_token, ssl_verify=settings.oidc_ssl_verify
+            userinfo_endpoint, access_token, ssl_verify=None
         )
     except Exception as exc:
         logger.error("OIDC userinfo fetch failed: %s", exc)

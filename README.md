@@ -28,9 +28,9 @@ Admins manage workspaces, MCPs, roles, agents, and audit logs through a web UI
 - **Agent-facing MCP endpoint** — one Streamable HTTP endpoint per agent at
   `/mcp/{agent_guid}`; the GUID identifies the agent and is looked up by the
    transport to authenticate the request. Agents authenticate either with
-   generated API keys (`mcpk_...`, `GATEWAY_AGENT_AUTH_MODE=api_key`) or with
-   OIDC JWTs (`GATEWAY_AGENT_AUTH_MODE=oauth2`, the shipped compose default).
-   Unsupported HTTP methods are rejected here, not leaked to the frontend.
+   generated API keys (`mcpk_...`, `agent_auth_mode=api_key`) or with OIDC JWTs
+   (`agent_auth_mode=oauth2`). Choose the mode in the first-run wizard or
+   **Settings**. Unsupported HTTP methods are rejected here, not leaked to the frontend.
 - **RBAC** — workspaces contain MCPs, roles, and agents. Roles grant a set of
   `(mcp_id, tool_name)` permissions; `tools/list` is filtered per agent and
   `tools/call` is enforced server-side.
@@ -56,15 +56,22 @@ Admins manage workspaces, MCPs, roles, agents, and audit logs through a web UI
 ## Quick start
 
 ```bash
+cp bootstrap.toml.example bootstrap.toml
+uv run python -m mcp_gateway.bootstrap --generate   # paste into master_key
 docker compose up -d --build        # gateway + Postgres + ClickHouse
 docker compose logs -f app
 ```
 
+`bootstrap.toml` contains only the Postgres DSN and the master key used to
+encrypt secrets. `MCP_GATEWAY_BOOTSTRAP` can point at a different path. Every
+other setting is configured in the UI.
+
 The admin UI is served at <http://localhost:8001> (compose maps host `8001` to
-the container's `8000`); on first login it prompts to create the admin user
-(bootstrap). Then add MCPs from the catalog, create roles and agents, and point
-agents at `http://<host>:8001/mcp/{agent_guid}`. Running bare metal (uvicorn)
-the UI is on `http://127.0.0.1:8000` instead.
+the container's `8000`); the first-run wizard creates the admin account, saves
+core settings in Postgres, and marks setup complete. Then add MCPs from the
+catalog, create roles and agents, and point agents at
+`http://<host>:8001/mcp/{agent_guid}`. Running bare metal (uvicorn) the UI is on
+`http://127.0.0.1:8000` instead.
 
 ## Documentation
 
@@ -88,50 +95,52 @@ uv run uvicorn mcp_gateway.main:app --reload --port 8000
 cd web && pnpm install && pnpm dev     # frontend dev server on :5173
 ```
 
-For local Docker access the gateway needs the Docker socket
-(`GATEWAY_DOCKER_SOCKET`); on Windows this typically requires Docker Desktop
-with the named pipe (`npipe:////./pipe/docker_engine`).
+For local Docker access the gateway needs the Docker socket (`docker_socket`
+setting in **Settings**); on Windows this typically requires Docker Desktop with
+the named pipe (`npipe:////./pipe/docker_engine`). Docker's own `DOCKER_HOST`
+environment variable still selects the daemon for the CLI.
 
 ## Configuration
 
-All settings are read from environment variables prefixed with `GATEWAY_`
-(see `src/mcp_gateway/config.py`):
+Runtime configuration is stored in Postgres (`app_config` and `app_secrets`)
+and edited in the admin UI under **Settings**. No environment source is read
+for application settings (not even a private prefix), and there is no
+env-based fallback. The only out-of-band inputs are:
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GATEWAY_DATABASE_URL` | `postgresql+asyncpg://gateway:gateway@db:5432/gateway` | Postgres DSN |
-| `GATEWAY_CLICKHOUSE_URL` | `http://clickhouse:8123` | Audit-store ClickHouse HTTP endpoint |
-| `GATEWAY_CLICKHOUSE_DATABASE` | `gateway` | ClickHouse database for audit logs |
-| `GATEWAY_AUDIT_SPOOL_DIR` | *(platform temp dir)* | Fail-open audit spool directory |
-| `GATEWAY_HOST` / `GATEWAY_PORT` | `127.0.0.1` / `8000` | HTTP bind address |
-| `GATEWAY_SESSION_COOKIE_NAME` | `mcp_admin_session` | Admin session cookie |
-| `GATEWAY_SESSION_TTL_HOURS` | `12` | Admin session lifetime |
-| `GATEWAY_AGENT_KEY_PREFIX` | `mcpk_` | Agent API key prefix |
-| `GATEWAY_TOOL_CACHE_TTL_SECONDS` | `3600` | Tool cache TTL (0 disables) |
-| `GATEWAY_TOOL_CACHE_MAX_ENTRIES` | `10000` | Tool cache size bound |
-| `GATEWAY_MCP_HEARTBEAT_INTERVAL_SECONDS` | `15` | Crash-watchdog ping interval (0 disables) |
-| `GATEWAY_MCP_HEARTBEAT_TIMEOUT_SECONDS` | `5` | Watchdog response timeout |
-| `GATEWAY_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker socket for container runtime |
-| `GATEWAY_CONTAINER_RUNTIME` | `auto` | `docker` \| `podman` \| `auto` |
-| `GATEWAY_DOCKER_DEFAULT_PULL_POLICY` | `missing` | `missing` \| `always` \| `never` |
-| `GATEWAY_DOCKER_DEFAULT_NETWORK` | `bridge` | `none` \| `bridge` \| `host` |
-| `GATEWAY_OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset)* | OTLP collector URL for traces (unset = console) |
-| `GATEWAY_OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | `grpc` \| `http` |
-| `GATEWAY_ENVIRONMENT` | `development` | `deployment.environment` resource attribute |
-| `GATEWAY_FRONTEND_MODE` | `auto` | `auto` \| `dist` \| `vite` |
-| `GATEWAY_VITE_DEV_URL` | `http://localhost:5173` | Dev frontend target |
+| Input | Purpose |
+| --- | --- |
+| `bootstrap.toml` → `database_url` | Postgres DSN |
+| `bootstrap.toml` → `master_key` | Master key for envelope-encrypted secrets |
+| `MCP_GATEWAY_BOOTSTRAP` | Location of `bootstrap.toml` (defaults to `./bootstrap.toml`) |
+| `DOCKER_HOST` | Docker daemon for the container runtime (deployment wiring) |
+| `COMPOSE_PROJECT_NAME` | Docker Compose project label for spawned MCP containers |
+
+Typed keys, sections, defaults, validation, and `restart_required` flags live in
+`src/mcp_gateway/config_registry.py`. Values are validated before commit,
+audited, and hot-reloaded across replicas via Postgres `LISTEN/NOTIFY` unless
+marked restart-required. Secrets are write-only: the API returns only a masked
+hint, and rotation is audited.
+
+See [Configuration reference](docs/content/operations/configuration.md) for the
+full key list.
 
 ## MCP catalog
 
-Downstream servers are declared in `src/mcp_gateway/mcps/catalog_data/*.yaml`
-(e.g. `memory`, `playwright`, `github`, `forgejo`, `s3`, `poznote`,
-`duckduckgo`, `fetch`, `sequential-thinking`, `time`, `youtube-transcript`,
-`truenas`, `everything`). A catalog
-entry defines the container image, command, env, and default tool permissions.
-New MCPs are created from the catalog via the admin UI or API.
+Catalog entries are stored in Postgres and managed in **MCPs → Catalog →
+Catalog management** (or `/api/admin/mcp-catalog`). The YAML files in
+`src/mcp_gateway/mcps/catalog_data/` (e.g. `memory`, `playwright`, `github`,
+`forgejo`, `s3`, `poznote`, `duckduckgo`, `fetch`, `sequential-thinking`,
+`time`, `youtube-transcript`, `truenas`, `everything`) seed a fresh database
+once. Afterwards the DB is authoritative; deletions are tombstoned so seeded
+entries stay deleted.
+
+An entry defines the container image, command, env declarations, transport, and
+default tool annotations. New MCPs are created from the catalog via the admin UI
+or API. Changes hot-reload across replicas and apply to MCPs on the next
+reconcile; no restart is needed.
 
 Catalog images float on `:latest` by design; upstream drift is tracked out of
-band rather than pinned. Pin an exact tag or digest in an entry's YAML when
+band rather than pinned. Pin an exact tag or digest in a catalog entry when
 reproducibility is required — note the default pull policy (`missing`) never
 re-pulls an existing `:latest`.
 
@@ -140,15 +149,16 @@ re-pulls an existing `:latest`.
 The schema is owned by the ORM (`mcp_gateway.db.models`) and materialised through
 Alembic: the app runs `alembic upgrade head` at startup (serialised by a Postgres
 advisory lock). `0001_initial_schema` builds the database from empty;
-`0002_groups_and_source_group` is the current head. Add a revision for every
-model change so deployments auto-migrate on boot:
+`0002_groups_and_source_group` adds groups, `0003_config_store` adds DB config
+and secrets, and `0004_mcp_catalog` adds the DB-backed catalog. Add a revision
+for every model change so deployments auto-migrate on boot:
 
 ```bash
 uv run alembic revision --autogenerate -m "describe change"
 ```
 
-`uv run alembic upgrade head` still works manually (set `GATEWAY_DATABASE_URL`
-to target a specific database).
+`uv run alembic upgrade head` still works manually; point the bootstrap file's
+`database_url` at the target database.
 
 ## Tests
 
@@ -161,6 +171,8 @@ Tests use a dedicated Postgres database
 and a dedicated ClickHouse database (`GATEWAY_TEST_CLICKHOUSE_URL`, default
 `http://127.0.0.1:8123`, database `gateway_test`), and run the **real Docker
 container runtime**, so they need a running Docker daemon plus Postgres and
-ClickHouse up (`docker compose up -d db clickhouse`). The schema is dropped and
-recreated per test (`tests/e2e/conftest.py`, which also re-creates the Postgres
-enum types and truncates the ClickHouse audit table). Lint with `uv run ruff check .`.
+ClickHouse up (`docker compose up -d db clickhouse`). The suite writes a
+temporary `bootstrap.toml` and seeds DB config directly, so local env vars
+cannot change test behavior. The schema is dropped and recreated per test
+(`tests/e2e/conftest.py`, which also re-creates the Postgres enum types and
+truncates the ClickHouse audit table). Lint with `uv run ruff check .`.

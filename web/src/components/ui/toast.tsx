@@ -43,7 +43,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             className="pointer-events-auto flex items-start gap-3 rounded-lg border border-border-default bg-bg-surface px-4 py-3 shadow-lg"
-            role="status"
+            role={t.kind === "error" ? "alert" : "status"}
           >
             <span className="mt-0.5 shrink-0">
               {t.kind === "success" ? (

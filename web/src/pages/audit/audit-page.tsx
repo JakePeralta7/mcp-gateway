@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuditEntry } from "../../api/types";
-import { PageHeader } from "../../components/ui/page-header";
-import { Button } from "../../components/ui/button";
-import { Card, CardBody } from "../../components/ui/card";
+import { PageHeader } from "@ui";
+import { Button } from "@ui";
+import { Card, CardBody } from "@ui";
 import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
@@ -14,6 +14,7 @@ import {
   buildBaseQuery,
   normalizeQueryRows,
   rangeBounds,
+  stripLimitOffset,
   TIME_RANGES,
   toggleSqlCondition,
   type TimeRangeValue,
@@ -36,7 +37,9 @@ export function AuditPage() {
       const trimmed = text.trim();
       if (!trimmed) return;
       setSqlError(null);
-      sqlMutation.mutate(trimmed, {
+      // Strip LIMIT/OFFSET as a safety measure for user-saved queries
+      const safeQuery = stripLimitOffset(trimmed);
+      sqlMutation.mutate(safeQuery, {
         onSuccess: (response) => {
           setSqlRows(normalizeQueryRows(response.rows ?? []));
           setSqlExecuted(true);

@@ -24,7 +24,7 @@
 
 ## Key topics
 
-- [Configuration](configuration.md) — complete `GATEWAY_*` reference
+- [Configuration](configuration.md) — UI/Postgres configuration reference
 - [Observability](observability.md) — Prometheus metrics and OpenTelemetry traces
 - [Database](database.md) — migrations, backup, restore
 - [Troubleshooting](troubleshooting.md) — common issues and fixes
@@ -35,7 +35,7 @@ Audit writes go to ClickHouse only. Every operation is bounded by a 5-second
 timeout because the client's retry/DNS behavior can otherwise stall a request.
 If ClickHouse is unavailable:
 
-1. Rows are spooled as JSONL to `GATEWAY_AUDIT_SPOOL_DIR`.
+1. Rows are spooled as JSONL to `audit_spool_dir`.
 2. A background relay drains the spool every 30 seconds once ClickHouse
    recovers.
 3. The app still boots (compose uses `service_started`, not

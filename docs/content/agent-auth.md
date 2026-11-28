@@ -1,7 +1,7 @@
 # Agent authentication
 
 Agents connect to `/mcp/{agent_guid}` and authenticate on every request. Two
-modes are supported, selected with `GATEWAY_AGENT_AUTH_MODE`.
+modes are supported, selected with `agent_auth_mode`.
 
 ## API keys (default)
 
@@ -14,38 +14,80 @@ Use this mode for trusted internal deployments or local development.
 
 ## OIDC (`oauth2`)
 
-The shipped compose stack uses OAuth2 with an external identity provider
-(Keycloak by default).
+OIDC mode uses an external identity provider (Keycloak, Pocket ID, etc.). API
+keys remain the default in the shipped stack.
 
-- Agents have `auth_type=oidc`; the JWT `preferred_username` must equal the
-  agent owner's username.
+- Agents have `auth_type=oidc`. Authentication requires an enabled owner and
+  binds to the immutable `sub` claim. Set `Agent.oidc_subject` through the admin
+  agents API to bind a different subject; when it is unset the gateway falls
+  back to the owner's stored subject, then to `preferred_username` only for
+  legacy agents without a subject.
 - The gateway publishes RFC 9728 Protected Resource Metadata so MCP clients can
   discover how to authenticate.
-- When `GATEWAY_OIDC_CLIENT_ID` is set, the gateway acts as an **authorization
+- Provider endpoints — JWKS, authorization and token — come from the issuer's
+  `/.well-known/openid-configuration` document. No provider-specific URL paths
+  are assumed, so non-Keycloak issuers work without code changes.
+- When `oidc_client_id` is set, the gateway acts as an **authorization
   server facade**, intercepting dynamic client registration, authorize, and
   token requests. This avoids creating one provider client per MCP connection.
+  The facade accepts only the exact configured `oidc_agent_redirect_uri` (HTTPS,
+  or RFC 8252 loopback HTTP), requires `response_type=code`, `state` and PKCE
+  `S256`, never reflects a client-supplied redirect URI, and rate-limits
+  `/oauth/register` and `/oauth/token`.
+
+There are two user-facing callback URIs plus one facade callback to register:
+
+| Setting | Used by |
+| --- | --- |
+| `oidc_redirect_uri` | Admin UI login (`/api/auth/oidc/callback`) |
+| `oidc_agent_redirect_uri` | MCP clients using the AS facade (loopback, e.g. `http://127.0.0.1:19876/callback`) |
+
+Register `<public_base_url>/oauth/callback` with the provider client as well.
+The gateway sends that as the upstream redirect URI, validates the provider's
+`iss`, then forwards the code to `oidc_agent_redirect_uri` with `iss` rewritten
+to the gateway so RFC 9207 client checks pass.
+
+Use a fixed loopback port for `oidc_agent_redirect_uri` and configure the MCP
+client with the same URI and `callback_port`. For OpenCode:
+
+```jsonc
+"oauth": {
+  "client_id": "mcp-gateway",
+  "redirect_uri": "http://127.0.0.1:19876/callback",
+  "callback_port": 19876,
+  "scope": "openid profile email"
+}
+```
 
 Relevant settings:
 
-| Variable | Purpose |
+| Setting | Purpose |
 | --- | --- |
-| `GATEWAY_AGENT_AUTH_MODE` | `api_key` or `oauth2` |
-| `GATEWAY_OIDC_ISSUER_URL` | Provider issuer URL |
-| `GATEWAY_OIDC_AUDIENCE` | Expected token audience |
-| `GATEWAY_OIDC_ROLE_CLAIM` | Claim used for role mapping |
-| `GATEWAY_OIDC_CLIENT_ID` | Enables the AS facade when set |
-| `GATEWAY_OIDC_CLIENT_SECRET` | Provider client secret |
-| `GATEWAY_OIDC_REDIRECT_URI` | Callback URL |
-| `GATEWAY_PUBLIC_BASE_URL` | Public gateway URL used in metadata |
-| `GATEWAY_OIDC_SSL_VERIFY` | Verify the provider TLS certificate |
+| `agent_auth_mode` | `api_key` or `oauth2` |
+| `oidc_issuer_url` | Provider issuer URL; also where discovery is fetched |
+| `oidc_audience` | Expected token audience |
+| `oidc_role_claim` | Claim used for role mapping |
+| `oidc_client_id` | Enables the AS facade when set |
+| `oidc_client_secret` | Provider client secret |
+| `oidc_redirect_uri` | Admin UI callback URL |
+| `oidc_agent_redirect_uri` | MCP client callback URL for the AS facade |
+| `public_base_url` | Public base URL for agent MCP URLs and OAuth metadata |
+| `oidc_ssl_verify` | Verify the provider TLS certificate |
 
-OIDC issuer and secret are interpolated from `.env` in `docker-compose.yml`.
-Never commit real values.
+OIDC values are stored in Postgres. The client secret is encrypted and
+write-only — it can be set or rotated in **Settings → SSO / OIDC** (and in the
+OIDC step of the first-run wizard), but never read back. Never paste real
+secrets into documentation or catalog presets.
+
+If the provider uses a private CA, add it under **Settings → Trusted CAs**.
+The same bundle verifies OIDC discovery, token, userinfo and
+JWKS requests as well as HTTP MCP connections, so `oidc_ssl_verify` can stay
+`true`.
 
 ## Per-agent tool exposure
 
 `Agent.tool_exposure_mode` overrides the global
-`GATEWAY_TOOL_EXPOSURE_MODE`:
+`tool_exposure_mode`:
 
 - `full` — advertise every granted tool.
 - `search` — advertise only the synthetic `gateway__search_tools` and

@@ -11,9 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.auth.dependencies import require_admin
+from mcp_gateway.config import settings
 from mcp_gateway.db.models import TrustedCA
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.ca_bundle import refresh_ca_bundle
+from mcp_gateway.mcps.ca_bundle import refresh_ca_bundle, set_gateway_ca_bundle
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.proxy.audit import AuditContext, details, record_audit
 
@@ -26,6 +27,16 @@ router = APIRouter(
 
 def _manager(request: Request) -> McpManager:
     return request.app.state.manager
+
+
+def _apply_bundle(request: Request, path: str | None) -> None:
+    """Point containers and the gateway's own OIDC clients at the new bundle."""
+    _manager(request).set_ca_bundle_path(path)
+    set_gateway_ca_bundle(path)
+    validator = getattr(request.app.state, "jwt_validator", None)
+    if validator is not None:
+        validator.set_ssl_verify(path or settings.oidc_ssl_verify)
+
 
 _PEM_RE = re.compile(
     r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL
@@ -97,8 +108,8 @@ async def create_trusted_ca(
     db.add(ca)
     await db.commit()
     await db.refresh(ca)
-    # Rewrite the container CA bundle so future reconnects trust the new CA.
-    _manager(request).set_ca_bundle_path(await refresh_ca_bundle(db))
+    # Rewrite the CA bundle so future reconnects and OIDC calls trust the new CA.
+    _apply_bundle(request, await refresh_ca_bundle(db))
     await record_audit(
         ctx=AuditContext.from_request(
             request, actor_type="admin", actor_id=str(request.state.admin_user_id)
@@ -141,9 +152,9 @@ async def delete_trusted_ca(
     fingerprint = ca.fingerprint
     await db.delete(ca)
     await db.commit()
-    # Rewrite (or retire) the container CA bundle; running containers pick up
-    # the change on their next reconnect.
-    _manager(request).set_ca_bundle_path(await refresh_ca_bundle(db))
+    # Rewrite (or retire) the CA bundle; running containers pick up the change
+    # on their next reconnect, and OIDC calls stop trusting the removed CA.
+    _apply_bundle(request, await refresh_ca_bundle(db))
     await record_audit(
         ctx=AuditContext.from_request(
             request, actor_type="admin", actor_id=str(request.state.admin_user_id)

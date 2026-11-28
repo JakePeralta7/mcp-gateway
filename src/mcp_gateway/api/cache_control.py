@@ -17,7 +17,10 @@ router = APIRouter(
 @router.get("")
 async def cache_stats(request: Request, workspace_id: int = Query(..., ge=1)) -> dict:
     cache = request.app.state.tool_cache
-    return {"entries": cache.size(scope=workspace_id)}
+    return {
+        "entries": cache.size(scope=workspace_id),
+        **cache.stats(scope=workspace_id),
+    }
 
 
 @router.delete("")

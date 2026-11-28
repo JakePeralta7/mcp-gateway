@@ -19,6 +19,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from mcp_gateway.db.approvals import approval_status, expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.session import get_session
@@ -81,14 +82,18 @@ async def _decide(
     # loaded relationships, and re-loading here would need a greenlet context.
     workspace_id = approval.mcp.workspace_id
 
+    if approval.status == ApprovalStatus.EXPIRED:
+        raise HTTPException(status_code=410, detail="approval expired")
     if approval.status != ApprovalStatus.PENDING:
         raise HTTPException(
             status_code=409,
             detail=f"approval already {approval.status}",
         )
 
-    if approval.expires_at < datetime.now(UTC):
-        approval.status = ApprovalStatus.EXPIRED
+    # CAS expiry: never overwrite a decision that another replica committed
+    # after this row was read. If the row is no longer PENDING, fall through to
+    # the decision CAS below, which returns the accurate 409.
+    if await expire_pending_approval(db, approval_id):
         await db.commit()
         raise HTTPException(status_code=410, detail="approval expired")
 
@@ -102,6 +107,10 @@ async def _decide(
     )
     if result.scalar_one_or_none() is None:
         await db.rollback()
+        # A concurrent replica may have expired (instead of decided) the row
+        # between our read and the CAS. Expiry is always 410, never a replay 409.
+        if await approval_status(db, approval_id) == ApprovalStatus.EXPIRED:
+            raise HTTPException(status_code=410, detail="approval expired")
         raise HTTPException(status_code=409, detail="approval already decided")
 
     # Broadcast the decision to every replica. pg_notify is delivered on

@@ -14,17 +14,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import time
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession
 from mcp.types import (
     CallToolResult,
-    ClientRequest,
+    EmptyResult,
     PingRequest,
-    ServerResult,
     Tool,
     ToolAnnotations,
 )
@@ -33,6 +34,7 @@ from mcp_gateway.config import settings
 from mcp_gateway.db import session as db_session
 from mcp_gateway.db.models import Mcp, McpConnectionEvent
 from mcp_gateway.db.retry import run_with_fresh_session
+from mcp_gateway.mcps import leases
 from mcp_gateway.mcps.ca_bundle import CONTAINER_CA_DIR, CONTAINER_CA_PATH, ca_env_vars
 from mcp_gateway.mcps.catalog import McpCatalogEntry, entry_config, get_catalog
 from mcp_gateway.mcps.connection import (
@@ -53,15 +55,22 @@ from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerMount,
     ContainerRuntime,
+    ContainerRuntimeTimeout,
     ContainerStartFailed,
     ContainerVolume,
     ImageNotAvailable,
     ImagePullFailed,
     McpEndpointNotReady,
+    get_runtime,
     runs_in_container,
 )
-from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
-from mcp_gateway.metrics import record_mcp_connection_event, set_mcp_status
+from mcp_gateway.mcps.tool_annotations import apply_annotations
+from mcp_gateway.metrics import (
+    record_mcp_connection_event,
+    set_mcp_status,
+    set_owned_leases,
+)
+from mcp_gateway.runtime_identity import REPLICA_ID
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +97,8 @@ def diagnostic_for_exception(
         code = "image_not_found"
     elif isinstance(exc, ImagePullFailed):
         code = "image_pull_failed"
+    elif isinstance(exc, ContainerRuntimeTimeout):
+        code = "runtime_timeout"
     elif isinstance(exc, (ContainerStartFailed, McpEndpointNotReady)):
         code = (
             "container_start_failed"
@@ -110,10 +121,7 @@ class McpManager:
     def __init__(self, runtime: ContainerRuntime | None = None) -> None:
         self._handles: dict[int, McpHandle] = {}
         self._lock = asyncio.Lock()
-        self.runtime: ContainerRuntime = runtime or DockerContainerRuntime(
-            docker_socket=settings.docker_socket,
-            compose_project=settings.compose_project,
-        )
+        self.runtime: ContainerRuntime = runtime or get_runtime()
         self.reconnect_delay = 5.0
         self.tick_interval = 5.0
         self._tick_task: asyncio.Task[Any] | None = None
@@ -167,44 +175,89 @@ class McpManager:
         else:
             cfg_json = json.dumps(mcp.container_json, sort_keys=True, default=str)
         persistent, data_path = self._catalog_persistence(mcp)
-        return f"{mcp.transport}|{mcp.workspace_id}|{persistent}|{data_path}|{cfg_json}"
+        # The workspace slug (not its display name) is part of the tool
+        # namespace and container name and is immutable on rename. MCP renames
+        # still change identity, so they go through the reconnect/reconcile path.
+        ws_slug = mcp.workspace.slug if mcp.workspace else ""
+        return (
+            f"{mcp.transport}|{mcp.workspace_id}|{ws_slug}|{mcp.name}|"
+            f"{persistent}|{data_path}|{cfg_json}"
+        )
+
+    def _names(self, mcp: Mcp) -> tuple[str, str, str, str]:
+        """Return ``(ws_slug, mcp_slug, container_name, volume_name)``."""
+        slug = mcp_slug(mcp.name)
+        ws_slug = mcp.workspace.slug if mcp.workspace else ""
+        return ws_slug, slug, container_name(ws_slug, slug), data_volume_name(ws_slug, slug)
 
     # -- reconciliation ---------------------------------------------------
 
-    async def reconcile(self, mcps: list[Mcp]) -> None:
-        """Diff desired DB state against running handles."""
+    async def reconcile(
+        self, mcps: list[Mcp], *, owned_ids: set[int] | None = None
+    ) -> None:
+        """Diff desired DB state against running handles.
+
+        ``owned_ids`` limits actions to MCPs leased by this replica. Handles for
+        non-owned MCPs are left untouched: losing a lease must never tear down a
+        container that another replica is about to adopt.
+        """
         async with self._lock:
-            desired = {m.id: m for m in mcps if m.enabled}
+            rows = {m.id: m for m in mcps}
+            desired = {mid: m for mid, m in rows.items() if m.enabled}
+            # Disabled MCPs with a local handle still need a lease so their
+            # teardown is owned by exactly one replica.
+            manageable = set(desired) | (set(self._handles) & set(rows))
+            owned = manageable if owned_ids is None else set(owned_ids) & manageable
 
             for mid, handle in list(self._handles.items()):
-                mcp = desired.get(mid)
-                if mcp is None or handle.desired_key != self._desired_key(mcp):
-                    await self._disconnect(
-                        handle,
-                        status="stopped" if mcp is None else "failed",
-                        drop_volume=mcp is None,
-                    )
-                    if mcp is None:
-                        self._handles.pop(mid, None)
-                    else:
-                        # Adopt the new desired state and retry promptly instead
-                        # of parking a config-changed handle in "failed" with no
-                        # reconnect deadline.
-                        handle.mcp = mcp
-                        handle.desired_key = self._desired_key(mcp)
-                        handle.slug = mcp_slug(mcp.name)
-                        handle.reconnect_at = 0.0
+                mcp = rows.get(mid)
+                if not handle.volume_name:
+                    _, _, _, handle.volume_name = self._names(handle.mcp)
+                if mcp is None:
+                    # The row is gone: delete_mcp() has already tried to drop
+                    # the volume, possibly from a non-owning replica while this
+                    # container was still running. Stop the container and drop
+                    # the volume here too so it cannot be orphaned.
+                    await self._disconnect(handle, status="stopped", drop_volume=True)
+                    self._handles.pop(mid, None)
+                    continue
+                if mid not in owned:
+                    # Another replica owns this MCP right now; do not mutate it.
+                    continue
+                if not mcp.enabled:
+                    # Disabling is reversible. Stop the runtime, keep the data.
+                    await self._disconnect(handle, status="stopped")
+                    self._handles.pop(mid, None)
+                    continue
+                desired_key = self._desired_key(mcp)
+                if handle.desired_key != desired_key:
+                    await self._disconnect(handle, status="failed")
+                    # Adopt the new desired state and retry promptly instead
+                    # of parking a config-changed handle in "failed" with no
+                    # reconnect deadline.
+                    # Keep the original volume name and workspace namespace;
+                    # only the MCP slug and container name follow an MCP rename.
+                    ws_slug, slug, cname, _ = self._names(mcp)
+                    handle.mcp = mcp
+                    handle.desired_key = desired_key
+                    handle.ws_slug = ws_slug
+                    handle.slug = slug
+                    handle.container_name = cname
+                    handle.reconnect_at = 0.0
 
             for mcp in desired.values():
+                if mcp.id not in owned:
+                    continue
                 handle = self._handles.get(mcp.id)
                 if handle is None:
-                    ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+                    ws_slug, slug, cname, volume = self._names(mcp)
                     handle = McpHandle(
                         mcp=mcp,
-                        slug=mcp_slug(mcp.name),
+                        slug=slug,
                         ws_slug=ws_slug,
                         desired_key=self._desired_key(mcp),
-                        container_name=container_name(ws_slug, mcp_slug(mcp.name)),
+                        container_name=cname,
+                        volume_name=volume,
                     )
                     self._handles[mcp.id] = handle
                     await self._connect(handle)
@@ -226,11 +279,64 @@ class McpManager:
         async with session_factory() as db:
             result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
             mcps = list(result.scalars().all())
-        await self.reconcile(mcps)
+
+        owned_ids: set[int] = set()
+        # Include handles for disabled MCPs so their teardown is leased too.
+        # Handles for deleted rows are harmless: acquisition fails the FK and
+        # is logged, and reconcile stops those containers without dropping data.
+        lease_ids = {m.id for m in mcps if m.enabled} | set(self._handles)
+        for mid in lease_ids:
+            try:
+                if await leases.try_acquire(session_factory, mid, REPLICA_ID):
+                    owned_ids.add(mid)
+            except Exception:  # noqa: BLE001 - fail closed for this MCP only
+                logger.warning("Could not renew runtime lease for MCP %s", mid, exc_info=True)
+        set_owned_leases(REPLICA_ID, len(owned_ids))
+        await self.reconcile(mcps, owned_ids=owned_ids)
 
     async def start(self) -> None:
         await self.tick()
+        await self._sweep_orphans()
         self._tick_task = asyncio.create_task(self._tick_loop())
+
+    async def _sweep_orphans(self) -> None:
+        """Remove gateway-prefixed containers with no local handle or live lease.
+
+        This runs once after the first successful tick. It is intentionally
+        best-effort: if lease state cannot be read, nothing is removed.
+        """
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
+
+        from mcp_gateway.db.session import session_factory
+
+        if session_factory is None:
+            return
+        try:
+            active = await leases.active_mcp_ids(session_factory)
+            async with session_factory() as db:
+                result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
+                rows = list(result.scalars().all())
+            names = {h.container_name for h in self._handles.values() if h.container_name}
+            names.update(self._names(m)[2] for m in rows if m.id in active)
+        except Exception:  # noqa: BLE001 - startup must not fail on cleanup
+            logger.warning("Skipping MCP container sweep", exc_info=True)
+            return
+        await self.sweep_containers(names)
+
+    async def sweep_containers(self, keep: set[str]) -> None:
+        """Remove stale gateway containers not present in ``keep``."""
+        try:
+            prefixed = await self.runtime.list_containers("mcp-gw-")
+        except Exception:  # noqa: BLE001 - cleanup is best-effort
+            logger.warning("Could not list MCP containers for sweep", exc_info=True)
+            return
+        for name in prefixed:
+            if name.startswith("mcp-gw-") and name not in keep:
+                try:
+                    await self.runtime.remove(name)
+                except Exception:  # noqa: BLE001 - best-effort cleanup
+                    logger.debug("orphan container cleanup skipped for %s", name)
 
     async def _tick_loop(self) -> None:
         while True:
@@ -247,9 +353,30 @@ class McpManager:
                 await self._tick_task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+        from mcp_gateway.db.session import session_factory
+
+        # Fail closed: if leases cannot be read, leave runtimes alone rather
+        # than risk tearing down a container another replica now owns.
+        owned: set[int] = set()
+        if session_factory is not None:
+            try:
+                owned = await leases.owned_now(
+                    session_factory, list(self._handles), REPLICA_ID
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not confirm MCP runtime leases on shutdown", exc_info=True)
+
         async with self._lock:
-            for handle in list(self._handles.values()):
-                await self._disconnect(handle, status="stopped")
+            for mid, handle in list(self._handles.items()):
+                if mid in owned:
+                    await self._disconnect(handle, status="stopped")
+
+        if session_factory is not None:
+            try:
+                await leases.release_all(session_factory, REPLICA_ID)
+            except Exception:  # noqa: BLE001 - shutdown must stay best-effort
+                logger.warning("Could not release MCP runtime leases", exc_info=True)
+        set_owned_leases(REPLICA_ID, 0)
 
     # -- connection management -------------------------------------------
 
@@ -281,12 +408,11 @@ class McpManager:
                 await self.runtime.remove(handle.container_name)
             except Exception:  # noqa: BLE001  (best-effort cleanup)
                 logger.debug("container cleanup skipped for %s", handle.container_name)
-        if drop_volume and handle.mcp.persistent:
-            vol_name = data_volume_name(handle.ws_slug, handle.slug)
+        if drop_volume and handle.volume_name:
             try:
-                await self.runtime.remove_volume(vol_name)
+                await self.runtime.remove_volume(handle.volume_name)
             except Exception:  # noqa: BLE001  (best-effort cleanup)
-                logger.debug("volume cleanup skipped for %s", vol_name)
+                logger.debug("volume cleanup skipped for %s", handle.volume_name)
 
     async def disconnect(self, handle: McpHandle) -> None:
         async with self._lock:
@@ -299,20 +425,67 @@ class McpManager:
         and immediately starts a fresh connection attempt. Unlike ``reconcile``
         this also works for handles parked in ``stopped``.
         """
+        from mcp_gateway.db.session import session_factory
+
+        if session_factory is not None and not await leases.try_acquire(
+            session_factory, mcp.id, REPLICA_ID
+        ):
+            raise RuntimeError("MCP is owned by another gateway replica; retry shortly")
+
         async with self._lock:
-            if mcp.id in self._handles:
-                await self._disconnect(self._handles[mcp.id], status="stopped")
-            ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+            previous = self._handles.get(mcp.id)
+            if previous is not None:
+                await self._disconnect(previous, status="stopped")
+            ws_slug, slug, cname, volume = self._names(mcp)
             handle = McpHandle(
                 mcp=mcp,
-                slug=mcp_slug(mcp.name),
+                slug=slug,
                 ws_slug=ws_slug,
                 desired_key=self._desired_key(mcp),
-                container_name=container_name(ws_slug, mcp_slug(mcp.name)),
+                container_name=cname,
+                # An explicit reconnect of a renamed MCP still uses its data.
+                volume_name=previous.volume_name if previous is not None else volume,
             )
             self._handles[mcp.id] = handle
             await self._connect(handle)
             return handle
+
+    async def delete_runtime(self, mcp: Mcp) -> None:
+        """Tear down an MCP's runtime and data volume before its row is deleted.
+
+        Deletion is an explicit admin action. The lease is only used to decide
+        whether this replica may tear down a local container; volume cleanup
+        must happen even from a non-owning replica because the row is about to
+        disappear. If the owner still has the container running, its reconcile
+        of the missing row drops the volume after stopping that container.
+        """
+        factory = db_session.session_factory
+        if factory is not None and not await leases.try_acquire(factory, mcp.id, REPLICA_ID):
+            logger.warning(
+                "delete_runtime: MCP %s owned by another replica; dropping volume anyway",
+                mcp.id,
+            )
+
+        async with self._lock:
+            handle = self._handles.pop(mcp.id, None)
+            if handle is not None:
+                await self._disconnect(handle, status="stopped")
+                # Prefer the name captured at launch: a rename keeps the old
+                # volume mounted, so the derived name may no longer match.
+                volume_name = handle.volume_name or self._names(mcp)[3]
+            else:
+                volume_name = self._names(mcp)[3]
+
+        # Persistence is catalog-authoritative; the DB snapshot may be stale.
+        persistent, _ = self._catalog_persistence(mcp)
+        if persistent and volume_name:
+            try:
+                await self.runtime.remove_volume(volume_name)
+                logger.info(
+                    "Dropped persistent volume %s for deleted MCP %s", volume_name, mcp.id
+                )
+            except Exception:  # noqa: BLE001  (best-effort cleanup)
+                logger.debug("Volume cleanup skipped for %s", volume_name)
 
     def _container_config(self, mcp: Mcp) -> ContainerConfig:
         return ContainerConfig(**mcp.container_json)
@@ -349,7 +522,14 @@ class McpManager:
             return cfg
         return cfg.model_copy(update=updates)
 
-    def _launch_config(self, mcp: Mcp, ws_slug: str = "") -> ContainerConfig:
+    def _launch_config(
+        self,
+        mcp: Mcp,
+        ws_slug: str = "",
+        volume_name: str | None = None,
+        *,
+        include_persistent: bool = True,
+    ) -> ContainerConfig:
         """Resolve the launch spec, appending the persistent data volume.
 
         The catalog entry named by ``mcp.catalog_key`` is authoritative: image,
@@ -363,12 +543,12 @@ class McpManager:
             cfg = self._container_config(mcp)
         cfg = self._with_ca_trust(cfg)
         persistent, data_path = self._catalog_persistence(mcp)
-        if not persistent or not data_path:
+        if not include_persistent or not persistent or not data_path:
             return cfg
         if not ws_slug:
-            ws_slug = mcp_slug(mcp.workspace.name) if mcp.workspace else ""
+            ws_slug = mcp.workspace.slug if mcp.workspace else ""
         vol = ContainerVolume(
-            name=data_volume_name(ws_slug, mcp_slug(mcp.name)),
+            name=volume_name or data_volume_name(ws_slug, mcp_slug(mcp.name)),
             container=data_path,
         )
         if any(v.name == vol.name for v in cfg.volumes):
@@ -398,9 +578,16 @@ class McpManager:
         """Factory method to create the appropriate transport connection."""
         if self._is_http(mcp, cfg):
             return HttpMcpConnection(
-                self.runtime, cfg, name, ws_slug, ca_bundle_path=self.ca_bundle_path
+                self.runtime,
+                cfg,
+                name,
+                ws_slug,
+                ca_bundle_path=self.ca_bundle_path,
+                skip_preflight=True,
+                address_mode=self._http_address_mode(),
+                in_container=self._runs_in_container(),
             )
-        return StdioMcpConnection(self.runtime, cfg, name, ws_slug)
+        return StdioMcpConnection(self.runtime, cfg, name, ws_slug, skip_preflight=True)
 
     def _http_address_mode(self) -> str:
         mode = (settings.mcp_http_address_mode or "auto").strip().lower()
@@ -434,7 +621,7 @@ class McpManager:
         handle.finished_at = None
         handle.container_status = None
         try:
-            cfg = self._launch_config(m, handle.ws_slug)
+            cfg = self._launch_config(m, handle.ws_slug, handle.volume_name)
         except Exception as exc:  # noqa: BLE001
             await self._fail_attempt(
                 handle,
@@ -482,8 +669,7 @@ class McpManager:
                             if tool.annotations is None:
                                 tool.annotations = ToolAnnotations(**ann)
                             else:
-                                for k, v in ann.items():
-                                    setattr(tool.annotations, k, v)
+                                apply_annotations(tool.annotations, ann)
 
                 handle.status = "connected"
                 handle.phase = "connected"
@@ -495,6 +681,7 @@ class McpManager:
                 handle.container_status = "running"
                 handle.finished_at = time.time()
                 handle.last_seen = time.time()
+                handle.attempts = 0
 
                 await self._record_event(
                     mcp_id=m.id,
@@ -523,6 +710,7 @@ class McpManager:
                     for task in (stop_task, watch_task):
                         if not task.done():
                             task.cancel()
+                    await asyncio.gather(stop_task, watch_task, return_exceptions=True)
         except asyncio.CancelledError:
             raise
         except (McpConnectionFailed, ImageNotAvailable, ImagePullFailed) as exc:
@@ -590,12 +778,21 @@ class McpManager:
         timeout = settings.mcp_heartbeat_timeout_seconds
         while True:
             await asyncio.sleep(interval)
+            if handle.container_name:
+                try:
+                    status = await self.runtime.inspect(handle.container_name)
+                    if status is not None and status.healthy is False:
+                        logger.warning("mcp %s container is unhealthy", handle.mcp.name)
+                        return
+                except Exception:  # noqa: BLE001 - ping remains the liveness signal
+                    logger.debug("container health check skipped", exc_info=True)
             try:
                 await session.send_request(
-                    ClientRequest(PingRequest()),
-                    ServerResult,
-                    request_read_timeout_seconds=timedelta(seconds=timeout),
+                    PingRequest(),
+                    EmptyResult,
+                    request_read_timeout_seconds=timeout,
                 )
+                handle.last_seen = time.time()
             except Exception:  # noqa: BLE001  connection lost
                 return
 
@@ -607,7 +804,11 @@ class McpManager:
         handle.diagnostic_code = diagnostic.code
         handle.diagnostic_message = diagnostic.message
         handle.finished_at = time.time()
-        handle.reconnect_at = time.time() + self.reconnect_delay
+        handle.attempts += 1
+        # Capped exponential backoff with jitter; the old fixed 5s delay
+        # hammered a persistently broken MCP every tick.
+        delay = min(60.0, 5.0 * (2 ** min(handle.attempts - 1, 5)))
+        handle.reconnect_at = time.time() + delay + random.uniform(0, 1)
 
     async def _fail_attempt(
         self,
@@ -718,7 +919,8 @@ class McpManager:
         detached, so it is removed explicitly before returning.
         """
         started_at = time.time()
-        cfg = self._launch_config(mcp, ws_slug)
+        # A test must never mount the MCP's live persistent volume.
+        cfg = self._launch_config(mcp, ws_slug, include_persistent=False)
         mcp_id = mcp.id
         runtime_diag = await self.runtime.preflight(cfg)
         if runtime_diag is not None:
@@ -743,26 +945,20 @@ class McpManager:
             return [], preflight.diagnostic
 
         name = container_name(f"test-{mcp_id}", "run")
+        tools: list[Tool] = []
+        diagnostic: McpDiagnostic | None = None
         try:
             conn = self._create_connection(mcp, cfg, name, ws_slug)
             async with conn.connect() as result:
-                diagnostic = result.diagnostic
-                diagnostic.message = "MCP test connected successfully."
-
-                await self._record_event(
-                    mcp_id=mcp_id,
-                    operation="test",
-                    diagnostic=diagnostic,
-                    started_at=started_at,
-                    finished_at=time.time(),
-                    tool_count=len(result.tools),
+                tools = result.tools
+                diagnostic = replace(
+                    result.diagnostic, message="MCP test connected successfully."
                 )
-                return result.tools, diagnostic
         except McpConnectionFailed as exc:
             diagnostic = exc.diagnostic
         except (ImageNotAvailable, ImagePullFailed) as exc:
             diagnostic = diagnostic_for_exception(exc, cfg, "image_pull")
-        except (ContainerStartFailed, McpEndpointNotReady) as exc:
+        except (ContainerStartFailed, McpEndpointNotReady, ContainerRuntimeTimeout) as exc:
             diagnostic = diagnostic_for_exception(exc, cfg, "run")
         except Exception as exc:  # noqa: BLE001
             diagnostic = diagnostic_for_exception(exc, cfg, "run")
@@ -771,14 +967,20 @@ class McpManager:
                 # A detached container outlives the transport, unlike a stdio
                 # child which docker removes with it.
                 await self._teardown_test_container(name)
+        if diagnostic is None:  # pragma: no cover - defensive
+            diagnostic = diagnostic_for_exception(
+                RuntimeError("MCP test ended without a diagnostic"), cfg, "run"
+            )
+        # Exactly one audit event for every test outcome.
         await self._record_event(
             mcp_id=mcp_id,
             operation="test",
             diagnostic=diagnostic,
             started_at=started_at,
             finished_at=time.time(),
+            tool_count=len(tools) if diagnostic.status == "ok" else 0,
         )
-        return [], diagnostic
+        return (tools if diagnostic.status == "ok" else []), diagnostic
 
     async def _teardown_test_container(self, name: str) -> None:
         """Best-effort removal of the throwaway container used by a test run."""

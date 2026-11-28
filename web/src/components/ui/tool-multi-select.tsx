@@ -5,35 +5,37 @@ import { type ReactNode } from "react";
 export interface ToolMultiSelectProps {
   tools: string[];
   value: string[];
-  onChange: (tools: string[]) => void;
+  /** Explicit wildcard grant; an empty `value` is no longer treated as "all". */
+  allTools: boolean;
+  onChange: (tools: string[], allTools: boolean) => void;
   disabled?: boolean;
   className?: string;
+  "aria-label"?: string;
 }
 
 export function ToolMultiSelect({
   tools,
   value,
+  allTools,
   onChange,
   disabled,
   className,
+  "aria-label": ariaLabel,
 }: ToolMultiSelectProps) {
-  const all = value.length === 0;
-
   const toggleTool = (tool: string) => {
-    if (value.includes(tool)) {
-      const next = value.filter((t) => t !== tool);
-      onChange(next);
+    if (allTools) {
+      onChange([tool], false);
+    } else if (value.includes(tool)) {
+      onChange(value.filter((t) => t !== tool), false);
     } else {
-      onChange([...value, tool]);
+      onChange([...value, tool], false);
     }
   };
 
-  const toggleAll = () => {
-    if (!all) onChange([]);
-  };
+  const toggleAll = () => onChange(value, !allTools);
 
   let label: ReactNode;
-  if (all) {
+  if (allTools) {
     label = "All tools (*)";
   } else if (value.length === 1) {
     label = value[0];
@@ -47,6 +49,7 @@ export function ToolMultiSelect({
         <button
           type="button"
           disabled={disabled}
+          aria-label={ariaLabel ?? "Tools"}
           title="Tools"
           className={`focus-ring flex h-9 w-full items-center justify-between gap-2 rounded-md border border-border-default bg-bg-inset px-2 text-sm text-fg transition-colors hover:border-border-strong disabled:pointer-events-none disabled:opacity-50 ${className ?? ""}`}
         >
@@ -64,11 +67,16 @@ export function ToolMultiSelect({
             <input
               type="checkbox"
               className="h-4 w-4 accent-accent-600"
-              checked={all}
+              checked={allTools}
               onChange={toggleAll}
             />
             All tools (*)
           </label>
+          {allTools ? (
+            <p className="px-2.5 pb-2 text-xs text-fg-muted">
+              Grants every tool, including tools added to this MCP later.
+            </p>
+          ) : null}
           {tools.length > 0 ? (
             <div className="max-h-56 overflow-y-auto border-t border-border-default pt-1">
               {tools.map((tool) => (

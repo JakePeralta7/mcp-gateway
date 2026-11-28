@@ -1,17 +1,17 @@
 """OIDC Authorization Server facade for MCP clients.
 
-When ``GATEWAY_OIDC_CLIENT_ID`` is set, the gateway acts as a thin proxy
-between MCP clients and the upstream OIDC provider (Keycloak).  This
-eliminates Dynamic Client Registration (DCR) spam — every client receives
-the same pre-registered ``client_id`` instead of creating a new Keycloak
-client per connection.
+When ``oidc_client_id`` is set in Settings, the gateway acts as a thin proxy
+between MCP clients and the upstream OIDC provider. This eliminates Dynamic
+Client Registration (DCR) spam — every client receives the same pre-registered
+``client_id`` instead of creating a new provider client per connection. All
+provider endpoints are read from ``/.well-known/openid-configuration``.
 
 The gateway serves:
-- ``/.well-known/oauth-authorization-server`` — AS metadata (proxied from
-  Keycloak, with URLs rewritten to point to the gateway)
+- ``/.well-known/oauth-authorization-server`` — AS metadata (proxied from the
+  provider, with gateway-facing URLs rewritten)
 - ``POST /oauth/register`` — DCR interception (returns pre-registered creds)
-- ``GET /oauth/authorize`` — redirects browser to Keycloak login
-- ``POST /oauth/token`` — proxies token exchange to Keycloak
+- ``GET /oauth/authorize`` — redirects browser to the provider's authorize URL
+- ``POST /oauth/token`` — proxies token exchange to the provider's token URL
 """
 
 from __future__ import annotations
@@ -24,25 +24,79 @@ import httpx
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
+from mcp_gateway.config import validate_config_snapshot
+from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
+
 logger = logging.getLogger(__name__)
+
+
+def _verify(ssl_verify: bool | str | None) -> bool | str:
+    """Resolve deferred TLS verification (None -> trusted-CA bundle/settings)."""
+    return oidc_ssl_verify() if ssl_verify is None else ssl_verify
+
+# ---------------------------------------------------------------------------
+# OAuth request validation
+# ---------------------------------------------------------------------------
+
+
+def _oauth_error(description: str, status_code: int = 400) -> JSONResponse:
+    """Return a standards-shaped OAuth error instead of an HTML redirect."""
+    return JSONResponse(
+        {"error": "invalid_request", "error_description": description},
+        status_code=status_code,
+    )
+
+
+def _is_loopback_uri(uri: str) -> bool:
+    """RFC 8252 loopback redirect: http is allowed only on a loopback host."""
+    parsed = urlparse(uri)
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in {"127.0.0.1", "::1", "localhost"}
+        and not parsed.username
+        and not parsed.password
+    )
+
+
+def valid_redirect_uri(candidate: str, expected: str) -> bool:
+    """Only accept the exact configured redirect URI over HTTPS or loopback HTTP.
+
+    Reflecting a client-supplied ``redirect_uri`` turns the AS facade into an
+    open redirect and enables confused-deputy token theft. The configured value
+    is the single source of truth; non-loopback plaintext HTTP is rejected even
+    if an operator mistakenly configures it. The whole string must match, so a
+    query component in a configured URI is safe to accept — config does.
+    """
+    if not candidate or not expected or candidate != expected:
+        return False
+    # Config is the source of truth for what an operator may set. Reuse its
+    # validator so a value accepted at config-write time is never rejected here
+    # for a reason config itself would have caught. The remaining checks below
+    # are facade-specific (no reflected/open-redirect URI).
+    try:
+        validate_config_snapshot(
+            {
+                "agent_auth_mode": "oauth2",
+                "oidc_issuer_url": "https://config.invalid",
+                "oidc_client_id": "config-check",
+                "oidc_redirect_uri": "https://admin.invalid/callback",
+                "oidc_agent_redirect_uri": expected,
+            }
+        )
+    except ValueError:
+        return False
+    parsed = urlparse(candidate)
+    if parsed.username or parsed.password:
+        return False
+    if parsed.scheme == "https":
+        return bool(parsed.hostname)
+    return _is_loopback_uri(candidate)
+
 
 # ---------------------------------------------------------------------------
 # AS metadata
 # ---------------------------------------------------------------------------
-
-
-def _oidc_discovery_url(issuer: str) -> str:
-    """Build the OIDC Discovery URL for an issuer (Keycloak-style)."""
-    return f"{issuer.rstrip('/')}/.well-known/openid-configuration"
-
-
-async def _fetch_keycloak_metadata(issuer: str, ssl_verify: bool = True) -> dict[str, Any]:
-    """Fetch and return Keycloak's OIDC Discovery document."""
-    url = _oidc_discovery_url(issuer)
-    async with httpx.AsyncClient(timeout=10.0, verify=ssl_verify) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        return resp.json()
 
 
 def _rewrite_metadata_urls(
@@ -58,6 +112,11 @@ def _rewrite_metadata_urls(
 
     # Issuer → gateway
     result["issuer"] = gw
+
+    # The gateway intercepts the upstream response at /oauth/callback and
+    # re-issues `iss` as the facade issuer before redirecting to the client, so
+    # RFC 9207 checks see the issuer advertised here.
+    result["authorization_response_iss_parameter_supported"] = True
 
     # Authorization endpoint → gateway proxy
     if rewrite_authorize:
@@ -83,21 +142,23 @@ def as_metadata_endpoint(
     gateway_base_url: str,
     *,
     client_id: str = "",
-    ssl_verify: bool = True,
+    ssl_verify: bool | str | None = None,
+    discovery: OidcDiscovery | None = None,
 ):
     """Return a Starlette route handler for ``/.well-known/oauth-authorization-server``."""
+    loader = discovery or OidcDiscovery(issuer_url, ssl_verify=ssl_verify)
 
     async def handler(request: Request) -> Response:
         try:
-            metadata = await _fetch_keycloak_metadata(issuer_url, ssl_verify=ssl_verify)
-        except Exception as exc:
-            logger.error("Failed to fetch OIDC metadata from %s: %s", issuer_url, exc)
+            doc = await loader.get()
+        except DiscoveryError as exc:
+            logger.error("Failed to load OIDC discovery from %s: %s", issuer_url, exc)
             return JSONResponse(
                 {"error": "server_error", "error_description": "Failed to fetch upstream metadata"},
                 status_code=502,
             )
 
-        rewritten = _rewrite_metadata_urls(metadata, gateway_base_url)
+        rewritten = _rewrite_metadata_urls(doc.metadata, gateway_base_url)
         return JSONResponse(rewritten)
 
     return handler
@@ -108,30 +169,46 @@ def as_metadata_endpoint(
 # ---------------------------------------------------------------------------
 
 
-def dcr_endpoint(client_id: str):
+def dcr_endpoint(client_id: str, redirect_uri: str):
     """Return a Starlette route handler for ``POST /oauth/register``.
 
-    Returns the pre-registered ``client_id`` every time, ignoring the
-    DCR payload's ``client_name``.  This eliminates Keycloak client spam.
+    Returns the pre-registered ``client_id`` and the configured redirect URI.
+    Client-supplied redirect URIs are validated but never reflected, which
+    eliminates Keycloak client spam without creating an open redirect.
     """
 
     async def handler(request: Request) -> Response:
-        body = await request.json()
-        redirect_uris = body.get("redirect_uris", [])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+
+        supplied = body.get("redirect_uris") or []
+        if isinstance(supplied, str):
+            supplied = [supplied]
+        if not isinstance(supplied, list) or any(
+            not isinstance(uri, str) for uri in supplied
+        ):
+            return _oauth_error("redirect_uris must be a list of strings")
+        if any(not valid_redirect_uri(uri, redirect_uri) for uri in supplied):
+            return _oauth_error("redirect_uri is not allowed")
 
         logger.info(
             "DCR intercepted: client_name=%r, redirect_uris=%s",
             body.get("client_name"),
-            redirect_uris,
+            supplied,
         )
 
         return JSONResponse(
             {
                 "client_id": client_id,
                 "client_name": "mcp-gateway",
-                "redirect_uris": redirect_uris,
+                "redirect_uris": [redirect_uri],
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],
+                "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_method": "none",
             },
             status_code=201,
@@ -145,32 +222,128 @@ def dcr_endpoint(client_id: str):
 # ---------------------------------------------------------------------------
 
 
-def authorize_endpoint(issuer_url: str, client_id: str):
+def authorize_endpoint(
+    issuer_url: str,
+    client_id: str,
+    redirect_uri: str,
+    *,
+    upstream_redirect_uri: str | None = None,
+    discovery: OidcDiscovery | None = None,
+):
     """Return a Starlette route handler for ``GET /oauth/authorize``.
 
-    Redirects the browser to the upstream authorization endpoint with
-    the pre-registered ``client_id``.
+    Redirects the browser to the upstream authorization endpoint after
+    validating the exact client redirect URI, response type, state and PKCE
+    challenge. The upstream request uses ``upstream_redirect_uri`` so the
+    provider's response lands at the gateway callback, which can rewrite the
+    RFC 9207 ``iss`` parameter to the facade issuer.
+    """
+    loader = discovery or OidcDiscovery(issuer_url)
+
+    async def handler(request: Request) -> Response:
+        params = dict(request.query_params)
+
+        if not valid_redirect_uri(params.get("redirect_uri", ""), redirect_uri):
+            return _oauth_error("redirect_uri is not allowed")
+        if params.get("response_type") != "code":
+            return _oauth_error("response_type must be code")
+        if not params.get("state"):
+            return _oauth_error("state is required")
+        code_challenge = params.get("code_challenge", "")
+        if not code_challenge or len(code_challenge) < 43:
+            return _oauth_error("PKCE code_challenge is required")
+        if params.get("code_challenge_method", "S256") != "S256":
+            return _oauth_error("code_challenge_method must be S256")
+
+        try:
+            authorization_endpoint = (await loader.get()).authorization_endpoint
+        except DiscoveryError as exc:
+            logger.error("Failed to load OIDC discovery from %s: %s", issuer_url, exc)
+            return _oauth_error("Failed to resolve the authorization server", status_code=502)
+
+        upstream_params: dict[str, str | list[str]] = {
+            "client_id": client_id,
+            "response_type": "code",
+            "redirect_uri": upstream_redirect_uri or redirect_uri,
+            "scope": params.get("scope", "openid"),
+            "state": params["state"],
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        # OIDC nonce and RFC 8707 resource indicators must reach the provider:
+        # dropping them breaks client nonce binding and audience selection.
+        # `resource` is repeatable, so preserve every supplied value.
+        for key in ("nonce", "resource"):
+            values = request.query_params.getlist(key)
+            if len(values) == 1:
+                upstream_params[key] = values[0]
+            elif values:
+                upstream_params[key] = values
+
+        separator = "&" if "?" in authorization_endpoint else "?"
+        auth_url = f"{authorization_endpoint}{separator}{urlencode(upstream_params, doseq=True)}"
+        logger.info("Authorize redirect → %s", auth_url[:200])
+
+        return RedirectResponse(url=auth_url, status_code=302)
+
+    return handler
+
+
+# ---------------------------------------------------------------------------
+# Gateway callback (RFC 9207 issuer rewriting)
+# ---------------------------------------------------------------------------
+
+
+def callback_endpoint(
+    issuer_url: str,
+    client_redirect_uri: str,
+    gateway_base_url: str,
+):
+    """Return a handler for the fixed upstream callback at ``/oauth/callback``.
+
+    The provider sends its own ``iss`` in the authorization response. Clients
+    of the facade expect ``iss`` to be the facade issuer (RFC 9207), so this
+    handler validates the upstream issuer, drops it, and re-issues the response
+    to the configured client callback with ``iss`` set to the gateway. The
+    destination is always the configured URI — never a client-supplied value.
     """
 
     async def handler(request: Request) -> Response:
         params = dict(request.query_params)
 
-        kc_params: dict[str, str] = {
-            "client_id": client_id,
-            "response_type": params.get("response_type", "code"),
-            "redirect_uri": params.get("redirect_uri", ""),
-            "scope": params.get("scope", "openid"),
-            "state": params.get("state", ""),
-        }
-        # Forward PKCE parameters
-        for key in ("code_challenge", "code_challenge_method"):
-            if key in params:
-                kc_params[key] = params[key]
+        upstream_iss = params.get("iss")
+        if upstream_iss and upstream_iss.rstrip("/") != issuer_url.rstrip("/"):
+            logger.warning(
+                "Rejected authorization response from unexpected issuer %r", upstream_iss
+            )
+            return _oauth_error("issuer mismatch in authorization response", status_code=400)
 
-        auth_url = f"{issuer_url.rstrip('/')}/protocol/openid-connect/auth?{urlencode(kc_params)}"
-        logger.info("Authorize redirect → %s", auth_url[:200])
+        forward: dict[str, str | list[str]]
+        if params.get("error"):
+            forward = {"error": params["error"]}
+            for key in ("error_description", "error_uri", "state", "nonce", "resource"):
+                values = request.query_params.getlist(key)
+                if len(values) == 1:
+                    forward[key] = values[0]
+                elif values:
+                    forward[key] = values
+        else:
+            code = params.get("code")
+            if not code:
+                return _oauth_error("missing authorization code")
+            forward = {"code": code, "iss": gateway_base_url.rstrip("/")}
+            for key in ("state", "scope", "nonce", "resource"):
+                values = request.query_params.getlist(key)
+                if len(values) == 1:
+                    forward[key] = values[0]
+                elif values:
+                    forward[key] = values
 
-        return RedirectResponse(url=auth_url, status_code=302)
+        separator = "&" if "?" in client_redirect_uri else "?"
+        return RedirectResponse(
+            url=f"{client_redirect_uri}{separator}{urlencode(forward, doseq=True)}",
+            status_code=302,
+        )
 
     return handler
 
@@ -192,27 +365,21 @@ def token_endpoint(
     *,
     client_id: str,
     client_secret: str,
-    ssl_verify: bool = True,
+    redirect_uri: str,
+    ssl_verify: bool | str | None = None,
+    discovery: OidcDiscovery | None = None,
+    upstream_redirect_uri: str | None = None,
 ):
     """Return a Starlette route handler for ``POST /oauth/token``.
 
-    Proxies the token exchange to the upstream Keycloak endpoint,
-    injecting the pre-registered ``client_id`` / ``client_secret`` so
-    Keycloak accepts the confidential client grant.  The MCP client
-    never sees the secret.
+    Proxies the token exchange to the upstream endpoint from the issuer's
+    discovery document, injecting the pre-registered ``client_id`` /
+    ``client_secret`` so the provider accepts the confidential client grant.
+    The MCP client never sees the secret. ``redirect_uri`` is validated against
+    the configured client callback; the provider sees ``upstream_redirect_uri``
+    so it matches the authorize request that reached the gateway callback.
     """
-    kc_base = f"{issuer_url.rstrip('/')}/protocol/openid-connect/token"
-
-    # Derive the Keycloak external hostname from the issuer URL
-    parsed = urlparse(issuer_url)
-    kc_host = parsed.hostname or ""
-    kc_port = str(parsed.port or (443 if parsed.scheme == "https" else 80))
-
-    fwd_headers = {
-        "X-Forwarded-Proto": parsed.scheme or "https",
-        "X-Forwarded-Host": kc_host,
-        "X-Forwarded-Port": kc_port,
-    }
+    loader = discovery or OidcDiscovery(issuer_url, ssl_verify=ssl_verify)
 
     async def handler(request: Request) -> Response:
         raw_body = await request.body()
@@ -224,16 +391,55 @@ def token_endpoint(
         from urllib.parse import parse_qs, urlencode
 
         params = parse_qs(raw_body.decode(), keep_blank_values=True)
-        flat = {k: v[0] for k, v in params.items()}
-        flat["client_id"] = client_id
-        flat["client_secret"] = client_secret
-        body = urlencode(flat).encode()
 
-        logger.debug("Token proxy → %s (client_id=%s)", kc_base, client_id)
+        def first(name: str) -> str:
+            values = params.get(name)
+            return values[0] if values else ""
 
-        async with httpx.AsyncClient(timeout=10.0, verify=ssl_verify) as client:
+        supplied_client_id = first("client_id")
+        if supplied_client_id and supplied_client_id != client_id:
+            return _oauth_error("unknown client_id", status_code=401)
+
+        grant_type = first("grant_type")
+        if grant_type == "authorization_code":
+            code_verifier = first("code_verifier")
+            if len(code_verifier) < 43:
+                return _oauth_error("PKCE code_verifier is required")
+            if not valid_redirect_uri(first("redirect_uri"), redirect_uri):
+                return _oauth_error("redirect_uri is not allowed")
+        elif grant_type == "refresh_token":
+            # PKCE applies to the initial code exchange, not refresh grants.
+            pass
+        else:
+            return _oauth_error("unsupported grant_type")
+
+        try:
+            token_url = (await loader.get()).token_endpoint
+        except DiscoveryError as exc:
+            logger.error("Failed to load OIDC discovery from %s: %s", issuer_url, exc)
+            return _oauth_error("Failed to resolve the authorization server", status_code=502)
+
+        parsed = urlparse(token_url)
+        fwd_headers = {
+            "X-Forwarded-Proto": parsed.scheme or "https",
+            "X-Forwarded-Host": parsed.hostname or "",
+            "X-Forwarded-Port": str(parsed.port or (443 if parsed.scheme == "https" else 80)),
+        }
+
+        # Override only the credentials and callback; every other client field
+        # (including nonce and repeatable RFC 8707 `resource`) goes upstream
+        # unchanged.
+        params["client_id"] = [client_id]
+        params["client_secret"] = [client_secret]
+        if upstream_redirect_uri and "redirect_uri" in params:
+            params["redirect_uri"] = [upstream_redirect_uri]
+        body = urlencode(params, doseq=True).encode()
+
+        logger.debug("Token proxy → %s (client_id=%s)", token_url, client_id)
+
+        async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
             resp = await client.post(
-                kc_base,
+                token_url,
                 content=body,
                 headers={**fwd_headers, "Content-Type": content_type},
             )

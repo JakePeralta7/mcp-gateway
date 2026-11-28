@@ -37,7 +37,7 @@ servers.
 The container runs its own HTTP MCP server, and the gateway dials it as a
 client. Declared in the catalog with `transport: http` and `container_port`.
 
-### Address modes (`GATEWAY_MCP_HTTP_ADDRESS_MODE`)
+### Address modes (`mcp_http_address_mode`)
 
 | Mode | Behavior | Use when |
 |------|----------|----------|
@@ -47,25 +47,31 @@ client. Declared in the catalog with `transport: http` and `container_port`.
 
 ### Network
 
-HTTP entries join `GATEWAY_MCP_GATEWAY_NETWORK` (default `mcp-gateway-net`).
+HTTP entries join `mcp_gateway_network` (default `mcp-gateway-net`).
 The gateway and HTTP MCPs share this network so they can resolve each other
 by container name.
 
-### Environment delivery (`GATEWAY_MCP_ENV_DELIVERY`)
+### Environment delivery (`mcp_env_delivery`)
 
 | Mode | Behavior |
 |------|----------|
-| `env_file` (default) | Write a private `0600` temp file and pass `--env-file`; secrets never appear in `docker run` argv |
+| `env_file` | Write a private `0600` file in `mcp_env_dir` and pass `--env-file`; secrets never appear in `docker run` argv |
 | `argv` | Pass `--env KEY=VALUE` (readable from process list) |
-| `auto` | `env_file` when daemon shares filesystem, `argv` for Docker-outside-of-Docker |
+| `auto` (default) | Use `env_file` when `mcp_env_dir` is usable or the daemon shares the process filesystem; otherwise fall back to `argv` |
+
+The shipped Compose stack bind-mounts the same absolute path
+(`/var/lib/mcp-gateway/env`) into the app and sets `mcp_env_dir` to it, so the
+Docker daemon can read env files even though the gateway is containerized.
+Existing deployments that keep `mcp_env_delivery=auto` also pick this up via the
+default `mcp_env_dir`; set `mcp_env_dir=""` to restore temp-file/argv auto-detection.
 
 ## Resource limits (enabled by default)
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `GATEWAY_MCP_MEMORY_LIMIT_MB` | 512 | Per-MCP memory limit |
-| `GATEWAY_MCP_CPUS_LIMIT` | 1.0 | Per-MCP CPU limit |
-| `GATEWAY_MCP_PIDS_LIMIT` | 256 | Per-MCP PID limit (prevents fork bombs) |
+| `mcp_memory_limit_mb` | 512 | Per-MCP memory limit |
+| `mcp_cpus_limit` | 1.0 | Per-MCP CPU limit |
+| `mcp_pids_limit` | 256 | Per-MCP PID limit (prevents fork bombs) |
 
 Containers are also hardened:
 - `--cap-drop=ALL`
@@ -78,10 +84,11 @@ Containers are also hardened:
 Trusted CA certificates are stored in the database and written to a bundle at
 startup. The bundle is shared with MCP containers through the
 `mcp-gateway-ca` named volume (mounted at `/etc/mcp-gateway`). HTTP MCP
-connections use the bundle when verifying TLS.
+connections use the bundle when verifying TLS. Gateway-side OIDC calls (discovery,
+token, userinfo and JWKS) use the same bundle.
 
-Configure with `GATEWAY_CA_BUNDLE_VOLUME` (containerized) or
-`GATEWAY_CA_BUNDLE_PATH` (bare metal).
+Configure with `ca_bundle_volume` (containerized) or
+`ca_bundle_path` (bare metal).
 
 ## See also
 

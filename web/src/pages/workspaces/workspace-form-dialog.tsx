@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useCreateWorkspace, useUpdateWorkspace } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { Field, Input, Textarea } from "../../components/ui/field";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { Field, Input, Textarea } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";

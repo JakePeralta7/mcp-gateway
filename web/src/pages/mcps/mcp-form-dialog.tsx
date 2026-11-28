@@ -3,10 +3,11 @@ import { Eye, EyeOff } from "lucide-react";
 import type { McpIn, McpOut } from "../../api/types";
 import { errorDetail } from "../../lib/utils";
 import { useToast } from "../../components/ui/toast";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { Field, Input, Select, Textarea } from "../../components/ui/field";
-import { Switch } from "../../components/ui/switch";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Field, Input, Select, Textarea } from "@ui";
+import { Switch } from "@ui";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
 
@@ -48,7 +49,10 @@ export function McpFormDialog({
   const [clearSet, setClearSet] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
 
-  const preset = catalog.data?.find((item) => item.key === catalogKey);
+  const catalogEntries = Array.isArray(catalog.data)
+    ? catalog.data
+    : (catalog.data as { entries?: typeof catalog.data } | undefined)?.entries ?? [];
+  const preset = catalogEntries.find((item) => item.key === catalogKey);
   const redactedEnv = new Set(mcp?.redacted_env ?? []);
 
   useEffect(() => {
@@ -70,7 +74,7 @@ export function McpFormDialog({
       }
 
       if (initialCatalogKey && !isEdit) {
-        const entry = catalog.data?.find((item) => item.key === initialCatalogKey);
+        const entry = catalogEntries.find((item) => item.key === initialCatalogKey);
         if (entry) {
           setCatalogKey(initialCatalogKey);
           setName(entry.name);
@@ -98,7 +102,7 @@ export function McpFormDialog({
       return;
     }
 
-    const entry = catalog.data?.find((item) => item.key === catalogKey);
+    const entry = catalogEntries.find((item) => item.key === catalogKey);
     if (entry?.env) {
       for (const v of entry.env) {
         const hasValue = Boolean(envValues[v.name]?.trim());
@@ -163,38 +167,52 @@ export function McpFormDialog({
       }
     >
       <form id="mcp-form" onSubmit={onSubmit} className="flex flex-col gap-4">
-        {error && <p className="text-sm text-danger-500">{error}</p>}
+        {error ? (
+          <p className="text-sm text-danger-500" role="alert">
+            {error}
+          </p>
+        ) : null}
 
         {!isEdit ? (
           <Field
             label="Catalog entry"
+            htmlFor="mcp-catalog"
             hint="Container image, command, and persistence are defined by the catalog entry."
           >
-            <Select
-              value={catalogKey}
-              onChange={(e) => {
-                const key = e.target.value;
-                const entry = catalog.data?.find((item) => item.key === key);
-                setCatalogKey(key);
-                if (entry) {
-                  setName(entry.name);
-                  setDescription(entry.description);
-                  const defaults: Record<string, string> = {};
-                  for (const v of entry.env ?? []) {
-                    if (v.default) defaults[v.name] = v.default;
+            {catalog.isError ? (
+              <ApiErrorView
+                error={catalog.error}
+                title="Could not load catalog"
+                onRetry={() => catalog.refetch()}
+              />
+            ) : (
+              <Select
+                id="mcp-catalog"
+                value={catalogKey}
+                onChange={(e) => {
+                  const key = e.target.value;
+                  const entry = catalogEntries.find((item) => item.key === key);
+                  setCatalogKey(key);
+                  if (entry) {
+                    setName(entry.name);
+                    setDescription(entry.description);
+                    const defaults: Record<string, string> = {};
+                    for (const v of entry.env ?? []) {
+                      if (v.default) defaults[v.name] = v.default;
+                    }
+                    setEnvValues(defaults);
                   }
-                  setEnvValues(defaults);
-                }
-              }}
-              disabled={catalog.isLoading || saving}
-            >
-              <option value="">Select an MCP...</option>
-              {(catalog.data ?? []).map((entry) => (
-                <option key={entry.key} value={entry.key}>
-                  {entry.name}
-                </option>
-              ))}
-            </Select>
+                }}
+                disabled={catalog.isLoading || saving}
+              >
+                <option value="">Select an MCP...</option>
+                {catalogEntries.map((entry) => (
+                  <option key={entry.key} value={entry.key}>
+                    {entry.name}
+                  </option>
+                ))}
+              </Select>
+            )}
           </Field>
         ) : (
           <div className="flex flex-col gap-1.5">
@@ -205,9 +223,7 @@ export function McpFormDialog({
                 {mcp?.persistent ? "persistent" : "ephemeral"}
               </span>
             </div>
-            <p className="text-xs text-fg-subtle">
-              The catalog entry cannot be changed after creation.
-            </p>
+            <p className="text-xs text-fg-subtle">The catalog entry cannot be changed after creation.</p>
           </div>
         )}
 
@@ -217,17 +233,14 @@ export function McpFormDialog({
             <p className="mt-0.5">{preset.description}</p>
             <code className="mt-1 block font-mono text-fg-subtle">{preset.image}</code>
             <p className="mt-1 font-mono text-fg-subtle">
-              {preset.transport === "http"
-                ? `${preset.transport} · port ${preset.container_port ?? "?"}${
-                    preset.path ? ` · ${preset.path}` : ""
-                  }`
-                : `${preset.transport}`}
+              {preset.transport === "http" ? `${preset.transport} · port ${preset.container_port ?? "?"}${preset.path ? ` · ${preset.path}` : ""}` : preset.transport}
             </p>
           </div>
         ) : null}
 
-        <Field label="Name">
+        <Field label="Name" htmlFor="mcp-name">
           <Input
+            id="mcp-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="memory"
@@ -235,8 +248,9 @@ export function McpFormDialog({
           />
         </Field>
 
-        <Field label="Description">
+        <Field label="Description" htmlFor="mcp-description">
           <Textarea
+            id="mcp-description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Optional description"
@@ -288,9 +302,10 @@ export function McpFormDialog({
                 ) : null;
 
               return (
-                <Field key={v.name} label={v.name} hint={hint}>
+                <Field key={v.name} label={v.name} htmlFor={`mcp-env-${v.name}`} hint={hint}>
                   <div className="relative">
                     <Input
+                      id={`mcp-env-${v.name}`}
                       type={isSecret && !isRevealed ? "password" : "text"}
                       value={value}
                       onChange={(e) => {
@@ -335,7 +350,7 @@ export function McpFormDialog({
 
         <label className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-fg">Enabled</span>
-          <Switch checked={enabled} onCheckedChange={setEnabled} />
+          <Switch aria-label="Enabled" checked={enabled} onCheckedChange={setEnabled} />
         </label>
       </form>
     </Dialog>

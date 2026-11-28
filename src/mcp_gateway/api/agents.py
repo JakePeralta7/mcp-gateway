@@ -39,6 +39,11 @@ async def _load_agent(db: AsyncSession, agent_id: int) -> Agent | None:
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+def _agent_out(agent: Agent) -> AgentOut:
+    """Include the OIDC subject, which the shared mapper predates."""
+    return agent_out(agent).model_copy(update={"oidc_subject": agent.oidc_subject})
+
+
 @router.get("", response_model=list[AgentOut])
 async def list_agents(
     db: AsyncSession = Depends(get_session),
@@ -55,7 +60,7 @@ async def list_agents(
         .order_by(Agent.name)
     )
     agents = (await db.execute(stmt)).scalars().all()
-    return [agent_out(a) for a in agents]
+    return [_agent_out(a) for a in agents]
 
 
 @router.post("", status_code=201, response_model=AgentCreateOut)
@@ -85,6 +90,7 @@ async def create_agent(
         enabled=body.enabled,
         auth_type=body.auth_type,
         owner_user_id=body.owner_user_id,
+        oidc_subject=body.oidc_subject,
         tool_exposure_mode=body.tool_exposure_mode,
     )
     agent.policies = await load_policies(db, body.policy_ids or [], body.workspace_id)
@@ -112,7 +118,7 @@ async def create_agent(
     )
     # Invalidate grant cache for the new agent
     await invalidate_grant_cache(agent.id)
-    out = agent_out(agent)
+    out = _agent_out(agent)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
 
@@ -121,7 +127,7 @@ async def get_agent(agent_id: int, db: AsyncSession = Depends(get_session)) -> A
     agent = await _load_agent(db, agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
-    return agent_out(agent)
+    return _agent_out(agent)
 
 
 @router.put("/{agent_id}", response_model=AgentOut)
@@ -153,6 +159,7 @@ async def update_agent(
     agent.enabled = body.enabled
     agent.auth_type = body.auth_type
     agent.owner_user_id = body.owner_user_id
+    agent.oidc_subject = body.oidc_subject
     agent.tool_exposure_mode = body.tool_exposure_mode
     if body.policy_ids is not None:
         agent.policies = await load_policies(db, body.policy_ids, agent.workspace_id)
@@ -177,7 +184,7 @@ async def update_agent(
     )
     # Invalidate grant cache for the updated agent
     await invalidate_grant_cache(agent.id)
-    return agent_out(agent)
+    return _agent_out(agent)
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -240,7 +247,7 @@ async def rotate_key(
             new_key_prefix=agent.key_prefix,
         ),
     )
-    out = agent_out(agent)
+    out = _agent_out(agent)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
 

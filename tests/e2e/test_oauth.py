@@ -6,11 +6,13 @@ import asyncio
 import json
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from joserfc.jwk import KeySet, RSAKey
 from joserfc.jwt import encode
 
+from mcp_gateway.auth.oidc_discovery import OidcDiscoveryDoc
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
 
 # ---------------------------------------------------------------------------
@@ -60,6 +62,128 @@ def _mint_jwt(
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+
+class TestOidcDiscovery:
+    """The issuer discovery document supplies all provider endpoint URLs."""
+
+    _ISSUER = "https://idp.test"
+    _DOC = {
+        "issuer": _ISSUER,
+        "authorization_endpoint": f"{_ISSUER}/authorize",
+        "token_endpoint": f"{_ISSUER}/api/oidc/token",
+        "jwks_uri": f"{_ISSUER}/.well-known/jwks.json",
+    }
+
+    @classmethod
+    def _transport(cls, calls: list[str], *, issuer: str | None = None) -> httpx.MockTransport:
+        document = dict(cls._DOC)
+        if issuer is not None:
+            document["issuer"] = issuer
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            return httpx.Response(200, json=document)
+
+        return httpx.MockTransport(handler)
+
+    async def test_loads_well_known_document_and_caches(self) -> None:
+        from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+
+        calls: list[str] = []
+        loader = OidcDiscovery(self._ISSUER)
+        loader._http = httpx.AsyncClient(transport=self._transport(calls))
+        try:
+            first = await loader.get()
+            second = await loader.get()
+            assert first is second
+            assert first.jwks_uri == f"{self._ISSUER}/.well-known/jwks.json"
+            assert first.authorization_endpoint == f"{self._ISSUER}/authorize"
+            assert first.token_endpoint == f"{self._ISSUER}/api/oidc/token"
+            assert calls == [f"{self._ISSUER}/.well-known/openid-configuration"]
+        finally:
+            await loader.close()
+
+    async def test_rejects_issuer_mismatch(self) -> None:
+        from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
+
+        loader = OidcDiscovery(self._ISSUER)
+        loader._http = httpx.AsyncClient(
+            transport=self._transport([], issuer="https://evil.test")
+        )
+        try:
+            with pytest.raises(DiscoveryError, match="issuer mismatch"):
+                await loader.get()
+        finally:
+            await loader.close()
+
+
+class TestJwtValidatorDiscovery:
+    """JWT validation fetches JWKS from the discovered URI, not a Keycloak path."""
+
+    _ISSUER = "https://idp.test"
+    _JWKS_URL = f"{_ISSUER}/.well-known/jwks.json"
+
+    class _StaticDiscovery:
+        def __init__(self, jwks_uri: str) -> None:
+            self.jwks_uri = jwks_uri
+
+        async def get(self) -> OidcDiscoveryDoc:
+            issuer = TestJwtValidatorDiscovery._ISSUER
+            return OidcDiscoveryDoc(
+                issuer=issuer,
+                authorization_endpoint=f"{issuer}/authorize",
+                token_endpoint=f"{issuer}/api/oidc/token",
+                jwks_uri=self.jwks_uri,
+                metadata={},
+            )
+
+    async def test_uses_discovered_jwks_uri(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        public = _RSA_PRIVATE.as_dict(is_private=False)
+        public.update({"kid": "test-key", "use": "sig", "alg": "RS256"})
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            return httpx.Response(200, json={"keys": [public]})
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=self._StaticDiscovery(self._JWKS_URL),
+        )
+        claims = await validator.validate(_mint_jwt(iss=self._ISSUER))
+        assert claims["sub"] == "user-1"
+        assert calls == [self._JWKS_URL]
+        await validator.close()
+
+    async def test_discovery_failure_is_reported(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
+        from mcp_gateway.auth.oidc_discovery import DiscoveryError
+
+        class FailingDiscovery:
+            async def get(self):
+                raise DiscoveryError("boom")
+
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=FailingDiscovery(),
+        )
+        try:
+            with pytest.raises(InvalidTokenError, match="discovery"):
+                await validator.validate(_mint_jwt(iss=self._ISSUER))
+        finally:
+            await validator.close()
 
 
 class TestProtectedResourceMetadata:
@@ -293,7 +417,7 @@ class TestOIDCCallbackState:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Positive control: a matching state passes the CSRF check and the
-        flow continues into the (unreachable) token exchange -> 502."""
+        flow continues into validated discovery (unreachable) -> 502."""
         from mcp_gateway.config import settings
 
         monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
@@ -303,7 +427,7 @@ class TestOIDCCallbackState:
             params={"code": "abc", "state": "expected-state"},
         )
         assert resp.status_code == 502
-        assert resp.json()["detail"] == "OIDC token exchange failed"
+        assert resp.json()["detail"] == "OIDC discovery failed"
 
 
 class TestMCPAuthMiddleware:

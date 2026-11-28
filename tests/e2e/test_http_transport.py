@@ -240,6 +240,7 @@ def test_argv_delivery_is_used_when_daemon_cannot_see_our_fs(
     from mcp_gateway.mcps.runtime import docker as docker_runtime
 
     monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: True)
+    monkeypatch.setattr(settings, "mcp_env_dir", "")
     argv = DockerContainerRuntime().start_argv(
         _http_config(env={"MCP_PORT": "8045", "SECRET": "s3cret"}), "mcp-gw-ws-poz"
     )
@@ -256,6 +257,27 @@ def test_env_file_delivery_can_be_forced(monkeypatch: pytest.MonkeyPatch) -> Non
     argv = DockerContainerRuntime().start_argv(_http_config(), "mcp-gw-ws-poz")
     assert "--env-file" in argv
     asyncio.run(_cleanup(argv))
+
+
+def test_shared_env_dir_enables_env_file_under_compose_topology(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mcp_gateway.mcps.runtime import docker as docker_runtime
+
+    monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: True)
+    monkeypatch.setattr(settings, "mcp_env_delivery", "auto")
+    monkeypatch.setattr(settings, "mcp_env_dir", str(tmp_path / "env"))
+    argv = DockerContainerRuntime().start_argv(
+        _http_config(env={"SECRET": "s3cret"}), "mcp-gw-ws-poz"
+    )
+
+    paths = env_file_paths(argv)
+    assert len(paths) == 1
+    assert paths[0].parent == tmp_path / "env"
+    assert "SECRET=s3cret" not in argv
+    assert "s3cret" in paths[0].read_text(encoding="utf-8")
+    asyncio.run(_cleanup(argv))
+    assert not paths[0].exists()
 
 
 def test_argv_delivery_can_be_forced(monkeypatch: pytest.MonkeyPatch) -> None:

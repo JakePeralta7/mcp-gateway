@@ -17,6 +17,9 @@ class AgentIn(BaseModel):
     enabled: bool = True
     auth_type: Literal["api_key", "oidc"] = "api_key"
     owner_user_id: int | None = None
+    # Immutable OIDC `sub` to bind this agent to. When unset, OidcStrategy
+    # falls back to the owner's subject (then to the legacy username match).
+    oidc_subject: str | None = Field(default=None, max_length=255)
     # "full" advertises the whole tool catalog; "search" advertises only the
     # gateway search/call meta-tools. None = follow the global default.
     tool_exposure_mode: Literal["full", "search"] | None = None
@@ -25,6 +28,13 @@ class AgentIn(BaseModel):
     @classmethod
     def name_valid(cls, v: str) -> str:
         return v.strip()
+
+    @field_validator("oidc_subject")
+    @classmethod
+    def oidc_subject_normalized(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return v.strip() or None
 
     @field_validator("owner_user_id")
     @classmethod
@@ -51,6 +61,7 @@ class AgentOut(BaseModel):
     mcp_url: str | None = None
     owner_user_id: int | None = None
     owner_username: str | None = None
+    oidc_subject: str | None = None
     tool_exposure_mode: str | None = None
 
 

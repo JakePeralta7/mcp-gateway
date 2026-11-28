@@ -1,6 +1,6 @@
 import type { AuditEntry } from "../../api/types";
 
-export const DEFAULT_QUERY = "SELECT * FROM audit_logs ORDER BY ts DESC LIMIT 500";
+export const DEFAULT_QUERY = "SELECT * FROM audit_logs ORDER BY ts DESC";
 
 export const TIME_RANGES = [
   { value: "1h", label: "Last hour", seconds: 3600 },
@@ -42,7 +42,7 @@ export function buildBaseQuery(range: RangeBounds): string {
   if (range.from != null) clauses.push(`ts >= ${range.from}`);
   if (range.to != null) clauses.push(`ts <= ${range.to}`);
   const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
-  return `SELECT * FROM audit_logs${where} ORDER BY ts DESC LIMIT 500`;
+  return `SELECT * FROM audit_logs${where} ORDER BY ts DESC`;
 }
 
 interface WhereParts {
@@ -115,6 +115,11 @@ export function toggleSqlCondition(sql: string, field: string, value: string): s
     : [...parts.conditions, `${field} = '${sqlValue}'`];
 
   return joinWhere({ ...parts, conditions });
+}
+
+/** Strip LIMIT and OFFSET clauses from a query (gateway adds its own). */
+export function stripLimitOffset(sql: string): string {
+  return sql.replace(/\s+(LIMIT|OFFSET)\s+\d+/gi, "").trim();
 }
 
 /** Replace the `ts` bounds in the query without disturbing other conditions. */

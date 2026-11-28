@@ -109,7 +109,10 @@ async def workspace_cache_stats(
 ) -> dict:
     """Cached tool-response entry count for a workspace the caller belongs to."""
     cache = request.app.state.tool_cache
-    return {"entries": cache.size(scope=workspace_id)}
+    return {
+        "entries": cache.size(scope=workspace_id),
+        **cache.stats(scope=workspace_id),
+    }
 
 
 @router.get("/{workspace_id}/audit")

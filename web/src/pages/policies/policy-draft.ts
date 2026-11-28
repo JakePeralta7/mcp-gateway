@@ -3,7 +3,12 @@ import type { PolicyIn, PolicyOut, PolicyPermissionIn } from "../../api/types";
 export interface PermissionDraft {
   mcpId: number;
   toolNames: string[];
+  /** Explicit wildcard grant. An empty tool list alone no longer means "all". */
+  allTools: boolean;
+  /** Default HITL state for the grant. */
   requiresHitl: boolean;
+  /** Per-tool exceptions to the default, preserved when editing a policy. */
+  hitlOverrides: Record<string, boolean>;
 }
 
 export interface IPDraft {
@@ -22,21 +27,40 @@ export interface PolicyDraft {
   agentIds: number[];
 }
 
-/** Maps the API shape to the editable form draft (wildcards become all-tools). */
+/**
+ * Maps the API shape to the editable form draft.
+ *
+ * A single HITL switch cannot represent mixed per-tool approval settings, so
+ * exceptions are kept in `hitlOverrides` and written back on save.
+ */
 export function toDraft(policy?: PolicyOut): PolicyDraft {
   const permissions = policy?.permissions ?? [];
   const perms: PermissionDraft[] = [];
   const seen = new Set<number>();
-  for (const p of permissions) {
-    if (seen.has(p.mcp_id)) continue;
-    seen.add(p.mcp_id);
-    const group = permissions.filter((x) => x.mcp_id === p.mcp_id);
+  for (const permission of permissions) {
+    if (seen.has(permission.mcp_id)) continue;
+    seen.add(permission.mcp_id);
+    const group = permissions.filter((p) => p.mcp_id === permission.mcp_id);
+    const wildcard = group.find((p) => !p.tool_name);
+    const named = group.filter((p) => !!p.tool_name);
+    const toolNames = Array.from(new Set(named.map((p) => p.tool_name as string)));
+    const requiresHitl = wildcard
+      ? wildcard.requires_hitl
+      : named.length > 0 && named.every((p) => p.requires_hitl);
+    const hitlOverrides: Record<string, boolean> = {};
+    for (const p of named) {
+      if (p.requires_hitl === requiresHitl) continue;
+      // A wildcard HITL grant is a union with per-tool rows, so "false" cannot
+      // exempt a tool from it. Don't offer an override the backend ignores.
+      if (wildcard?.requires_hitl && !p.requires_hitl) continue;
+      hitlOverrides[p.tool_name as string] = p.requires_hitl;
+    }
     perms.push({
-      mcpId: p.mcp_id,
-      toolNames: group.some((x) => !x.tool_name)
-        ? []
-        : Array.from(new Set(group.map((x) => x.tool_name).filter((t): t is string => !!t))),
-      requiresHitl: group.some((x) => x.requires_hitl),
+      mcpId: permission.mcp_id,
+      toolNames,
+      allTools: wildcard !== undefined,
+      requiresHitl,
+      hitlOverrides,
     });
   }
   const ips = policy?.allowed_ips ?? [];
@@ -51,17 +75,39 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
   };
 }
 
-const IPV4_CIDR = /^(\d{1,3}\.){3}\d{1,3}\/(\d{1,2})$/;
-const IPV6_CIDR = /^([0-9a-fA-F:]+:+)+[0-9a-fA-F]{1,4}\/(\d{1,3})$/;
+const V4_CIDR = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
+const V6_CIDR = /^([0-9a-fA-F:]+)\/(\d{1,3})$/;
 
-export function validateDraft(draft: PolicyDraft): string | null {
+function validCidr(value: string): boolean {
+  const v4 = V4_CIDR.exec(value);
+  if (v4) {
+    const octets = v4.slice(1, 5).map(Number);
+    const prefix = Number(v4[5]);
+    return octets.every((o) => o <= 255) && prefix >= 1 && prefix <= 32;
+  }
+  const v6 = V6_CIDR.exec(value);
+  if (v6) {
+    const prefix = Number(v6[2]);
+    return v6[1].includes(":") && prefix >= 1 && prefix <= 128;
+  }
+  return false;
+}
+
+export function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>): string | null {
   if (!draft.name.trim()) return "Name is required.";
+  for (const perm of draft.perms) {
+    if (perm.mcpId === 0) continue;
+    if (!perm.allTools && perm.toolNames.length === 0) {
+      const name = mcpNames?.get(perm.mcpId) ?? `MCP #${perm.mcpId}`;
+      return `${name}: select at least one tool or choose "All tools".`;
+    }
+  }
   if (!draft.useIpRestriction) return null;
   for (const ip of draft.allowedIps) {
     if (!ip.label.trim()) return "IP range label is required.";
     if (!ip.cidr.trim()) return "CIDR is required for IP range.";
-    if (!IPV4_CIDR.test(ip.cidr) && !IPV6_CIDR.test(ip.cidr)) {
-      return `Invalid CIDR format: ${ip.cidr}`;
+    if (!validCidr(ip.cidr.trim())) {
+      return `Invalid CIDR (or too broad /0): ${ip.cidr}`;
     }
   }
   return null;
@@ -70,15 +116,30 @@ export function validateDraft(draft: PolicyDraft): string | null {
 export function toPolicyInput(draft: PolicyDraft, workspaceId: number): PolicyIn {
   const permissions: PolicyPermissionIn[] = draft.perms
     .filter((p) => p.mcpId !== 0)
-    .flatMap((p): PolicyPermissionIn[] =>
-      p.toolNames.length === 0
-        ? [{ mcp_id: p.mcpId, tool_name: null, requires_hitl: p.requiresHitl }]
-        : p.toolNames.map((tool) => ({
-            mcp_id: p.mcpId,
-            tool_name: tool,
-            requires_hitl: p.requiresHitl,
-          })),
-    );
+    .flatMap((p): PolicyPermissionIn[] => {
+      if (p.allTools) {
+        const rows: PolicyPermissionIn[] = [
+          { mcp_id: p.mcpId, tool_name: null, requires_hitl: p.requiresHitl },
+        ];
+        // A wildcard HITL grant cannot be exempted per tool (the check is a
+        // union), so named rows are only meaningful when it is off.
+        for (const tool of p.requiresHitl ? [] : p.toolNames) {
+          if (Object.prototype.hasOwnProperty.call(p.hitlOverrides, tool)) {
+            rows.push({
+              mcp_id: p.mcpId,
+              tool_name: tool,
+              requires_hitl: p.hitlOverrides[tool],
+            });
+          }
+        }
+        return rows;
+      }
+      return p.toolNames.map((tool) => ({
+        mcp_id: p.mcpId,
+        tool_name: tool,
+        requires_hitl: p.hitlOverrides[tool] ?? p.requiresHitl,
+      }));
+    });
   return {
     name: draft.name.trim(),
     description: draft.description,

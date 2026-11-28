@@ -18,6 +18,11 @@ export const DOCS_NAV: DocsNavItem[] = [
   { slug: "", title: "Overview", section: "" },
   { slug: "getting-started/quickstart", title: "Quick start", section: "Getting started" },
   {
+    slug: "getting-started/bootstrap",
+    title: "Bootstrap & first-run setup",
+    section: "Getting started",
+  },
+  {
     slug: "getting-started/connect-agent",
     title: "Connect an agent",
     section: "Getting started",
@@ -25,6 +30,11 @@ export const DOCS_NAV: DocsNavItem[] = [
   { slug: "architecture", title: "Architecture", section: "Architecture" },
   { slug: "architecture/connections", title: "Connections", section: "Architecture" },
   { slug: "architecture/tool-exposure", title: "Tool exposure", section: "Architecture" },
+  {
+    slug: "architecture/protocol-and-supply-chain",
+    title: "Protocol & supply chain",
+    section: "Architecture",
+  },
   { slug: "operations", title: "Operations", section: "Operations" },
   { slug: "operations/configuration", title: "Configuration", section: "Operations" },
   { slug: "operations/observability", title: "Observability", section: "Operations" },
@@ -43,6 +53,7 @@ export const DOCS_NAV: DocsNavItem[] = [
   { slug: "mcp-catalog/lifecycle", title: "MCP lifecycle", section: "MCP catalog" },
   { slug: "api", title: "API reference", section: "API reference" },
   { slug: "development", title: "Development", section: "Development" },
+  { slug: "development/api-reference", title: "Admin API reference", section: "Development" },
   { slug: "development/testing", title: "Testing", section: "Development" },
   { slug: "development/writing-docs", title: "Writing docs", section: "Development" },
 ];

@@ -6,6 +6,7 @@ import type {
   AuditFilter,
   GroupIn,
   GroupMemberIn,
+  McpCatalogEntryOut,
   McpIn,
   PolicyIn,
   SettingIn,
@@ -15,12 +16,14 @@ import type {
 
 export const QUERY_KEYS = {
   bootstrapStatus: ["bootstrap", "status"] as const,
+  setupStatus: ["setup", "status"] as const,
   me: ["me"] as const,
   health: ["health"] as const,
   workspaces: ["workspaces"] as const,
   mcps: (workspaceId: number) => ["mcps", workspaceId] as const,
   mcpEvents: (id: number) => ["mcps", id, "events"] as const,
   mcpCatalog: ["mcp", "catalog"] as const,
+  adminCatalog: ["mcp", "catalog", "admin"] as const,
   policies: (workspaceId: number) => ["policies", workspaceId] as const,
   agents: (workspaceId: number) => ["agents", workspaceId] as const,
   audit: (filter: AuditFilter) => ["audit", filter] as const,
@@ -37,6 +40,7 @@ export const QUERY_KEYS = {
   invitableUsers: (id: number) => ["workspaces", id, "invitable-users"] as const,
   invitableGroups: (id: number) => ["workspaces", id, "invitable-groups"] as const,
   settings: ["settings"] as const,
+  config: ["config"] as const,
 };
 
 export function useBootstrapStatus() {
@@ -45,6 +49,26 @@ export function useBootstrapStatus() {
     queryFn: api.bootstrapStatus,
     staleTime: Infinity,
     retry: false,
+  });
+}
+
+export function useSetupStatus() {
+  return useQuery({
+    queryKey: QUERY_KEYS.setupStatus,
+    queryFn: api.setupStatus,
+    retry: false,
+  });
+}
+
+export function useCompleteSetup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.completeSetup,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.setupStatus });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.bootstrapStatus });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
+    },
   });
 }
 
@@ -57,10 +81,11 @@ export function useOIDCConfig() {
   });
 }
 
-export function useUsers() {
+export function useUsers(enabled = true) {
   return useQuery({
     queryKey: QUERY_KEYS.users,
     queryFn: api.listUsers,
+    enabled,
   });
 }
 
@@ -68,7 +93,8 @@ export function useMe() {
   return useQuery({
     queryKey: QUERY_KEYS.me,
     queryFn: api.me,
-    retry: false,
+    retry: (count) => count < 2,
+    staleTime: 30_000,
   });
 }
 
@@ -121,10 +147,15 @@ export function useWorkspacesForCurrentUser() {
 
 export function useCreateWorkspace() {
   const client = useQueryClient();
+  const me = useMe();
+  const isAdmin = me.data?.role === "admin";
   return useMutation({
-    mutationFn: api.createWorkspace,
+    mutationFn: (body: WorkspaceIn) =>
+      isAdmin ? api.createWorkspace(body) : api.createUserWorkspace(body),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.workspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.myWorkspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.me });
     },
   });
 }
@@ -166,10 +197,84 @@ export function useMcpCatalog() {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.mcpCatalog, isAdmin ? "admin" : workspace?.id ?? 0] as const,
+    // Keep this key distinct from QUERY_KEYS.adminCatalog ("mcp/catalog/admin"),
+    // which stores CatalogListOut; this query stores McpCatalogEntry[].
+    queryKey: [...QUERY_KEYS.mcpCatalog, "entries", isAdmin ? "global" : workspace?.id ?? 0] as const,
     queryFn: () =>
       isAdmin ? api.listMcpCatalog() : api.listUserMcpCatalog(workspace?.id ?? 0),
     enabled: isAdmin || (workspace != null && me.data != null),
+  });
+}
+
+export function useAdminCatalog() {
+  return useQuery({
+    queryKey: QUERY_KEYS.adminCatalog,
+    queryFn: api.listAdminCatalog,
+    retry: false,
+  });
+}
+
+export function useCreateCatalogEntry() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      entry,
+      expectedRevision,
+    }: {
+      entry: McpCatalogEntryOut;
+      expectedRevision: number;
+    }) => api.createCatalogEntry(entry, expectedRevision),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
+  });
+}
+
+export function useUpdateCatalogEntry() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      key,
+      entry,
+      expectedRevision,
+    }: {
+      key: string;
+      entry: McpCatalogEntryOut;
+      expectedRevision: number;
+    }) => api.updateCatalogEntry(key, entry, expectedRevision),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
+  });
+}
+
+export function useDeleteCatalogEntry() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      key,
+      expectedRevision,
+    }: {
+      key: string;
+      expectedRevision: number;
+    }) => api.deleteCatalogEntry(key, expectedRevision),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
+  });
+}
+
+export function useReloadCatalog() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.reloadCatalog,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
   });
 }
 
@@ -450,15 +555,26 @@ export function useFlushCache(workspaceId: number | undefined) {
 }
 
 export function useLogout() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: api.logout,
+    onSuccess: () => {
+      // Never leave another user's data in the cache after sign-out.
+      client.clear();
+    },
   });
 }
 
 export function useLogin() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (params: { login: string; password: string }) =>
       api.login(params.login, params.password),
+    // RootGate mounts useMe() on signed-out pages too, so a cached 401 would
+    // otherwise keep ProtectedLayout signed out for the whole staleTime window.
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: QUERY_KEYS.me });
+    },
   });
 }
 
@@ -467,8 +583,11 @@ export function useBootstrap() {
   return useMutation({
     mutationFn: (params: { username: string; password: string }) =>
       api.bootstrap(params.username, params.password),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: QUERY_KEYS.bootstrapStatus });
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: QUERY_KEYS.bootstrapStatus }),
+        client.invalidateQueries({ queryKey: QUERY_KEYS.me }),
+      ]);
     },
   });
 }
@@ -514,6 +633,71 @@ export function useUpdateSetting() {
       api.updateSetting(key, body),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.settings });
+    },
+  });
+}
+
+// --- DB-backed config ---
+
+export function useConfig(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: QUERY_KEYS.config,
+    queryFn: api.listConfig,
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useUpdateConfig() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.updateConfig,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.bootstrapStatus });
+    },
+  });
+}
+
+export function useSetConfigSecret() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      key,
+      value,
+      expectedRevision,
+    }: {
+      key: string;
+      value: string;
+      expectedRevision: number;
+    }) => api.setConfigSecret(key, value, expectedRevision),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
+    },
+  });
+}
+
+export function useClearConfigSecret() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      key,
+      expectedRevision,
+    }: {
+      key: string;
+      expectedRevision: number;
+    }) => api.clearConfigSecret(key, expectedRevision),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
+    },
+  });
+}
+
+export function useReloadConfig() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.reloadConfig,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
     },
   });
 }

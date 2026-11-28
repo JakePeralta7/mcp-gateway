@@ -33,6 +33,27 @@ uv run pytest -v -s
 uv run pytest -m e2e
 ```
 
+## Fast validation for dependency upgrades
+
+The full suite is slow (real containers plus per-test database reset), so use
+this reduced set for dependency bumps. It covers bootstrap, the agent-facing
+MCP protocol, tool search/proxy calls, audit recording, migrations, and
+telemetry wiring:
+
+```bash
+uv run pytest -q --tb=short \
+  tests/e2e/test_setup.py::test_bootstrap_is_atomic_and_issues_session \
+  tests/e2e/test_mcp_endpoint.py \
+  tests/e2e/test_tool_search.py \
+  tests/e2e/test_audit.py::test_tool_call_recorded \
+  tests/e2e/test_migrations.py \
+  tests/e2e/test_telemetry_wiring.py
+```
+
+Keep `uv run pytest` available for nightly/manual full-suite runs; do not change
+`testpaths` to make the reduced set the default. Add a test to this command
+whenever an upgraded dependency changes a code path it does not already cover.
+
 ## Test infrastructure
 
 `conftest.py` does per-test:
@@ -52,24 +73,33 @@ config-validation tests.
 - `compare_metadata` drift guard (models vs. migrations)
 - Single linear Alembic head
 
-Keep models and migrations in sync; `0001_initial_schema` is the baseline and
-`0002_groups_and_source_group` is the current head.
+`tests/e2e/test_ha_safety.py` covers multi-replica invariants: runtime leases,
+crash-safe audit spool replay, and config/catalog `NOTIFY` convergence after a
+remote write.
+
+Keep models and migrations in sync; `0001_initial_schema` is the baseline,
+`0002_groups_and_source_group` adds groups, `0003_config_store` adds DB config,
+`0004_mcp_catalog` adds the catalog, and `0005_mcp_runtime_leases` is the
+current head. The suite also upgrades a populated `0002` database to head and
+checks that legacy settings and workspace rows survive.
 
 ## Test configuration
 
-The test suite force-sets:
+The suite writes a temporary `bootstrap.toml` with the test Postgres DSN and a
+fixed master key, then seeds the DB config rows directly:
 
-```env
-GATEWAY_FRONTEND_MODE=dist
-GATEWAY_AGENT_AUTH_MODE=api_key
-GATEWAY_MCP_HEARTBEAT_INTERVAL_SECONDS=1
-```
+- `frontend_mode = "dist"`
+- `agent_auth_mode = "api_key"`
+- `mcp_heartbeat_interval_seconds = 1`
+- ClickHouse URL/database and audit spool directory pointing at the test stack
 
-So a dev `.env` can't leak OAuth2 settings into tests.
+No `GATEWAY_*` application variables are used, so a developer's local files
+cannot leak OAuth2 settings into the suite.
 
 ## Writing tests
 
-- Tests live in `tests/e2e/`; `asyncio_mode = auto` is set in `pyproject.toml`
+- Tests live in `tests/e2e/`; `asyncio_mode = auto` and
+  `asyncio_default_fixture_loop_scope = "fixture-scope"` are set in `pyproject.toml`
 - Fixtures: `app`, `client`, `audit_rows_from_clickhouse`
 - Helpers: `bootstrap_and_login`, `create_workspace`, `create_oidc_user`,
   `login_oidc_user`

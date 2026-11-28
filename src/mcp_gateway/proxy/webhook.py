@@ -4,8 +4,8 @@ Outbound deliveries are SSRF-hardened: the target is validated syntactically
 when saved and fully re-screened (DNS + reserved ranges) at dispatch, and the
 connection dials only the pre-validated IP (see ``security.ssrf``).  Redirects
 are never followed blindly: only 307/308 (method- and body-preserving) are
-followed, each hop re-screened, and capped.  When ``GATEWAY_WEBHOOK_SECRET``
-is set the raw body is signed with ``X-Gateway-Signature: sha256=<hex>``.
+followed, each hop re-screened, and capped.  When the ``webhook_secret`` setting
+is configured the raw body is signed with ``X-Gateway-Signature: sha256=<hex>``.
 """
 
 from __future__ import annotations

@@ -16,6 +16,8 @@ from mcp_gateway.mcps.ca_bundle import (
     CONTAINER_CA_PATH,
     ca_env_vars,
     default_bundle_path,
+    oidc_ssl_verify,
+    set_gateway_ca_bundle,
     write_ca_bundle,
 )
 from mcp_gateway.mcps.manager import McpManager
@@ -173,6 +175,15 @@ def test_write_ca_bundle_without_cas_returns_none() -> None:
     assert write_ca_bundle([]) is None
 
 
+def test_oidc_ssl_verify_uses_gateway_ca_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OIDC HTTP calls must trust the same CAs as JWKS validation."""
+    monkeypatch.setattr(settings, "oidc_ssl_verify", True)
+    set_gateway_ca_bundle("/tmp/gateway-ca.pem")
+    assert oidc_ssl_verify() == "/tmp/gateway-ca.pem"
+    set_gateway_ca_bundle(None)
+    assert oidc_ssl_verify() is True
+
+
 def test_api_list_trusted_cas_is_not_shadowed_by_settings_key(
     client: TestClient,
 ) -> None:
@@ -210,12 +221,14 @@ def test_api_create_and_delete_refresh_container_bundle(
     assert bundle_path.is_file()
     assert PEM in bundle_path.read_text(encoding="utf-8")
     assert manager.ca_bundle_path == str(bundle_path)
+    assert oidc_ssl_verify() == str(bundle_path)
 
     ca_id = resp.json()["id"]
     resp = client.delete(f"/api/admin/settings/trusted-cas/{ca_id}")
     assert resp.status_code == 204
-    # Last CA removed -> nothing injected into future launches.
+    # Last CA removed -> nothing injected into future launches or OIDC calls.
     assert manager.ca_bundle_path is None
+    assert oidc_ssl_verify() == settings.oidc_ssl_verify
 
 
 def test_api_rejects_non_pem_content(client: TestClient) -> None:

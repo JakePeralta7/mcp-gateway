@@ -228,6 +228,64 @@ class UserSession(Base):
     user: Mapped[User] = relationship(back_populates="sessions")
 
 
+class CatalogState(Base):
+    """Singleton revision for catalog writes and cross-replica notifications."""
+
+    __tablename__ = "catalog_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class McpCatalogEntry(Base):
+    """A catalog preset, stored in Postgres and editable from the admin UI.
+
+    Shipped YAML entries are seeded once on first boot; after that the database
+    is authoritative. ``deleted`` is a tombstone so a seeded entry stays deleted
+    across restarts instead of being re-seeded.
+    """
+
+    __tablename__ = "mcp_catalog_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    image: Mapped[str] = mapped_column(String(500), nullable=False)
+    command: Mapped[list[str]] = mapped_column(JSONB, default=lambda: [], nullable=False)
+    env: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=lambda: [], nullable=False)
+    persistent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    data_path: Mapped[str | None] = mapped_column(String(500))
+    tool_annotations: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=lambda: {}, nullable=False
+    )
+    transport: Mapped[str] = mapped_column(String(16), default="stdio", nullable=False)
+    container_port: Mapped[int | None] = mapped_column(Integer)
+    path: Mapped[str] = mapped_column(String(200), default="/mcp", nullable=False)
+    publish: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    network: Mapped[str | None] = mapped_column(String(255))
+    disable_network: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    headers: Mapped[dict[str, str]] = mapped_column(JSONB, default=lambda: {}, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), default="custom", nullable=False)
+    seed_hash: Mapped[str | None] = mapped_column(String(64))
+    deleted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, index=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Mcp(Base):
     __tablename__ = "mcps"
     __table_args__ = (UniqueConstraint("name", "workspace_id", name="uq_mcp_name_workspace"),)
@@ -261,6 +319,26 @@ class Mcp(Base):
     workspace: Mapped[Workspace] = relationship(back_populates="mcps")
     connection_events: Mapped[list[McpConnectionEvent]] = relationship(
         back_populates="mcp", cascade="all, delete-orphan"
+    )
+
+
+class McpRuntimeLease(Base):
+    """Ownership record for a downstream MCP's runtime (one active owner).
+
+    Only the replica that renews a lease may start/stop that MCP's container
+    and hold its process-local client session. A lease expires automatically
+    so a crashed owner does not block the MCP forever.
+    """
+
+    __tablename__ = "mcp_runtime_leases"
+
+    mcp_id: Mapped[int] = mapped_column(
+        ForeignKey("mcps.id", ondelete="CASCADE"), primary_key=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
 
@@ -354,7 +432,7 @@ class Agent(Base):
         Boolean, default=True, server_default=text("true"), nullable=False
     )
     # Tool exposure: "full" | "search"; null inherits the global default
-    # (GATEWAY_TOOL_EXPOSURE_MODE). Full advertises the whole catalog, search
+    # (tool_exposure_mode in Settings). Full advertises the whole catalog, search
     # advertises only the gateway search/call meta-tools.
     tool_exposure_mode: Mapped[str | None] = mapped_column(String(16))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -478,6 +556,9 @@ class AppSetting(Base):
 
     Plain strings only — no enum, so the e2e conftest enum-reset block does not
     need to know about it.
+
+    Deprecated: new runtime configuration lives in :class:`AppConfig` /
+    :class:`AppSecret`. This table remains only for the legacy settings API.
     """
 
     __tablename__ = "app_settings"
@@ -485,6 +566,65 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AppConfig(Base):
+    """Typed application configuration; the DB is the runtime source of truth.
+
+    ``value`` is JSON so booleans/numbers/lists keep their type. ``revision`` is
+    the per-key optimistic-concurrency token; every successful write advances
+    the global :class:`ConfigState` revision as well.
+    """
+
+    __tablename__ = "app_config"
+
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AppSecret(Base):
+    """Envelope-encrypted secret. Plaintext is never stored or returned.
+
+    ``ciphertext`` is a versioned, base64-encoded envelope produced by
+    :mod:`mcp_gateway.secrets`. ``hint`` is a non-sensitive display string
+    (e.g. ``"abcd…wxyz"``) so the UI can show which key is configured without
+    revealing its value.
+    """
+
+    __tablename__ = "app_secrets"
+
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    hint: Mapped[str | None] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ConfigState(Base):
+    """Singleton row (id=1) holding the global config revision.
+
+    Every config/secret mutation increments ``revision`` inside the same
+    transaction. Writers pass the expected revision so concurrent admins cannot
+    silently overwrite each other; subscribers use it to detect changes.
+    """
+
+    __tablename__ = "config_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

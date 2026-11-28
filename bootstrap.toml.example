@@ -1,0 +1,10 @@
+# Copy to bootstrap.toml next to the application (or point
+# MCP_GATEWAY_BOOTSTRAP at it). This is the ONLY out-of-band configuration:
+# everything else is configured in the admin UI and stored in Postgres.
+#
+# Generate a master key with: uv run python -m mcp_gateway.bootstrap --generate
+# Keep the key safe. Losing it makes encrypted secrets unreadable.
+
+[bootstrap]
+database_url = "postgresql+asyncpg://gateway:gateway@db:5432/gateway"
+master_key = "<generated 32-byte base64 key>"

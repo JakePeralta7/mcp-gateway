@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useLogin, useOIDCConfig } from "../../api/hooks";
 import { errorDetail } from "../../lib/utils";
 import { useToast } from "../../components/ui/toast";
-import { Button } from "../../components/ui/button";
-import { Field, Input } from "../../components/ui/field";
+import { Button } from "@ui";
+import { Field, Input } from "@ui";
 import { AuthLayout } from "../../components/layout/auth-layout";
 
 export function LoginPage() {
@@ -39,7 +39,7 @@ export function LoginPage() {
       {oidcEnabled ? (
         <div className="flex flex-col gap-4">
           <Button variant="secondary" onClick={onSSO} className="w-full">
-            Sign in with SSO (Keycloak)
+            Sign in with SSO
           </Button>
           <div className="relative">
             <div className="absolute inset-0 flex items-center">
@@ -50,8 +50,9 @@ export function LoginPage() {
             </div>
           </div>
           <form onSubmit={onSubmit} className="flex flex-col gap-4">
-            <Field label="Username">
+            <Field label="Username" htmlFor="login-username">
               <Input
+                id="login-username"
                 value={loginField}
                 onChange={(e) => setLoginField(e.target.value)}
                 autoComplete="username"
@@ -59,15 +60,16 @@ export function LoginPage() {
                 autoFocus
               />
             </Field>
-            <Field label="Password">
+            <Field label="Password" htmlFor="login-password">
               <Input
+                id="login-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
               />
             </Field>
-            {error ? <p className="text-xs text-danger-500">{error}</p> : null}
+            {error ? <p role="alert" className="text-xs text-danger-500">{error}</p> : null}
             <Button type="submit" loading={login.isPending} className="mt-1">
               Sign in
             </Button>
@@ -75,8 +77,9 @@ export function LoginPage() {
         </div>
       ) : (
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
-          <Field label="Username">
+          <Field label="Username" htmlFor="login-username">
             <Input
+              id="login-username"
               value={loginField}
               onChange={(e) => setLoginField(e.target.value)}
               autoComplete="username"
@@ -84,15 +87,16 @@ export function LoginPage() {
               autoFocus
             />
           </Field>
-          <Field label="Password">
+          <Field label="Password" htmlFor="login-password">
             <Input
+              id="login-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"
             />
           </Field>
-          {error ? <p className="text-xs text-danger-500">{error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-danger-500">{error}</p> : null}
           <Button type="submit" loading={login.isPending} className="mt-1">
             Sign in
           </Button>

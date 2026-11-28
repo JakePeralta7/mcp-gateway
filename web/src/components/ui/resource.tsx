@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { errorDetail } from "../../lib/utils";
-import { Card, CardBody, CardHeader } from "./card";
-import { ConfirmDialog } from "./dialog";
-import { DataTable, type Column } from "./table";
+import { Card, CardBody, CardHeader } from "@ui";
+import { ConfirmDialog } from "@ui";
+import { ApiErrorView } from "@ui";
+import { DataTable, type Column } from "@ui";
 import { useToast } from "./toast";
 
 /** Runs an async action with consistent success/error toasts and a pending flag. */
@@ -52,14 +53,22 @@ export function DeleteDialog<T extends { id: number }>({
   onDeleted?: () => void;
 }) {
   const { toast } = useToast();
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => setError(null), [target]);
   if (!target) return null;
   const row = target;
   return (
     <ConfirmDialog
       open
-      onOpenChange={(open) => !open && onClose()}
+      onOpenChange={(open) => {
+        if (!open) {
+          setError(null);
+          onClose();
+        }
+      }}
       title={typeof title === "function" ? title(row) : title}
       description={typeof description === "function" ? description(row) : description}
+      error={error ? <ApiErrorView error={error} title="Delete failed" /> : undefined}
       loading={mutation.isPending}
       onConfirm={async () => {
         try {
@@ -68,6 +77,7 @@ export function DeleteDialog<T extends { id: number }>({
           onDeleted?.();
           onClose();
         } catch (err) {
+          setError(err);
           toast("error", "Delete failed", errorDetail(err));
         }
       }}
@@ -83,7 +93,13 @@ export function ResourceCard<T>({
   rows,
   rowKey,
   loading,
+  error,
+  onRetry,
+  caption,
   emptyState,
+  actions,
+  isRowExpanded,
+  renderExpandedRow,
 }: {
   title: string;
   countLabel: string;
@@ -91,18 +107,29 @@ export function ResourceCard<T>({
   rows: T[];
   rowKey: (row: T) => string | number;
   loading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  caption?: string;
   emptyState?: ReactNode;
+  actions?: ReactNode;
+  isRowExpanded?: (row: T) => boolean;
+  renderExpandedRow?: (row: T) => ReactNode;
 }) {
   return (
     <Card>
-      <CardHeader title={title} description={countLabel} />
+      <CardHeader title={title} description={countLabel} actions={actions} />
       <CardBody className="p-0">
         <DataTable
           columns={columns}
           rows={rows}
           rowKey={rowKey}
           loading={loading}
+          error={error}
+          onRetry={onRetry}
+          caption={caption ?? title}
           emptyState={emptyState}
+          isRowExpanded={isRowExpanded}
+          renderExpandedRow={renderExpandedRow}
         />
       </CardBody>
     </Card>

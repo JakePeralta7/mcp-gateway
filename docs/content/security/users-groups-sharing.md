@@ -22,6 +22,15 @@ workspace or group. Disabling a user revokes active sessions (`403
 user_disabled`). Logins, failed logins, and logouts are audited as `user_login`,
 `user_login_failed`, and `user_logout`.
 
+### Creating workspaces
+
+Any enabled OIDC user can create a workspace from **Workspaces → Create
+workspace** or `POST /api/workspaces`. The creator receives the workspace
+`owner` role immediately and can invite users, share groups, and transfer
+ownership. Superadmins continue to use `/api/admin/workspaces` for global
+workspace management; global deletion, workspace rename, MCP lifecycle,
+policy CRUD, cache flushing, and ad-hoc audit SQL remain superadmin-only.
+
 ## Groups (teams)
 
 A **group** is a named collection of users. Groups are globally unique by both
@@ -39,6 +48,11 @@ group removes only those group-sourced rows. An **individual** membership
 (`source_group_id IS NULL`) always takes precedence and is never overwritten
 or removed by group syncing.
 
+The **Manage access** dialog labels group-sourced memberships with their group
+name and makes their role/remove controls read-only: change the group share or
+the group membership instead. The API rejects individual edits to those rows
+with `400`.
+
 ## Workspace roles
 
 Each workspace membership carries one of three roles, ordered
@@ -54,12 +68,12 @@ global `AdminUser` account (`role: "admin"` in `/api/me`).
 | Change member roles | ✅ | ✅ (not to `owner`) | ❌ |
 | Grant the `owner` role | ✅ | ❌ | ❌ |
 | Transfer ownership | ✅ | ❌ | ❌ |
-| Delete workspace | ✅ | ❌ | ❌ |
+| Delete workspace | ❌ | ❌ | ❌ (superadmin only) |
 
 `admin` and `owner` have the same day-to-day powers. `owner` is the accountability
 anchor: the last owner cannot be demoted or removed, and only an owner can grant
-`owner`, transfer ownership, or delete the workspace. Superadmins bypass all
-checks. Agent self-service covers only agents owned by the caller; MCP lifecycle,
+`owner` or transfer ownership. Only a superadmin can delete a workspace.
+Superadmins bypass all checks. Agent self-service covers only agents owned by the caller; MCP lifecycle,
 policy CRUD, cache flushing, and ad-hoc audit SQL remain superadmin-only.
 
 ## Read-only resource access

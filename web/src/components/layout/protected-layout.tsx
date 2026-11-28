@@ -1,7 +1,7 @@
 import { Navigate, Outlet } from "@tanstack/react-router";
+import { Spinner } from "@ui";
 import { useMe } from "../../api/hooks";
-import { AppShell } from "./app-shell";
-import { Spinner } from "../ui/empty-state";
+import { GatewayAppLayout } from "./gateway-app-layout";
 
 export function ProtectedLayout() {
   const me = useMe();
@@ -19,8 +19,8 @@ export function ProtectedLayout() {
   }
 
   return (
-    <AppShell user={me.data}>
+    <GatewayAppLayout>
       <Outlet />
-    </AppShell>
+    </GatewayAppLayout>
   );
 }

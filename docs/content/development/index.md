@@ -43,8 +43,31 @@ except `/api`, `/mcp`, `/healthz`, and `/metrics` to Vite at `127.0.0.1:5173`.
 ### Frontend
 
 - Strict TypeScript (`noUnusedLocals`, `noUnusedParameters`).
-- Tailwind CSS + Radix UI + TanStack Router/Query.
-- Shared components live in `web/src/components/ui`.
+- Tailwind CSS 4 (CSS-first via `@tailwindcss/vite`; `web/src/styles/index.css`
+  imports the shared design tokens/theme and registers `@source` for both the
+  app and the shared component tree) + Radix UI + TanStack Router/Query.
+- Shared UI primitives, layouts, and design tokens come from the
+  `ui-components` Git submodule at `web/ui-components` and are imported through
+  the `@ui` alias. App-specific pieces stay in `web/src/components`.
+
+### Shared UI submodule
+
+Clone with submodules populated, or initialize them in an existing checkout:
+
+```bash
+git clone --recurse-submodules <repo-url>
+git submodule update --init --recursive
+```
+
+The submodule pins a commit; update it deliberately when the shared library
+changes. Docker builds and CI checkouts must include the submodule so Tailwind
+can scan its source and Vite can resolve `@ui`.
+
+`web/vite.config.ts` aliases `react`, `react/jsx-runtime`, and `react-dom` to the
+gateway’s copies and dedupes shared peer dependencies. Local Storybook work in
+the submodule installs its own `node_modules`; without the alias, components
+rendered from submodule source use a second React instance and hooks fail.
+`.dockerignore` excludes that nested `node_modules` from build contexts.
 
 ## Migrations
 
@@ -55,5 +78,7 @@ uv run alembic upgrade head
 
 The app runs `alembic upgrade head` at startup, serialized by a Postgres
 advisory lock. `0001_initial_schema` builds the database from empty;
-`0002_groups_and_source_group` is the current head. Add a revision for every
+`0002_groups_and_source_group` adds groups and workspace sharing,
+`0003_config_store` adds DB-backed config, `0004_mcp_catalog` adds the catalog,
+and `0005_mcp_runtime_leases` is the current head. Add a revision for every
 model change.

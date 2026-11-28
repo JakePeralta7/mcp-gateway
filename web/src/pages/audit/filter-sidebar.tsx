@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
-import { Button } from "../../components/ui/button";
+import { Button } from "@ui";
 import type { AuditEntry } from "../../api/types";
 
 // Display metadata for each discoverable field.

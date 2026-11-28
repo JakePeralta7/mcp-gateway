@@ -1,0 +1,626 @@
+"""Database-backed application configuration store.
+
+``app_config`` / ``app_secrets`` are the runtime source of truth. This module:
+
+* seeds a fresh database from the boot contract's values,
+* keeps an in-memory snapshot for synchronous reads by request handlers,
+* overlays values onto the legacy ``settings`` object so existing consumers see
+  database values without a big-bang rewrite,
+* validates every write and guards it with a global optimistic-concurrency
+  revision, and
+* broadcasts changes over Postgres ``NOTIFY`` so other replicas reload.
+
+Secrets are decrypted once into the in-memory snapshot at load time. They are
+never returned by a read API and never written in plaintext.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import secrets as pysecrets
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mcp_gateway import secrets as secret_crypto
+from mcp_gateway.config import settings, validate_config_snapshot
+from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, ConfigSpec
+from mcp_gateway.db.channels import CONFIG_CHANNEL
+from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState
+
+logger = logging.getLogger(__name__)
+
+_STATE_ID = 1
+_LEGACY_ENV_PREFIX = "GATEWAY_"
+
+
+def legacy_env_seed_values(
+    master_key: bytes,
+) -> tuple[dict[str, Any], dict[str, tuple[str, str]]]:
+    """Read pre-DB ``GATEWAY_*`` values for the one-time seed/migration path.
+
+    This is deliberately called only from :meth:`ConfigStore._seed_if_empty`.
+    It writes into Postgres once and never acts as a runtime config source:
+    after seeding, the database rows are authoritative even if the old
+    environment variables remain set. ``GATEWAY_DATABASE_URL`` is excluded
+    because the DSN belongs to ``bootstrap.toml``.
+    """
+    values: dict[str, Any] = {}
+    encrypted: dict[str, tuple[str, str]] = {}
+    for name, raw in os.environ.items():
+        if not name.startswith(_LEGACY_ENV_PREFIX):
+            continue
+        key = name[len(_LEGACY_ENV_PREFIX) :].lower()
+        if key == "database_url":
+            continue
+        spec = CONFIG_SPECS.get(key)
+        if spec is None or not raw:
+            continue  # unknown key (e.g. GATEWAY_TEST_*) or empty: nothing to import
+        if spec.secret:
+            encrypted[key] = (
+                secret_crypto.encrypt(raw, master_key),
+                secret_crypto.hint_for(raw),
+            )
+            continue
+        try:
+            values[key] = spec.validate(raw)
+        except (TypeError, ValueError):
+            logger.warning("Ignoring invalid legacy %s value during config seed", name)
+    return values, encrypted
+
+
+class ConfigError(RuntimeError):
+    """Raised for invalid config writes or revision conflicts."""
+
+
+class ConfigRevisionConflict(ConfigError):
+    def __init__(self, expected: int, actual: int) -> None:
+        super().__init__(f"config revision conflict: expected {expected}, current {actual}")
+        self.expected = expected
+        self.actual = actual
+
+
+class ConfigStore:
+    def __init__(self, master_key: bytes) -> None:
+        self._master_key = master_key
+        self._values: dict[str, Any] = {}
+        self._secret_values: dict[str, str] = {}
+        # Values actually applied to the process singleton. Restart-required
+        # keys stay here until the next process start so a hot reload cannot
+        # change behaviour that was snapshotted by middleware/clients.
+        self._applied_values: dict[str, Any] = {}
+        self._applied_secrets: dict[str, str] = {}
+        self._revision = 0
+        self._loaded = False
+        # Serialises concurrent reloads so a slow reader cannot overwrite a
+        # newer snapshot applied by another NOTIFY/writer. The lock is bound to
+        # its event loop; tests (and asyncio.run preloads) use several loops.
+        self._reload_lock: asyncio.Lock | None = None
+        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
+        self._factory: async_sessionmaker[AsyncSession] | None = None
+
+    # -- process-wide singleton -------------------------------------------
+    _instance: ConfigStore | None = None
+
+    @classmethod
+    def configure(cls, master_key: bytes) -> ConfigStore:
+        cls._instance = cls(master_key)
+        return cls._instance
+
+    @classmethod
+    def instance(cls) -> ConfigStore:
+        if cls._instance is None:
+            raise RuntimeError("ConfigStore has not been configured")
+        return cls._instance
+
+    # -- snapshot reads ----------------------------------------------------
+    @property
+    def revision(self) -> int:
+        return self._revision
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """Synchronous read of a non-secret config value."""
+        if key in self._values:
+            return self._values[key]
+        spec = CONFIG_SPECS.get(key)
+        return spec.default if spec else default
+
+    def get_secret(self, key: str) -> str | None:
+        """Synchronous read of a decrypted secret (never log/return this)."""
+        return self._secret_values.get(key)
+
+    def get_effective(self, key: str, default: Any = None) -> Any:
+        """Read the value currently applied to this process (not the desired DB value)."""
+        if key in self._applied_values:
+            return self._applied_values[key]
+        return self.get(key, default)
+
+    def get_effective_secret(self, key: str) -> str | None:
+        return self._applied_secrets.get(key)
+
+    def validate_current(self) -> None:
+        """Validate the desired DB snapshot with the shared cross-field rules."""
+        candidate = {
+            key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
+        }
+        candidate.update(self._values)
+        try:
+            validate_config_snapshot(candidate)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+
+    @staticmethod
+    def _comparable(key: str, value: Any) -> Any:
+        """Normalise optional values before comparing desired/applied state.
+
+        Optional keys are stored as ``""`` but handed to legacy consumers as
+        ``None``. Both representations mean "unset" and must not look like a
+        pending restart on a fresh database.
+        """
+        spec = CONFIG_SPECS.get(key)
+        if spec is not None and spec.optional and value in ("", None):
+            return ""
+        return value
+
+    def pending_restart(self, key: str) -> bool:
+        """Whether ``key`` has a desired value the running process lacks."""
+        spec = CONFIG_SPECS.get(key)
+        if spec is None or not spec.restart_required:
+            return False
+        if spec.secret:
+            return self._secret_values.get(key, "") != self._applied_secrets.get(key, "")
+        return self._comparable(key, self.get(key, spec.default)) != self._comparable(
+            key, self.get_effective(key, spec.default)
+        )
+
+    def pending_restart_keys(self) -> list[str]:
+        """Keys whose desired DB value differs from the running process value."""
+        return [key for key in CONFIG_SPECS if self.pending_restart(key)]
+
+    def snapshot(self, *, include_secrets: bool = False) -> dict[str, Any]:
+        result = dict(self._values)
+        if include_secrets:
+            result.update(self._secret_values)
+        return result
+
+    def _lock_for_current_loop(self) -> asyncio.Lock:
+        """Return a reload lock bound to the currently running event loop."""
+        loop = asyncio.get_running_loop()
+        if self._reload_lock_loop is not loop:
+            self._reload_lock_loop = loop
+            self._reload_lock = asyncio.Lock()
+        return self._reload_lock
+
+    # -- loading -----------------------------------------------------------
+    async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        """Seed (if needed) and load the whole config into memory."""
+        self._factory = factory
+        await self._seed_if_empty(factory)
+        await self.reload(factory, initial=True)
+
+    async def reload(
+        self,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+        *,
+        initial: bool = False,
+    ) -> None:
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("ConfigStore has no session factory")
+        async with self._lock_for_current_loop():
+            values: dict[str, Any] = {}
+            secret_values: dict[str, str] = {}
+            decrypt_failed: list[str] = []
+            validation_errors: list[str] = []
+            # A revision is only meaningful when it describes the rows we just
+            # read. Re-read it after the values so a concurrent commit cannot
+            # tag an older snapshot with the new revision; NOTIFY handlers can
+            # then rely on ``revision`` to decide whether to skip a reload.
+            for _attempt in range(3):
+                async with factory() as db:
+                    revision_before = (
+                        await db.execute(
+                            select(ConfigState.revision).where(ConfigState.id == _STATE_ID)
+                        )
+                    ).scalar_one_or_none() or 0
+                    rows = (await db.execute(select(AppConfig))).scalars().all()
+                    for row in rows:
+                        spec = CONFIG_SPECS.get(row.key)
+                        if spec is None or spec.secret:
+                            continue
+                        try:
+                            values[row.key] = spec.validate(row.value)
+                        except (ValueError, TypeError) as exc:
+                            validation_errors.append(f"{row.key}: {exc}")
+                    secret_rows = (await db.execute(select(AppSecret))).scalars().all()
+                    for row in secret_rows:
+                        if row.key not in SECRET_KEYS:
+                            continue
+                        try:
+                            secret_values[row.key] = secret_crypto.decrypt(
+                                row.ciphertext, self._master_key
+                            )
+                        except secret_crypto.SecretsError:
+                            decrypt_failed.append(row.key)
+                            logger.error(
+                                "Cannot decrypt stored secret %s (master key changed?)",
+                                row.key,
+                            )
+                    revision_after = (
+                        await db.execute(
+                            select(ConfigState.revision).where(ConfigState.id == _STATE_ID)
+                        )
+                    ).scalar_one_or_none() or 0
+
+                if revision_before == revision_after:
+                    break
+                logger.debug(
+                    "Config changed during reload (%d -> %d); retrying",
+                    revision_before,
+                    revision_after,
+                )
+                values = {}
+                secret_values = {}
+                decrypt_failed = []
+                validation_errors = []
+            else:
+                raise ConfigError("config changed repeatedly while reloading")
+            revision = revision_after
+
+            if decrypt_failed:
+                raise ConfigError(
+                    "cannot decrypt stored secret(s): " + ", ".join(decrypt_failed)
+                )
+
+            if validation_errors:
+                raise ConfigError(
+                    "invalid stored config value(s): " + "; ".join(validation_errors)
+                )
+
+            candidate = {
+                key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
+            }
+            candidate.update(values)
+            try:
+                validate_config_snapshot(candidate)
+            except ValueError as exc:
+                raise ConfigError(f"stored config is invalid: {exc}") from exc
+
+            self._values = values
+            self._secret_values = secret_values
+            self._revision = revision
+            self._loaded = True
+            self._apply_to_settings(initial=initial)
+
+    def _apply_to_settings(self, *, initial: bool) -> None:
+        """Overlay DB values onto the process-level ``settings`` singleton.
+
+        On the initial load every value is applied. On later reloads only keys
+        marked ``restart_required=False`` are applied: startup-bound components
+        keep their constructor-time snapshots for everything else.
+        """
+        for key in SECRET_KEYS:
+            if not hasattr(settings, key):
+                continue
+            spec = CONFIG_SPECS[key]
+            if not initial and spec.restart_required:
+                continue
+            value = self._secret_values.get(key, "")
+            setattr(settings, key, value)
+            self._applied_secrets[key] = value
+        for key, value in self._values.items():
+            if not hasattr(settings, key):
+                continue
+            spec = CONFIG_SPECS.get(key)
+            if not initial and spec is not None and spec.restart_required:
+                continue
+            # Track the persisted representation so "" is not reported as a
+            # pending restart just because the legacy consumer sees None.
+            applied_value = value
+            if spec and spec.optional and value == "":
+                value = None
+            if isinstance(getattr(settings, key), Path) and isinstance(value, str):
+                value = Path(value)
+            setattr(settings, key, value)
+            self._applied_values[key] = applied_value
+
+    async def _seed_if_empty(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        """Insert any missing registry rows (idempotent across restarts/replicas).
+
+        Legacy ``GATEWAY_*`` values are imported here only for rows that do not
+        exist yet: this is the upgrade/seed path, not a runtime config source.
+        """
+        legacy_values, legacy_secrets = legacy_env_seed_values(self._master_key)
+        async with factory() as db:
+            state = await db.get(ConfigState, _STATE_ID)
+            existing_config = set((await db.execute(select(AppConfig.key))).scalars().all())
+            existing_secrets = set((await db.execute(select(AppSecret.key))).scalars().all())
+
+            if state is None:
+                db.add(ConfigState(id=_STATE_ID, revision=1))
+
+            added = 0
+            for key, spec in CONFIG_SPECS.items():
+                if spec.secret:
+                    if key in existing_secrets:
+                        continue
+                    if key in legacy_secrets:
+                        ciphertext, hint = legacy_secrets[key]
+                    else:
+                        seed = getattr(settings, key, "") or ""
+                        if not seed:
+                            if key == "approval_secret":
+                                # A signing key is required for HITL decision links;
+                                # generate one once and keep it encrypted in DB.
+                                seed = pysecrets.token_urlsafe(32)
+                            else:
+                                continue  # no row until an operator sets the secret
+                        ciphertext = secret_crypto.encrypt(seed, self._master_key)
+                        hint = secret_crypto.hint_for(seed)
+                    db.add(
+                        AppSecret(
+                            key=key,
+                            ciphertext=ciphertext,
+                            hint=hint,
+                            revision=1,
+                            updated_by="bootstrap",
+                        )
+                    )
+                else:
+                    if key in existing_config:
+                        continue
+                    seed_value = (
+                        legacy_values[key] if key in legacy_values else spec.validate(spec.default)
+                    )
+                    db.add(
+                        AppConfig(
+                            key=key,
+                            value=seed_value,
+                            revision=1,
+                            updated_by="bootstrap",
+                        )
+                    )
+                added += 1
+
+            if added == 0 and state is not None:
+                return
+            try:
+                await db.commit()
+            except IntegrityError:
+                # Another replica seeded concurrently; its rows are authoritative.
+                await db.rollback()
+                return
+            logger.info("Seeded %d missing config row(s)", added)
+
+    # -- writes ------------------------------------------------------------
+    async def update(
+        self,
+        changes: dict[str, Any],
+        *,
+        expected_revision: int,
+        actor: str,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> int:
+        """Validate and atomically apply a set of config/secret changes.
+
+        Returns the new global revision. ``expected_revision`` is required and
+        checked while holding a row lock, so concurrent writers cannot both win.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("ConfigStore has no session factory")
+        if not changes:
+            raise ConfigError("no changes supplied")
+
+        validated: dict[str, Any] = {}
+        for key, value in changes.items():
+            spec: ConfigSpec | None = CONFIG_SPECS.get(key)
+            if spec is None:
+                raise ConfigError(f"unknown config key: {key}")
+            if spec.secret:
+                if not isinstance(value, str):
+                    raise ConfigError(f"{key} must be a string")
+                validated[key] = value
+            else:
+                try:
+                    validated[key] = spec.validate(value)
+                except (ValueError, TypeError) as exc:
+                    raise ConfigError(str(exc)) from exc
+
+        candidate = {
+            key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
+        }
+        candidate.update(self._values)
+        candidate.update({k: v for k, v in validated.items() if k not in SECRET_KEYS})
+        try:
+            validate_config_snapshot(candidate)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+
+        async with factory() as db:
+            async with db.begin():
+                state = (
+                    await db.execute(
+                        select(ConfigState)
+                        .where(ConfigState.id == _STATE_ID)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if state is None:
+                    raise ConfigError("config has not been initialised")
+                current = state.revision
+                if expected_revision != current:
+                    raise ConfigRevisionConflict(expected_revision, current)
+
+                for key, value in validated.items():
+                    spec = CONFIG_SPECS[key]
+                    if spec.secret:
+                        if not value:
+                            raise ConfigError(
+                                f"secret value cannot be empty; use DELETE to remove {key}"
+                            )
+                        row = await db.get(AppSecret, key)
+                        blob = secret_crypto.encrypt(value, self._master_key)
+                        hint = secret_crypto.hint_for(value)
+                        if row is None:
+                            db.add(
+                                AppSecret(
+                                    key=key,
+                                    ciphertext=blob,
+                                    hint=hint,
+                                    revision=current + 1,
+                                    updated_by=actor,
+                                )
+                            )
+                        else:
+                            row.ciphertext = blob
+                            row.hint = hint
+                            row.revision = current + 1
+                            row.updated_by = actor
+                    else:
+                        row = await db.get(AppConfig, key)
+                        if row is None:
+                            db.add(
+                                AppConfig(
+                                    key=key,
+                                    value=value,
+                                    revision=current + 1,
+                                    updated_by=actor,
+                                )
+                            )
+                        else:
+                            row.value = value
+                            row.revision = current + 1
+                            row.updated_by = actor
+
+                state.revision = current + 1
+                # NOTIFY is delivered on commit, so every replica sees it.
+                await db.execute(
+                    text("SELECT pg_notify(:channel, :payload)"),
+                    {"channel": CONFIG_CHANNEL, "payload": str(current + 1)},
+                )
+                new_revision = current + 1
+
+        await self.reload(factory)
+        return new_revision
+
+    async def rewrap_secrets(
+        self,
+        old_key: bytes,
+        new_key: bytes,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> int:
+        """Re-wrap every stored secret under a new master key.
+
+        Returns the number of secrets re-wrapped. Used when rotating the master
+        key in ``bootstrap.toml``.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("ConfigStore has no session factory")
+        count = 0
+        async with factory() as db:
+            async with db.begin():
+                state = (
+                    await db.execute(
+                        select(ConfigState)
+                        .where(ConfigState.id == _STATE_ID)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if state is None:
+                    raise ConfigError("config has not been initialised")
+                rows = (await db.execute(select(AppSecret))).scalars().all()
+                for row in rows:
+                    row.ciphertext = secret_crypto.rewrap(row.ciphertext, old_key, new_key)
+                    count += 1
+                state.revision += 1
+                await db.execute(
+                    text("SELECT pg_notify(:channel, :payload)"),
+                    {"channel": CONFIG_CHANNEL, "payload": str(state.revision)},
+                )
+        if count:
+            self._master_key = new_key
+            await self.reload(factory, initial=True)
+        return count
+
+    async def delete_secret(
+        self,
+        key: str,
+        *,
+        expected_revision: int,
+        actor: str,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> int:
+        """Delete a secret from the database.
+
+        Returns the new global revision. ``expected_revision`` is required and
+        checked while holding a row lock, so concurrent writers cannot both win.
+        """
+        if key not in SECRET_KEYS:
+            raise ConfigError(f"unknown secret key: {key}")
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("ConfigStore has no session factory")
+
+        async with factory() as db:
+            async with db.begin():
+                state = (
+                    await db.execute(
+                        select(ConfigState)
+                        .where(ConfigState.id == _STATE_ID)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if state is None:
+                    raise ConfigError("config has not been initialised")
+                current = state.revision
+                if expected_revision != current:
+                    raise ConfigRevisionConflict(expected_revision, current)
+
+                row = await db.get(AppSecret, key)
+                if row is not None:
+                    await db.delete(row)
+
+                state.revision = current + 1
+                await db.execute(
+                    text("SELECT pg_notify(:channel, :payload)"),
+                    {"channel": CONFIG_CHANNEL, "payload": str(current + 1)},
+                )
+                new_revision = current + 1
+
+        await self.reload(factory)
+        return new_revision
+
+
+async def reload_on_notification(store: ConfigStore, revision: int) -> None:
+    """Reload the snapshot when a NOTIFY arrives with a newer revision."""
+    if revision <= store.revision:
+        return
+    await asyncio.sleep(0)  # yield to the event loop before touching the DB
+    for _attempt in range(3):
+        try:
+            await store.reload()
+        except ConfigError:
+            logger.exception("Ignoring invalid config notification at revision %d", revision)
+            return
+        # A reload that started before this notification committed may finish
+        # with an older snapshot. Never treat that as proof we saw ``revision``.
+        if store.revision >= revision:
+            logger.info("Reloaded config at revision %d", store.revision)
+            return
+    logger.warning(
+        "Config notification at revision %d not visible after %d reloads (now %d)",
+        revision,
+        3,
+        store.revision,
+    )

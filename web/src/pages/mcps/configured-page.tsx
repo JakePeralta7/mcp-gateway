@@ -1,18 +1,22 @@
+import { Link } from "@tanstack/react-router";
 import {
   Activity,
   ChevronDown,
   ChevronUp,
   Container,
   Download,
+  Ellipsis,
+  Filter,
   Pencil,
   Play,
+  Plus,
   RefreshCw,
+  Search,
   Trash2,
 } from "lucide-react";
-import { Icon } from "../../components/ui/icon";
-import { getMcpIcon } from "../../lib/mcp-icons";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
+  useAuthRole,
   useContainerLogs,
   useDeleteMcp,
   useMcpEvents,
@@ -22,27 +26,120 @@ import {
   useReconnectMcp,
   useTestMcp,
   useUpdateMcp,
-  useWorkspaceRole,
 } from "../../api/hooks";
-import type { McpOut } from "../../api/types";
-import { StatusBadge } from "../../components/ui/status-badge";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-import { Dialog } from "../../components/ui/dialog";
-import { EmptyState } from "../../components/ui/empty-state";
+import type { McpConnectionEventOut, McpOut } from "../../api/types";
+import { Badge } from "@ui";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../../components/ui/dropdown-menu";
+import { EmptyState } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Icon } from "../../components/ui/icon";
+import { Input, Select } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { Switch } from "../../components/ui/switch";
-import { type Column } from "../../components/ui/table";
+import { StatusBadge } from "@ui";
+import { Switch } from "@ui";
+import { type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail, formatEpochSec } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { getMcpIcon } from "../../lib/mcp-icons";
+import { errorDetail, formatEpochSec, formatRelative } from "../../lib/utils";
 import { McpFormDialog } from "./mcp-form-dialog";
+
+type SortKey = "attention" | "name" | "status" | "tools" | "last_seen" | "enabled";
+type HealthFilter = "all" | "needs_attention" | "connected" | "disabled" | "retrying";
+type ActionKey = "toggle" | "preflight" | "test" | "pull" | "reconnect" | "delete";
+type LastOp = {
+  kind: "preflight" | "test" | "pull" | "reconnect";
+  ok: boolean;
+  at: number;
+  summary: string;
+  detail?: string;
+};
+
+function isConnected(mcp: McpOut): boolean {
+  return mcp.status === "connected";
+}
+
+function needsAttention(mcp: McpOut): boolean {
+  if (!mcp.enabled) return false;
+  const s = (mcp.status ?? "").toLowerCase();
+  const p = (mcp.phase ?? "").toLowerCase();
+  return (
+    s === "error" ||
+    s === "disconnected" ||
+    s === "failed" ||
+    p === "error" ||
+    p === "failed" ||
+    Boolean(mcp.error) ||
+    Boolean(mcp.diagnostic?.message && s !== "connected")
+  );
+}
+
+function isRetrying(mcp: McpOut): boolean {
+  if (!mcp.enabled || isConnected(mcp)) return false;
+  if (mcp.next_retry_at && mcp.next_retry_at * 1000 > Date.now()) return true;
+  const p = (mcp.phase ?? "").toLowerCase();
+  const s = (mcp.status ?? "").toLowerCase();
+  return (
+    p === "connecting" ||
+    p === "reconnecting" ||
+    p.includes("retry") ||
+    p.includes("backoff") ||
+    s === "connecting" ||
+    s === "registered"
+  );
+}
+
+function effectiveStatus(mcp: McpOut): string {
+  if (!mcp.enabled) return "disabled";
+  return mcp.status ?? "unknown";
+}
+
+function attentionRank(mcp: McpOut): number {
+  if (needsAttention(mcp)) return 0;
+  if (isRetrying(mcp)) return 1;
+  if (!mcp.enabled) return 3;
+  if (isConnected(mcp)) return 4;
+  return 2;
+}
+
+function healthSummary(
+  mcp: McpOut,
+): { text: string; tone: "danger" | "warn" | "muted" } | null {
+  const msg = mcp.diagnostic?.message || mcp.error || null;
+  if (needsAttention(mcp)) {
+    return { text: msg ?? "Needs attention. Open details for diagnostics and logs.", tone: "danger" };
+  }
+  if (isRetrying(mcp)) {
+    if (mcp.next_retry_at) {
+      return {
+        text: `Retry ${formatRelative(mcp.next_retry_at)}${msg ? ` · ${msg}` : ""}`,
+        tone: "warn",
+      };
+    }
+    return { text: msg ?? "Connecting or waiting to retry.", tone: "warn" };
+  }
+  if (!mcp.enabled) {
+    return { text: "Disabled — not exposed to agents.", tone: "muted" };
+  }
+  if (msg && isConnected(mcp)) {
+    return { text: msg, tone: "muted" };
+  }
+  return null;
+}
 
 export function ConfiguredPage() {
   const { toast } = useToast();
   const { workspace } = useWorkspace();
-  const { isAdmin } = useWorkspaceRole(workspace?.id);
+  const { isAdmin: canManageMcps } = useAuthRole();
   const mcps = useMcps(workspace?.id ?? 0);
   const updateMcp = useUpdateMcp();
   const deleteMcp = useDeleteMcp();
@@ -54,15 +151,94 @@ export function ConfiguredPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<McpOut | null>(null);
   const [deleting, setDeleting] = useState<McpOut | null>(null);
-  const [testing, setTesting] = useState<McpOut | null>(null);
+  const [disableTarget, setDisableTarget] = useState<McpOut | null>(null);
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [logsFor, setLogsFor] = useState<McpOut | null>(null);
 
-  const selectedDetails = (mcps.data ?? []).find((mcp) => mcp.id === detailsId) ?? null;
-  const events = useMcpEvents(detailsId);
-  const logs = useContainerLogs(logsFor?.id ?? null);
+  const [query, setQuery] = useState("");
+  const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
+  const [enabledFilter, setEnabledFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [sortKey, setSortKey] = useState<SortKey>("attention");
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [lastOps, setLastOps] = useState<Record<number, LastOp>>({});
 
-  const onToggleEnabled = async (mcp: McpOut, enabled: boolean) => {
+  const rows = mcps.data ?? [];
+
+  const setBusyFlag = (id: number, action: ActionKey, value: boolean) => {
+    const key = `${id}:${action}`;
+    setBusy((prev) => {
+      if (value) return { ...prev, [key]: true };
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+  const isBusy = (id: number, action: ActionKey) => Boolean(busy[`${id}:${action}`]);
+  const isRowBusy = (id: number) => Object.keys(busy).some((k) => k.startsWith(`${id}:`));
+
+  const stats = useMemo(() => {
+    const total = rows.length;
+    const attention = rows.filter(needsAttention).length;
+    const retrying = rows.filter(isRetrying).length;
+    const connected = rows.filter((m) => m.enabled && isConnected(m)).length;
+    const disabled = rows.filter((m) => !m.enabled).length;
+    return { total, attention, retrying, connected, disabled };
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let list = rows.filter((m) => {
+      if (q) {
+        const hay = [
+          m.name,
+          m.description ?? "",
+          m.catalog_key ?? "",
+          m.endpoint ?? "",
+          m.diagnostic?.code ?? "",
+          m.diagnostic?.message ?? "",
+          m.error ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (enabledFilter === "enabled" && !m.enabled) return false;
+      if (enabledFilter === "disabled" && m.enabled) return false;
+      if (healthFilter === "needs_attention" && !needsAttention(m)) return false;
+      if (healthFilter === "connected" && !(m.enabled && isConnected(m))) return false;
+      if (healthFilter === "disabled" && m.enabled) return false;
+      if (healthFilter === "retrying" && !isRetrying(m)) return false;
+      return true;
+    });
+
+    const cmp = (a: McpOut, b: McpOut) => {
+      switch (sortKey) {
+        case "name":
+          return a.name.localeCompare(b.name);
+        case "status":
+          return effectiveStatus(a).localeCompare(effectiveStatus(b)) || a.name.localeCompare(b.name);
+        case "tools":
+          return (b.tool_count ?? 0) - (a.tool_count ?? 0) || a.name.localeCompare(b.name);
+        case "last_seen":
+          return (b.last_seen ?? 0) - (a.last_seen ?? 0) || a.name.localeCompare(b.name);
+        case "enabled":
+          return Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name);
+        case "attention":
+        default:
+          return attentionRank(a) - attentionRank(b) || a.name.localeCompare(b.name);
+      }
+    };
+    list = [...list].sort(cmp);
+    return list;
+  }, [rows, query, healthFilter, enabledFilter, sortKey]);
+
+  const noteLastOp = (id: number, op: LastOp) => {
+    setLastOps((prev) => ({ ...prev, [id]: op }));
+  };
+
+  const applyEnabled = async (mcp: McpOut, enabled: boolean) => {
+    if (!canManageMcps) return;
+    setBusyFlag(mcp.id, "toggle", true);
     try {
       await updateMcp.mutateAsync({
         id: mcp.id,
@@ -77,35 +253,186 @@ export function ConfiguredPage() {
       toast("success", `${mcp.name} ${enabled ? "enabled" : "disabled"}`);
     } catch (err) {
       toast("error", "Failed to update MCP", errorDetail(err));
+    } finally {
+      setBusyFlag(mcp.id, "toggle", false);
+    }
+  };
+
+  const onToggleEnabled = (mcp: McpOut, enabled: boolean) => {
+    if (!canManageMcps) return;
+    if (!enabled && mcp.enabled && (isConnected(mcp) || (mcp.tool_count ?? 0) > 0 || isRetrying(mcp))) {
+      setDisableTarget(mcp);
+      return;
+    }
+    void applyEnabled(mcp, enabled);
+  };
+
+  const runPreflight = async (mcp: McpOut) => {
+    setBusyFlag(mcp.id, "preflight", true);
+    try {
+      const res = await preflightMcp.mutateAsync(mcp.id);
+      const detail = res.diagnostic?.message;
+      noteLastOp(mcp.id, {
+        kind: "preflight",
+        ok: res.ok,
+        at: Date.now(),
+        summary: res.ok
+          ? "Preflight passed"
+          : `Preflight failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
+        detail,
+      });
+      toast(
+        res.ok ? "success" : "error",
+        `${mcp.name}: ${res.ok ? "preflight OK" : "preflight failed"}`,
+        detail,
+      );
+    } catch (err) {
+      toast("error", "Preflight failed", errorDetail(err));
+    } finally {
+      setBusyFlag(mcp.id, "preflight", false);
+    }
+  };
+
+  const runTest = async (mcp: McpOut) => {
+    setBusyFlag(mcp.id, "test", true);
+    try {
+      const res = await testMcp.mutateAsync(mcp.id);
+      const detail = res.diagnostic?.message;
+      noteLastOp(mcp.id, {
+        kind: "test",
+        ok: res.ok,
+        at: Date.now(),
+        summary: res.ok
+          ? `Test passed (${res.tools.length} tool${res.tools.length === 1 ? "" : "s"})`
+          : `Test failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
+        detail,
+      });
+      toast(
+        res.ok ? "success" : "error",
+        `${mcp.name}: ${res.ok ? "connection OK" : "test failed"}`,
+        res.ok ? `${res.tools.length} tools available` : detail,
+      );
+    } catch (err) {
+      toast("error", "Test failed", errorDetail(err));
+    } finally {
+      setBusyFlag(mcp.id, "test", false);
+    }
+  };
+
+  const runPull = async (mcp: McpOut) => {
+    setBusyFlag(mcp.id, "pull", true);
+    try {
+      const res = await pullMcpImage.mutateAsync(mcp.id);
+      noteLastOp(mcp.id, { kind: "pull", ok: true, at: Date.now(), summary: `Image pulled: ${res.image}` });
+      toast("success", `${mcp.name}: image pulled`, res.image);
+    } catch (err) {
+      toast("error", "Pull failed", errorDetail(err));
+    } finally {
+      setBusyFlag(mcp.id, "pull", false);
+    }
+  };
+
+  const runReconnect = async (mcp: McpOut) => {
+    setBusyFlag(mcp.id, "reconnect", true);
+    try {
+      const res = await reconnectMcp.mutateAsync(mcp.id);
+      noteLastOp(mcp.id, {
+        kind: "reconnect",
+        ok: res.status === "connected" || res.status === "connecting",
+        at: Date.now(),
+        summary: `Reconnect requested (status: ${res.status})`,
+      });
+      toast("success", `${mcp.name}: reconnect requested`, `Status: ${res.status}`);
+    } catch (err) {
+      toast("error", "Reconnect failed", errorDetail(err));
+    } finally {
+      setBusyFlag(mcp.id, "reconnect", false);
     }
   };
 
   const columns: Column<McpOut>[] = [
     {
       key: "name",
-      header: "Name",
-      render: (p) => (
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Icon name={getMcpIcon(p.catalog_key ?? p.name)} category="mcp" size={20} className="shrink-0" />
-          <div className="min-w-0">
-            <p className="font-medium text-fg">{p.name}</p>
-            {p.description ? <p className="truncate text-xs text-fg-muted">{p.description}</p> : null}
-            {p.diagnostic?.code ? (
-              <p className="mt-1 truncate font-mono text-xs text-fg-muted">{p.diagnostic.code}</p>
-            ) : null}
+      header: "MCP",
+      render: (p) => {
+        const summary = healthSummary(p);
+        const endpoint =
+          p.endpoint ??
+          (p.transport === "http"
+            ? `http://<container>:${p.container_port ?? p.container.http?.container_port ?? "?"}${
+                p.container.http?.path ?? "/mcp"
+              }`
+            : null);
+        return (
+          <div className="flex min-w-0 max-w-[28rem] items-start gap-2.5">
+            <Icon name={getMcpIcon(p.catalog_key ?? p.name)} category="mcp" size={20} className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="font-medium text-fg">{p.name}</p>
+                {p.catalog_key ? (
+                  <span className="rounded bg-bg-muted px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
+                    {p.catalog_key}
+                  </span>
+                ) : null}
+                {p.persistent ? <Badge tone="warn">persistent</Badge> : null}
+              </div>
+              {p.description ? (
+                <p className="truncate text-xs text-fg-muted" title={p.description}>
+                  {p.description}
+                </p>
+              ) : null}
+              {endpoint ? (
+                <p className="truncate font-mono text-[11px] text-fg-subtle" title={endpoint}>
+                  {endpoint}
+                </p>
+              ) : null}
+              {summary ? (
+                <p
+                  className={
+                    summary.tone === "danger"
+                      ? "mt-1 text-xs text-danger-500"
+                      : summary.tone === "warn"
+                        ? "mt-1 text-xs text-warn-500"
+                        : "mt-1 text-xs text-fg-muted"
+                  }
+                  title={summary.text}
+                >
+                  {summary.text}
+                </p>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       key: "status",
-      header: "Status",
-      render: (p) => <StatusBadge status={p.status} />,
-    },
-    {
-      key: "phase",
-      header: "Phase",
-      render: (p) => <span className="text-fg-muted">{p.phase ?? "-"}</span>,
+      header: "Health",
+      render: (p) => {
+        const op = lastOps[p.id];
+        return (
+          <div className="flex min-w-[11rem] flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={effectiveStatus(p)} />
+              {!p.enabled ? <span className="text-xs text-fg-muted">intentional</span> : null}
+            </div>
+            <span className="text-xs text-fg-muted">Phase: {p.phase ?? "—"}</span>
+            {p.diagnostic?.code ? (
+              <span className="font-mono text-[11px] text-fg-subtle" title={p.diagnostic.code}>
+                {p.diagnostic.code}
+              </span>
+            ) : null}
+            {op ? (
+              <span
+                className={op.ok ? "text-[11px] text-fg-muted" : "text-[11px] text-danger-500"}
+                title={op.detail ? `${op.summary} — ${op.detail}` : op.summary}
+              >
+                {op.summary}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: "tools",
@@ -115,145 +442,354 @@ export function ConfiguredPage() {
     {
       key: "last_seen",
       header: "Last seen",
-      render: (p) => <span className="text-fg-muted">{formatEpochSec(p.last_seen)}</span>,
+      render: (p) => (
+        <div className="flex flex-col">
+          <span className="text-fg-muted">{formatEpochSec(p.last_seen)}</span>
+          {p.next_retry_at && p.enabled && isRetrying(p) ? (
+            <span className="text-xs text-warn-500">Retry {formatRelative(p.next_retry_at)}</span>
+          ) : null}
+          {p.last_attempt_at ? (
+            <span className="text-[11px] text-fg-subtle">Last attempt {formatRelative(p.last_attempt_at)}</span>
+          ) : null}
+        </div>
+      ),
     },
     {
       key: "enabled",
       header: "Enabled",
       render: (p) => (
-        <Switch
-          checked={p.enabled}
-          onCheckedChange={(v) => onToggleEnabled(p, v)}
-          disabled={!isAdmin}
-        />
+        <div className="flex items-center gap-2">
+          <Switch
+            aria-label={`Enable ${p.name}`}
+            checked={p.enabled}
+            onCheckedChange={(v) => onToggleEnabled(p, v)}
+            disabled={!canManageMcps || isBusy(p.id, "toggle")}
+          />
+          {isBusy(p.id, "toggle") ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-fg-muted" aria-label="Updating" />
+          ) : null}
+        </div>
       ),
     },
     {
       key: "actions",
       header: "Actions",
       className: "text-right",
-      render: (p) => (
-        <div className="flex items-center justify-end gap-1">
-          {isAdmin ? (
-            <>
+      render: (p) => {
+        const expanded = detailsId === p.id;
+        const busyAny = isRowBusy(p.id);
+        return (
+          <div className="flex items-center justify-end gap-1">
+            {canManageMcps ? (
               <Button
                 variant="ghost"
                 size="icon"
-                title="Preflight"
-                onClick={() =>
-                  preflightMcp
-                    .mutateAsync(p.id)
-                    .then((res) => {
-                      toast(
-                        res.ok ? "success" : "error",
-                        `${p.name} preflight ${res.ok ? "OK" : "failed"}`,
-                        res.diagnostic.message,
-                      );
-                    })
-                    .catch((err) => toast("error", "Preflight failed", errorDetail(err)))
-                }
-              >
-                <Activity className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Test connection"
-                onClick={() => {
-                  setTesting(p);
-                  testMcp
-                    .mutateAsync(p.id)
-                    .then((res) => {
-                      if (res.ok) {
-                        toast("success", `${p.name} OK`, `${res.tools.length} tools available`);
-                      } else {
-                        toast("error", `${p.name} failed`, res.diagnostic.message);
-                      }
-                    })
-                    .catch((err) => toast("error", "Test failed", errorDetail(err)))
-                    .finally(() => setTesting(null));
-                }}
-              >
-                <Play className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Pull image"
-                onClick={() =>
-                  pullMcpImage
-                    .mutateAsync(p.id)
-                    .then((res) => toast("success", `${res.image} pulled`))
-                    .catch((err) => toast("error", "Pull failed", errorDetail(err)))
-                }
-              >
-                <Download className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Reconnect"
-                onClick={() =>
-                  reconnectMcp
-                    .mutateAsync(p.id)
-                    .then((res) => toast("success", `${p.name} ${res.status}`))
-                    .catch((err) => toast("error", "Reconnect failed", errorDetail(err)))
-                }
-              >
-                <RefreshCw className="h-4 w-4" />
-              </Button>
-              <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(p)}>
-                <Pencil className="h-4 w-4" />
-              </Button>
-              <Button variant="ghost" size="icon" title="Delete" onClick={() => setDeleting(p)}>
-                <Trash2 className="h-4 w-4 text-danger-500" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Container logs"
-                onClick={() => setLogsFor(p)}
-              >
-                <Container className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title={detailsId === p.id ? "Hide diagnostics" : "Show diagnostics"}
+                title={expanded ? "Hide details" : "Show details"}
+                aria-label={expanded ? `Hide details for ${p.name}` : `Show details for ${p.name}`}
+                aria-expanded={expanded}
                 onClick={() => setDetailsId((id) => (id === p.id ? null : p.id))}
               >
-                {detailsId === p.id ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
+                {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </Button>
-            </>
-          ) : null}
-        </div>
-      ),
+            ) : null}
+            {canManageMcps ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Edit MCP"
+                aria-label={`Edit ${p.name}`}
+                onClick={() => setEditing(p)}
+                disabled={busyAny}
+              >
+                <Pencil className="h-4 w-4" />
+              </Button>
+            ) : null}
+            {canManageMcps ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`More actions for ${p.name}`}
+                    title="More actions"
+                    disabled={busyAny && !expanded}
+                  >
+                    {busyAny ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Ellipsis className="h-4 w-4" />}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel>Diagnostics & lifecycle</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void runPreflight(p);
+                    }}
+                    disabled={isBusy(p.id, "preflight")}
+                  >
+                    <Activity className="h-4 w-4" />
+                    {isBusy(p.id, "preflight") ? "Running preflight…" : "Run preflight"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void runTest(p);
+                    }}
+                    disabled={isBusy(p.id, "test")}
+                  >
+                    <Play className="h-4 w-4" />
+                    {isBusy(p.id, "test") ? "Testing connection…" : "Test connection"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void runPull(p);
+                    }}
+                    disabled={isBusy(p.id, "pull")}
+                  >
+                    <Download className="h-4 w-4" />
+                    {isBusy(p.id, "pull") ? "Pulling image…" : "Pull image"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void runReconnect(p);
+                    }}
+                    disabled={isBusy(p.id, "reconnect")}
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    {isBusy(p.id, "reconnect") ? "Reconnecting…" : "Reconnect"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setLogsFor(p)}>
+                    <Container className="h-4 w-4" />
+                    View container logs
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    destructive
+                    onSelect={() => setDeleting(p)}
+                    disabled={isBusy(p.id, "delete")}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete MCP
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </div>
+        );
+      },
     },
   ];
 
+  const headerActions = canManageMcps ? (
+    <div className="flex items-center gap-2">
+      <Button variant="secondary" size="sm" asChild>
+        <Link to="/mcps/catalog">Browse catalog</Link>
+      </Button>
+      <Button size="sm" onClick={() => setCreateOpen(true)}>
+        <Plus className="h-4 w-4" />
+        Add MCP
+      </Button>
+    </div>
+  ) : (
+    <Button variant="secondary" size="sm" asChild>
+      <Link to="/mcps/catalog">Browse catalog</Link>
+    </Button>
+  );
+
+  const hasActiveFilters = Boolean(query.trim()) || healthFilter !== "all" || enabledFilter !== "all";
+  const emptyState = (
+    <EmptyState
+      icon={<Icon name="server" category="ui" size={32} />}
+      title={rows.length === 0 ? "No MCPs configured yet" : "No MCPs match your filters"}
+      description={
+        rows.length === 0
+          ? canManageMcps
+            ? "Add an MCP from the catalog to expose its tools through this workspace. You can test and diagnose it from here once added."
+            : "No MCP servers have been configured in this workspace yet."
+          : "Try adjusting your search or filters to find the MCP you are looking for."
+      }
+      action={
+        rows.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button variant={canManageMcps ? "secondary" : "primary"} size="sm" asChild>
+              <Link to="/mcps/catalog">Browse catalog</Link>
+            </Button>
+            {canManageMcps ? (
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Add MCP
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setQuery("");
+              setHealthFilter("all");
+              setEnabledFilter("all");
+            }}
+          >
+            Clear filters
+          </Button>
+        )
+      }
+    />
+  );
+
+  const showCollectionTools = !mcps.isLoading && !mcps.isError && rows.length > 0;
+
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
+      {!canManageMcps ? (
+        <div className="rounded-md border border-border-default bg-bg-muted/40 px-4 py-3 text-sm text-fg-muted">
+          You have read-only access to configured MCPs in this workspace. Creating, editing, diagnostics, and
+          lifecycle actions are available to superadmins.
+        </div>
+      ) : null}
+
+      {showCollectionTools ? (
+        <div className="flex flex-wrap gap-2">
+          <SummaryChip label="Total" value={stats.total} />
+          <SummaryChip label="Connected" value={stats.connected} tone="success" />
+          <SummaryChip
+            label="Needs attention"
+            value={stats.attention}
+            tone={stats.attention ? "danger" : "neutral"}
+          />
+          <SummaryChip
+            label="Retrying / connecting"
+            value={stats.retrying}
+            tone={stats.retrying ? "warn" : "neutral"}
+          />
+          <SummaryChip label="Disabled" value={stats.disabled} />
+        </div>
+      ) : null}
+
+      {showCollectionTools ? (
+        <div className="flex flex-col gap-3 rounded-lg border border-border-default bg-bg-surface p-3 md:flex-row md:items-end">
+          <div className="flex-1">
+            <label
+              className="mb-1 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-fg-muted"
+              htmlFor="mcp-search"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" /> Search
+            </label>
+            <Input
+              id="mcp-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search name, catalog key, endpoint, or diagnostics"
+              aria-label="Search configured MCPs"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:flex md:flex-none">
+            <div>
+              <label
+                className="mb-1 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-fg-muted"
+                htmlFor="mcp-health-filter"
+              >
+                <Filter className="h-3.5 w-3.5" aria-hidden="true" /> Health
+              </label>
+              <Select
+                id="mcp-health-filter"
+                value={healthFilter}
+                onChange={(e) => setHealthFilter(e.target.value as HealthFilter)}
+                aria-label="Filter by health"
+              >
+                <option value="all">All</option>
+                <option value="needs_attention">Needs attention</option>
+                <option value="retrying">Retrying / connecting</option>
+                <option value="connected">Connected</option>
+                <option value="disabled">Disabled</option>
+              </Select>
+            </div>
+            <div>
+              <label
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-fg-muted"
+                htmlFor="mcp-enabled-filter"
+              >
+                State
+              </label>
+              <Select
+                id="mcp-enabled-filter"
+                value={enabledFilter}
+                onChange={(e) => setEnabledFilter(e.target.value as "all" | "enabled" | "disabled")}
+                aria-label="Filter by enabled state"
+              >
+                <option value="all">All</option>
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+              </Select>
+            </div>
+            <div className="col-span-2 md:col-span-1">
+              <label
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-fg-muted"
+                htmlFor="mcp-sort"
+              >
+                Sort
+              </label>
+              <Select
+                id="mcp-sort"
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
+                aria-label="Sort MCPs"
+              >
+                <option value="attention">Attention first</option>
+                <option value="name">Name</option>
+                <option value="status">Status</option>
+                <option value="tools">Tool count</option>
+                <option value="last_seen">Last seen</option>
+                <option value="enabled">Enabled state</option>
+              </Select>
+            </div>
+          </div>
+          {hasActiveFilters ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:mb-0.5"
+              onClick={() => {
+                setQuery("");
+                setHealthFilter("all");
+                setEnabledFilter("all");
+              }}
+            >
+              Clear
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       <ResourceCard
         title="Configured MCPs"
-        countLabel={`${mcps.data?.length ?? 0} MCP(s)`}
+        caption="Configured MCP servers in this workspace"
+        countLabel={
+          mcps.isError
+            ? "—"
+            : rows.length === filtered.length
+              ? `${rows.length} MCP${rows.length === 1 ? "" : "s"}`
+              : `${filtered.length} of ${rows.length} MCP${rows.length === 1 ? "" : "s"}`
+        }
+        actions={headerActions}
         columns={columns}
-        rows={mcps.data ?? []}
+        rows={filtered}
         rowKey={(p) => p.id}
         loading={mcps.isLoading}
-        emptyState={
-          <EmptyState
-            icon={<Icon name="server" category="ui" size={32} />}
-            title="No MCPs yet"
-            description="Browse the catalog to add your first MCP server."
-          />
+        error={mcps.error}
+        onRetry={() => {
+          void mcps.refetch();
+        }}
+        emptyState={emptyState}
+        isRowExpanded={(p) => detailsId === p.id}
+        renderExpandedRow={
+          canManageMcps
+            ? (p) => (
+                <div className="border-t border-border-default bg-bg-surface px-4 py-4">
+                  <McpDiagnosticsPanel mcp={p} lastOp={lastOps[p.id]} />
+                </div>
+              )
+            : undefined
         }
       />
-
-      {selectedDetails ? <McpDiagnosticsPanel mcp={selectedDetails} events={events} /> : null}
 
       {editing ? (
         <McpFormDialog
@@ -264,157 +800,299 @@ export function ConfiguredPage() {
         />
       ) : null}
 
-      <McpFormDialog
-        open={createOpen}
-        onOpenChange={(open) => {
-          setCreateOpen(open);
-        }}
-        onSaved={() => {}}
-      />
+      <McpFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={() => {}} />
 
       <DeleteDialog
         target={deleting}
         onClose={() => setDeleting(null)}
-        mutation={deleteMcp}
+        mutation={{
+          mutateAsync: async (id: number) => {
+            setBusyFlag(id, "delete", true);
+            try {
+              return await deleteMcp.mutateAsync(id);
+            } finally {
+              setBusyFlag(id, "delete", false);
+            }
+          },
+          isPending: deleteMcp.isPending,
+        }}
         title={(p) => `Delete ${p.name}?`}
-        description={(p) => `The MCP "${p.name}" will be removed. This cannot be undone.`}
+        description={(p) =>
+          `The MCP "${p.name}" will be removed from this workspace and its runtime configuration deleted.`
+        }
         successMessage="MCP deleted"
+        onDeleted={() => {
+          if (detailsId && deleting && detailsId === deleting.id) setDetailsId(null);
+        }}
       />
 
-      {testing ? (
+      {disableTarget ? (
         <Dialog
-          open={testing !== null}
-          onOpenChange={(open) => !open && setTesting(null)}
-          title={`Testing ${testing.name}`}
-          description="Launching the server and listing its tools..."
+          open={disableTarget !== null}
+          onOpenChange={(open) => !open && setDisableTarget(null)}
+          title={`Disable ${disableTarget.name}?`}
+          description="Disabling stops this MCP from being exposed to agents in the workspace until it is enabled again."
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setDisableTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const target = disableTarget;
+                  setDisableTarget(null);
+                  void applyEnabled(target, false);
+                }}
+              >
+                Disable MCP
+              </Button>
+            </>
+          }
         >
-          <div className="flex items-center gap-2 text-sm text-fg-muted">
-            <RefreshCw className="h-4 w-4 animate-spin" />
-            Please wait
-          </div>
+          <p className="text-sm text-fg-muted">
+            This MCP is currently {isConnected(disableTarget) ? "connected" : isRetrying(disableTarget) ? "connecting/retrying" : "active"}
+            {(disableTarget.tool_count ?? 0) > 0 ? ` and exposes ${disableTarget.tool_count} tool(s)` : ""}. Agents may
+            lose access to its tools immediately.
+          </p>
         </Dialog>
       ) : null}
 
-      {logsFor ? (
-        <Dialog
-          open={logsFor !== null}
-          onOpenChange={(open) => {
-            if (!open) setLogsFor(null);
-          }}
-          title={`${logsFor.name} container logs`}
-          description="Tail of the running container's stdout/stderr."
-          footer={
-            <Button variant="secondary" size="sm" onClick={() => logs.refetch()}>
-              Refresh
-            </Button>
-          }
-        >
-          {logs.isLoading ? (
-            <div className="flex items-center gap-2 text-sm text-fg-muted">
-              <RefreshCw className="h-4 w-4 animate-spin" />
-              Fetching logs...
-            </div>
-          ) : (
-            <pre className="max-h-96 overflow-auto rounded border border-border-default bg-bg-muted p-3 font-mono text-xs leading-relaxed text-fg-muted">
-              {logs.data?.logs || "No logs."}
-            </pre>
-          )}
-        </Dialog>
-      ) : null}
+      {canManageMcps && logsFor ? <LogsDialog mcp={logsFor} onClose={() => setLogsFor(null)} /> : null}
     </div>
   );
 }
 
-function McpDiagnosticsPanel({
-  mcp,
-  events,
+function SummaryChip({
+  label,
+  value,
+  tone = "neutral",
 }: {
-  mcp: McpOut;
-  events: ReturnType<typeof useMcpEvents>;
+  label: string;
+  value: number;
+  tone?: "neutral" | "success" | "danger" | "warn";
 }) {
-  // Secrets are stripped from container.env, so count them from redacted_env too.
-  const envCount = Object.keys(mcp.container.env ?? {}).length + (mcp.redacted_env?.length ?? 0);
+  const toneClass =
+    tone === "danger"
+      ? "border-danger-500/30 bg-danger-500/10 text-danger-500"
+      : tone === "warn"
+        ? "border-warn-500/30 bg-warn-500/10 text-warn-500"
+        : tone === "success"
+          ? "border-accent-500/30 bg-accent-500/10 text-accent-700"
+          : "border-border-default bg-bg-surface text-fg";
   return (
-    <Card>
-      <CardHeader
-        title={`${mcp.name} diagnostics`}
-        description="Connection phase, retry timing, container config, and recent events"
-      />
-      <CardBody className="flex flex-col gap-4">
-        <div className="grid gap-3 md:grid-cols-4">
-          <DiagnosticItem label="Phase" value={mcp.phase ?? mcp.status ?? "unknown"} />
-          <DiagnosticItem label="Code" value={mcp.diagnostic?.code ?? "-"} />
-          <DiagnosticItem label="Last attempt" value={formatEpochSec(mcp.last_attempt_at)} />
-          <DiagnosticItem label="Next retry" value={formatEpochSec(mcp.next_retry_at)} />
+    <div className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm ${toneClass}`}>
+      <span className="text-xs uppercase tracking-wide opacity-80">{label}</span>
+      <span className="font-semibold">{value}</span>
+    </div>
+  );
+}
+
+function LogsDialog({ mcp, onClose }: { mcp: McpOut; onClose: () => void }) {
+  const logs = useContainerLogs(mcp.id);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={`${mcp.name} container logs`}
+      description="Recent stdout/stderr from the MCP container. Available to superadmins only."
+      footer={
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            void logs.refetch();
+          }}
+          loading={logs.isFetching}
+        >
+          <RefreshCw className="h-4 w-4" />
+          Refresh
+        </Button>
+      }
+    >
+      {logs.isLoading ? (
+        <div className="flex items-center gap-2 text-sm text-fg-muted">
+          <RefreshCw className="h-4 w-4 animate-spin" />
+          Fetching logs…
         </div>
-        <div className="rounded border border-border-default bg-bg-muted px-3 py-2">
-          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">
-            Container
+      ) : logs.isError ? (
+        <ApiErrorView
+          error={logs.error}
+          title="Could not load logs"
+          onRetry={() => {
+            void logs.refetch();
+          }}
+        />
+      ) : (
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded border border-border-default bg-bg-muted p-3 font-mono text-xs leading-relaxed text-fg-muted">
+          {logs.data?.logs || "No logs available."}
+        </pre>
+      )}
+    </Dialog>
+  );
+}
+
+function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) {
+  const events = useMcpEvents(mcp.id);
+  const envCount = Object.keys(mcp.container.env ?? {}).length + (mcp.redacted_env?.length ?? 0);
+  const endpoint =
+    mcp.endpoint ??
+    (mcp.transport === "http"
+      ? `http://<container>:${mcp.container_port ?? mcp.container.http?.container_port ?? "?"}${
+          mcp.container.http?.path ?? "/mcp"
+        }`
+      : null);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-fg">Diagnostics: {mcp.name}</h3>
+          <p className="text-xs text-fg-muted">
+            Runtime state, container configuration, recent operations, and connection events.
           </p>
-          <code className="break-all font-mono text-xs text-fg-muted">
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            void events.refetch();
+          }}
+          loading={events.isFetching}
+        >
+          <RefreshCw className="h-4 w-4" />
+          Refresh events
+        </Button>
+      </div>
+
+      {lastOp ? (
+        <div
+          className={`rounded border px-3 py-2 text-sm ${
+            lastOp.ok
+              ? "border-accent-500/30 bg-accent-500/10 text-fg"
+              : "border-danger-500/30 bg-danger-500/10 text-fg"
+          }`}
+        >
+          <p className="font-medium">{lastOp.summary}</p>
+          <p className="mt-0.5 text-xs text-fg-muted">
+            {new Date(lastOp.at).toLocaleString()}
+            {lastOp.detail ? ` — ${lastOp.detail}` : ""}
+          </p>
+        </div>
+      ) : null}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <DiagnosticItem label="Status" value={effectiveStatus(mcp)} />
+        <DiagnosticItem label="Phase" value={mcp.phase ?? "—"} />
+        <DiagnosticItem label="Last attempt" value={formatEpochSec(mcp.last_attempt_at)} />
+        <DiagnosticItem label="Next retry" value={formatEpochSec(mcp.next_retry_at)} />
+      </div>
+
+      <div className="rounded border border-border-default bg-bg-muted/40 px-3 py-3">
+        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Container & runtime</p>
+        <div className="space-y-1">
+          <code className="block break-all font-mono text-xs text-fg-muted">
             {mcp.container.image}:{mcp.container.tag ?? "latest"}
             {mcp.container.command?.length ? ` ${mcp.container.command.join(" ")}` : ""}
           </code>
-          {mcp.transport === "http" ? (
-            <code className="mt-1 block break-all font-mono text-xs text-fg-muted">
-              {mcp.endpoint ??
-                `http://<container>:${mcp.container_port ?? mcp.container.http?.container_port ?? "?"}${
-                  mcp.container.http?.path ?? "/mcp"
-                }`}
-            </code>
-          ) : null}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {mcp.persistent ? <Badge tone="warn">persistent</Badge> : <Badge tone="neutral">ephemeral</Badge>}
-            <Badge tone="neutral">{mcp.transport}</Badge>
-            <Badge tone="neutral">{mcp.container.network ?? "bridge"}</Badge>
-            {mcp.container.user ? <Badge tone="neutral">user: {mcp.container.user}</Badge> : null}
-            <Badge tone="neutral">pull: {mcp.container.pull_policy ?? "missing"}</Badge>
-            {envCount ? <Badge tone="neutral">{envCount} env vars</Badge> : null}
-            {(mcp.container.mounts ?? []).length ? (
-              <Badge tone="neutral">{(mcp.container.mounts ?? []).length} mounts</Badge>
-            ) : null}
-            {(mcp.container.volumes ?? []).length ? (
-              <Badge tone="neutral">{(mcp.container.volumes ?? []).length} volumes</Badge>
-            ) : null}
-          </div>
+          {endpoint ? <code className="block break-all font-mono text-xs text-fg-muted">{endpoint}</code> : null}
         </div>
-        {mcp.diagnostic?.message ? (
-          <div className="rounded border border-border-default px-3 py-2 text-sm text-fg-muted">
-            {mcp.diagnostic.message}
-          </div>
-        ) : null}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[700px] text-sm">
-            <thead>
-              <tr className="border-b border-border-default">
-                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Time</th>
-                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Operation</th>
-                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Status</th>
-                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Code</th>
-                <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Message</th>
-              </tr>
-            </thead>
-            <tbody>
-              {events.data?.map((event) => (
-                <tr key={event.id} className="border-b border-border-default last:border-0">
-                  <td className="px-3 py-2 text-fg-muted">{new Date(event.ts).toLocaleString()}</td>
-                  <td className="px-3 py-2">{event.operation}</td>
-                  <td className="px-3 py-2">
-                    <Badge tone={event.status === "ok" ? "success" : "danger"}>{event.status}</Badge>
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs text-fg-muted">{event.diagnostic_code}</td>
-                  <td className="px-3 py-2 text-fg-muted">{event.diagnostic_message}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {events.isLoading ? <p className="py-4 text-center text-sm text-fg-muted">Loading events...</p> : null}
-          {!events.isLoading && (!events.data || events.data.length === 0) ? (
-            <p className="py-4 text-center text-sm text-fg-muted">No diagnostic events yet.</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <Badge tone={mcp.enabled ? "success" : "neutral"}>{mcp.enabled ? "enabled" : "disabled"}</Badge>
+          <Badge tone={mcp.persistent ? "warn" : "neutral"}>{mcp.persistent ? "persistent" : "ephemeral"}</Badge>
+          <Badge tone="neutral">{mcp.transport}</Badge>
+          {mcp.catalog_key ? <Badge tone="neutral">catalog: {mcp.catalog_key}</Badge> : null}
+          <Badge tone="neutral">network: {mcp.container.network ?? "default"}</Badge>
+          <Badge tone="neutral">pull: {mcp.container.pull_policy ?? "missing"}</Badge>
+          {mcp.container.user ? <Badge tone="neutral">user: {mcp.container.user}</Badge> : null}
+          {envCount ? <Badge tone="neutral">{envCount} env var(s)</Badge> : null}
+          {(mcp.container.mounts ?? []).length ? (
+            <Badge tone="neutral">{(mcp.container.mounts ?? []).length} mount(s)</Badge>
+          ) : null}
+          {(mcp.container.volumes ?? []).length ? (
+            <Badge tone="neutral">{(mcp.container.volumes ?? []).length} volume(s)</Badge>
+          ) : null}
+          {mcp.tool_count != null ? <Badge tone="neutral">{mcp.tool_count} tool(s)</Badge> : null}
+        </div>
+      </div>
+
+      {mcp.diagnostic?.message || mcp.error ? (
+        <div className="rounded border border-border-default px-3 py-2 text-sm">
+          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Latest diagnostic</p>
+          <p className="text-fg">{mcp.diagnostic?.message || mcp.error}</p>
+          {mcp.diagnostic?.code ? (
+            <p className="mt-1 font-mono text-xs text-fg-muted">Code: {mcp.diagnostic.code}</p>
           ) : null}
         </div>
-      </CardBody>
-    </Card>
+      ) : null}
+
+      <div>
+        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">Recent connection events</p>
+        <EventsTable
+          events={events.data ?? []}
+          loading={events.isLoading}
+          error={events.error}
+          onRetry={() => {
+            void events.refetch();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function EventsTable({
+  events,
+  loading,
+  error,
+  onRetry,
+}: {
+  events: McpConnectionEventOut[];
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  if (loading) {
+    return <p className="py-3 text-sm text-fg-muted">Loading events…</p>;
+  }
+  if (error) {
+    return <ApiErrorView error={error} title="Could not load events" onRetry={onRetry} />;
+  }
+  if (!events.length) {
+    return <p className="py-3 text-sm text-fg-muted">No diagnostic events recorded yet.</p>;
+  }
+  return (
+    <div className="overflow-x-auto rounded border border-border-default">
+      <table className="w-full min-w-[720px] text-sm">
+        <caption className="sr-only">Recent MCP connection events</caption>
+        <thead className="bg-bg-muted/40">
+          <tr className="border-b border-border-default">
+            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Time</th>
+            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Operation</th>
+            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Status</th>
+            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Code</th>
+            <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted">Message</th>
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((event) => (
+            <tr key={event.id} className="border-b border-border-default last:border-0 align-top">
+              <td className="whitespace-nowrap px-3 py-2 text-fg-muted">{new Date(event.ts).toLocaleString()}</td>
+              <td className="px-3 py-2 text-fg">{event.operation}</td>
+              <td className="px-3 py-2">
+                <Badge tone={event.status === "ok" ? "success" : event.status === "error" ? "danger" : "warn"}>
+                  {event.status}
+                </Badge>
+              </td>
+              <td className="px-3 py-2 font-mono text-xs text-fg-muted">{event.code}</td>
+              <td className="break-words px-3 py-2 text-fg-muted">{event.message}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -422,7 +1100,7 @@ function DiagnosticItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded border border-border-default px-3 py-2">
       <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">{label}</p>
-      <p className="mt-1 truncate text-sm text-fg">{value}</p>
+      <p className="mt-1 break-words text-sm text-fg">{value}</p>
     </div>
   );
 }

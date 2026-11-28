@@ -32,7 +32,7 @@ headers:
   Authorization: "Bearer ${POZNOTE_MCP_AUTH_TOKEN}"
 ```
 
-### Address modes (`GATEWAY_MCP_HTTP_ADDRESS_MODE`)
+### Address modes (`mcp_http_address_mode`)
 
 | Mode | Behavior | Use when |
 |------|----------|----------|
@@ -42,17 +42,30 @@ headers:
 
 ### Network
 
-HTTP entries join `GATEWAY_MCP_GATEWAY_NETWORK` (default `mcp-gateway-net`).
+HTTP entries join `mcp_gateway_network` (default `mcp-gateway-net`).
 The gateway and HTTP MCPs share this network so they can resolve each other
 by container name.
 
-### Environment delivery (`GATEWAY_MCP_ENV_DELIVERY`)
+### Environment delivery (`mcp_env_delivery`)
 
 | Mode | Behavior |
 |------|----------|
-| `env_file` (default) | Write private `0600` temp file, pass `--env-file`; secrets never in `docker run` argv |
+| `env_file` | Write a private `0600` file in `mcp_env_dir`, pass `--env-file`; secrets never in `docker run` argv |
 | `argv` | Pass `--env KEY=VALUE` (readable from process list) |
-| `auto` | `env_file` when daemon shares filesystem, `argv` for Docker-outside-of-Docker |
+| `auto` (default) | Use `env_file` when `mcp_env_dir` is usable or the daemon shares the process filesystem; otherwise fall back to `argv` |
+
+The shipped Compose stack mounts `/var/lib/mcp-gateway/env` at the same path on
+the host and in the app container. Keep `mcp_env_dir` pointed there unless your
+daemon can otherwise read the gateway's files.
+
+### Network isolation
+
+Catalog entries may set `disable_network: true` for stdio MCPs that need no
+outbound network access. The gateway launches those containers with
+`--network=none`; HTTP MCPs cannot use this option because they need a network
+to be reachable. A Docker-level host allowlist (`allow_hosts`) is **not**
+implemented — the daemon has no portable per-container egress ACL — so use a
+separate firewall/network policy where that control is required.
 
 ### HTTP headers
 
@@ -69,9 +82,9 @@ headers:
 
 | Setting | Default |
 |---------|---------|
-| `GATEWAY_MCP_MEMORY_LIMIT_MB` | 512 |
-| `GATEWAY_MCP_CPUS_LIMIT` | 1.0 |
-| `GATEWAY_MCP_PIDS_LIMIT` | 256 |
+| `mcp_memory_limit_mb` | 512 |
+| `mcp_cpus_limit` | 1.0 |
+| `mcp_pids_limit` | 256 |
 
 Containers also get:
 - `--cap-drop=ALL`
@@ -82,7 +95,7 @@ Containers also get:
 ## Trusted CAs (http only)
 
 CA bundle shared via `mcp-gateway-ca` volume (`/etc/mcp-gateway`). Configure
-with `GATEWAY_CA_BUNDLE_VOLUME` (containerized) or `GATEWAY_CA_BUNDLE_PATH`
+with `ca_bundle_volume` (containerized) or `ca_bundle_path`
 (bare metal).
 
 ## See also

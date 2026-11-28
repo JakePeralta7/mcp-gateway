@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -10,12 +11,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from mcp_gateway.audit.clickhouse import column_metadata, get_writer
+from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
 from mcp_gateway.auth.dependencies import require_admin
 
 router = APIRouter(
     prefix="/api/admin/audit", tags=["admin-audit"], dependencies=[Depends(require_admin)]
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _summarize(row: dict[str, Any]) -> str:
@@ -55,6 +58,13 @@ def _summarize(row: dict[str, Any]) -> str:
         mcp_name = row.get("mcp_name") or det.get("mcp_name") or ""
         subject = mcp_name or "MCP"
         return f"{actor}: MCP {subject} — {verb}"
+
+    if op.startswith("catalog_entry_"):
+        verb = op[len("catalog_entry_"):].replace("_", " ")
+        key = det.get("catalog_key") or row.get("object_name") or "entry"
+        name = det.get("name")
+        subject = f"{name} ({key})" if name else key
+        return f"{actor}: catalog entry {subject} — {verb}"
 
     if op == "tool_approval_requested":
         tool = row.get("tool") or det.get("tool") or "tool"
@@ -213,7 +223,7 @@ async def query_audit(
         f"mcp_id, mcp_name, tool, object_type, object_id, object_name, "
         f"duration_ms, ip, user_agent "
         f"FROM audit_logs {where} "
-        f"ORDER BY ts DESC "
+        f"ORDER BY ts DESC, id DESC "
         f"LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}"
     )
     params["limit"] = limit
@@ -289,7 +299,7 @@ async def query_audit(
 
 @router.get("")
 async def list_audit(
-    workspace_id: int | None = None,
+    workspace_id: int | None = Query(default=None, ge=1),
     actor_type: str | None = None,
     actor_id: str | None = None,
     operation: str | None = None,
@@ -298,10 +308,10 @@ async def list_audit(
     dataset: str | None = None,
     category: str | None = None,
     action: str | None = None,
-    mcp_id: int | None = None,
+    mcp_id: int | None = Query(default=None, ge=1),
     tool: str | None = None,
-    ts_from: int | None = None,
-    ts_to: int | None = None,
+    ts_from: int | None = Query(default=None, ge=0, le=4102444800),
+    ts_to: int | None = Query(default=None, ge=0, le=4102444800),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -330,10 +340,15 @@ async def list_audit(
 
 _MAX_QUERY_LENGTH = 20_000
 _MAX_QUERY_ROWS = 1000
+_IDENT = r"(?:[A-Za-z_][\w]*|\"[^\"]*\"|`[^`]*`)"
 _TABLE_REF = re.compile(
-    r"\b(?:from|join)\s+([`\"]?[A-Za-z_][\w.]*[`\"]?)", re.IGNORECASE
+    rf"\b(?:from|join)\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)", re.IGNORECASE
 )
-_LIMIT = re.compile(r"\blimit\s+\d+", re.IGNORECASE)
+# Only single-quoted strings are literals. Double quotes and backticks delimit
+# identifiers in ClickHouse; blanking them hid qualified table references from
+# the checks below.
+_STRING_LITERAL = re.compile(r"'(?:''|[^'])*'")
+_LIMIT = re.compile(r"\b(?:limit\s+\d+|offset\s+\d+)", re.IGNORECASE)
 _FORBIDDEN_CLAUSES = re.compile(
     r"\b(?:into\s+(?:outfile|dumpfile)|format|settings)\b", re.IGNORECASE
 )
@@ -349,12 +364,25 @@ class AuditQueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=_MAX_QUERY_LENGTH)
 
 
+def _without_string_literals(query: str) -> str:
+    """Blank out single-quoted literals so keyword checks never fire on data.
+
+    Double-quoted and backtick-quoted identifiers stay visible so table and
+    function checks can inspect them. This is only a guard helper, not a SQL
+    parser: the query is still restricted to a single SELECT over one
+    unqualified table and executed with a read-only ClickHouse role (see the
+    operations docs).
+    """
+    return _STRING_LITERAL.sub("''", query)
+
+
 def _validated_query(raw: str) -> str:
-    """Constrain ad-hoc SQL to a single read-only statement over audit_logs.
+    """Constrain ad-hoc SQL to a bounded, single read-only SELECT over audit_logs.
 
     The editor is admin-only, but the audit table lives in a shared ClickHouse
-    instance: table whitelisting and function denylisting keep a query from
-    reading other databases or reaching out to arbitrary URLs/files.
+    instance. Every row cap is imposed by the gateway: a caller cannot raise it
+    with its own LIMIT, hide one inside a string literal, or qualify a table name
+    to read another database's ``audit_logs``.
     """
     query = raw.strip()
     if query.endswith(";"):
@@ -365,20 +393,31 @@ def _validated_query(raw: str) -> str:
         raise HTTPException(status_code=400, detail="only a single statement is allowed")
     if not re.match(r"(?is)^(?:select|with)\b", query):
         raise HTTPException(status_code=400, detail="only SELECT queries are allowed")
-    if _FORBIDDEN_CLAUSES.search(query):
+
+    scan = _without_string_literals(query)
+    if any(marker in scan for marker in ("--", "/*", "#", "//")):
+        raise HTTPException(status_code=400, detail="SQL comments are not allowed")
+    if _FORBIDDEN_CLAUSES.search(scan):
         raise HTTPException(status_code=400, detail="query contains a forbidden clause")
-    if _FORBIDDEN_FUNCTIONS.search(query):
+    # Double quotes/backticks delimit identifiers in ClickHouse, so a quoted
+    # function name (e.g. "url"(...)) is still a forbidden function call.
+    function_scan = scan.replace('"', "").replace("`", "")
+    if _FORBIDDEN_FUNCTIONS.search(function_scan):
         raise HTTPException(status_code=400, detail="query uses a forbidden function")
-    for ref in _TABLE_REF.findall(query):
-        table = ref.strip("`\"").rsplit(".", 1)[-1]
-        if table.lower() != "audit_logs":
+    if _LIMIT.search(scan):
+        raise HTTPException(
+            status_code=400,
+            detail="LIMIT/OFFSET is set by the gateway; remove it from the query",
+        )
+    for ref in _TABLE_REF.findall(scan):
+        parts = [part.strip().strip("`\"") for part in ref.split(".")]
+        if len(parts) != 1 or parts[0].lower() != "audit_logs":
             raise HTTPException(
                 status_code=400,
-                detail="queries may only read the audit_logs table",
+                detail="queries may only read the unqualified audit_logs table",
             )
-    if not _LIMIT.search(query):
-        query = f"{query} LIMIT {_MAX_QUERY_ROWS}"
-    return query
+    # Outer cap is always authoritative; the inner query supplies rows only.
+    return f"SELECT * FROM ({query}) LIMIT {_MAX_QUERY_ROWS}"
 
 
 @router.get("/columns")
@@ -396,12 +435,14 @@ async def run_audit_query(body: AuditQueryRequest) -> dict:
     sql = _validated_query(body.query)
     try:
         rows = await writer.query(sql)
+    except AuditStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail="audit store unavailable") from exc
     except Exception as exc:
-        # Distinguish a bad query (400) from an unavailable store (503).
-        detail = str(exc)
-        status = 503 if "unavailable" in detail.lower() else 400
-        raise HTTPException(status_code=status, detail=detail) from exc
-    
+        # The SQL has already passed validation, so a driver error means the
+        # audit store is down, slow, or missing — not a caller mistake.
+        logger.warning("audit_query_failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="audit query unavailable") from exc
+
     # Parse details column (stored as JSON string in ClickHouse) for consistency
     # with the list API, so custom queries also get structured payloads.
     normalized_rows = []

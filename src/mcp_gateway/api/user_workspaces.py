@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.groups import GroupOut
 from mcp_gateway.api.schemas.workspaces import (
+    WorkspaceIn,
     WorkspaceMemberIn,
     WorkspaceMemberOut,
     WorkspaceMemberUpdate,
@@ -22,6 +23,7 @@ from mcp_gateway.api.schemas.workspaces import (
 from mcp_gateway.api.services import (
     add_workspace_member_and_audit,
     audit_ctx,
+    create_workspace_record,
     remove_workspace_member_and_audit,
     update_workspace_member_and_audit,
     workspace_member_list,
@@ -46,11 +48,62 @@ from mcp_gateway.proxy.audit import AuditContext, details, record_audit
 router = APIRouter(prefix="/api/workspaces", tags=["user-workspaces"])
 
 
+def _reject_group_managed(member: WorkspaceMember) -> None:
+    if member.source_group_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="membership is managed by a shared group; change the group share instead",
+        )
+
+
+async def _count_owners(db: AsyncSession, workspace_id: int) -> int:
+    rows = (
+        await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.role == "owner",
+            )
+        )
+    ).scalars().all()
+    return len(rows)
+
+
 def _audit_ctx(request: Request, auth: AuthenticatedUser) -> AuditContext:
     """Build the audit context for a user/admin-facing request."""
     if auth.is_admin:
         return audit_ctx(request, "admin", str(request.state.admin_user_id))
     return audit_ctx(request, "user", str(auth.user.id) if auth.user else None)
+
+
+@router.post("", status_code=201, response_model=WorkspaceOut)
+async def create_my_workspace(
+    body: WorkspaceIn,
+    request: Request,
+    auth: AuthenticatedUser = Depends(current_user_or_admin),
+    db: AsyncSession = Depends(get_session),
+) -> WorkspaceOut:
+    """Create a workspace and make the authenticated OIDC user its owner."""
+    if auth.is_admin:
+        raise HTTPException(
+            status_code=403, detail="admin accounts create workspaces via /api/admin/workspaces"
+        )
+    assert auth.user is not None
+
+    ws = await create_workspace_record(db, body)
+    db.add(WorkspaceMember(workspace_id=ws.id, user_id=auth.user.id, role="owner"))
+    await db.commit()
+
+    await record_audit(
+        ctx=_audit_ctx(request, auth),
+        operation="workspace_created",
+        workspace_id=ws.id,
+        details=details(
+            workspace_id=ws.id,
+            workspace_name=ws.name,
+            owner_user_id=auth.user.id,
+        ),
+    )
+    return WorkspaceOut.model_validate(ws)
 
 
 @router.get("", response_model=list[WorkspaceOut])
@@ -175,6 +228,10 @@ async def update_workspace_member(
     target = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
     if target is None:
         raise HTTPException(status_code=404, detail="member not found")
+    _reject_group_managed(target)
+    if target.role == "owner" and body.role != "owner":
+        if await _count_owners(db, workspace_id) <= 1:
+            raise HTTPException(status_code=400, detail="cannot demote the last owner")
     user = await db.get(User, user_id)
     assert user is not None
 
@@ -200,23 +257,11 @@ async def remove_workspace_member(
     target = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
     if target is None:
         raise HTTPException(status_code=404, detail="member not found")
+    _reject_group_managed(target)
 
     # Prevent removing the last owner.
-    if target.role == "owner":
-        owners = (
-            (
-                await db.execute(
-                    select(WorkspaceMember).where(
-                        WorkspaceMember.workspace_id == workspace_id,
-                        WorkspaceMember.role == "owner",
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if len(owners) <= 1:
-            raise HTTPException(status_code=400, detail="cannot remove the last owner")
+    if target.role == "owner" and await _count_owners(db, workspace_id) <= 1:
+        raise HTTPException(status_code=400, detail="cannot remove the last owner")
 
     user = await db.get(User, user_id)
     await remove_workspace_member_and_audit(

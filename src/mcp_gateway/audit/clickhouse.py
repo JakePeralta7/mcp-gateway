@@ -15,9 +15,10 @@ Fail-open design:
 
 Multi-replica HA:
 
-* Leader election via Postgres advisory lock (``pg_try_advisory_xact_lock``).
-* Only the elected leader drains the spool; all replicas can insert.
-* Leadership is re-evaluated every ``_LEADERSHIP_TICK_SECONDS``.
+* Every replica owns a unique, replica-local spool file (``REPLICA_ID``).
+* Every replica drains its own spool independently; all replicas can insert.
+* Rows are replayed at least once; replay checks the row id in ClickHouse
+  before inserting so a committed-but-timed-out insert is not duplicated.
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,8 +36,6 @@ from urllib.parse import urlparse
 
 import clickhouse_connect
 from clickhouse_connect.driver.asyncclient import AsyncClient
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.audit.schema import cap_details, normalize_event
 from mcp_gateway.audit.spool import SpoolRelay
@@ -45,11 +43,8 @@ from mcp_gateway.metrics import record_audit_write, set_audit_spool_size
 
 logger = logging.getLogger(__name__)
 
-# Advisory lock key for leader election (stable hash of a string)
-_AUDIT_WRITER_LOCK_KEY = 0x4D435047  # "MCPG" as u32
-
-# How often to re-check leadership (also the drain interval when leader)
-_LEADERSHIP_TICK_SECONDS = 30
+# How often each replica attempts to replay its own spool
+_RELAY_TICK_SECONDS = 30
 
 _TABLE = "audit_logs"
 
@@ -168,8 +163,8 @@ class ClickHouseAuditWriter:
     inserts go to the spool, and ``drain_spool()`` (the relay tick) retries
     ``_ensure_ready()`` until ClickHouse comes back.
 
-    Multi-replica HA: only the leader (elected via Postgres advisory lock)
-    drains the spool. All replicas can insert (fail-open).
+    Multi-replica HA: each replica drains only its own spool; all replicas can
+    insert (fail-open).
     """
 
     def __init__(
@@ -177,16 +172,13 @@ class ClickHouseAuditWriter:
         url: str,
         database: str,
         spool_path: Path,
-        session_factory: Callable[[], Awaitable[AsyncSession]] | None = None,
     ) -> None:
         self._url = url
         self._database = database
         self._spool = SpoolRelay(spool_path)
         self._client: AsyncClient | None = None
         self._schema_ready = False
-        self._session_factory = session_factory
-        self._is_leader = False
-        self._leadership_task: asyncio.Task[None] | None = None
+        self._relay_task: asyncio.Task[None] | None = None
 
     async def init(self) -> None:
         """Connect to ClickHouse and create the audit_logs table if absent.
@@ -242,12 +234,37 @@ class ClickHouseAuditWriter:
         try:
             await asyncio.wait_for(self._client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
             await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
-        except Exception:
+        except Exception as exc:
             self._schema_ready = False
+            if self._is_missing_database(exc):
+                # A wiped ClickHouse volume invalidates the database this client
+                # is bound to. Drop it so the next relay tick recreates both the
+                # database and the client.
+                await self._invalidate_client()
             logger.warning("clickhouse_audit_schema_failed", exc_info=True)
             raise
         self._schema_ready = True
         logger.info("clickhouse_audit_table_ready", extra={"url": self._url})
+
+    @staticmethod
+    def _is_missing_database(exc: Exception) -> bool:
+        """True when ClickHouse reports the configured database no longer exists."""
+        text = f"{getattr(exc, 'code', '')} {exc}".lower()
+        return (
+            "unknown_database" in text
+            or "database doesn't exist" in text
+            or "database does not exist" in text
+        )
+
+    async def _invalidate_client(self) -> None:
+        """Discard a client bound to a missing database so it can be recreated."""
+        client, self._client = self._client, None
+        self._schema_ready = False
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                logger.debug("clickhouse_audit_client_close_failed", exc_info=True)
 
     async def _ensure_columns(self) -> None:
         """Add envelope columns missing from an older audit_logs table."""
@@ -267,72 +284,36 @@ class ClickHouseAuditWriter:
             )
             logger.info("clickhouse_audit_column_added", extra={"column": name})
 
-    # -- Leader election ----------------------------------------------------
+    # -- Spool relay --------------------------------------------------------
 
-    async def _try_acquire_leadership(self) -> bool:
-        """Try to become the audit writer leader via Postgres advisory lock.
-
-        Returns True if leadership was acquired, False otherwise.
-        """
-        if self._session_factory is None:
-            # No session factory = single-replica mode, always leader
-            return True
-        try:
-            async with self._session_factory() as db:
-                result = await db.execute(
-                    text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
-                    {"lock_key": _AUDIT_WRITER_LOCK_KEY},
-                )
-                acquired = result.scalar_one()
-                return bool(acquired)
-        except Exception:
-            logger.warning("audit_leader_election_failed", exc_info=True)
-            return False
-
-    async def _leadership_loop(self) -> None:
-        """Background task: periodically try to acquire leadership and drain if leader."""
+    async def _relay_loop(self) -> None:
+        """Periodically replay this replica's own spool, regardless of peers."""
         while True:
-            await asyncio.sleep(_LEADERSHIP_TICK_SECONDS)
+            await asyncio.sleep(_RELAY_TICK_SECONDS)
             try:
-                acquired = await self._try_acquire_leadership()
-                if acquired and not self._is_leader:
-                    self._is_leader = True
-                    logger.info("audit_writer_became_leader")
-                elif not acquired and self._is_leader:
-                    self._is_leader = False
-                    logger.info("audit_writer_lost_leadership")
-
-                # Only the leader drains the spool
-                if self._is_leader:
-                    await self.drain_spool()
+                await self.drain_spool()
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("audit_leadership_tick_failed")
+                logger.exception("audit_relay_tick_failed")
 
-    def start_leadership_task(self) -> None:
-        """Start the background leadership election + spool drain task."""
-        if self._leadership_task is None or self._leadership_task.done():
-            self._leadership_task = asyncio.create_task(self._leadership_loop())
+    def start_relay_task(self) -> None:
+        """Start the background per-replica spool replay task."""
+        if self._relay_task is None or self._relay_task.done():
+            self._relay_task = asyncio.create_task(self._relay_loop())
 
-    async def stop_leadership_task(self) -> None:
-        """Stop the background leadership task."""
-        if self._leadership_task is not None:
-            self._leadership_task.cancel()
+    async def stop_relay_task(self) -> None:
+        """Stop the background spool replay task."""
+        if self._relay_task is not None:
+            self._relay_task.cancel()
             try:
-                await self._leadership_task
+                await self._relay_task
             except asyncio.CancelledError:
                 pass
-            self._leadership_task = None
-        self._is_leader = False
-
-    @property
-    def is_leader(self) -> bool:
-        """Whether this writer instance is the current leader."""
-        return self._is_leader
+            self._relay_task = None
 
     async def close(self) -> None:
-        await self.stop_leadership_task()
+        await self.stop_relay_task()
         self._schema_ready = False
         if self._client is not None:
             await self._client.close()
@@ -444,6 +425,29 @@ class ClickHouseAuditWriter:
         out["details"] = cap_details(json.dumps(event["data"], default=str))
         return out
 
+    async def _has_id(self, row_id: str) -> bool:
+        """True if an audit row with this id is already in ClickHouse.
+
+        Replay skips such rows: an insert that timed out can still have been
+        committed by ClickHouse, so re-sending it would duplicate the audit row.
+        Non-UUID ids from legacy spool files cannot be checked and are treated
+        as absent.
+        """
+        try:
+            uuid.UUID(str(row_id))
+        except (TypeError, ValueError):
+            return False
+        if self._client is None:
+            raise RuntimeError("ClickHouse client not initialised")
+        result = await asyncio.wait_for(
+            self._client.query(
+                f"SELECT count() FROM {_TABLE} WHERE id = {{id:UUID}}",
+                parameters={"id": str(row_id)},
+            ),
+            timeout=_OP_TIMEOUT_SECONDS,
+        )
+        return bool(result.result_rows and result.result_rows[0][0])
+
     async def _do_insert(self, row: dict) -> None:
         """Raw insert to ClickHouse (raises on failure), bounded by wait_for."""
         if self._client is None:
@@ -496,16 +500,27 @@ class ClickHouseAuditWriter:
             )
             await self._do_insert(row)
             record_audit_write("ok", time.perf_counter() - started)
-        except Exception:
+        except Exception as exc:
             logger.warning(
                 "clickhouse_audit_insert_failed",
                 extra={"operation": operation},
                 exc_info=True,
             )
+            if self._is_missing_database(exc):
+                await self._invalidate_client()
+            spooled = False
             if row is not None:
-                self._spool.write(row)
-                set_audit_spool_size(self._spool.size())
-            record_audit_write("spooled", time.perf_counter() - started)
+                spooled = self._spool.write(row)
+                if spooled:
+                    set_audit_spool_size(self._spool.size())
+            elapsed = time.perf_counter() - started
+            if spooled:
+                record_audit_write("spooled", elapsed)
+            else:
+                # A failed spool write loses the row entirely — never report it
+                # as safely buffered.
+                logger.error("clickhouse_audit_spool_failed", extra={"operation": operation})
+                record_audit_write("failed", elapsed)
 
     async def drain_spool(self) -> None:
         """Relay tick: recover the writer if degraded, then drain the spool.
@@ -514,14 +529,9 @@ class ClickHouseAuditWriter:
         the first row that still fails (ClickHouse down again) and re-spools
         the remainder for the next attempt.
 
-        In multi-replica mode, only the leader (elected via Postgres advisory lock)
-        drains the spool. In single-replica mode (no session_factory), always drains.
+        Each replica owns a unique spool file, so all replicas replay their own
+        rows; there is no cluster-wide drain leader.
         """
-        # In single-replica mode (no session_factory), always drain
-        # In multi-replica mode, only drain if we're the leader
-        if self._session_factory is not None and not self._is_leader:
-            return
-
         if self._client is None or not self._schema_ready:
             try:
                 await self._ensure_ready()
@@ -530,20 +540,33 @@ class ClickHouseAuditWriter:
         drained = await self._spool.drain(self)
         set_audit_spool_size(self._spool.size())
         if not drained:
-            # Rows still failing with the writer "ready" — e.g. the table
-            # vanished (wiped volume). Re-verify the schema on the next tick.
-            self._schema_ready = False
+            # Rows still failing with the writer "ready" — e.g. the database or
+            # table vanished (wiped volume). Drop the client so the next tick
+            # recreates the database and schema instead of reusing a stale
+            # connection bound to a database that no longer exists.
+            await self._invalidate_client()
 
     async def query(self, sql: str, params: dict | None = None) -> list[dict]:
         """Execute a SELECT and return rows as a list of dicts."""
         if self._client is None or not self._schema_ready:
-            raise RuntimeError("audit store unavailable")
-        result = await asyncio.wait_for(
-            self._client.query(sql, parameters=params or {}),
-            timeout=_OP_TIMEOUT_SECONDS,
-        )
+            raise AuditStoreUnavailable("audit store unavailable")
+        try:
+            result = await asyncio.wait_for(
+                self._client.query(sql, parameters=params or {}),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            if self._is_missing_database(exc):
+                # The viewer returns 503; the next relay tick recreates the
+                # database/client and the audit_logs table.
+                await self._invalidate_client()
+            raise
         cols = result.column_names
         return [dict(zip(cols, row, strict=False)) for row in result.result_rows]
+
+
+class AuditStoreUnavailable(RuntimeError):
+    """The ClickHouse audit store cannot serve a query right now."""
 
 
 # ---------------------------------------------------------------------------

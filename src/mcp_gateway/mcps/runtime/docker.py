@@ -25,11 +25,13 @@ from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from .base import (
     BUILTIN_NETWORKS,
     ContainerConfig,
+    ContainerRuntimeTimeout,
     ContainerStartFailed,
     ContainerStatus,
     HttpTarget,
     ImageNotAvailable,
     ImagePullFailed,
+    env_file_paths,
     runs_in_container,
     validate_env_vars,
 )
@@ -125,10 +127,22 @@ class CliContainerRuntime:
             stderr=asyncio.subprocess.STDOUT,
             env=scrub_gateway_env(),
         )
-        assert proc.stdout is not None
-        out = await proc.stdout.read()
-        rc = await proc.wait()
-        return rc, out.decode(errors="replace")
+        try:
+            # A stalled CLI must never hold the manager's reconcile lock forever.
+            # Only the subcommand is included in the error: argv may carry
+            # `--env KEY=VALUE` when env-file delivery is unavailable.
+            out, _ = await asyncio.wait_for(
+                proc.communicate(), timeout=settings.docker_cli_timeout_seconds
+            )
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            subcommand = args[0] if args else ""
+            raise ContainerRuntimeTimeout(
+                f"{self.binary} {subcommand} timed out after "
+                f"{settings.docker_cli_timeout_seconds:g}s"
+            ) from None
+        return int(proc.returncode or 0), out.decode(errors="replace")
 
     async def _image_present(self, ref: str) -> bool:
         rc, _ = await self._run("image", "inspect", ref)
@@ -184,7 +198,7 @@ class CliContainerRuntime:
             "--name",
             name,
             "--network",
-            cfg.network,
+            "none" if cfg.disable_network else cfg.network,
         ]
         if cfg.user:
             argv += ["--user", cfg.user]
@@ -196,6 +210,7 @@ class CliContainerRuntime:
             argv += ["--cpus", str(settings.mcp_cpus_limit)]
         if settings.mcp_pids_limit > 0:
             argv += ["--pids-limit", str(settings.mcp_pids_limit)]
+        argv += ["--stop-timeout", str(settings.mcp_container_stop_timeout_seconds)]
 
         # H4: Container hardening - drop capabilities, prevent privilege escalation,
         # add init process, and run with read-only root filesystem
@@ -250,7 +265,7 @@ class CliContainerRuntime:
         That only works when the daemon shares this process's filesystem. Under
         docker-outside-of-Docker the daemon is the host's and cannot see our
         temp dir, so fall back to ``--env K=V``, as this gateway always did
-        before. Override with ``GATEWAY_MCP_ENV_DELIVERY`` if the topology is
+        before. Override with ``mcp_env_delivery`` in Settings if the topology is
         unusual (e.g. a host directory bind-mounted into the gateway at the same
         path).
 
@@ -268,7 +283,20 @@ class CliContainerRuntime:
             for key, value in sorted(resolved.items()):
                 argv += ["--env", f"{key}={value}"]
             return argv
-        fd, raw_path = tempfile.mkstemp(prefix="mcp-gw-env-", suffix=".env")
+        directory = self._env_file_dir()
+        try:
+            fd, raw_path = tempfile.mkstemp(
+                prefix="mcp-gw-env-",
+                suffix=".env",
+                dir=str(directory) if directory is not None else None,
+            )
+        except OSError:  # pragma: no cover - fall back to argv on bad config
+            logger.warning("Could not create MCP env file in %s", directory, exc_info=True)
+            return [
+                item
+                for key, value in sorted(resolved.items())
+                for item in ("--env", f"{key}={value}")
+            ]
         path = Path(raw_path)
         try:
             # Set restrictive permissions on the fd before writing to avoid
@@ -277,10 +305,33 @@ class CliContainerRuntime:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
                 for key, value in sorted(resolved.items()):
                     fh.write(f"{key}={value}\n")
-        except OSError:  # pragma: no cover - best effort
-            logger.debug("could not tighten permissions on %s", path)
+        except OSError:  # pragma: no cover - fall back to argv on chmod/write failure
+            logger.warning("Could not write env file %s, falling back to argv", path, exc_info=True)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            path.unlink(missing_ok=True)
+            return [
+                item
+                for key, value in sorted(resolved.items())
+                for item in ("--env", f"{key}={value}")
+            ]
         self._env_files.add(path)
         return ["--env-file", str(path)]
+
+    def _env_file_dir(self) -> Path | None:
+        """Return the configured shared env-file directory, creating it if needed."""
+        raw = (settings.mcp_env_dir or "").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        try:
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            logger.warning("MCP env directory %s is unusable", path, exc_info=True)
+            return None
+        return path
 
     def _env_files_supported(self) -> bool:
         """Whether the daemon can read env files this process writes."""
@@ -289,15 +340,18 @@ class CliContainerRuntime:
             return False
         if mode == "env_file":
             return True
+        if self._env_file_dir() is not None:
+            # A shared directory makes env files usable even under
+            # docker-outside-of-Docker, which is what Compose ships.
+            return True
         return not runs_in_container()
 
     async def cleanup_env_files(self, paths: Iterable[Path] | None = None) -> None:
         """Delete env files created by :meth:`run_argv` / :meth:`start_argv`.
 
         The CLI reads the file only while creating the container, so the caller
-        can drop it as soon as the launch returns. Pass the paths found via
-        :func:`env_file_paths`; omitting the argument clears every file this
-        runtime still holds.
+        can drop it as soon as the launch returns. Always pass the exact paths
+        for the launch; omitting the argument is reserved for shutdown.
         """
         for path in list(self._env_files if paths is None else paths):
             self._env_files.discard(path)
@@ -306,11 +360,20 @@ class CliContainerRuntime:
             except OSError:  # pragma: no cover - best effort
                 logger.debug("could not remove env file %s", path)
 
-    async def start(self, cfg: ContainerConfig, name: str) -> None:
+    async def start(self, cfg: ContainerConfig, name: str) -> list[Path]:
         argv = self.start_argv(cfg, name)
-        rc, out = await self._run(*argv[1:])
-        if rc != 0:
-            raise ContainerStartFailed(f"{self.binary} run failed for {name}: {out.strip()}")
+        paths = env_file_paths(argv)
+        try:
+            rc, out = await self._run(*argv[1:])
+            if rc != 0:
+                raise ContainerStartFailed(
+                    f"{self.binary} run failed for {name}: {out.strip()}"
+                )
+        except BaseException:
+            # A failed launch never reaches the caller's cleanup block.
+            await self.cleanup_env_files(paths)
+            raise
+        return paths
 
     async def ensure_network(self, name: str) -> None:
         if name in BUILTIN_NETWORKS:
@@ -360,17 +423,29 @@ class CliContainerRuntime:
         if not isinstance(data, list) or not data:
             return None
         state = data[0].get("State", {})
+        health = state.get("Health", {})
+        health_status = str(health.get("Status", "")).lower() if health else ""
         return ContainerStatus(
             name=name,
             running=bool(state.get("Running")),
             state=str(state.get("Status", "unknown")),
             exit_code=state.get("ExitCode"),
             error=state.get("Error"),
+            healthy=(health_status == "healthy") if health_status else None,
         )
 
     async def logs(self, name: str, tail: int = 200) -> str:
         rc, out = await self._run("logs", "--tail", str(tail), name)
         return out if rc == 0 else ""
+
+    async def list_containers(self, prefix: str) -> list[str]:
+        # A name filter is anchored to avoid matching labels or image names.
+        rc, out = await self._run(
+            "ps", "-a", "--filter", f"name=^{prefix}", "--format", "{{.Names}}"
+        )
+        if rc != 0:
+            return []
+        return [line.strip() for line in out.splitlines() if line.strip()]
 
 
 class DockerContainerRuntime(CliContainerRuntime):

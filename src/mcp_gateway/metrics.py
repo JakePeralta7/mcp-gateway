@@ -93,6 +93,36 @@ gateway_audit_write_duration_seconds = Histogram(
     registry=registry,
 )
 
+# Cross-replica change listeners
+gateway_notifier_healthy = Gauge(
+    "gateway_notifier_healthy",
+    "Whether the Postgres LISTEN connection is healthy (1) or degraded (0)",
+    ["channel"],
+    registry=registry,
+)
+
+gateway_notifier_reconnects_total = Counter(
+    "gateway_notifier_reconnects_total",
+    "Number of LISTEN connection reconnects",
+    ["channel"],
+    registry=registry,
+)
+
+# Multi-replica MCP runtime ownership
+gateway_mcp_leases_owned = Gauge(
+    "gateway_mcp_leases_owned",
+    "Number of MCP runtime leases owned by this replica",
+    ["owner"],
+    registry=registry,
+)
+
+gateway_mcp_non_owner_responses_total = Counter(
+    "gateway_mcp_non_owner_responses_total",
+    "Agent requests rejected with a retryable non-owner response",
+    ["workspace"],
+    registry=registry,
+)
+
 # HITL metrics
 gateway_hitl_approval_duration_seconds = Histogram(
     "gateway_hitl_approval_duration_seconds",
@@ -210,6 +240,26 @@ def record_audit_write(status: str, duration: float) -> None:
     """Record an audit write attempt."""
     gateway_audit_write_total.labels(status=status).inc()
     gateway_audit_write_duration_seconds.observe(duration)
+
+
+def set_notifier_healthy(channel: str, healthy: bool) -> None:
+    """Record the health of a Postgres LISTEN connection."""
+    gateway_notifier_healthy.labels(channel=channel).set(1 if healthy else 0)
+
+
+def record_notifier_reconnect(channel: str) -> None:
+    """Record a LISTEN reconnect attempt."""
+    gateway_notifier_reconnects_total.labels(channel=channel).inc()
+
+
+def set_owned_leases(owner: str, count: int) -> None:
+    """Record how many MCP runtimes this replica currently owns."""
+    gateway_mcp_leases_owned.labels(owner=owner).set(count)
+
+
+def record_non_owner_response(workspace: str) -> None:
+    """Record a retryable 503 caused by another replica owning the MCP runtime."""
+    gateway_mcp_non_owner_responses_total.labels(workspace=workspace).inc()
 
 
 def record_hitl_approval(

@@ -1,6 +1,6 @@
 import { Outlet } from "@tanstack/react-router";
 import { useMe } from "../../api/hooks";
-import { AppShell } from "../../components/layout/app-shell";
+import { GatewayAppLayout } from "../../components/layout/gateway-app-layout";
 import { PublicDocsShell } from "./public-shell";
 import { InstanceUrlProvider } from "../../docs/context";
 
@@ -12,9 +12,9 @@ export function DocsLayout() {
   const me = useMe();
 
   const content = me.data ? (
-    <AppShell user={me.data}>
+    <GatewayAppLayout>
       <Outlet />
-    </AppShell>
+    </GatewayAppLayout>
   ) : (
     <PublicDocsShell>
       <Outlet />

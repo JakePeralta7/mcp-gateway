@@ -21,11 +21,6 @@ _ALL = "*"
 _grant_cache: dict[int, tuple[float, Grant]] = {}
 _grant_cache_lock: Any = None  # Will be set to asyncio.Lock on first use
 
-# TTL cache: (ttl_value, fetched_at_monotonic) — refreshed at most every 60s
-_ttl_cache: tuple[float, float] | None = None
-_TTL_CACHE_TTL_SECONDS = 60.0
-
-
 async def _get_grant_cache_lock() -> Any:
     global _grant_cache_lock
     if _grant_cache_lock is None:
@@ -35,36 +30,17 @@ async def _get_grant_cache_lock() -> Any:
 
 
 async def _get_grant_cache_ttl(db: AsyncSession | None = None) -> float:
-    """Get grant cache TTL from AppSetting or use default (300s).
+    """Get grant cache TTL from the DB-backed config store.
 
-    Cached for _TTL_CACHE_TTL_SECONDS to avoid DB query on every cache miss.
+    The store keeps an in-memory snapshot refreshed on every config change, so
+    no per-call query is needed. ``db`` is retained for call-site compatibility.
     """
-    global _ttl_cache
-    default_ttl = 300.0
-    now = time.monotonic()
-
-    if _ttl_cache is not None:
-        ttl_value, fetched_at = _ttl_cache
-        if now - fetched_at < _TTL_CACHE_TTL_SECONDS:
-            return ttl_value
-
-    if db is None:
-        _ttl_cache = (default_ttl, now)
-        return default_ttl
+    from mcp_gateway.config_store import ConfigStore
 
     try:
-        from mcp_gateway.db.models import AppSetting
-        row = await db.execute(select(AppSetting).where(AppSetting.key == "rbac_cache_ttl"))
-        setting = row.scalar_one_or_none()
-        if setting:
-            ttl_value = float(setting.value)
-            _ttl_cache = (ttl_value, now)
-            return ttl_value
-    except Exception:
-        pass
-
-    _ttl_cache = (default_ttl, now)
-    return default_ttl
+        return float(ConfigStore.instance().get("rbac_cache_ttl", 300))
+    except (RuntimeError, TypeError, ValueError):
+        return 300.0
 
 
 @dataclass(frozen=True)

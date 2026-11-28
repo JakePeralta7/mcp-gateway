@@ -47,34 +47,27 @@ async def is_retryable(exc: Exception) -> bool:
 
 
 async def get_retry_config(db: Any | None = None) -> dict[str, Any]:
-    """Get retry configuration from AppSetting table or use defaults."""
+    """Get retry configuration from the in-memory DB config snapshot.
+
+    ``db`` is retained for call-site compatibility. Values are refreshed by the
+    config notifier, so changes take effect without a restart.
+    """
     defaults = {
         "max_attempts": 3,
         "base_delay_ms": 100,
         "max_delay_ms": 5000,
     }
-    if db is None:
-        return defaults
-
     try:
-        from sqlalchemy import select
+        from mcp_gateway.config_store import ConfigStore
 
-        from mcp_gateway.db.models import AppSetting
-
-        settings = {}
-        for key in ("db_retry_max_attempts", "db_retry_base_delay_ms", "db_retry_max_delay_ms"):
-            row = await db.execute(select(AppSetting).where(AppSetting.key == key))
-            setting = row.scalar_one_or_none()
-            if setting:
-                settings[key] = int(setting.value)
-
+        store = ConfigStore.instance()
         return {
-            "max_attempts": settings.get("db_retry_max_attempts", defaults["max_attempts"]),
-            "base_delay_ms": settings.get("db_retry_base_delay_ms", defaults["base_delay_ms"]),
-            "max_delay_ms": settings.get("db_retry_max_delay_ms", defaults["max_delay_ms"]),
+            "max_attempts": int(store.get("db_retry_max_attempts", defaults["max_attempts"])),
+            "base_delay_ms": int(store.get("db_retry_base_delay_ms", defaults["base_delay_ms"])),
+            "max_delay_ms": int(store.get("db_retry_max_delay_ms", defaults["max_delay_ms"])),
         }
-    except Exception:
-        logger.debug("Failed to load retry config from DB, using defaults")
+    except (RuntimeError, TypeError, ValueError):
+        logger.debug("Config store unavailable, using retry defaults")
         return defaults
 
 

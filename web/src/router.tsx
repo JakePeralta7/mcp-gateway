@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { RootGate } from "./components/layout/root-gate";
 import { ProtectedLayout } from "./components/layout/protected-layout";
+import { AdminLayout } from "./components/layout/admin-layout";
 import { SetupPage } from "./pages/setup/setup-page";
 import { LoginPage } from "./pages/login/login-page";
 import { DashboardPage } from "./pages/dashboard/dashboard-page";
@@ -20,7 +21,12 @@ import { CachePage } from "./pages/cache/cache-page";
 import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
 import { UsersPage } from "./pages/users/users-page";
 import { GroupsPage } from "./pages/groups/groups-page";
-import { SettingsPage } from "./pages/settings/settings-page";
+import {
+  SettingsIndexRoute,
+  SettingsLayout,
+  SettingsPage,
+} from "./pages/settings/settings-page";
+import { TrustedCAsPage } from "./pages/settings/trusted-cas-page";
 import { DocsLayout } from "./pages/docs/docs-layout";
 
 const rootRoute = createRootRoute({
@@ -105,21 +111,46 @@ const workspacesRoute = createRoute({
   component: WorkspacesPage,
 });
 
-const usersRoute = createRoute({
+// Superadmin-only pages share a pathless guard under the protected layout.
+const adminLayoutRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
+  id: "admin",
+  component: AdminLayout,
+});
+
+const usersRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
   path: "/users",
   component: UsersPage,
 });
 
 const groupsRoute = createRoute({
-  getParentRoute: () => protectedLayoutRoute,
+  getParentRoute: () => adminLayoutRoute,
   path: "/groups",
   component: GroupsPage,
 });
 
-const settingsRoute = createRoute({
-  getParentRoute: () => protectedLayoutRoute,
+const settingsLayoutRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
   path: "/settings",
+  component: SettingsLayout,
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/",
+  component: SettingsIndexRoute,
+});
+
+const settingsCARoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "trusted-cas",
+  component: TrustedCAsPage,
+});
+
+const settingsSectionRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "$section",
   component: SettingsPage,
 });
 
@@ -165,9 +196,15 @@ const routeTree = rootRoute.addChildren([
     auditRoute,
     cacheRoute,
     workspacesRoute,
-    usersRoute,
-    groupsRoute,
-    settingsRoute,
+    adminLayoutRoute.addChildren([
+      usersRoute,
+      groupsRoute,
+      settingsLayoutRoute.addChildren([
+        settingsIndexRoute,
+        settingsCARoute,
+        settingsSectionRoute,
+      ]),
+    ]),
   ]),
 ]);
 

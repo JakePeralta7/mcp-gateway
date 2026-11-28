@@ -1,0 +1,114 @@
+"""Admin API schemas for database-backed MCP catalog entries."""
+
+from __future__ import annotations
+
+import re
+
+from pydantic import BaseModel, Field, field_validator
+
+from mcp_gateway.api.schemas.mcps import EnvVarOut
+from mcp_gateway.mcps.catalog import CatalogEntryModel, McpCatalogEntry
+
+_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
+
+
+class CatalogEntryIn(CatalogEntryModel):
+    """Same validation as a shipped YAML entry, plus an API key format check.
+
+    The read-only admin metadata is accepted so a GET response can be sent back
+    verbatim by a PUT, but it is excluded from writes. Unknown fields are still
+    rejected by the inherited ``extra="forbid"`` config.
+    """
+
+    source: str | None = Field(default=None, exclude=True)
+    seed_hash: str | None = Field(default=None, exclude=True)
+    drifted: bool | None = Field(default=None, exclude=True)
+    revision: int | None = Field(default=None, exclude=True)
+    updated_at: str | None = Field(default=None, exclude=True)
+    updated_by: str | None = Field(default=None, exclude=True)
+
+    @field_validator("key")
+    @classmethod
+    def key_format(cls, value: str) -> str:
+        if not _KEY_PATTERN.fullmatch(value):
+            raise ValueError(
+                "key must be 2-100 lowercase letters, digits, hyphens or underscores, "
+                "starting with a letter or digit"
+            )
+        return value
+
+
+class CatalogEntryOut(BaseModel):
+    key: str
+    name: str
+    description: str
+    image: str
+    command: list[str]
+    env: list[EnvVarOut]
+    persistent: bool
+    data_path: str | None = None
+    tool_annotations: dict[str, dict[str, bool]]
+    transport: str
+    container_port: int | None = None
+    path: str
+    publish: bool
+    network: str | None = None
+    disable_network: bool = False
+    headers: dict[str, str]
+    source: str
+    seed_hash: str | None = None
+    drifted: bool = False
+    revision: int
+    updated_at: str | None = None
+    updated_by: str | None = None
+
+
+class CatalogListOut(BaseModel):
+    revision: int
+    entries: list[CatalogEntryOut]
+
+
+class CatalogMutationOut(BaseModel):
+    revision: int
+    key: str
+
+
+class CatalogReloadOut(BaseModel):
+    revision: int
+
+
+def catalog_entry_out(entry: McpCatalogEntry, *, drifted: bool = False) -> CatalogEntryOut:
+    """Serialize a runtime catalog entry for the admin API."""
+    return CatalogEntryOut(
+        key=entry.key,
+        name=entry.name,
+        description=entry.description,
+        image=entry.image,
+        command=list(entry.command),
+        env=[
+            EnvVarOut(
+                name=v.name,
+                description=v.description,
+                required=v.required,
+                default=v.default,
+                secret=v.secret,
+            )
+            for v in entry.env
+        ],
+        persistent=entry.persistent,
+        data_path=entry.data_path,
+        tool_annotations=dict(entry.tool_annotations),
+        transport=entry.transport,
+        container_port=entry.container_port,
+        path=entry.path,
+        publish=entry.publish,
+        network=entry.network,
+        disable_network=entry.disable_network,
+        headers=dict(entry.headers),
+        source=entry.source,
+        seed_hash=entry.seed_hash,
+        drifted=drifted,
+        revision=entry.revision,
+        updated_at=entry.updated_at,
+        updated_by=entry.updated_by,
+    )

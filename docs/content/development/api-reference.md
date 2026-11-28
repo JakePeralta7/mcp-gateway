@@ -1,0 +1,79 @@
+# API reference (administrative)
+
+This reference covers the config/catalog/setup and observability endpoints
+introduced by the database-authoritative configuration program. The interactive
+OpenAPI schema at `/docs` (FastAPI) remains the authoritative request/response
+contract.
+
+## Setup
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/setup/bootstrap-status` | `{needs_bootstrap, needs_admin, setup_completed}`; safe unauthenticated routing info |
+| GET | `/api/setup/status` | Admin-only setup state including config revision |
+| POST | `/api/setup/bootstrap` | Atomically create the first admin; returns a session |
+| POST | `/api/setup/complete` | Mark setup complete; requires `expected_revision` |
+
+Bootstrap is atomic: two racing requests cannot both create the first admin.
+Conflicts return `409`.
+
+## Configuration
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/admin/config` | All keys with values, effective values, metadata, and revision |
+| PUT | `/api/admin/config` | Update typed values; requires `expected_revision` |
+| POST | `/api/admin/config/reload` | Re-read DB snapshot and apply hot-reloadable settings |
+| GET/PUT/DELETE | `/api/admin/config/secrets/{key}` | Secret metadata, write-only rotation, clear |
+| GET | `/api/admin/config/pending-restart` | Keys whose DB value differs from the running process |
+
+Important response fields:
+
+- `revision`: global monotonically increasing config revision.
+- `value`: desired DB value.
+- `effective_value`: value currently applied in this process.
+- `pending_restart`: desired value differs but needs a process restart.
+- `configured`, `hint`, `updated_by`, `updated_at`: write-only secret metadata.
+
+Every mutation requires `expected_revision`. A stale revision returns `409`;
+the UI reseeds from the server and shows “server values loaded; unsaved changes
+discarded.”
+
+Numeric keys carry `minimum`, `maximum`, and `exclusive_minimum` metadata so the
+UI and API agree on validation.
+
+## Catalog
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/admin/mcp-catalog` | Entries plus revision (admin view) |
+| POST | `/api/admin/mcp-catalog` | Create entry |
+| PUT | `/api/admin/mcp-catalog/{key}` | Update entry; read-only GET metadata may be round-tripped |
+| DELETE | `/api/admin/mcp-catalog/{key}` | Tombstone entry (blocked while an MCP uses it) |
+| POST | `/api/admin/mcp-catalog/reload` | Apply catalog snapshot and reconcile MCPs |
+
+Catalog writes use a global revision and `pg_notify('mcp_gateway_catalog')`.
+Unknown fields are rejected. A deletion referenced by an MCP returns `409`
+with detail `{"code": "catalog_in_use", "message": "...", "blockers": ["mcp-a"]}`;
+revision conflicts use a separate `409` so the UI can keep the in-use dialog open.
+
+## Audit query
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/admin/audit/columns` | Column names/types for the query builder |
+| POST | `/api/admin/audit/query` | Read-only SELECT/WITH against `audit_logs`, capped at 1000 rows |
+
+Ad-hoc SQL is admin-only and restricted to a single SELECT/WITH over unqualified
+`audit_logs`, with a function denylist, no user `LIMIT`/`OFFSET`, and an enforced
+outer 1000-row cap. The editor’s Ctrl/Cmd+Enter always runs the current editor text.
+
+## Metrics
+
+`GET /metrics` is unauthenticated. HA-oriented series include:
+
+- `gateway_notifier_healthy{channel}`
+- `gateway_notifier_reconnects_total{channel}`
+- `gateway_mcp_leases_owned{owner}`
+- `gateway_mcp_non_owner_responses_total{workspace}`
+- `gateway_audit_write_total{status}`

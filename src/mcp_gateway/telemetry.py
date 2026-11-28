@@ -25,10 +25,12 @@ from opentelemetry.metrics import set_meter_provider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import SpanKind
+from prometheus_client.core import CollectorRegistry
 
 from mcp_gateway.config import settings
+from mcp_gateway.metrics import registry as app_registry
 
 if TYPE_CHECKING:
     pass
@@ -53,14 +55,20 @@ def _get_resource() -> Resource:
 
 
 def _create_span_exporter():
-    """Create the appropriate span exporter based on configuration."""
+    """Create the appropriate span exporter based on configuration.
+
+    Returns ``None`` when no OTLP endpoint is configured: tracing stays
+    instrumented (spans are created and metrics collected) but nothing is
+    exported. Console export is intentionally avoided — it serialises every
+    span to stdout, which under HTTPX/SQLAlchemy/asyncio auto-instrumentation
+    is enough to saturate a CPU core in a busy gateway.
+    """
     otlp_endpoint = settings.otel_exporter_otlp_endpoint
     otlp_protocol = settings.otel_exporter_otlp_protocol.lower()
 
     if not otlp_endpoint:
-        # No OTLP endpoint configured - use console exporter for development
-        logger.info("No OTLP endpoint configured, using console span exporter")
-        return ConsoleSpanExporter()
+        logger.info("No OTLP endpoint configured, trace export disabled")
+        return None
 
     if otlp_protocol == "http":
         logger.info("Using OTLP HTTP exporter to %s", otlp_endpoint)
@@ -69,8 +77,14 @@ def _create_span_exporter():
     return OTLPSpanExporter(endpoint=otlp_endpoint)
 
 
-def init_telemetry() -> tuple[TracerProvider, MeterProvider]:
+def init_telemetry(
+    *, registry: CollectorRegistry | None = None
+) -> tuple[TracerProvider, MeterProvider]:
     """Initialize OpenTelemetry tracing and metrics.
+
+    Must run before ``FastAPI(...)`` is constructed so auto-instrumentation can
+    hook the framework. The Prometheus reader uses the app's registry so OTel
+    instruments appear on the same ``/metrics`` endpoint as gateway metrics.
 
     Returns:
         Tuple of (TracerProvider, MeterProvider)
@@ -86,13 +100,14 @@ def init_telemetry() -> tuple[TracerProvider, MeterProvider]:
     _tracer_provider = TracerProvider(resource=resource)
     trace.set_tracer_provider(_tracer_provider)
 
-    # Add span processor with configured exporter
+    # Add span processor only when an exporter is configured. With no exporter
+    # there is no BatchSpanProcessor worker thread and spans are simply dropped.
     exporter = _create_span_exporter()
-    span_processor = BatchSpanProcessor(exporter)
-    _tracer_provider.add_span_processor(span_processor)
+    if exporter is not None:
+        _tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
 
     # Initialize MeterProvider with Prometheus reader
-    prometheus_reader = PrometheusMetricReader()
+    prometheus_reader = PrometheusMetricReader(registry=registry or app_registry)
     _meter_provider = MeterProvider(resource=resource, metric_readers=[prometheus_reader])
     set_meter_provider(_meter_provider)
 

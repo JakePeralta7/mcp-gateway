@@ -8,12 +8,19 @@ to an external approval system, and waits for an approve/reject response.
 
 1. **Policy configuration** — A policy has `hitl_webhook_url` and permissions
    with `requires_hitl: true` for specific `(mcp_id, tool_name)` pairs.
+   In the policy editor, grant access either to explicit tools or via an
+   explicit **All tools (*)** selection — an empty tool list is no longer an
+   implicit wildcard. A default approval switch applies to the whole grant,
+   with per-tool overrides shown beneath it so mixed HITL settings survive an
+   edit without being silently escalated. Selecting **All tools** with approval
+   enabled applies to every tool — per-tool exemptions are not supported because
+   the effective HITL check is a union of the wildcard and per-tool rows.
 2. **Agent calls tool** — Gatekeeper finds a matching HITL policy, creates a
    `ToolApproval` row (status `pending`), and sends a webhook.
 3. **External system decides** — The webhook payload contains approve/reject
    URLs with one-time HMAC tokens.
 4. **Gateway resumes** — On approve, the tool executes. On reject, the agent
-   gets an error. Timeout (`GATEWAY_HITL_TIMEOUT_SECONDS`, default 300s) →
+   gets an error. Timeout (`hitl_timeout_seconds`, default 300s) →
    approval expires, call fails.
 
 ## Scaling and latency
@@ -55,8 +62,9 @@ No session or API key — the HMAC token authenticates the request.
 
 ## Token security
 
-Tokens are HMAC-SHA256 signed with `GATEWAY_APPROVAL_SECRET` (or a generated
-key persisted in `app_settings`). Properties:
+Tokens are HMAC-SHA256 signed with `approval_secret`, an encrypted, write-only
+secret in `app_secrets`. A random value is generated on first boot when none is
+configured. Properties:
 
 - **Action-bound** — approve token cannot be used on reject endpoint
 - **Expiring** — tied to approval `expires_at`
@@ -65,7 +73,7 @@ key persisted in `app_settings`). Properties:
 
 ## Webhook signing (optional)
 
-Set `GATEWAY_WEBHOOK_SECRET` to sign outbound payloads:
+Set `webhook_secret` to sign outbound payloads:
 
 ```
 X-Gateway-Signature: sha256=<hex>
@@ -86,11 +94,11 @@ Private IPs, localhost, link-local, and cloud metadata endpoints are blocked.
 
 ## Configuration
 
-| Variable | Default | Purpose |
+| Setting | Default | Purpose |
 |----------|---------|---------|
-| `GATEWAY_HITL_TIMEOUT_SECONDS` | `300` | How long a call waits for a decision (5 min) |
-| `GATEWAY_WEBHOOK_SECRET` | `""` | HMAC key for outbound webhooks |
-| `GATEWAY_APPROVAL_SECRET` | *generated* | HMAC key for approve/reject tokens |
+| `hitl_timeout_seconds` | `300` | How long a call waits for a decision (5 min) |
+| `webhook_secret` | `""` | HMAC key for outbound webhooks |
+| `approval_secret` | *generated* | HMAC key for approve/reject tokens |
 
 ## Policy setup (API)
 

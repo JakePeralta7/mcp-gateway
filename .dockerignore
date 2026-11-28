@@ -9,6 +9,10 @@
 web/node_modules
 web/dist
 web/*.tsbuildinfo
+web/ui-components/node_modules
+web/ui-components/storybook-static
+web/ui-components/dist
+web/ui-components/*.tsbuildinfo
 tests
 .env
 .dockerignore

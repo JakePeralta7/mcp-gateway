@@ -1,9 +1,9 @@
 """JWT validation for OAuth 2.1 / MCP spec.
 
-Validates access tokens issued by an external authorization server (Keycloak)
-using JWKS-based signature verification, issuer/audience checks, and expiration
-validation.  The gateway acts as the *resource server* — it never issues tokens,
-only validates them.
+Validates access tokens issued by an external OIDC provider using JWKS-based
+signature verification, issuer/audience checks, and expiration validation.  The
+JWKS URI comes from the provider's discovery document. The gateway acts as the
+*resource server* — it never issues tokens, only validates them.
 """
 
 from __future__ import annotations
@@ -16,6 +16,9 @@ import httpx
 from joserfc.errors import BadSignatureError
 from joserfc.jwk import KeySet
 from joserfc.jwt import decode
+
+from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
+from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +48,21 @@ class JWTValidator:
         issuer_url: str,
         audience: str,
         jwks_cache_ttl: int = 3600,
-        ssl_verify: bool = True,
+        ssl_verify: bool | str | None = True,
         jwks_uri: str | None = None,
+        discovery: OidcDiscovery | None = None,
     ) -> None:
         self.issuer_url = issuer_url.rstrip("/")
         self.audience = audience
         self.jwks_cache_ttl = jwks_cache_ttl
         self.ssl_verify = ssl_verify
         self._jwks_uri = jwks_uri
+        self._discovery = discovery or OidcDiscovery(
+            issuer_url,
+            cache_ttl=jwks_cache_ttl,
+            ssl_verify=ssl_verify,
+        )
+        self._owns_discovery = discovery is None
 
         self._jwks: KeySet | None = None
         self._jwks_fetched_at: float = 0.0
@@ -60,10 +70,8 @@ class JWTValidator:
 
     async def _get_http(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
-            self._http = httpx.AsyncClient(
-                timeout=10.0,
-                verify=self.ssl_verify if isinstance(self.ssl_verify, bool) else self.ssl_verify,
-            )
+            verify = oidc_ssl_verify() if self.ssl_verify is None else self.ssl_verify
+            self._http = httpx.AsyncClient(timeout=10.0, verify=verify)
         return self._http
 
     async def _fetch_jwks(self) -> KeySet:
@@ -72,7 +80,12 @@ class JWTValidator:
         if self._jwks is not None and (now - self._jwks_fetched_at) < self.jwks_cache_ttl:
             return self._jwks
 
-        jwks_uri = self._jwks_uri or f"{self.issuer_url}/protocol/openid-connect/certs"
+        jwks_uri = self._jwks_uri
+        if not jwks_uri:
+            try:
+                jwks_uri = (await self._discovery.get()).jwks_uri
+            except DiscoveryError as exc:
+                raise InvalidTokenError(f"Failed to load OIDC discovery: {exc}") from exc
         http = await self._get_http()
         try:
             resp = await http.get(jwks_uri)
@@ -168,8 +181,11 @@ class JWTValidator:
     async def close(self) -> None:
         if self._http is not None and not self._http.is_closed:
             await self._http.aclose()
+        if self._owns_discovery:
+            await self._discovery.close()
 
     def set_ssl_verify(self, ssl_verify: bool | str) -> None:
         """Update SSL verification (bool or CA bundle path) and reset the HTTP client."""
         self.ssl_verify = ssl_verify
         self._http = None
+        self._discovery.set_ssl_verify(ssl_verify)

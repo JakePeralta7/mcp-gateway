@@ -2,11 +2,11 @@ import { Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { useDeleteWorkspace, useMe, useWorkspacesForCurrentUser } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
-import { Button } from "../../components/ui/button";
-import { EmptyState } from "../../components/ui/empty-state";
-import { PageHeader } from "../../components/ui/page-header";
+import { Button } from "@ui";
+import { EmptyState } from "@ui";
+import { PageHeader } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { type Column } from "../../components/ui/table";
+import { type Column } from "@ui";
 import { formatDateTime } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
@@ -101,7 +101,7 @@ export function WorkspacesPage() {
         title="Workspaces"
         description="Isolated groups of MCP servers, roles, and agents"
         actions={
-          isAdmin ? (
+          me.data ? (
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
               Create workspace
@@ -112,18 +112,21 @@ export function WorkspacesPage() {
 
       <ResourceCard
         title="Workspaces"
-        countLabel={`${workspaces.data?.length ?? 0} workspace(s)`}
+        caption="Workspaces"
+        countLabel={workspaces.isError ? "—" : `${workspaces.data?.length ?? 0} workspace(s)`}
         columns={columns}
         rows={workspaces.data ?? []}
         rowKey={(w) => w.id}
         loading={workspaces.isLoading}
+        error={workspaces.error}
+        onRetry={() => workspaces.refetch()}
         emptyState={
           <EmptyState
             icon={<Layers className="h-8 w-8" />}
             title="No workspaces yet"
             description="Create a workspace to organize MCP servers, roles, and agents."
             action={
-              isAdmin ? (
+              me.data ? (
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                   Create workspace
                 </Button>
@@ -133,7 +136,7 @@ export function WorkspacesPage() {
         }
       />
 
-      {isAdmin ? <WorkspaceFormDialog open={createOpen} onOpenChange={setCreateOpen} /> : null}
+      {me.data ? <WorkspaceFormDialog open={createOpen} onOpenChange={setCreateOpen} /> : null}
 
       {isAdmin && editing ? (
         <WorkspaceFormDialog

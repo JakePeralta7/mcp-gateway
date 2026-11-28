@@ -1,11 +1,13 @@
 import { Activity, Zap } from "lucide-react";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";
-import { Button } from "../../components/ui/button";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-import { ConfirmDialog } from "../../components/ui/dialog";
+import { Button } from "@ui";
+import { Card, CardBody, CardHeader } from "@ui";
+import { ConfirmDialog } from "@ui";
+import { Loading } from "@ui";
+import { ApiErrorView } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
-import { PageHeader } from "../../components/ui/page-header";
+import { PageHeader } from "@ui";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { useState } from "react";
 
@@ -41,39 +43,45 @@ export function CachePage() {
           }
         />
         <CardBody className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="flex items-center gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
-                <Zap className="h-6 w-6" />
+          {cache.isLoading ? (
+            <Loading label="Loading cache statistics…" />
+          ) : cache.isError ? (
+            <ApiErrorView
+              error={cache.error}
+              title="Could not load cache statistics"
+              onRetry={() => cache.refetch()}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
+                  <Zap className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="text-3xl font-semibold text-fg">{cache.data?.entries}</p>
+                  <p className="text-sm text-fg-muted">cached entries</p>
+                </div>
               </div>
-              <div>
-                <p className="text-3xl font-semibold text-fg">{cache.data?.entries ?? 0}</p>
-                <p className="text-sm text-fg-muted">cached entries</p>
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-green-50 text-green-600">
+                  <Activity className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="text-3xl font-semibold text-fg">{cache.data?.hits}</p>
+                  <p className="text-sm text-fg-muted">cache hits</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
+                  <Activity className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="text-3xl font-semibold text-fg">{cache.data?.misses}</p>
+                  <p className="text-sm text-fg-muted">cache misses</p>
+                </div>
               </div>
             </div>
-            {isAdmin ? (
-              <>
-                <div className="flex items-center gap-4">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-green-50 text-green-600">
-                    <Activity className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-3xl font-semibold text-fg">{cache.data?.hits ?? 0}</p>
-                    <p className="text-sm text-fg-muted">cache hits</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
-                    <Activity className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-3xl font-semibold text-fg">{cache.data?.misses ?? 0}</p>
-                    <p className="text-sm text-fg-muted">cache misses</p>
-                  </div>
-                </div>
-              </>
-            ) : null}
-          </div>
+          )}
           <div className="flex items-center gap-2">
             {isAdmin ? (
               <Button

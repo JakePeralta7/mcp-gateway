@@ -31,10 +31,24 @@ pages bundled into the web app and rendered in the admin or public shell.
   enforces `tools/call`, and serves cached results for tools annotated
   read-only/idempotent.
 - **Manager** — owns desired state per MCP: image, env, mounts, network, and
-  transport. It reconciles on config changes, reconnects with backoff, and a
-  heartbeat watchdog detects crashed servers.
+  transport. It reconciles on config/catalog changes, reconnects with backoff,
+  and a heartbeat watchdog detects crashed servers. In a multi-replica
+  deployment it only mutates MCPs whose Postgres runtime lease it holds; a
+  remote catalog notification also triggers an immediate reconcile.
 - **Container runtime** — talks to Docker (through the socket proxy in
   compose), launches one container per MCP, and enforces resource limits.
+
+### Multi-replica ownership
+
+Container and volume names are global, and MCP client sessions are process-local,
+so two gateways must never manage the same MCP. A row in `mcp_runtime_leases`
+(with a 30-second TTL, renewed on every manager tick) elects exactly one owner.
+The owning replica starts/stops the container and holds the MCP session; other
+replicas leave it untouched. `/mcp/{agent_guid}` returns a retryable `503` when
+the routing layer sends an agent request to a non-owner. Sticky routing is
+therefore required for HA; the retryable response is a safety net, not request
+forwarding. Configuration, catalog, and approvals converge through Postgres
+`NOTIFY` plus revision polling.
 
 ## Data stores
 

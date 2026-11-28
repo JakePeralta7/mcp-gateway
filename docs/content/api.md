@@ -8,8 +8,10 @@ OpenAPI UI is at `/api/swagger` (ReDoc at `/api/redoc`); the schema is at
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/admin/bootstrap-status` | Whether first-run bootstrap is needed |
-| `POST` | `/api/admin/bootstrap` | Create the first admin user |
+| `GET` | `/api/admin/bootstrap-status` | Whether first-run bootstrap and setup are needed |
+| `POST` | `/api/admin/bootstrap` | Atomically create the first admin user and start a session |
+| `GET` | `/api/setup/status` | Setup wizard state |
+| `POST` | `/api/setup/complete` | Mark first-run setup complete (admin only) |
 | `POST` | `/api/auth/login` | Start an admin session |
 | `POST` | `/api/auth/logout` | End the session |
 | `GET` | `/api/me` | Current session user |
@@ -57,6 +59,7 @@ User-scoped workspace routes (OIDC session or superadmin):
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/workspaces` | Workspaces visible to the caller |
+| `POST` | `/api/workspaces` | Create a workspace owned by the OIDC user |
 | `GET` | `/api/workspaces/{id}` | Workspace detail |
 | `GET` | `/api/workspaces/{id}/members` | List members |
 | `GET` | `/api/workspaces/{id}/invitable-users` | Users available to invite |
@@ -76,7 +79,7 @@ Read-only workspace views (workspace `member` or higher):
 | `GET` | `/api/workspaces/{id}/mcps` | Configured MCPs (secrets redacted) |
 | `GET` | `/api/workspaces/{id}/agents` | Agents (no plaintext keys) |
 | `GET` | `/api/workspaces/{id}/policies` | Policies and permissions |
-| `GET` | `/api/workspaces/{id}/cache/stats` | Cached entry count |
+| `GET` | `/api/workspaces/{id}/cache/stats` | Cached entry count plus hit/miss counters |
 | `GET` | `/api/workspaces/{id}/audit` | Workspace-scoped audit rows |
 
 The audit route takes the admin filters except `workspace_id`; the path ID is
@@ -89,14 +92,22 @@ the only scope. Ad-hoc SQL (`POST /api/admin/audit/query`) is admin-only.
 | `GET` | `/api/admin/mcps?workspace_id=` | List configured MCPs |
 | `POST` | `/api/admin/mcps` | Create from the catalog |
 | `GET` / `PUT` / `DELETE` | `/api/admin/mcps/{id}` | Read / update / delete |
-| `GET` | `/api/admin/mcps/catalog` | Catalog entries |
+| `GET` | `/api/admin/mcps/catalog` | Catalog entries available for new MCPs |
 | `GET` | `/api/admin/mcps/catalog/{key}` | One catalog entry |
+| `GET` | `/api/admin/mcp-catalog` | Admin catalog entries + revision |
+| `POST` | `/api/admin/mcp-catalog` | Create a catalog entry |
+| `PUT` | `/api/admin/mcp-catalog/{key}` | Update a catalog entry |
+| `DELETE` | `/api/admin/mcp-catalog/{key}` | Delete (tombstone) an entry |
+| `POST` | `/api/admin/mcp-catalog/reload` | Reload the catalog snapshot |
 | `GET` | `/api/admin/mcps/{id}/events` | Connection history |
 | `POST` | `/api/admin/mcps/{id}/preflight` | Validate config and image |
 | `POST` | `/api/admin/mcps/{id}/test` | Test-connect and list tools |
 | `POST` | `/api/admin/mcps/{id}/reconnect` | Force reconciliation |
 | `POST` | `/api/admin/mcps/{id}/pull-image` | Pull the image |
 | `GET` | `/api/admin/mcps/{id}/container-logs` | Container logs |
+
+Catalog mutations take an optional `expected_revision` query parameter;
+a stale value returns `409`. Deleting an entry used by an MCP also returns `409`.
 
 ## Agents and policies
 
@@ -131,23 +142,38 @@ Returns: `total`, `status_counts`, `items[]` with `summary` and raw `details`.
 
 `POST /api/admin/audit/query` accepts `{"query": "SELECT ... FROM audit_logs ..."}`
 and returns `{success, rows, count}`. It is admin-only and constrained: a single
-`SELECT`/`WITH` statement, only the `audit_logs` table, no `FORMAT`/`SETTINGS`/
-`INTO OUTFILE`, and a denylist of table functions (`url`, `file`, `s3`, `remote`,
-…). A missing `LIMIT` is capped at 1000 rows.
+`SELECT`/`WITH` statement, only the unqualified `audit_logs` table, no
+`FORMAT`/`SETTINGS`/`INTO OUTFILE`, and a denylist of table functions (`url`,
+`file`, `s3`, `remote`, …). User-supplied `LIMIT`/`OFFSET` and trailing comments
+are rejected; the statement is always wrapped as
+`SELECT * FROM (<validated query>) LIMIT 1000`. Keywords inside string literals
+are data and remain valid. An unavailable audit store returns a typed `503`.
 
-## Cache and settings
+Audit rows retain the **complete tool-call arguments** in `details.arguments`.
+They may contain secrets or personal data: restrict audit access to administrators,
+use least-privilege ClickHouse roles, and apply your own retention policy outside
+the gateway (see [Operations → Databases](operations/database.md)).
+
+## Cache and configuration
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/admin/cache?workspace_id=` | Cache stats |
+| `GET` | `/api/admin/cache?workspace_id=` | Cache stats (entries, hits, misses) |
 | `DELETE` | `/api/admin/cache?workspace_id=` | Flush a workspace cache |
-| `GET` | `/api/admin/settings` | List runtime settings |
-| `GET` | `/api/admin/settings/{key}` | Get one runtime setting |
-| `PUT` | `/api/admin/settings/{key}` | Update one runtime setting |
+| `GET` | `/api/admin/config` | List typed config entries, sections and global revision (secrets masked) |
+| `PUT` | `/api/admin/config` | Atomically update one or more non-secret keys |
+| `PUT` | `/api/admin/config/secrets/{key}` | Set/rotate an encrypted secret (write-only) |
+| `DELETE` | `/api/admin/config/secrets/{key}` | Clear a secret |
+| `POST` | `/api/admin/config/reload` | Force this replica to reload from the database |
+| `GET` | `/api/admin/settings` | Compatibility view of four legacy runtime keys |
+| `PUT` | `/api/admin/settings/{key}` | Compatibility write to the shared config store |
 | `GET` / `POST` | `/api/admin/settings/trusted-cas` | List / add trusted CAs |
 | `GET` / `DELETE` | `/api/admin/settings/trusted-cas/{id}` | Read / delete a trusted CA |
 
-Runtime settings (editable via API): `rbac_cache_ttl`, `db_retry_*`, `audit_log_tool_args`.
+Every config write accepts an optional `expected_revision`; a stale value returns
+409. Secret reads never return plaintext — only `configured` and a masked hint.
+Changes are audited as `config_updated`, `config_secret_rotated` and
+`config_reloaded`.
 Trusted CA additions and removals are audited as `trusted_ca_created` and
 `trusted_ca_deleted` (dataset `configuration_change`); certificate contents are
 never written to the audit log, only the name and SHA-256 fingerprint.

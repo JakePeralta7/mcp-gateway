@@ -7,15 +7,16 @@ import {
   useUsers,
 } from "../../api/hooks";
 import type { UserOut } from "../../api/types";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { Field, Input } from "../../components/ui/field";
-import { EmptyState } from "../../components/ui/empty-state";
-import { PageHeader } from "../../components/ui/page-header";
+import { Badge } from "@ui";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Field, Input } from "@ui";
+import { EmptyState } from "@ui";
+import { PageHeader } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { Switch } from "../../components/ui/switch";
-import { type Column } from "../../components/ui/table";
+import { Switch } from "@ui";
+import { type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail, formatDateTime } from "../../lib/utils";
 
@@ -92,11 +93,18 @@ export function UsersPage() {
 
       <ResourceCard
         title="Users"
-        countLabel={`${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`}
+        caption="Users"
+        countLabel={
+          users.isError
+            ? "—"
+            : `${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`
+        }
         columns={columns}
         rows={users.data ?? []}
         rowKey={(u) => u.id}
         loading={users.isLoading}
+        error={users.error}
+        onRetry={() => users.refetch()}
         emptyState={
           <EmptyState
             icon={<Users className="h-8 w-8" />}
@@ -151,6 +159,18 @@ function EditUserDialog({
     setDisplayName(user.data.display_name ?? "");
     setEmail(user.data.email ?? "");
     setInitialized(true);
+  }
+
+  if (user.isError) {
+    return (
+      <Dialog open onOpenChange={(open) => !open && onClose()} title="Edit user">
+        <ApiErrorView
+          error={user.error}
+          title="Could not load user"
+          onRetry={() => user.refetch()}
+        />
+      </Dialog>
+    );
   }
 
   if (!user.data) return null;
@@ -208,7 +228,7 @@ function EditUserDialog({
               Disabling revokes all active sessions immediately.
             </p>
           </div>
-          <Switch checked={enabled} onCheckedChange={setEnabled} />
+          <Switch aria-label="Account enabled" checked={enabled} onCheckedChange={setEnabled} />
         </div>
 
         {user.data.workspaces.length ? (

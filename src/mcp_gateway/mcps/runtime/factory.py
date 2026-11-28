@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from typing import TYPE_CHECKING
 
@@ -28,10 +29,11 @@ def create_runtime(
 
     Args:
         binary: CLI binary name (docker/podman). Defaults based on runtime_type.
-        docker_socket: Socket path/URL for the daemon. Defaults from settings.
+        docker_socket: Socket path/URL for the daemon. Defaults to Docker's
+            own ``DOCKER_HOST``, then the DB-backed ``docker_socket`` setting.
         compose_project: Docker/Podman compose project name.
         runtime_type: "docker" | "podman" | "auto". Defaults to
-            ``GATEWAY_CONTAINER_RUNTIME`` env var or "auto".
+            the DB-backed ``container_runtime`` setting.
 
     Returns:
         A ContainerRuntime implementation (DockerContainerRuntime or PodmanContainerRuntime).
@@ -52,7 +54,7 @@ def create_runtime(
 
     if rt_type == "docker":
         bin_name = binary or "docker"
-        sock = docker_socket or settings.docker_socket
+        sock = docker_socket or os.environ.get("DOCKER_HOST") or settings.docker_socket
         return DockerContainerRuntime(
             binary=bin_name,
             docker_socket=sock,
@@ -62,7 +64,7 @@ def create_runtime(
         bin_name = binary or "podman"
         # Default Podman socket for rootless: $XDG_RUNTIME_DIR/podman/podman.sock
         # But we use docker_socket setting for DOCKER_HOST compatibility
-        sock = docker_socket or settings.docker_socket
+        sock = docker_socket or os.environ.get("DOCKER_HOST") or settings.docker_socket
         return PodmanContainerRuntime(
             binary=bin_name,
             docker_socket=sock,
@@ -78,7 +80,7 @@ def create_runtime(
 def get_runtime() -> ContainerRuntime:
     """Get or create the global container runtime instance.
 
-    Uses ``GATEWAY_CONTAINER_RUNTIME`` (docker|podman|auto) to select the backend.
+    Uses the DB-backed ``container_runtime`` setting (docker|podman|auto).
     """
     global _runtime
     if _runtime is None:

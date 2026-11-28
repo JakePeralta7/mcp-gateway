@@ -14,16 +14,19 @@ Running bare metal (uvicorn) the UI is on `http://127.0.0.1:8000` instead.
 ## Prerequisites
 
 - Docker and Docker Compose
-- A `.env` file with OIDC settings (for the default `oauth2` auth mode):
+- A `bootstrap.toml` file next to `docker-compose.yml`:
 
-```env
-GATEWAY_OIDC_ISSUER_URL=https://keycloak.example.com/realms/mcp-gateway
-GATEWAY_OIDC_CLIENT_SECRET=<from keycloak>
-GATEWAY_PUBLIC_BASE_URL=http://localhost:8001
+```bash
+cp bootstrap.toml.example bootstrap.toml
+uv run python -m mcp_gateway.bootstrap --generate  # paste into master_key
 ```
 
-See `.env.example` for all options. For local development with `api_key` mode,
-you can skip the OIDC variables and set `GATEWAY_AGENT_AUTH_MODE=api_key`.
+`bootstrap.toml` contains only the Postgres DSN and the master encryption key.
+Everything else — including ClickHouse, OIDC, auth mode and secrets — is
+configured in the admin UI after the first login.
+
+For local development you can choose `api_key` mode in
+**Settings → Authentication** instead of configuring OIDC.
 
 ## First run walkthrough
 
@@ -40,13 +43,27 @@ Wait for all services to report healthy (`docker compose ps`).
 Open <http://localhost:8001>. You'll be redirected to the bootstrap page.
 Enter a username and password. This creates the first admin user.
 
-### 3. Add an MCP from the catalog
+### 3. Configure the deployment in the UI
+
+Open **Settings** and review the sections. At minimum set:
+
+- **Auth**: `agent_auth_mode` (`api_key` for local testing)
+- **OIDC**: `oidc_client_secret` (write-only) when using OIDC
+- **Audit**: `clickhouse_url` and `clickhouse_database` if they differ from the
+  Compose defaults
+
+Changes are stored in Postgres and audited. Keys marked *restart required* are
+applied on the next app start.
+
+### 4. Add an MCP from the catalog
 
 Navigate to **MCPs → Catalog**. Pick a server (e.g., **Fetch**) and click
 **Add to workspace**. Fill in any required environment variables (for Fetch,
-none are required).
+none are required). Superadmins can also use **Catalog management** on that page
+to create, edit, or delete presets; changes are stored in Postgres and apply
+without a restart.
 
-### 4. Create a workspace and agent
+### 5. Create a workspace and agent
 
 Go to **Workspaces → New**. Create a workspace (e.g., "Production").
 
@@ -57,14 +74,14 @@ Then **Agents → New**:
 
 The API key (`mcpk_...`) is shown **once** — copy it.
 
-### 5. Grant tool access
+### 6. Grant tool access
 
 In **Policies → New**, create a policy:
 - Name: `fetch-policy`
 - Add permission: MCP = Fetch, Tool = `fetch` (or `*` for all)
 - Assign the policy to your agent.
 
-### 6. Test the agent endpoint
+### 7. Test the agent endpoint
 
 ```bash
 curl -X POST http://localhost:8001/mcp/<agent_guid> \

@@ -28,6 +28,12 @@ from mcp_gateway.db.models import TrustedCA
 
 logger = logging.getLogger(__name__)
 
+#: Host-side bundle currently trusted by the gateway's own OIDC HTTP clients.
+#: Set at startup and whenever trusted CAs are added/removed. This is separate
+#: from the manager's container-side path so OIDC calls can resolve it at
+#: request time (routes are built before the lifespan loads the DB).
+_gateway_ca_bundle: str | None = None
+
 #: Where the bundle lives inside MCP containers. Deliberately neutral: it does
 #: not shadow distro-managed stores like /etc/ssl/certs/ or /etc/ssl/cert.pem.
 CONTAINER_CA_PATH = "/etc/mcp-gateway/ca-bundle.pem"
@@ -47,9 +53,9 @@ _TRUST_ENV_KEYS = (
 def default_bundle_path() -> Path:
     """Host path of the generated bundle.
 
-    Volume mode (``GATEWAY_CA_BUNDLE_VOLUME``) writes into the shared volume
-    mounted at ``/etc/mcp-gateway``; otherwise an explicit
-    ``GATEWAY_CA_BUNDLE_PATH`` or the platform temp dir is used.
+    Volume mode (``ca_bundle_volume`` in Settings) writes into the shared volume
+    mounted at ``/etc/mcp-gateway``; otherwise an explicit ``ca_bundle_path`` or
+    the platform temp dir is used.
     """
     if settings.ca_bundle_volume:
         return Path(CONTAINER_CA_DIR) / "ca-bundle.pem"
@@ -107,3 +113,20 @@ async def refresh_ca_bundle(db: AsyncSession) -> str | None:
     """Re-query the TrustedCA table and rewrite the host-side bundle."""
     cas = (await db.execute(select(TrustedCA))).scalars().all()
     return write_ca_bundle(cas)
+
+
+def set_gateway_ca_bundle(path: str | None) -> None:
+    """Remember the bundle used by the gateway's own OIDC/JWKS TLS clients."""
+    global _gateway_ca_bundle
+    _gateway_ca_bundle = path
+
+
+def oidc_ssl_verify() -> bool | str:
+    """TLS verification for the gateway's OIDC HTTP clients.
+
+    Trusted CAs from the database are honoured for login, token exchange and
+    AS metadata too, not just for JWT/JWKS validation and MCP containers. A
+    bundle path is returned when one is active; otherwise the configured
+    boolean applies.
+    """
+    return _gateway_ca_bundle or settings.oidc_ssl_verify

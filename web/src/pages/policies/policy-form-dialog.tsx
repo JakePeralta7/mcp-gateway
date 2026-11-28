@@ -2,11 +2,12 @@ import { Lock, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAgents, useCreatePolicy, useMcps, useUpdatePolicy } from "../../api/hooks";
 import type { McpOut, PolicyOut } from "../../api/types";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { Field, Input, Select, Textarea } from "../../components/ui/field";
-import { FormFooter, FormSection, RemoveButton } from "../../components/ui/form";
-import { Switch } from "../../components/ui/switch";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Field, Input, Select, Textarea } from "@ui";
+import { FormFooter, FormSection, RemoveButton } from "@ui";
+import { Switch } from "@ui";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
 import { cn, errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
@@ -59,7 +60,8 @@ export function PolicyFormDialog({
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validation = validateDraft(draft);
+    const mcpNames = new Map((mcps.data ?? []).map((m) => [m.id, m.name]));
+    const validation = validateDraft(draft, mcpNames);
     if (validation) {
       setError(validation);
       return;
@@ -107,16 +109,18 @@ export function PolicyFormDialog({
 
         <FormSection title="General">
           <div className="space-y-4">
-            <Field label="Name">
+            <Field label="Name" htmlFor="policy-name">
               <Input
+                id="policy-name"
                 value={draft.name}
                 onChange={(e) => patch({ name: e.target.value })}
                 placeholder="Data Exporter"
                 disabled={saving}
               />
             </Field>
-            <Field label="Description" hint="Describe the purpose of this policy.">
+            <Field label="Description" htmlFor="policy-description" hint="Describe the purpose of this policy.">
               <Textarea
+                id="policy-description"
                 value={draft.description}
                 onChange={(e) => patch({ description: e.target.value })}
                 placeholder="Agents that can export data. Requires admin approval for sensitive operations."
@@ -139,7 +143,18 @@ export function PolicyFormDialog({
                   (m) => !draft.perms.some((p) => p.mcpId === m.id),
                 );
                 if (next) {
-                  patch({ perms: [...draft.perms, { mcpId: next.id, toolNames: [], requiresHitl: false }] });
+                  patch({
+                    perms: [
+                      ...draft.perms,
+                      {
+                        mcpId: next.id,
+                        toolNames: [],
+                        allTools: false,
+                        requiresHitl: false,
+                        hitlOverrides: {},
+                      },
+                    ],
+                  });
                 }
               }}
               disabled={saving || !mcps.data?.length || draft.perms.length >= (mcps.data?.length ?? 0)}
@@ -149,7 +164,13 @@ export function PolicyFormDialog({
             </Button>
           }
         >
-          {mcps.isLoading ? (
+          {mcps.isError ? (
+            <ApiErrorView
+              error={mcps.error}
+              title="Could not load MCPs"
+              onRetry={() => mcps.refetch()}
+            />
+          ) : mcps.isLoading ? (
             <p className="text-sm text-fg-muted">Loading MCPs...</p>
           ) : !mcps.data?.length ? (
             <p className="text-sm text-fg-muted">No MCPs available. Create an MCP first.</p>
@@ -166,13 +187,17 @@ export function PolicyFormDialog({
                 return (
                   <div key={index} className="rounded-md border border-border-default bg-bg-muted p-4">
                     <div className="mb-3 flex items-end gap-2">
-                      <Field label={index === 0 ? "MCP" : ""} className="flex-1">
+                      <Field label={index === 0 ? "MCP" : ""} htmlFor={`policy-mcp-${index}`} className="flex-1">
                         <Select
+                          id={`policy-mcp-${index}`}
                           value={perm.mcpId.toString()}
                           onChange={(e) =>
                             patchPerm(index, {
                               mcpId: parseInt(e.target.value),
                               toolNames: [],
+                              allTools: false,
+                              requiresHitl: false,
+                              hitlOverrides: {},
                             })
                           }
                           disabled={saving}
@@ -195,21 +220,60 @@ export function PolicyFormDialog({
                     <div className="space-y-3">
                       <Field label="Tools">
                         <ToolMultiSelect
+                          aria-label={`Tools for ${mcpById(perm.mcpId)?.name ?? "MCP"}`}
                           tools={toolsFor(perm.mcpId)}
                           value={perm.toolNames}
-                          onChange={(toolNames) => patchPerm(index, { toolNames })}
+                          allTools={perm.allTools}
+                          onChange={(toolNames, allTools) => patchPerm(index, { toolNames, allTools })}
                           disabled={saving || !mcpById(perm.mcpId)}
                         />
                       </Field>
                       <div className="flex items-center gap-2">
                         <Switch
+                          aria-label="Require human-in-the-loop approval"
                           checked={perm.requiresHitl}
                           onCheckedChange={(requiresHitl) => patchPerm(index, { requiresHitl })}
                           disabled={saving}
                         />
                         <Lock className="h-4 w-4 text-danger-500" />
-                        <span className="text-sm text-fg">Require Human-in-the-Loop approval</span>
+                        <span className="text-sm text-fg">
+                          Require Human-in-the-Loop approval for all selected tools
+                        </span>
                       </div>
+                      {perm.allTools && perm.requiresHitl ? (
+                        <p className="text-xs text-fg-muted">
+                          With all tools selected, every tool requires approval; per-tool
+                          exemptions are not supported.
+                        </p>
+                      ) : null}
+                      {!perm.allTools && perm.toolNames.length > 0 ? (
+                        <div className="space-y-1 rounded-md border border-border-default bg-bg-inset p-2">
+                          <p className="px-1 text-xs text-fg-muted">
+                            Per-tool approval overrides (otherwise follow the switch above):
+                          </p>
+                          {perm.toolNames.map((tool) => {
+                            const checked = perm.hitlOverrides[tool] ?? perm.requiresHitl;
+                            return (
+                              <label
+                                key={tool}
+                                className="flex items-center justify-between gap-2 rounded px-1 py-1 text-sm text-fg"
+                              >
+                                <span className="truncate font-mono text-xs">{tool}</span>
+                                <Switch
+                                  aria-label={`Require approval for ${tool}`}
+                                  checked={checked}
+                                  onCheckedChange={(value) =>
+                                    patchPerm(index, {
+                                      hitlOverrides: { ...perm.hitlOverrides, [tool]: value },
+                                    })
+                                  }
+                                  disabled={saving}
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -242,16 +306,18 @@ export function PolicyFormDialog({
               <div className="space-y-3">
                 {draft.allowedIps.map((ip, index) => (
                   <div key={index} className="flex items-end gap-2">
-                    <Field label={index === 0 ? "Label" : ""} className="flex-1">
+                    <Field label={index === 0 ? "Label" : ""} htmlFor={`policy-ip-label-${index}`} className="flex-1">
                       <Input
+                        id={`policy-ip-label-${index}`}
                         value={ip.label}
                         onChange={(e) => patchIp(index, { label: e.target.value })}
                         placeholder="Corporate VPN"
                         disabled={saving}
                       />
                     </Field>
-                    <Field label={index === 0 ? "CIDR" : ""} className="flex-1">
+                    <Field label={index === 0 ? "CIDR" : ""} htmlFor={`policy-ip-cidr-${index}`} className="flex-1">
                       <Input
+                        id={`policy-ip-cidr-${index}`}
                         value={ip.cidr}
                         onChange={(e) => patchIp(index, { cidr: e.target.value })}
                         placeholder="10.0.0.0/8"
@@ -292,7 +358,13 @@ export function PolicyFormDialog({
 
         <FormSection title="Assigned Agents" icon={<Users className="mr-1 inline h-4 w-4" />}>
           <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-md border border-border-default bg-bg-inset p-2">
-            {(agents.data ?? []).length === 0 ? (
+            {agents.isError ? (
+              <ApiErrorView
+                error={agents.error}
+                title="Could not load agents"
+                onRetry={() => agents.refetch()}
+              />
+            ) : (agents.data ?? []).length === 0 ? (
               <p className="px-2 py-3 text-center text-xs text-fg-subtle">
                 No agents in this workspace yet.
               </p>
@@ -342,9 +414,11 @@ export function PolicyFormDialog({
         <FormSection title="HITL Webhook">
           <Field
             label="Webhook URL"
+            htmlFor="policy-webhook-url"
             hint="URL to send approval requests for tools marked with HITL."
           >
             <Input
+              id="policy-webhook-url"
               value={draft.hitlWebhookUrl}
               onChange={(e) => patch({ hitlWebhookUrl: e.target.value })}
               placeholder="https://your-approval-system.com/webhook"

@@ -689,10 +689,9 @@ class TestConfigDefaults:
     """M6: Secure defaults in config.py and docker-compose.yml."""
 
     def test_oidc_ssl_verify_default_in_code_is_true(self) -> None:
-        """OIDC_SSL_VERIFY defaults to true in config (dev .env can override for localhost)."""
+        """OIDC TLS verification defaults to true in the boot contract."""
         from mcp_gateway.config import Settings
 
-        # Fresh settings instance without loading .env should default to True
         s = Settings(_env_file=None)  # type: ignore
         assert s.oidc_ssl_verify is True
 
@@ -708,7 +707,6 @@ class TestConfigDefaults:
         """Settings has session_cookie_secure field."""
         from mcp_gateway.config import settings
 
-        # Verify field exists (may be True or False depending on env)
         assert hasattr(settings, "session_cookie_secure")
 
     def test_settings_pydantic_version_modern(self) -> None:
@@ -721,10 +719,9 @@ class TestConfigDefaults:
         assert issubclass(Settings, BaseSettings)
 
     def test_database_url_not_embedded_in_code(self) -> None:
-        """Database URL comes from env, not hardcoded."""
+        """Database URL comes from the bootstrap contract, not hardcoded credentials."""
         from mcp_gateway.config import settings
 
-        # If set, it should reference env or be localhost
         if settings.database_url:
             assert "admin:password" not in settings.database_url.lower()
 
@@ -744,13 +741,9 @@ class TestComposeSecurityContext:
             with open(compose_file) as f:
                 yaml.safe_load(f)
 
-    def test_dotenv_example_documents_security_settings(self) -> None:
-        """.env.example includes OIDC_SSL_VERIFY and other security vars."""
-        env_example = pathlib.Path(".env.example")
-        if env_example.exists():
-            content = env_example.read_text()
-            # Should mention OIDC SSL or similar security var
-            assert "GATEWAY_" in content or "oidc" in content.lower()
+    def test_no_dotenv_example_is_shipped(self) -> None:
+        """Application settings are DB-only; no dotenv example is authoritative."""
+        assert not pathlib.Path(".env.example").exists()
 
 
 # =============================================================================
@@ -761,15 +754,14 @@ class TestComposeSecurityContext:
 class TestConfigValidation:
     """Config loading and validation."""
 
-    def test_settings_load_from_env(self) -> None:
-        """Settings can be loaded from environment variables."""
+    def test_settings_boot_contract_loads(self) -> None:
+        """Settings load from the bootstrap contract without env overrides."""
         from mcp_gateway.config import settings
 
-        # Should not raise
         assert settings is not None
 
     def test_approval_secret_setting_exists(self) -> None:
-        """GATEWAY_APPROVAL_SECRET setting is defined."""
+        """The approval signing secret registry entry exists."""
         from mcp_gateway.config import settings
 
         # Should be a string (possibly empty)

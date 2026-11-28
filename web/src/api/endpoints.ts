@@ -10,6 +10,12 @@ import type {
   AuditResponse,
   BootstrapStatusOut,
   CacheStats,
+  CatalogListOut,
+  CatalogMutationOut,
+  CompleteSetupIn,
+  CompleteSetupOut,
+  ConfigListOut,
+  ConfigUpdateOut,
   ContainerLogsResult,
   GroupIn,
   GroupMemberIn,
@@ -31,6 +37,7 @@ import type {
   SessionUserOut,
   SettingIn,
   SettingOut,
+  SetupStatusOut,
   TrustedCAIn,
   TrustedCAOut,
   TrustedCADetailOut,
@@ -45,6 +52,17 @@ import type {
 
 export async function bootstrapStatus(): Promise<BootstrapStatusOut> {
   return apiFetch("/api/admin/bootstrap-status");
+}
+
+export async function setupStatus(): Promise<SetupStatusOut> {
+  return apiFetch("/api/setup/status");
+}
+
+export async function completeSetup(body: CompleteSetupIn): Promise<CompleteSetupOut> {
+  return apiFetch("/api/setup/complete", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function bootstrap(username: string, password: string): Promise<AdminUserOut> {
@@ -143,6 +161,46 @@ export async function listMcpCatalog(): Promise<McpCatalogEntryOut[]> {
 
 export async function getMcpCatalogEntry(key: string): Promise<McpCatalogEntryOut> {
   return apiFetch(`/api/admin/mcps/catalog/${key}`);
+}
+
+// --- Admin catalog management (Postgres-backed) ---
+
+export async function listAdminCatalog(): Promise<CatalogListOut> {
+  return apiFetch("/api/admin/mcp-catalog");
+}
+
+export async function createCatalogEntry(
+  entry: McpCatalogEntryOut,
+  expectedRevision: number,
+): Promise<CatalogMutationOut> {
+  const query = `?expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog${query}`, {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
+}
+
+export async function updateCatalogEntry(
+  key: string,
+  entry: McpCatalogEntryOut,
+  expectedRevision: number,
+): Promise<CatalogMutationOut> {
+  const query = `?expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}${query}`, {
+    method: "PUT",
+    body: JSON.stringify(entry),
+  });
+}
+
+export async function deleteCatalogEntry(key: string, expectedRevision: number): Promise<void> {
+  const query = `?expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}${query}`, {
+    method: "DELETE",
+  });
+}
+
+export async function reloadCatalog(): Promise<{ revision: number }> {
+  return apiFetch("/api/admin/mcp-catalog/reload", { method: "POST" });
 }
 
 export async function listPolicies(workspaceId: number): Promise<PolicyOut[]> {
@@ -328,6 +386,10 @@ export async function listMyWorkspaces(): Promise<WorkspaceOut[]> {
   return apiFetch("/api/workspaces");
 }
 
+export async function createUserWorkspace(body: WorkspaceIn): Promise<WorkspaceOut> {
+  return apiFetch("/api/workspaces", { method: "POST", body: JSON.stringify(body) });
+}
+
 export async function listInvitableUsers(workspaceId: number): Promise<InvitableUserOut[]> {
   return apiFetch(`/api/workspaces/${workspaceId}/invitable-users`);
 }
@@ -468,4 +530,45 @@ export async function updateSetting(key: string, body: SettingIn): Promise<Setti
     method: "PUT",
     body: JSON.stringify(body),
   });
+}
+
+// --- DB-backed application config (single source of truth) ---
+
+export async function listConfig(): Promise<ConfigListOut> {
+  return apiFetch("/api/admin/config");
+}
+
+export async function updateConfig(body: {
+  changes: Record<string, unknown>;
+  expected_revision: number;
+}): Promise<ConfigUpdateOut> {
+  return apiFetch("/api/admin/config", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function setConfigSecret(
+  key: string,
+  value: string,
+  expectedRevision: number,
+): Promise<ConfigUpdateOut> {
+  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    body: JSON.stringify({ value, expected_revision: expectedRevision }),
+  });
+}
+
+export async function clearConfigSecret(
+  key: string,
+  expectedRevision: number,
+): Promise<ConfigUpdateOut> {
+  const query = `?expected_revision=${encodeURIComponent(expectedRevision)}`;
+  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}${query}`, {
+    method: "DELETE",
+  });
+}
+
+export async function reloadConfig(): Promise<{ revision: number }> {
+  return apiFetch("/api/admin/config/reload", { method: "POST" });
 }

@@ -34,6 +34,8 @@ def test_cache_stats(client: TestClient) -> None:
     assert resp.status_code == 200
     data = resp.json()
     assert "entries" in data
+    assert data["hits"] >= 0
+    assert data["misses"] >= 0
 
 
 def test_cache_flush(client: TestClient) -> None:

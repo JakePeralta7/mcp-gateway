@@ -47,5 +47,9 @@ class WorkspaceMemberOut(BaseModel):
     email: str | None
     role: str
     joined_at: datetime
+    # Set when the membership was materialised by a shared group. Such rows are
+    # managed by group sync and must not be edited/removed individually.
+    source_group_id: int | None = None
+    source_group_name: str | None = None
 
     model_config = {"from_attributes": True}

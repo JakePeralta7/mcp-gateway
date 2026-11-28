@@ -1,8 +1,8 @@
 """Container runtime abstraction for MCP containers.
 
 Provides a common interface (:class:`ContainerRuntime`) with implementations
-for Docker and Podman. The runtime is selected via ``GATEWAY_CONTAINER_RUNTIME``
-(docker|podman|auto).
+for Docker and Podman. The runtime is selected by the ``container_runtime``
+setting in **Settings** (docker|podman|auto).
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from .base import (
     ContainerConfig,
     ContainerMount,
     ContainerRuntime,
+    ContainerRuntimeTimeout,
     ContainerStartFailed,
     ContainerStatus,
     ContainerVolume,
@@ -40,6 +41,7 @@ __all__ = [
     "ImagePullFailed",
     "McpEndpointNotReady",
     "PullPolicy",
+    "ContainerRuntimeTimeout",
     "ContainerStartFailed",
     "env_file_paths",
     "runs_in_container",

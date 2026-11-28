@@ -44,34 +44,64 @@ async def main():
             # Call a tool: result = await session.call_tool("workspace__mcp__tool", {...})
 ```
 
-## OIDC mode (shipped compose default)
+## OIDC mode
 
-The shipped compose uses Keycloak. Agents are created with `auth_type=oidc`
-and the JWT `preferred_username` must match the agent owner's username.
-
-### Agent configuration
-
-```env
-MCP_GATEWAY_URL=http://localhost:8001/mcp/<agent_guid>
-OIDC_ISSUER_URL=https://keycloak.example.com/realms/mcp-gateway
-OIDC_CLIENT_ID=mcp-gateway
-OIDC_CLIENT_SECRET=<from keycloak>
-OIDC_SCOPES=openid profile email
-```
+API keys are the shipped compose default. To use OIDC, set
+`agent_auth_mode=oauth2` in **Settings → Authentication** and restart the gateway.
+Agents
+have `auth_type=oidc` and bind to the owner's immutable provider `sub` claim.
 
 The gateway publishes [RFC 9728 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728.html)
 at `/.well-known/oauth-protected-resource`, so compliant MCP clients can
-discover the authorization server automatically.
+discover the authorization server automatically. JWKS, authorization and token
+URLs are read from the issuer's `/.well-known/openid-configuration` document.
 
-### AS facade (avoids per-connection Keycloak clients)
+### AS facade (avoids per-connection provider clients)
 
-When `GATEWAY_OIDC_CLIENT_ID` is set, the gateway acts as an **Authorization
+When `oidc_client_id` is set, the gateway acts as an **Authorization
 Server facade**:
 - Dynamic Client Registration (DCR) is intercepted at `/oauth/register`
-- `/oauth/authorize` and `/oauth/token` are proxied to Keycloak
+- `/oauth/authorize` and `/oauth/token` are proxied to the issuer using its
+  discovered endpoints
 - All MCP clients use the same pre-registered `client_id`
+- Redirect URIs must exactly match `oidc_agent_redirect_uri` (HTTPS, or RFC 8252
+  loopback HTTP); DCR never reflects client-supplied URIs. Admin UI login keeps
+  its own `oidc_redirect_uri`.
+- Authorization requests require `response_type=code`, `state` and PKCE `S256`;
+  the token exchange requires a matching `code_verifier` and redirect URI
+- `/oauth/register` and `/oauth/token` are rate-limited (5 requests / 60s)
 
-This avoids creating a new Keycloak client for every agent connection.
+Register both user-facing callbacks plus `<public_base_url>/oauth/callback`
+(the facade's upstream callback) with the provider client. The facade rewrites
+the provider's RFC 9207 `iss` to the gateway issuer before forwarding the code
+to the client's loopback callback.
+
+For OpenCode, use a fixed loopback port that matches `oidc_agent_redirect_uri`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "mcp-gateway": {
+        "type": "remote",
+        "url": "http://localhost:8001/mcp/<agent_guid>",
+        "oauth": {
+          "client_id": "mcp-gateway",
+          "redirect_uri": "http://127.0.0.1:19876/callback",
+          "callback_port": 19876,
+          "scope": "openid profile email"
+        }
+      }
+    }
+  }
+}
+```
+
+Run `opencode mcp auth mcp-gateway` (or `/mcps`) to sign in.
+
+This avoids creating a new provider client for every agent connection and
+prevents the facade from becoming an open redirect or confused deputy.
 
 ## Connection details
 
@@ -90,7 +120,9 @@ This avoids creating a new Keycloak client for every agent connection.
 | `401 Missing bearer token` | No `Authorization` header | Include the API key or OIDC token |
 | `401 Invalid credentials` | Wrong key / expired token | Rotate the API key or re-authenticate |
 | `404` | Wrong agent GUID | Check the agent GUID in the UI |
-| `403` (OIDC) | `preferred_username` mismatch | Ensure JWT username = agent owner username |
+| `401 Invalid credentials` (OIDC) | JWT `sub` does not match the agent/owner subject | Check `oidc_subject` on the agent and owner; re-login if needed |
+| OAuth setup fails with an HTML parse error | PRM/metadata route missing — `oauth2` mode not enabled | Set `agent_auth_mode=oauth2` and restart |
+| `redirect_uri is not allowed` | MCP client callback differs from `oidc_agent_redirect_uri` | Match the URI and port in both the gateway and MCP client |
 
 ## See also
 

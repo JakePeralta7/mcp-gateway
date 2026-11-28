@@ -51,9 +51,12 @@ class McpHandle:
     finished_at: float | None = None
     last_seen: float | None = None
     reconnect_at: float | None = None
+    attempts: int = 0
     slug: str = ""
     ws_slug: str = ""
     container_name: str = ""
+    # Captured at first launch so MCP/workspace renames keep the same data.
+    volume_name: str = ""
     container_status: str | None = None
     _task: asyncio.Task[Any] | None = None
     _stop: asyncio.Event = field(default_factory=asyncio.Event)

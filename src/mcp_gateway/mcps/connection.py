@@ -42,6 +42,7 @@ from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerStartFailed,
     McpEndpointNotReady,
+    env_file_paths,
     runs_in_container,
 )
 from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
@@ -124,12 +125,14 @@ class McpConnection(ABC):
         ws_slug: str = "",
         *,
         ca_bundle_path: str | None = None,
+        skip_preflight: bool = False,
     ) -> None:
         self.runtime = runtime
         self.cfg = cfg
         self.name = name
         self.ws_slug = ws_slug
         self.ca_bundle_path = ca_bundle_path
+        self.skip_preflight = skip_preflight
 
     @asynccontextmanager
     async def connect(self) -> AsyncIterator[ConnectionResult]:
@@ -138,7 +141,8 @@ class McpConnection(ABC):
         The transport and session stay open for the duration of the ``async
         with`` block and are torn down on exit.
         """
-        await self._preflight()
+        if not self.skip_preflight:
+            await self._preflight()
         await self._ensure_image()
         self._validate_transport()
         async with self._open_transport() as (read, write):
@@ -228,20 +232,52 @@ class StdioMcpConnection(McpConnection):
             with self._timed_phase("run"):
                 await self.runtime.remove(self.name)
                 argv = self.runtime.run_argv(self.cfg, self.name)
+                paths = env_file_paths(argv)
                 params = StdioServerParameters(
                     command=argv[0],
                     args=argv[1:] if len(argv) > 1 else [],
-                    env={**scrub_gateway_env(), **resolve_env(self.cfg.env)},
+                    # Secrets are delivered via the private --env-file; do not
+                    # duplicate them into the CLI child's environment.
+                    env=scrub_gateway_env(),
                 )
-                streams = await stack.enter_async_context(stdio_client(params))
-                # docker only reads the env file while creating the container, so
-                # it can be cleaned up as soon as the child has started.
-                await self.runtime.cleanup_env_files()
+                try:
+                    streams = await stack.enter_async_context(stdio_client(params))
+                except BaseException:
+                    await self.runtime.cleanup_env_files(paths)
+                    raise
+                # Schedule env-file cleanup for when the transport context exits.
+                # The docker CLI reads the file during container creation, which
+                # happens inside stdio_client. We must not delete it until the
+                # transport is fully torn down.
+                stack.push_async_callback(self.runtime.cleanup_env_files, paths)
             yield streams[0], streams[1]
 
 
 class HttpMcpConnection(McpConnection):
     """MCP connection over Streamable HTTP transport."""
+
+    def __init__(
+        self,
+        runtime: DockerContainerRuntime,
+        cfg: ContainerConfig,
+        name: str,
+        ws_slug: str = "",
+        *,
+        ca_bundle_path: str | None = None,
+        skip_preflight: bool = False,
+        address_mode: str = "auto",
+        in_container: bool | None = None,
+    ) -> None:
+        super().__init__(
+            runtime,
+            cfg,
+            name,
+            ws_slug,
+            ca_bundle_path=ca_bundle_path,
+            skip_preflight=skip_preflight,
+        )
+        self.address_mode = address_mode
+        self.in_container = runs_in_container() if in_container is None else in_container
 
     def _validate_transport(self) -> None:
         if self.cfg.http is None:
@@ -260,8 +296,16 @@ class HttpMcpConnection(McpConnection):
                     cfg = cfg.model_copy(
                         update={"http": cfg.http.model_copy(update={"publish": True})}
                     )
-                await self.runtime.start(cfg, self.name)
-                await self.runtime.cleanup_env_files()
+                # Names are deterministic; a container left behind by a failed
+                # attempt would make the next `docker run --name` fail forever.
+                await self.runtime.remove(self.name)
+                paths = await self.runtime.start(cfg, self.name)
+                # The detached container outlives `start()`. Register cleanup on
+                # the transport stack so readiness/initialize failures, watchdogs
+                # and deliberate disconnects all remove it exactly once.
+                stack.push_async_callback(self.runtime.remove, self.name)
+                # The container has already read its env file at this point.
+                stack.push_async_callback(self.runtime.cleanup_env_files, paths)
                 endpoint = await self._resolve_endpoint(cfg)
                 await self._wait_for_endpoint(endpoint)
             client = await stack.enter_async_context(self._http_client(cfg))
@@ -271,7 +315,13 @@ class HttpMcpConnection(McpConnection):
             yield streams[0], streams[1]
 
     async def _resolve_endpoint(self, cfg: ContainerConfig) -> str:
-        return await resolve_http_endpoint(self.runtime, cfg, self.name)
+        return await resolve_http_endpoint(
+            self.runtime,
+            cfg,
+            self.name,
+            address_mode=self.address_mode,
+            in_container=self.in_container,
+        )
 
     def _http_client(self, cfg: ContainerConfig) -> httpx.AsyncClient:
         http = cfg.http
@@ -307,15 +357,28 @@ class HttpMcpConnection(McpConnection):
                     f"connections on {endpoint}"
                 )
             try:
-                _, writer = await asyncio.open_connection(host, port)
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise McpEndpointNotReady(
-                        f"MCP endpoint {endpoint} did not accept connections within {timeout:g}s"
-                    ) from None
-                await asyncio.sleep(interval)
-                continue
-            writer.close()
-            with suppress(OSError):
-                await writer.wait_closed()
-            return
+                reader, writer = await asyncio.open_connection(host, port)
+                try:
+                    # TCP accept alone is not readiness: a proxy or a half-started
+                    # server can accept before the MCP endpoint can serve.
+                    request = (
+                        f"GET {parts.path or '/'} HTTP/1.1\r\n"
+                        f"Host: {host}:{port}\r\n"
+                        "Connection: close\r\n\r\n"
+                    ).encode()
+                    writer.write(request)
+                    await asyncio.wait_for(writer.drain(), timeout=2.0)
+                    head = await asyncio.wait_for(reader.read(64), timeout=2.0)
+                finally:
+                    writer.close()
+                    with suppress(OSError):
+                        await writer.wait_closed()
+            except (OSError, TimeoutError):
+                head = b""
+            if head.startswith(b"HTTP/"):
+                return
+            if time.monotonic() >= deadline:
+                raise McpEndpointNotReady(
+                    f"MCP endpoint {endpoint} did not answer HTTP requests within {timeout:g}s"
+                ) from None
+            await asyncio.sleep(interval)

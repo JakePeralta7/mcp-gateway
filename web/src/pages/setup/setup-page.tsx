@@ -1,14 +1,135 @@
-import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { useBootstrap } from "../../api/hooks";
-import { errorDetail } from "../../lib/utils";
-import { useToast } from "../../components/ui/toast";
-import { Button } from "../../components/ui/button";
-import { Field, Input } from "../../components/ui/field";
+import { useQueryClient } from "@tanstack/react-query";
+import { Navigate, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import {
+  QUERY_KEYS,
+  useBootstrap,
+  useBootstrapStatus,
+  useCompleteSetup,
+  useConfig,
+  useMe,
+  useSetConfigSecret,
+  useSetupStatus,
+  useUpdateConfig,
+} from "../../api/hooks";
+import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import { AuthLayout } from "../../components/layout/auth-layout";
+import { ConfigField, validateConfigValue } from "../../components/config/config-field";
+import { Button } from "@ui";
+import { ConflictPanel, ApiErrorView } from "@ui";
+import { Field, Input } from "@ui";
+import { Spinner } from "@ui";
+import { RevisionBadge } from "@ui";
+import { useToast } from "../../components/ui/toast";
+import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
+
+const GENERAL_KEYS = ["app_name", "public_base_url", "log_level", "session_cookie_secure"];
+const AUTH_KEYS = ["agent_auth_mode", "session_ttl_hours"];
+const OIDC_KEYS = [
+  "oidc_issuer_url",
+  "oidc_audience",
+  "oidc_role_claim",
+  "oidc_client_id",
+  "oidc_redirect_uri",
+  "oidc_agent_redirect_uri",
+  "oidc_ssl_verify",
+];
+const AUDIT_KEYS = ["clickhouse_url", "clickhouse_database"];
+const SECRET_KEYS = ["oidc_client_secret", "webhook_secret"];
+
+type Step = 0 | 1 | 2;
 
 export function SetupPage() {
+  const [reviewStep, setReviewStep] = useState<Step | null>(null);
+  const [revision, setRevision] = useState<number | null>(null);
+  const status = useSetupStatus();
+  const bootstrapStatus = useBootstrapStatus();
+  const me = useMe();
+
+  if (status.isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+
+  if (status.isError) {
+    return (
+      <AuthLayout title="Set up mcp-gateway" subtitle="Checking setup status">
+        <ApiErrorView error={status.error} title="Could not check setup status" onRetry={() => void status.refetch()} />
+      </AuthLayout>
+    );
+  }
+
+  // The authoritative wizard step comes from the server, so a refresh after the
+  // admin was created resumes at configuration instead of dead-ending.
+  const needsAdmin = status.data?.needs_admin ?? true;
+  const completed = status.data?.setup_completed ?? false;
+
+  // /setup is an auth page, but the config steps need an admin session. If the
+  // admin was created elsewhere and this browser is signed out, send the user
+  // to /login instead of rendering a form that would just 401.
+  if (!needsAdmin && !completed && !me.isLoading && me.data == null) {
+    return <Navigate to="/login" replace />;
+  }
+
+  const step: Step = reviewStep ?? (needsAdmin ? 0 : completed ? 2 : 1);
+
+  const goToConfig = () => {
+    setReviewStep(1);
+  };
+
+  const resumeAfterBootstrap = async () => {
+    await Promise.all([status.refetch(), bootstrapStatus.refetch()]);
+    goToConfig();
+  };
+
+  if (step === 0) {
+    return <AdminStep onCreated={goToConfig} onAlreadyBootstrapped={() => void resumeAfterBootstrap()} />;
+  }
+
+  if (step === 1) {
+    return (
+      <ConfigStep
+        revision={revision}
+        onRevisionChange={setRevision}
+        onSaved={(nextRevision) => {
+          setRevision(nextRevision);
+          setReviewStep(2);
+        }}
+      />
+    );
+  }
+
+  if (completed && reviewStep === null) {
+    return <SetupComplete />;
+  }
+
+  return <FinishStep revision={revision} onReview={(next) => { setRevision(next); setReviewStep(1); }} />;
+}
+
+function SetupComplete() {
   const navigate = useNavigate();
+  return (
+    <AuthLayout title="Setup complete" subtitle="mcp-gateway is ready">
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-fg-muted">
+          First-run setup is already finished. Continue to the dashboard or change settings later.
+        </p>
+        <Button onClick={() => navigate({ to: "/" })}>Go to dashboard</Button>
+      </div>
+    </AuthLayout>
+  );
+}
+
+function AdminStep({
+  onCreated,
+  onAlreadyBootstrapped,
+}: {
+  onCreated: () => void;
+  onAlreadyBootstrapped: () => void;
+}) {
   const { toast } = useToast();
   const bootstrap = useBootstrap();
   const [username, setUsername] = useState("");
@@ -19,7 +140,6 @@ export function SetupPage() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
     if (username.trim().length < 2) {
       setError("Username must be at least 2 characters.");
       return;
@@ -36,21 +156,30 @@ export function SetupPage() {
       setError("Passwords do not match.");
       return;
     }
-
     try {
       await bootstrap.mutateAsync({ username: username.trim(), password });
       toast("success", "Admin account created");
-      navigate({ to: "/login" });
+      // Bootstrap issues an admin session, so the next step can save config.
+      onCreated();
     } catch (err) {
-      setError(errorDetail(err));
+      if (isConflict(err) || isNotFound(err) || errorDetail(err).includes("already_bootstrapped")) {
+        // Another replica (or a refreshed tab) created the admin first.
+        onAlreadyBootstrapped();
+        return;
+      }
+      setError(formatApiError(err).message);
     }
   };
 
   return (
-    <AuthLayout title="Set up mcp-gateway" subtitle="Create the first admin account">
+    <AuthLayout
+      title="Set up mcp-gateway"
+      subtitle="Step 1 of 3 – Create the first admin account"
+    >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <Field label="Username">
+        <Field label="Username" htmlFor="setup-username">
           <Input
+            id="setup-username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
@@ -58,27 +187,259 @@ export function SetupPage() {
             autoFocus
           />
         </Field>
-        <Field label="Password" hint="At least 8 characters">
+        <Field label="Password" htmlFor="setup-password" hint="At least 8 characters">
           <Input
+            id="setup-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="new-password"
           />
         </Field>
-        <Field label="Confirm password">
+        <Field label="Confirm password" htmlFor="setup-confirm">
           <Input
+            id="setup-confirm"
             type="password"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             autoComplete="new-password"
           />
         </Field>
-        {error ? <p className="text-xs text-danger-500">{error}</p> : null}
+        {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
         <Button type="submit" loading={bootstrap.isPending} className="mt-1">
           Create admin account
         </Button>
       </form>
+    </AuthLayout>
+  );
+}
+
+function ConfigStep({
+  revision,
+  onRevisionChange,
+  onSaved,
+}: {
+  revision: number | null;
+  onRevisionChange: (revision: number) => void;
+  onSaved: (revision: number) => void;
+}) {
+  const config = useConfig();
+  const update = useUpdateConfig();
+  const setSecret = useSetConfigSecret();
+  const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [secretDraft, setSecretDraft] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [initialised, setInitialised] = useState(false);
+
+  const seedFrom = (data: ConfigListOut) => {
+    const next: Record<string, unknown> = {};
+    for (const entry of data.entries) {
+      if (!entry.secret) next[entry.key] = entry.value;
+    }
+    setDraft(next);
+    setSecretDraft({});
+    setFieldErrors({});
+    setInitialised(true);
+  };
+
+  useEffect(() => {
+    if (!config.data || initialised) return;
+    seedFrom(config.data);
+  }, [config.data, initialised]);
+
+  const entries = useMemo(
+    () => new Map((config.data?.entries ?? []).map((entry) => [entry.key, entry])),
+    [config.data],
+  );
+  const mode = String(draft.agent_auth_mode ?? "api_key");
+  const visibleNonSecrets = [
+    ...GENERAL_KEYS,
+    ...AUTH_KEYS,
+    ...(mode === "oauth2" ? OIDC_KEYS : []),
+    ...AUDIT_KEYS,
+  ]
+    .map((key) => entries.get(key))
+    .filter((entry): entry is ConfigEntryOut => Boolean(entry));
+  const visibleSecrets = (mode === "oauth2" ? SECRET_KEYS : ["webhook_secret"])
+    .map((key) => entries.get(key))
+    .filter((entry): entry is ConfigEntryOut => Boolean(entry));
+
+  // Each phase commits independently, so a later conflict leaves earlier
+  // writes in place. Report exactly what was applied instead of pretending
+  // everything was discarded.
+  const reseedAfterConflict = async (applied: string[]) => {
+    const fresh = await config.refetch();
+    if (fresh.data) {
+      seedFrom(fresh.data);
+      onRevisionChange(fresh.data.revision);
+    }
+    setNotice(
+      applied.length === 0
+        ? "Server values loaded; your unsaved changes were discarded."
+        : `Saved before the conflict: ${applied.join(", ")}. Later changes were not applied; the latest server values are loaded.`,
+    );
+    setError(null);
+  };
+
+  const save = async () => {
+    setError(null);
+    setNotice(null);
+    const currentRevision = revision ?? config.data?.revision;
+    if (currentRevision == null) return;
+
+    const errors: Record<string, string> = {};
+    for (const entry of visibleNonSecrets) {
+      const message = validateConfigValue(entry, draft[entry.key]);
+      if (message) errors[entry.key] = message;
+    }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setError("Fix the highlighted fields before saving.");
+      return;
+    }
+
+    const applied: string[] = [];
+    try {
+      const changes: Record<string, unknown> = {};
+      for (const entry of visibleNonSecrets) changes[entry.key] = draft[entry.key];
+      let nextRevision = (await update.mutateAsync({
+        changes,
+        expected_revision: currentRevision,
+      })).revision;
+      applied.push("configuration values");
+
+      for (const entry of visibleSecrets) {
+        const value = secretDraft[entry.key] ?? "";
+        if (!value) continue;
+        nextRevision = (await setSecret.mutateAsync({
+          key: entry.key,
+          value,
+          expectedRevision: nextRevision,
+        })).revision;
+        applied.push(`secret ${entry.key}`);
+      }
+      onSaved(nextRevision);
+    } catch (err) {
+      if (isConflict(err) || isNotFound(err)) {
+        await reseedAfterConflict(applied);
+      } else {
+        setError(formatApiError(err).message);
+      }
+    }
+  };
+
+  return (
+    <AuthLayout
+      title="Configure the gateway"
+      subtitle="Step 2 of 3 – Stored in Postgres, editable later in Settings"
+      wide
+    >
+      {config.isLoading ? (
+        <Spinner />
+      ) : config.isError ? (
+        <ApiErrorView error={config.error} title="Could not load configuration" onRetry={() => void config.refetch()} />
+      ) : (
+        <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-fg-muted">
+              Choose how agents authenticate and where audit logs are written. You can change
+              every value later in Settings.
+            </p>
+            <RevisionBadge revision={revision ?? config.data?.revision} />
+          </div>
+          {notice ? <ConflictPanel>{notice}</ConflictPanel> : null}
+          {visibleNonSecrets.map((entry) => (
+            <ConfigField
+              key={entry.key}
+              entry={entry}
+              value={draft[entry.key]}
+              error={fieldErrors[entry.key]}
+              compact
+              onChange={(value) => {
+                setDraft((prev) => ({ ...prev, [entry.key]: value }));
+                setFieldErrors((prev) => ({ ...prev, [entry.key]: "" }));
+              }}
+            />
+          ))}
+          <p className="mt-2 text-xs font-medium text-fg-muted">Secrets (write-only)</p>
+          {visibleSecrets.map((entry) => (
+            <Field
+              key={entry.key}
+              label={entry.key}
+              htmlFor={`setup-secret-${entry.key}`}
+              hint={entry.description}
+            >
+              <Input
+                id={`setup-secret-${entry.key}`}
+                type="password"
+                value={secretDraft[entry.key] ?? ""}
+                placeholder={entry.configured ? "Leave blank to keep current value" : "Not set"}
+                onChange={(e) =>
+                  setSecretDraft((prev) => ({ ...prev, [entry.key]: e.target.value }))
+                }
+              />
+            </Field>
+          ))}
+          {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
+          <Button onClick={save} loading={update.isPending || setSecret.isPending}>
+            Save and continue
+          </Button>
+        </div>
+      )}
+    </AuthLayout>
+  );
+}
+
+function FinishStep({
+  revision,
+  onReview,
+}: {
+  revision: number | null;
+  onReview: (revision: number) => void;
+}) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const complete = useCompleteSetup();
+  const config = useConfig();
+  const [error, setError] = useState<string | null>(null);
+
+  const finish = async () => {
+    setError(null);
+    try {
+      await complete.mutateAsync({ expected_revision: revision ?? 0 });
+      toast("success", "Setup complete");
+      client.invalidateQueries({ queryKey: QUERY_KEYS.setupStatus });
+      navigate({ to: "/" });
+    } catch (err) {
+      if (isConflict(err) || isNotFound(err)) {
+        const fresh = await config.refetch();
+        onReview(fresh.data?.revision ?? revision ?? 0);
+        setError("Setup state changed elsewhere. Review the latest values and finish again.");
+      } else {
+        setError(formatApiError(err).message);
+      }
+    }
+  };
+
+  return (
+    <AuthLayout
+      title="Ready to go"
+      subtitle="Step 3 of 3 – Finish first-run setup"
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-fg-muted">
+          Configuration is stored in Postgres. Changes that need a process restart are marked
+          in Settings; everything else applies immediately across replicas.
+        </p>
+        <RevisionBadge revision={revision} />
+        {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
+        <Button onClick={finish} loading={complete.isPending}>
+          Finish setup
+        </Button>
+      </div>
     </AuthLayout>
   );
 }

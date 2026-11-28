@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.auth import (
@@ -26,6 +26,7 @@ from mcp_gateway.auth.sessions import (
     revoke_user_session,
 )
 from mcp_gateway.config import settings
+from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import AuditContext, details, record_audit
@@ -33,12 +34,15 @@ from mcp_gateway.security.client_ip import client_ip_from_request
 
 router = APIRouter(prefix="/api", tags=["admin-auth"])
 
-SESSION_COOKIE = settings.session_cookie_name
+# First-admin creation must be atomic: two concurrent /api/admin/bootstrap
+# requests must never both create an admin. A transaction-scoped advisory lock
+# works across every replica without needing a singleton row in Postgres.
+_BOOTSTRAP_LOCK_KEY = 0x4D43505F424F4F54  # "MCP_BOOT" (fits in int64)
 
 
 def _set_session_cookie(response: Response, raw_token: str) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        settings.session_cookie_name,
         raw_token,
         max_age=settings.session_ttl_hours * 3600,
         httponly=True,
@@ -50,7 +54,7 @@ def _set_session_cookie(response: Response, raw_token: str) -> None:
 
 def _clear_session_cookie(response: Response) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        settings.session_cookie_name,
         "",
         max_age=0,
         httponly=True,
@@ -60,26 +64,48 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
+def _setup_completed() -> bool:
+    store = ConfigStore.instance()
+    return bool(store.get("setup_completed", False)) if store.loaded else False
+
+
 @router.get("/admin/bootstrap-status", response_model=BootstrapStatusOut)
 async def bootstrap_status(db: AsyncSession = Depends(get_session)) -> BootstrapStatusOut:
     count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
-    return BootstrapStatusOut(needs_bootstrap=count == 0)
+    return BootstrapStatusOut(needs_bootstrap=count == 0, setup_completed=_setup_completed())
 
 
 @router.post("/admin/bootstrap", status_code=201)
 async def bootstrap(
     body: BootstrapIn,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_session),
 ) -> AdminUserOut:
-    count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
-    if count > 0:
-        raise HTTPException(status_code=409, detail="already_bootstrapped")
+    # Serialize the check-then-insert across replicas. The lock is released by
+    # the transaction rollback when we raise 409, and by commit on success.
+    async with db.begin():
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": _BOOTSTRAP_LOCK_KEY}
+        )
+        count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
+        if count > 0:
+            raise HTTPException(status_code=409, detail="already_bootstrapped")
 
-    user = AdminUser(username=body.username, password_hash=hash_password(body.password))
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
+        user = AdminUser(username=body.username, password_hash=hash_password(body.password))
+        db.add(user)
+        await db.flush()
+        await db.refresh(user)
+
+    # Issue a session so the setup wizard can continue as admin without an
+    # extra login round-trip.
+    raw = await create_admin_session(
+        db,
+        user,
+        ip=client_ip_from_request(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    _set_session_cookie(response, raw)
 
     await record_audit(
         ctx=AuditContext.from_request(
@@ -144,7 +170,7 @@ async def logout(
     response: Response,
     db: AsyncSession = Depends(get_session),
 ) -> Response:
-    raw = request.cookies.get(SESSION_COOKIE)
+    raw = request.cookies.get(settings.session_cookie_name)
     admin_user_id: int | None = None
     user_id: int | None = None
     actor_name: str | None = None

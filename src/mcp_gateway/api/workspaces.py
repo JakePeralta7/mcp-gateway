@@ -22,6 +22,7 @@ from mcp_gateway.api.services import (
     add_workspace_member_and_audit,
     admin_audit_ctx,
     commit_refresh,
+    create_workspace_record,
     get_manager,
     remove_workspace_member_and_audit,
     update_workspace_member_and_audit,
@@ -30,7 +31,6 @@ from mcp_gateway.api.services import (
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
@@ -52,23 +52,7 @@ async def create_workspace(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> WorkspaceOut:
-    name_clash = (
-        await db.execute(select(Workspace).where(Workspace.name == body.name))
-    ).scalar_one_or_none()
-    if name_clash is not None:
-        raise HTTPException(status_code=409, detail="workspace name already exists")
-    slug = mcp_slug(body.name)
-    if (await db.execute(select(Workspace).where(Workspace.slug == slug))).scalar_one_or_none():
-        # Slugs are immutable (see update_workspace), so the name a workspace
-        # was created with permanently reserves its slug even after a rename.
-        raise HTTPException(
-            status_code=409,
-            detail="workspace slug already exists (slugs are fixed at creation and never change)",
-        )
-
-    ws = Workspace(name=body.name, slug=slug, description=body.description)
-    db.add(ws)
-    await commit_refresh(db, ws)
+    ws = await create_workspace_record(db, body)
 
     await record_audit(
         ctx=admin_audit_ctx(request),
@@ -109,10 +93,11 @@ async def update_workspace(
     if clash is not None:
         raise HTTPException(status_code=409, detail="workspace name already exists")
 
-    # The slug is deliberately immutable: it is part of every namespaced tool
-    # name (``{ws_slug}__{mcp_slug}__{tool}``) and of container/volume names.
-    # Changing it here would silently rename the entire tool surface for every
-    # agent in this workspace. slug is never derived from name after creation.
+    # The slug is deliberately immutable: the manager derives every namespaced
+    # tool name (``{ws_slug}__{mcp_slug}__{tool}``) and container/volume name
+    # from it, not from display name. Changing it here would silently rename
+    # the entire tool surface for every agent in this workspace. slug is never
+    # derived from name after creation.
     previous_name = ws.name
     ws.name = body.name
     ws.description = body.description

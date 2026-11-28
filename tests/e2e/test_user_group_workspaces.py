@@ -104,6 +104,72 @@ def test_me_includes_workspace_memberships(client: TestClient) -> None:
     assert any(m["workspace_id"] == ws["id"] and m["role"] == "admin" for m in me["workspaces"])
 
 
+# --- User-created workspaces ---
+
+
+def test_oidc_user_can_create_owned_workspace(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    admin_cookies = dict(client.cookies)
+    user = create_oidc_user(client, "workspace-owner")
+
+    client.cookies.clear()
+    login_oidc_user(client, user["id"])
+    resp = client.post(
+        "/api/workspaces",
+        json={"name": "Owned Workspace", "description": "Created by an OIDC user"},
+    )
+    assert resp.status_code == 201, resp.text
+    ws = resp.json()
+    assert ws["name"] == "Owned Workspace"
+    assert ws["slug"] == "owned-workspace"
+
+    me = client.get("/api/me").json()
+    assert any(m["workspace_id"] == ws["id"] and m["role"] == "owner" for m in me["workspaces"])
+    assert any(w["id"] == ws["id"] for w in client.get("/api/workspaces").json())
+
+    members = client.get(f"/api/workspaces/{ws['id']}/members").json()
+    assert len(members) == 1
+    assert members[0]["user_id"] == user["id"]
+    assert members[0]["role"] == "owner"
+
+    catalog = client.get(f"/api/workspaces/{ws['id']}/mcp-catalog")
+    assert catalog.status_code == 200
+    assert isinstance(catalog.json(), list)
+
+    # The creation is attributed to the OIDC user, not the bootstrap admin.
+    client.cookies.clear()
+    client.cookies.update(admin_cookies)
+    audit = client.get(f"/api/admin/audit?workspace_id={ws['id']}&limit=200").json()
+    row = next(i for i in audit["items"] if i["operation"] == "workspace_created")
+    assert row["actor_type"] == "user"
+    assert row["actor_name"] == user["username"]
+
+
+def test_oidc_user_workspace_create_conflicts_and_auth(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    admin_cookies = dict(client.cookies)
+    create_workspace(client, "taken-name")
+    user = create_oidc_user(client, "conflicted-owner")
+
+    client.cookies.clear()
+    login_oidc_user(client, user["id"])
+
+    resp = client.post("/api/workspaces", json={"name": "taken-name"})
+    assert resp.status_code == 409
+    resp = client.post("/api/workspaces", json={"name": "taken name"})
+    assert resp.status_code == 409
+
+    # Admin accounts keep the global admin endpoint.
+    client.cookies.clear()
+    client.cookies.update(admin_cookies)
+    resp = client.post("/api/workspaces", json={"name": "admin-via-user-route"})
+    assert resp.status_code == 403
+
+    client.cookies.clear()
+    resp = client.post("/api/workspaces", json={"name": "anonymous"})
+    assert resp.status_code == 401
+
+
 # --- Groups ---
 
 
@@ -201,6 +267,32 @@ def test_adding_user_to_shared_group_grants_workspace_access(client: TestClient)
     assert not any(m["user_id"] == user["id"] for m in members)
 
 
+def test_group_membership_is_labelled_and_not_individually_editable(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    group = client.post("/api/admin/groups", json={"name": "managed-team"}).json()
+    ws = create_workspace(client, "managed-ws")
+    assert client.post(
+        f"/api/workspaces/{ws['id']}/groups",
+        json={"group_id": group["id"], "role": "admin"},
+    ).status_code == 201
+    user = create_oidc_user(client, "gina")
+    assert client.post(
+        f"/api/admin/groups/{group['id']}/members",
+        json={"user_id": user["id"]},
+    ).status_code == 201
+
+    members = client.get(f"/api/workspaces/{ws['id']}/members").json()
+    member = next(m for m in members if m["user_id"] == user["id"])
+    assert member["source_group_id"] == group["id"]
+    assert member["source_group_name"] == "managed-team"
+
+    resp = client.patch(
+        f"/api/workspaces/{ws['id']}/members/{user['id']}", json={"role": "member"}
+    )
+    assert resp.status_code == 400
+    assert client.delete(f"/api/workspaces/{ws['id']}/members/{user['id']}").status_code == 400
+
+
 def test_individual_membership_survives_group_removal(client: TestClient) -> None:
     bootstrap_and_login(client)
     group = client.post("/api/admin/groups", json={"name": "survival-team"}).json()
@@ -230,6 +322,32 @@ def test_individual_membership_survives_group_removal(client: TestClient) -> Non
     client.delete(f"/api/admin/groups/{group['id']}/members/{user['id']}")
     members = client.get(f"/api/workspaces/{ws['id']}/members").json()
     assert any(m["user_id"] == user["id"] and m["role"] == "owner" for m in members)
+
+
+def test_last_owner_cannot_be_demoted(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "last-owner-ws")
+    owner = create_oidc_user(client, "last-owner")
+    second = create_oidc_user(client, "second-owner")
+    assert client.post(
+        f"/api/admin/workspaces/{ws['id']}/members",
+        json={"user_id": owner["id"], "role": "owner"},
+    ).status_code == 201
+
+    resp = client.patch(
+        f"/api/workspaces/{ws['id']}/members/{owner['id']}", json={"role": "member"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "cannot demote the last owner"
+
+    # Once a second owner exists, demotion is allowed.
+    assert client.post(
+        f"/api/admin/workspaces/{ws['id']}/members",
+        json={"user_id": second["id"], "role": "owner"},
+    ).status_code == 201
+    assert client.patch(
+        f"/api/workspaces/{ws['id']}/members/{owner['id']}", json={"role": "member"}
+    ).status_code == 200
 
 
 # --- Self-service workspace sharing + role enforcement ---

@@ -11,14 +11,15 @@ import {
   useUsers,
 } from "../../api/hooks";
 import type { GroupOut, UserOut } from "../../api/types";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
-import { EmptyState } from "../../components/ui/empty-state";
-import { Field, Input, Select } from "../../components/ui/field";
-import { PageHeader } from "../../components/ui/page-header";
+import { Badge } from "@ui";
+import { Button } from "@ui";
+import { Dialog } from "@ui";
+import { EmptyState } from "@ui";
+import { ApiErrorView } from "@ui";
+import { Field, Input, Select } from "@ui";
+import { PageHeader } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { DataTable, type Column } from "../../components/ui/table";
+import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail, formatDateTime } from "../../lib/utils";
 
@@ -89,11 +90,14 @@ export function GroupsPage() {
 
       <ResourceCard
         title="Groups"
-        countLabel={`${groups.data?.length ?? 0} group(s)`}
+        caption="Groups"
+        countLabel={groups.isError ? "—" : `${groups.data?.length ?? 0} group(s)`}
         columns={columns}
         rows={groups.data ?? []}
         rowKey={(g) => g.id}
         loading={groups.isLoading}
+        error={groups.error}
+        onRetry={() => groups.refetch()}
         emptyState={
           <EmptyState
             icon={<UsersRound className="h-8 w-8" />}
@@ -211,20 +215,30 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
             }
           }}
         >
-          <Field label="Add user" htmlFor="member-user" className="flex-1">
-            <Select
-              id="member-user"
-              value={selectedUser}
-              onChange={(e) => setSelectedUser(e.target.value)}
-            >
-              <option value="">Select a user…</option>
-              {availableUsers.map((u: UserOut) => (
-                <option key={u.id} value={u.id}>
-                  {u.username}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {users.isError ? (
+            <div className="flex-1">
+              <ApiErrorView
+                error={users.error}
+                title="Could not load users"
+                onRetry={() => users.refetch()}
+              />
+            </div>
+          ) : (
+            <Field label="Add user" htmlFor="member-user" className="flex-1">
+              <Select
+                id="member-user"
+                value={selectedUser}
+                onChange={(e) => setSelectedUser(e.target.value)}
+              >
+                <option value="">Select a user…</option>
+                {availableUsers.map((u: UserOut) => (
+                  <option key={u.id} value={u.id}>
+                    {u.username}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field label="Role" htmlFor="member-role">
             <Select
               id="member-role"
@@ -305,6 +319,9 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
           rows={members.data ?? []}
           rowKey={(m) => m.user_id}
           loading={members.isLoading}
+          error={members.error}
+          onRetry={() => members.refetch()}
+          caption={`${group.name} members`}
           emptyState={
             <EmptyState title="No members" description="Add users to this group above." />
           }

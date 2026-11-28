@@ -1,12 +1,15 @@
 export class ApiError extends Error {
   status: number;
   detail: string;
+  /** Raw structured detail when the API returns an object (e.g. catalog blockers). */
+  data?: unknown;
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, data?: unknown) {
     super(detail);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.data = data;
   }
 }
 
@@ -43,10 +46,12 @@ export async function apiFetch<T>(
 
   if (!resp.ok) {
     let detail = `http_${resp.status}`;
+    let data: unknown;
     if (typeof body === "object" && body !== null && "detail" in body) {
-      detail = String((body as { detail: unknown }).detail);
+      data = (body as { detail: unknown }).detail;
+      detail = typeof data === "string" ? data : JSON.stringify(data);
     }
-    throw new ApiError(resp.status, detail);
+    throw new ApiError(resp.status, detail, data);
   }
 
   return body as T;

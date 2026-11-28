@@ -18,10 +18,12 @@ from typing import Any
 import mcp.types as types
 from mcp.types import CallToolResult, TextContent
 
+from mcp_gateway.db.approvals import expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.mcps.manager import McpManager
+from mcp_gateway.mcps.tool_annotations import annotation_value
 from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
 from mcp_gateway.proxy.audit import AuditContext, details, hash_args, record_audit
@@ -51,17 +53,15 @@ HITL_POLL_INTERVAL = 1.0  # 1 second
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 
 
-def _error_result(message: str) -> types.ServerResult:
-    return types.ServerResult(
-        CallToolResult(content=[TextContent(type="text", text=message)], isError=True)
-    )
+def _error_result(message: str) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
 
 
 @dataclass
 class ToolCallOutcome:
     """Structured result of a gatekeeper check so callers can audit it."""
 
-    result: types.ServerResult
+    result: CallToolResult
     status: str  # ok | denied | error | unavailable
     mcp_id: int | None
     tool: str | None
@@ -86,7 +86,7 @@ class ToolCallContext:
 
     def outcome(
         self,
-        result: types.ServerResult,
+        result: CallToolResult,
         status: str,
         *,
         reason: str | None = None,
@@ -112,7 +112,7 @@ class ToolCallContext:
     def unavailable(self, message: str) -> ToolCallOutcome:
         return self.outcome(_error_result(message), "unavailable", reason="mcp_unavailable")
 
-    def ok(self, result: types.ServerResult, *, cached: bool = False) -> ToolCallOutcome:
+    def ok(self, result: CallToolResult, *, cached: bool = False) -> ToolCallOutcome:
         return self.outcome(result, "ok", cached=cached)
 
 
@@ -190,8 +190,8 @@ class Gatekeeper:
                         types.Tool(
                             name=_gateway_tool_name(handle.ws_slug, handle.slug, tool.name),
                             description=tool.description,
-                            inputSchema=tool.inputSchema,
-                            outputSchema=tool.outputSchema,
+                            input_schema=tool.input_schema,
+                            output_schema=tool.output_schema,
                             annotations=tool.annotations,
                         )
                     )
@@ -227,9 +227,7 @@ class Gatekeeper:
         _, tools = await self._visible_tools(principal)
         matched = await self.searcher.search(tools, query)
         text = self.searcher.render(matched)
-        return ctx.ok(
-            types.ServerResult(CallToolResult(content=[TextContent(type="text", text=text)]))
-        )
+        return ctx.ok(CallToolResult(content=[TextContent(type="text", text=text)]))
 
     async def _handle_call_proxy(
         self,
@@ -450,9 +448,9 @@ class Gatekeeper:
             )
             return ctx.error(f"tool call failed: {exc}")
 
-        status = "error" if isinstance(result, CallToolResult) and result.isError else "ok"
+        status = "error" if isinstance(result, CallToolResult) and result.is_error else "ok"
         if cacheable and status == "ok":
-            await self.cache.set(key, types.ServerResult(result), scope=principal.workspace_id)
+            await self.cache.set(key, result, scope=principal.workspace_id)
             logger.debug(
                 "cache_store",
                 extra={
@@ -474,7 +472,7 @@ class Gatekeeper:
                 "cached": False,
             },
         )
-        return ctx.outcome(types.ServerResult(result), status)
+        return ctx.outcome(result, status)
 
     async def _create_hitl_approval(
         self,
@@ -656,10 +654,10 @@ class Gatekeeper:
                             tool_name,
                             arguments,
                         )
-                        is_error = isinstance(result, CallToolResult) and result.isError
+                        is_error = isinstance(result, CallToolResult) and result.is_error
                         status = "error" if is_error else "ok"
                         _record_decision("approved" if not is_error else "failed")
-                        return ctx.outcome(types.ServerResult(result), status)
+                        return ctx.outcome(result, status)
                     except Exception as exc:  # noqa: BLE001
                         logger.error(
                             "hitl_tool_call_error",
@@ -724,9 +722,9 @@ class Gatekeeper:
 
         # Timeout - mark as expired
         async def _mark_expired(db: Any) -> None:
-            approval = await db.get(ToolApproval, approval_id)
-            if approval and approval.status == ApprovalStatus.PENDING:
-                approval.status = ApprovalStatus.EXPIRED
+            # Only a still-pending row can expire. A concurrent approve/reject
+            # on another replica must not be overwritten by this timeout.
+            if await expire_pending_approval(db, approval_id):
                 await db.commit()
 
         await run_with_fresh_session(
@@ -763,6 +761,6 @@ class Gatekeeper:
         if annotations is None:
             return False
         return bool(
-            getattr(annotations, "readOnlyHint", None)
-            or getattr(annotations, "idempotentHint", None)
+            annotation_value(annotations, "readOnlyHint")
+            or annotation_value(annotations, "idempotentHint")
         )

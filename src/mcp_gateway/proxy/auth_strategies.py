@@ -51,10 +51,19 @@ class OidcStrategy:
 
         async with self.db_factory() as db:
             owner = await db.get(User, agent.owner_user_id)
-            if owner is None:
+            if owner is None or not owner.enabled:
                 return False
+            owner_subject = owner.oidc_subject
 
-        jwt_username = claims.get("preferred_username") or claims.get("sub") or ""
+        # The JWT `sub` claim is the immutable identity anchor. Prefer a subject
+        # bound to the agent, then the owner's; only fall back to the legacy
+        # username comparison for users that have no subject recorded.
+        expected_subject = agent.oidc_subject or owner_subject
+        token_subject = claims.get("sub")
+        if expected_subject:
+            return token_subject == expected_subject
+
+        jwt_username = claims.get("preferred_username") or token_subject or ""
         return jwt_username == owner.username
 
 

@@ -1,14 +1,17 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
-import { useMcpCatalog, useWorkspaceRole } from "../../api/hooks";
+import { useMe, useMcpCatalog, useWorkspaceRole } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { Button } from "../../components/ui/button";
+import { Button } from "@ui";
 import { CatalogBrowser } from "./catalog-browser";
+import { CatalogManager } from "./catalog-manager";
 import { McpFormDialog } from "./mcp-form-dialog";
 
 export function CatalogPage() {
   const { workspace } = useWorkspace();
   const { isAdmin } = useWorkspaceRole(workspace?.id);
+  const me = useMe();
+  const isSuperadmin = me.data?.role === "admin";
   const catalog = useMcpCatalog();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -44,9 +47,13 @@ export function CatalogPage() {
         </>
       ) : null}
 
+      {isSuperadmin ? <CatalogManager /> : null}
+
       <CatalogBrowser
         entries={catalog.data}
         loading={catalog.isLoading}
+        error={catalog.error}
+        onRetry={() => catalog.refetch()}
         onSelectPreset={
           isAdmin
             ? (key) => {

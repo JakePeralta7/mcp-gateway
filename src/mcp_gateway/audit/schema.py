@@ -92,6 +92,15 @@ DATASETS: dict[str, EventSpec] = {
     "mcp_created": EventSpec("mcp_change", "configuration", "create", "mcp"),
     "mcp_updated": EventSpec("mcp_change", "configuration", "update", "mcp"),
     "mcp_deleted": EventSpec("mcp_change", "configuration", "delete", "mcp"),
+    "catalog_entry_created": EventSpec(
+        "configuration_change", "configuration", "create", "catalog_entry"
+    ),
+    "catalog_entry_updated": EventSpec(
+        "configuration_change", "configuration", "update", "catalog_entry"
+    ),
+    "catalog_entry_deleted": EventSpec(
+        "configuration_change", "configuration", "delete", "catalog_entry"
+    ),
     # MCP runtime / diagnostics
     "mcp_preflight": EventSpec("mcp_operation", "operations", "preflight", "mcp"),
     "mcp_tested": EventSpec("mcp_operation", "operations", "test", "mcp"),
@@ -108,6 +117,12 @@ DATASETS: dict[str, EventSpec] = {
     # Cache + configuration
     "cache_flushed": EventSpec("cache_operation", "cache", "flush", "cache"),
     "setting_updated": EventSpec("configuration_change", "configuration", "update", "setting"),
+    "config_updated": EventSpec("configuration_change", "configuration", "update", "config"),
+    "config_secret_rotated": EventSpec(
+        "configuration_change", "configuration", "rotate", "secret"
+    ),
+    "config_reloaded": EventSpec("configuration_change", "configuration", "reload", "config"),
+    "setup_completed": EventSpec("configuration_change", "configuration", "complete", "setup"),
     "trusted_ca_created": EventSpec(
         "configuration_change", "configuration", "create", "trusted_ca"
     ),
@@ -291,6 +306,14 @@ def _object_identity(
     if spec.object_type == "setting":
         key = det.get("setting_key")
         return (str(key) if key else None), (str(key) if key else None)
+
+    if spec.object_type in ("catalog_entry", "config", "secret"):
+        key = det.get("catalog_key") or det.get("setting_key")
+        name = det.get("name")
+        return (
+            str(key) if key else None,
+            str(name) if name else (str(key) if key else None),
+        )
 
     return None, None
 

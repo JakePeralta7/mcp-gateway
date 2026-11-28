@@ -77,9 +77,14 @@ class McpCatalogEntryOut(BaseModel):
     persistent: bool = False
     data_path: str | None = None
     env: list[EnvVarOut] = Field(default_factory=list)
+    tool_annotations: dict[str, dict[str, bool]] = Field(default_factory=dict)
     transport: str = "stdio"
     container_port: int | None = None
     path: str = "/mcp"
+    publish: bool = True
+    network: str | None = None
+    disable_network: bool = False
+    headers: dict[str, str] = Field(default_factory=dict)
 
 
 class McpDiagnosticOut(BaseModel):

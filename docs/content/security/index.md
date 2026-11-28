@@ -2,10 +2,10 @@
 
 ## Admin sessions
 
-- The admin UI uses a signed session cookie (`GATEWAY_SESSION_COOKIE_NAME`).
-- Sessions expire after `GATEWAY_SESSION_TTL_HOURS` and are purged in the
+- The admin UI uses a signed session cookie (`session_cookie_name`).
+- Sessions expire after `session_ttl_hours` and are purged in the
   background.
-- Set `GATEWAY_SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+- Set `session_cookie_secure=true` when serving over HTTPS.
 - The first login bootstraps the admin user; the bootstrap and login endpoints
   are rate-limited to 5 requests per 60 seconds per client.
 
@@ -24,13 +24,15 @@ Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 | --- | --- |
 | Trace ID | Attaches a request trace ID for logs and audits |
 | Transport security | Enforces HTTPS/header policy in production |
-| Request size limit | Rejects bodies over `GATEWAY_MAX_REQUEST_SIZE_MB` |
-| Rate limit | Throttles login and bootstrap |
+| Request size limit | Rejects bodies over `max_request_size_mb` |
+| Rate limit | Throttles login, bootstrap, `/oauth/register` and `/oauth/token` |
 | Metrics | Counts requests/latency with bounded labels (no body/PII) |
 
 `GET /metrics` is deliberately unauthenticated so Prometheus can scrape it.
 Expose it only on an internal network or behind your reverse proxy's ACL; it
-carries counts and timings, never tool arguments or credentials.
+carries counts and timings, never tool arguments or credentials. The admin
+audit log is different: it deliberately stores full tool arguments, so restrict
+`/api/admin/audit*` to trusted operators and secure the ClickHouse store.
 
 ## MCP containers
 
@@ -46,8 +48,10 @@ The gateway process environment is scrubbed before spawning the Docker CLI:
 `GATEWAY_*`, `UV_*`, `VIRTUAL_ENV`, `PYTHONHOME`, `PYTHONPATH`, and `.venv`
 PATH entries never reach MCP containers.
 
-MCP environment variables are delivered through a private `0600` env file that
-is removed after the container starts.
+MCP environment variables are delivered through a private `0600` env file in
+the daemon-visible `mcp_env_dir` and removed after the container starts. The
+shipped Compose stack mounts that directory at the same absolute path on the
+host and in the app; `argv` delivery remains an explicit, less-safe override.
 
 ## Docker access
 
@@ -63,12 +67,17 @@ Local Unix sockets and Windows named pipes still work for bare-metal runs.
 Trusted CA certificates are stored in the database and written to a bundle at
 startup. The bundle is shared with MCP containers through the
 `mcp-gateway-ca` named volume (mounted at `/etc/mcp-gateway`). HTTP MCP
-connections use the bundle when verifying TLS.
+connections use the bundle when verifying TLS. The gateway's own OIDC discovery,
+token exchange, userinfo and JWKS requests use it too, so a private CA only
+needs to be added once.
 
 ## Secrets
 
-- Never commit `.env` or real credentials.
-- Store credentials in catalog entries as secret env vars.
+- Never commit `bootstrap.toml` or real credentials.
+- Store credentials as encrypted, write-only secrets in
+  **Settings → Security & approvals**.
+- Declare MCP credential fields as **Secret** in the catalog; enter the actual
+  values when creating the MCP.
 - Documentation must use placeholders such as `<catalog env>` or
   `<data volume token>` — never real tokens.
 

@@ -3,14 +3,15 @@ import { Icon } from "../../components/ui/icon";
 import { useState } from "react";
 import { useDeletePolicy, usePolicies, useWorkspaceRole } from "../../api/hooks";
 import type { PolicyOut } from "../../api/types";
-import { Button } from "../../components/ui/button";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-import { EmptyState } from "../../components/ui/empty-state";
+import { Button } from "@ui";
+import { Card, CardBody, CardHeader } from "@ui";
+import { EmptyState, Loading } from "@ui";
+import { ApiErrorView } from "@ui";
 import { DeleteDialog } from "../../components/ui/resource";
-import { StatCard } from "../../components/ui/stat-card";
+import { StatCard } from "@ui";
 import { truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { PageHeader } from "../../components/ui/page-header";
+import { PageHeader } from "@ui";
 import { PolicyFormDialog } from "./policy-form-dialog";
 
 export function PoliciesPage() {
@@ -32,6 +33,7 @@ export function PoliciesPage() {
   const hitlToolsCount = policyList.reduce((count, p) => {
     return count + p.permissions.filter((perm) => perm.requires_hitl).length;
   }, 0);
+  const statError = policies.isError ? "Could not load" : undefined;
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6">
@@ -54,37 +56,53 @@ export function PoliciesPage() {
           label="Active Policies"
           value={activePolicies}
           icon={<Icon name="policy" category="ui" size={16} />}
+          error={statError}
+          onRetry={() => policies.refetch()}
         />
         <StatCard
           label="IP Restricted"
           value={ipRestrictedCount}
           icon={<Icon name="shield" category="ui" size={16} />}
+          error={statError}
+          onRetry={() => policies.refetch()}
         />
         <StatCard
           label="HITL Tools"
           value={hitlToolsCount}
           icon={<Icon name="lock" category="ui" size={16} />}
+          error={statError}
+          onRetry={() => policies.refetch()}
         />
         <StatCard
           label="Agents Assigned"
-          value={policyList.reduce((sum, p) => sum + (p.permissions.length > 0 ? 1 : 0), 0)}
+          value={new Set(policyList.flatMap((p) => p.agents.map((a) => a.id))).size}
           icon={<Icon name="agent" category="ui" size={16} />}
-          hint="policies with permissions"
+          hint="distinct agents with a policy"
+          error={statError}
+          onRetry={() => policies.refetch()}
         />
       </div>
 
       {/* Two-panel layout */}
-      <div className="flex gap-6">
+      <div className="flex flex-col gap-6 lg:flex-row">
         {/* Policy List Panel */}
-        <div className="w-80 shrink-0">
+        <div className="w-full shrink-0 lg:w-80">
           <Card>
             <CardHeader
               title="Policies"
-              description={`${policyList.length} policy(ies)`}
+              description={policies.isError ? "—" : `${policyList.length} policy(ies)`}
             />
             <CardBody className="p-0">
               <div className="max-h-[600px] overflow-y-auto">
-                {policyList.length === 0 ? (
+                {policies.isLoading ? (
+                  <Loading label="Loading policies…" />
+                ) : policies.isError ? (
+                  <ApiErrorView
+                    error={policies.error}
+                    title="Could not load policies"
+                    onRetry={() => policies.refetch()}
+                  />
+                ) : policyList.length === 0 ? (
                   <EmptyState
                     icon={<ShieldCheck className="h-8 w-8" />}
                     title="No policies yet"
@@ -206,6 +224,7 @@ export function PoliciesPage() {
                     ) : (
                       <div className="rounded-md border border-border-default">
                         <table className="w-full text-sm">
+                          <caption className="sr-only">Allowed IP ranges for {selected.name}</caption>
                           <thead>
                             <tr className="border-b border-border-default bg-bg-muted">
                               <th className="px-3 py-2 text-left font-medium text-fg">Label</th>

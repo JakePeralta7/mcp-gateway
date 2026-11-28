@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Card, CardBody, CardFooter, CardHeader } from "../../components/ui/card";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { EmptyState, Loading } from "../../components/ui/empty-state";
+import { Card, CardBody, CardFooter, CardHeader } from "@ui";
+import { Badge } from "@ui";
+import { Button } from "@ui";
+import { EmptyState, Loading } from "@ui";
 import {
   ChevronDown,
   ChevronRight,

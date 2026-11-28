@@ -73,6 +73,30 @@ def test_update_policy_permissions(client: TestClient) -> None:
     assert resp.json()["permissions"][0]["tool_name"] == "add"
 
 
+def test_mixed_hitl_permissions_round_trip_on_update(client: TestClient) -> None:
+    """Per-tool HITL flags must not be flattened when a policy is edited."""
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "hitl-mixed-ws")
+    mcp = create_mcp(client, "hitl-mixed-mcp", ws["id"])
+    permissions = [
+        {"mcp_id": mcp["id"], "tool_name": "echo", "requires_hitl": True},
+        {"mcp_id": mcp["id"], "tool_name": "add", "requires_hitl": False},
+    ]
+    created = client.post(
+        "/api/admin/policies",
+        json={"name": "hitl-mixed", "workspace_id": ws["id"], "permissions": permissions},
+    )
+    assert created.status_code == 201, created.text
+
+    resp = client.put(
+        f"/api/admin/policies/{created.json()['id']}",
+        json={"name": "hitl-mixed", "workspace_id": ws["id"], "permissions": permissions},
+    )
+    assert resp.status_code == 200, resp.text
+    hitl = {p["tool_name"]: p["requires_hitl"] for p in resp.json()["permissions"]}
+    assert hitl == {"echo": True, "add": False}
+
+
 def test_delete_policy(client: TestClient) -> None:
     bootstrap_and_login(client)
     ws = create_workspace(client, "del-pol-ws")

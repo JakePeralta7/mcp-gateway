@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,16 +71,9 @@ def runs_in_container() -> bool:
     not the one this process can see - so host-only paths handed to ``run``
     do not exist as far as the daemon is concerned.
 
-    Can be overridden with ``GATEWAY_RUNS_IN_CONTAINER=true|false``.
+    Detection is intentionally filesystem/cgroup based: there is no environment
+    override, because all application configuration comes from the database.
     """
-    # Explicit override for environments where detection is unreliable
-    # (Windows containers, Podman, Kubernetes, etc.)
-    override = os.environ.get("GATEWAY_RUNS_IN_CONTAINER", "").strip().lower()
-    if override in ("true", "1", "yes"):
-        return True
-    if override in ("false", "0", "no"):
-        return False
-
     # Standard detection
     if Path("/.dockerenv").exists():
         return True
@@ -156,6 +148,8 @@ class ContainerConfig(BaseModel):
     command: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     network: str = "bridge"
+    # Isolate a stdio MCP from all networks (`docker run --network=none`).
+    disable_network: bool = False
     mounts: list[ContainerMount] = Field(default_factory=list)
     volumes: list[ContainerVolume] = Field(default_factory=list)
     user: str | None = None
@@ -201,6 +195,10 @@ class McpEndpointNotReady(Exception):
     """The container started, but its MCP endpoint never accepted connections."""
 
 
+class ContainerRuntimeTimeout(Exception):
+    """A container-runtime CLI call exceeded its configured time budget."""
+
+
 @dataclass(frozen=True)
 class ContainerStatus:
     name: str
@@ -208,6 +206,7 @@ class ContainerStatus:
     state: str
     exit_code: int | None = None
     error: str | None = None
+    healthy: bool | None = None
 
 
 class ContainerRuntime(Protocol):
@@ -228,10 +227,12 @@ class ContainerRuntime(Protocol):
         """Build the ``run -i`` argv used as the stdio child process."""
         ...
 
-    async def start(self, cfg: ContainerConfig, name: str) -> None:
+    async def start(self, cfg: ContainerConfig, name: str) -> list[Path]:
         """Start ``cfg`` detached (``run -d``) for the http transport.
 
-        Raises :class:`ContainerStartFailed` if the container does not start.
+        Returns the env-file paths created for this launch so the caller can
+        clean up exactly those files. Raises :class:`ContainerStartFailed` if
+        the container does not start; the runtime cleans up on that path.
         """
         ...
 
@@ -250,9 +251,9 @@ class ContainerRuntime(Protocol):
         """Delete any env files this runtime created for ``run``.
 
         Callers must invoke this once the container/process has been launched —
-        the env file is only read during container creation. Pass the paths from
-        :func:`env_file_paths`; omitting the argument clears every file the
-        runtime still holds.
+        the env file is only read during container creation. Pass the exact paths
+        from :func:`env_file_paths` (or :meth:`start`); omitting the argument is
+        reserved for shutdown and must never be used around a single launch.
         """
         ...
 
@@ -266,6 +267,10 @@ class ContainerRuntime(Protocol):
 
     async def inspect(self, name: str) -> ContainerStatus | None:
         """Return the container state, or ``None`` if it does not exist."""
+        ...
+
+    async def list_containers(self, prefix: str) -> list[str]:
+        """Return all container names starting with ``prefix`` (including stopped)."""
         ...
 
     async def logs(self, name: str, tail: int = 200) -> str:

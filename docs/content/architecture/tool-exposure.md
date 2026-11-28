@@ -27,7 +27,7 @@ same name.
 | `full` (default) | Every granted namespaced tool | Small catalogs, full context |
 | `search` | `gateway__search_tools` and `gateway__call_tool` only | Large catalogs, keep context small |
 
-Set globally with `GATEWAY_TOOL_EXPOSURE_MODE` or per-agent via
+Set globally with `tool_exposure_mode` or per-agent via
 `Agent.tool_exposure_mode`.
 
 ### Search mode
@@ -39,7 +39,7 @@ In search mode:
 4. Call `gateway__call_tool` with the exact namespaced tool name
 
 Ranking reuses FastMCP's private search primitives (BM25), so `fastmcp` is
-pinned `>=3.4,<4`.
+pinned `>=4.2.4,<5`.
 
 ### Per-agent override
 
@@ -58,8 +58,8 @@ mutated by callers.
 
 | Setting | Default |
 |---------|---------|
-| `GATEWAY_TOOL_CACHE_TTL_SECONDS` | 3600 |
-| `GATEWAY_TOOL_CACHE_MAX_ENTRIES` | 10000 |
+| `tool_cache_ttl_seconds` | 3600 |
+| `tool_cache_max_entries` | 10000 |
 
 Set TTL to `0` to disable caching.
 
@@ -78,23 +78,21 @@ DELETE /api/admin/cache?workspace_id=1
 
 ## Tool annotations in catalog
 
-Catalog entries can declare default annotations per MCP:
+Catalog entries can declare default annotations per MCP. Edit the **Tool
+annotations (JSON)** field in **MCPs → Catalog → Catalog management**:
 
-```yaml
-# catalog_data/example.yaml
-tool_annotations:
-  default:
-    readOnlyHint: true
-  write_tool:
-    readOnlyHint: false
-    idempotentHint: true
+```json
+{
+  "default": { "readOnlyHint": true },
+  "write_tool": { "readOnlyHint": false, "idempotentHint": true }
+}
 ```
 
-If an MCP server emits its own annotations, they take precedence over catalog
-defaults.
+Shipped presets use the same shape in YAML. If an MCP server emits its own
+annotations, they take precedence over catalog defaults.
 
 ## See also
 
 - [Architecture overview](index.md)
 - [Connections](connections.md)
-- [MCP catalog](../mcp-catalog/index.md) — how to declare `tool_annotations` in YAML
+- [MCP catalog](../mcp-catalog/index.md) — how to manage `tool_annotations`

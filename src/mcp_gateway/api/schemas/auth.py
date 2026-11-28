@@ -27,6 +27,7 @@ class BootstrapIn(BaseModel):
 
 class BootstrapStatusOut(BaseModel):
     needs_bootstrap: bool
+    setup_completed: bool = False
 
 
 class AdminUserOut(BaseModel):

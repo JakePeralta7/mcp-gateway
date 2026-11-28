@@ -19,10 +19,11 @@ from mcp_gateway.api.schemas.policies import (
     PolicyOut,
     PolicyPermissionOut,
 )
-from mcp_gateway.api.schemas.workspaces import WorkspaceMemberOut
-from mcp_gateway.config import settings
-from mcp_gateway.db.models import Agent, Mcp, Policy, User, WorkspaceMember
+from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
+from mcp_gateway.config import get_public_base_url
+from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
 from mcp_gateway.mcps.catalog import entry_config, get_catalog
+from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerConfig, ContainerStartFailed
 from mcp_gateway.proxy.audit import AuditContext, details, record_audit
@@ -45,10 +46,42 @@ async def commit_refresh(db: AsyncSession, obj: object) -> None:
     await db.refresh(obj)
 
 
+async def create_workspace_record(db: AsyncSession, body: WorkspaceIn) -> Workspace:
+    """Validate workspace identity and insert a new workspace row.
+
+    Shared by the admin and user-facing create routes so both enforce the same
+    name/slug rules. The caller is responsible for auditing and for adding any
+    membership rows (the admin route deliberately creates none).
+    """
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="workspace name is required")
+
+    name_clash = (
+        await db.execute(select(Workspace).where(Workspace.name == name))
+    ).scalar_one_or_none()
+    if name_clash is not None:
+        raise HTTPException(status_code=409, detail="workspace name already exists")
+
+    slug = mcp_slug(name)
+    if (await db.execute(select(Workspace).where(Workspace.slug == slug))).scalar_one_or_none():
+        # Slugs are immutable (see update_workspace), so the name a workspace
+        # was created with permanently reserves its slug even after a rename.
+        raise HTTPException(
+            status_code=409,
+            detail="workspace slug already exists (slugs are fixed at creation and never change)",
+        )
+
+    ws = Workspace(name=name, slug=slug, description=body.description)
+    db.add(ws)
+    await commit_refresh(db, ws)
+    return ws
+
+
 def _mcp_url(agent_guid: str | None) -> str | None:
     if not agent_guid:
         return None
-    base = settings.public_base_url.rstrip("/")
+    base = get_public_base_url()
     return f"{base}/mcp/{agent_guid}"
 
 
@@ -161,6 +194,11 @@ def catalog_entry_out(entry) -> McpCatalogEntryOut:
         transport=entry.transport,
         container_port=entry.container_port,
         path=entry.path,
+        publish=entry.publish,
+        network=entry.network,
+        disable_network=entry.disable_network,
+        headers=dict(entry.headers),
+        tool_annotations=dict(entry.tool_annotations),
         env=[
             EnvVarOut(
                 name=v.name,
@@ -285,7 +323,10 @@ async def mcp_to_out(mcp: Mcp, request: Request, with_tools: bool = False) -> Mc
     )
 
 
-def _member_out(member: WorkspaceMember, user: User) -> WorkspaceMemberOut:
+def _member_out(
+    member: WorkspaceMember, user: User, group_names: dict[int, str] | None = None
+) -> WorkspaceMemberOut:
+    source_group_id = member.source_group_id
     return WorkspaceMemberOut(
         workspace_id=member.workspace_id,
         user_id=user.id,
@@ -294,6 +335,8 @@ def _member_out(member: WorkspaceMember, user: User) -> WorkspaceMemberOut:
         email=user.email,
         role=member.role,
         joined_at=member.joined_at,
+        source_group_id=source_group_id,
+        source_group_name=(group_names or {}).get(source_group_id) if source_group_id else None,
     )
 
 
@@ -304,7 +347,14 @@ async def workspace_member_list(db: AsyncSession, workspace_id: int) -> list[Wor
         .where(WorkspaceMember.workspace_id == workspace_id)
     )
     rows = (await db.execute(stmt)).all()
-    return [_member_out(member, user) for member, user in rows]
+    group_ids = {m.source_group_id for m, _ in rows if m.source_group_id is not None}
+    group_names: dict[int, str] = {}
+    if group_ids:
+        group_rows = (
+            await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))
+        ).all()
+        group_names = {group_id: name for group_id, name in group_rows}
+    return [_member_out(member, user, group_names) for member, user in rows]
 
 
 async def add_workspace_member_and_audit(

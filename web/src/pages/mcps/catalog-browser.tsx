@@ -2,18 +2,22 @@ import { Database, Plus } from "lucide-react";
 import { Icon } from "../../components/ui/icon";
 import { getMcpIcon } from "../../lib/mcp-icons";
 import type { McpCatalogEntryOut } from "../../api/types";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { Card, CardBody, CardHeader } from "../../components/ui/card";
-
+import { Badge } from "@ui";
+import { Button } from "@ui";
+import { Card, CardBody, CardHeader } from "@ui";
+import { ApiErrorView } from "@ui";
 
 export function CatalogBrowser({
   entries,
   loading,
+  error,
+  onRetry,
   onSelectPreset,
 }: {
   entries: McpCatalogEntryOut[] | undefined;
   loading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   onSelectPreset?: (key: string) => void;
 }) {
   if (loading) {
@@ -22,6 +26,17 @@ export function CatalogBrowser({
         <CardHeader title="Available MCPs" />
         <CardBody className="py-10 text-center text-sm text-fg-muted">
           Loading catalog...
+        </CardBody>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card>
+        <CardHeader title="Available MCPs" />
+        <CardBody className="px-5">
+          <ApiErrorView error={error} title="Could not load catalog" onRetry={onRetry} />
         </CardBody>
       </Card>
     );

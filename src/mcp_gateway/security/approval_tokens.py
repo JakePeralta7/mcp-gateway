@@ -3,8 +3,9 @@
 The approve/reject endpoints have no session and no API key: the caller is an
 external approval system acting on URLs from a webhook payload.  Every link
 therefore carries a token bound to ``(approval id, action, expiry, nonce)``,
-signed with a server-held key (``settings.approval_secret``, else a key
-persisted in ``app_settings``).
+signed with a server-held key. The key is an encrypted, write-only
+``approval_secret`` row in ``app_secrets`` and was generated on first boot when
+no value was configured.
 
 Properties:
 
@@ -27,19 +28,11 @@ import time
 from base64 import urlsafe_b64encode
 from datetime import datetime
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.config import settings
-from mcp_gateway.db.models import AppSetting
 
-_KEY_SETTING = "approval_signing_key"
 _MAX_TOKEN_LEN = 256
-_KEY_CACHE_TTL_SECONDS = 60.0  # Re-read from DB at most this often
-
-# Cache of the persisted key with timestamp: (key, fetched_at_monotonic)
-_stored_key: tuple[str, float] | None = None
 
 
 class ApprovalTokenError(Exception):
@@ -62,36 +55,15 @@ def _sign(key: str, payload: str) -> str:
 
 
 async def _signing_key(db: AsyncSession) -> str:
-    """Operator override wins; otherwise the persisted generated key.
+    """Return the configured secret from the DB-backed config snapshot.
 
-    Cached with a TTL so key rotation via DB is picked up without restart.
+    ``db`` is kept for call-site compatibility; the key itself is loaded at app
+    start (and on rotation) by ``ConfigStore`` into ``settings``. Never log it.
     """
-    if settings.approval_secret:
-        return settings.approval_secret
-
-    global _stored_key
-    now = time.monotonic()
-    if _stored_key is not None:
-        key, fetched_at = _stored_key
-        if now - fetched_at < _KEY_CACHE_TTL_SECONDS:
-            return key
-
-    stmt = select(AppSetting).where(AppSetting.key == _KEY_SETTING)
-    row = (await db.execute(stmt)).scalar_one_or_none()
-    if row is None:
-        row = AppSetting(key=_KEY_SETTING, value=_b64url(secrets.token_bytes(32)))
-        db.add(row)
-        try:
-            await db.commit()
-        except IntegrityError:
-            # Another worker created it first; take theirs.
-            await db.rollback()
-            row = (await db.execute(stmt)).scalar_one_or_none()
-            if row is None:  # pragma: no cover - defensive
-                raise ApprovalTokenError("server", "approval signing key unavailable") from None
-
-    _stored_key = (row.value, now)
-    return row.value
+    key = settings.approval_secret
+    if not key:
+        raise ApprovalTokenError("server", "approval signing key unavailable")
+    return key
 
 
 async def sign_approval_token(

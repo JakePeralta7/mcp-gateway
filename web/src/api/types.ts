@@ -16,6 +16,20 @@ export interface SessionUserOut {
 
 export interface BootstrapStatusOut {
   needs_bootstrap: boolean;
+  setup_completed: boolean;
+}
+
+export interface SetupStatusOut {
+  needs_admin: boolean;
+  setup_completed: boolean;
+}
+
+export interface CompleteSetupIn {
+  expected_revision: number;
+}
+
+export interface CompleteSetupOut {
+  revision: number;
 }
 
 export interface WorkspaceIn {
@@ -40,6 +54,9 @@ export interface WorkspaceMemberOut {
   email: string | null;
   role: "owner" | "admin" | "member";
   joined_at: string;
+  /** Non-null when this membership is materialised by a shared group. */
+  source_group_id?: number | null;
+  source_group_name?: string | null;
 }
 
 export interface InvitableUserOut {
@@ -173,13 +190,37 @@ export interface McpCatalogEntryOut {
   name: string;
   description: string;
   image: string;
-  command: string[] | null;
+  command: string[];
   persistent: boolean;
   data_path: string | null;
   env: EnvVarSpec[];
+  tool_annotations: Record<string, Record<string, boolean>>;
   transport: string;
   container_port: number | null;
   path: string;
+  publish: boolean;
+  network: string | null;
+  disable_network: boolean;
+  headers: Record<string, string>;
+}
+
+export interface AdminCatalogEntryOut extends McpCatalogEntryOut {
+  source: "builtin" | "custom";
+  seed_hash: string | null;
+  drifted: boolean;
+  revision: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface CatalogListOut {
+  revision: number;
+  entries: AdminCatalogEntryOut[];
+}
+
+export interface CatalogMutationOut {
+  revision: number;
+  key: string;
 }
 
 export interface McpConnectionEventOut {
@@ -189,8 +230,9 @@ export interface McpConnectionEventOut {
   operation: string;
   status: string;
   phase: string;
-  diagnostic_code: string;
-  diagnostic_message: string;
+  /** Backend `McpConnectionEventOut` returns these as `code` / `message`. */
+  code: string;
+  message: string;
   duration_ms?: number | null;
   command_executable?: string | null;
   tool_count?: number | null;
@@ -450,6 +492,42 @@ export interface SettingOut {
 
 export interface SettingIn {
   value: string;
+}
+
+/** DB-backed config entry. Secrets always have `value: null` (write-only). */
+export interface ConfigEntryOut {
+  key: string;
+  value: unknown | null;
+  effective_value?: unknown | null;
+  type: "string" | "int" | "float" | "bool" | "enum" | "string_list";
+  section: string;
+  description: string;
+  secret: boolean;
+  restart_required: boolean;
+  ui_hidden: boolean;
+  pending_restart?: boolean;
+  choices: string[] | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  exclusive_minimum?: boolean;
+  revision: number;
+  updated_at: string | null;
+  updated_by: string | null;
+  configured: boolean;
+  hint: string | null;
+}
+
+export interface ConfigListOut {
+  revision: number;
+  sections: string[];
+  entries: ConfigEntryOut[];
+}
+
+export interface ConfigUpdateOut {
+  revision: number;
+  applied: string[];
+  applied_now: string[];
+  restart_required: string[];
 }
 
 export interface AuditQueryResponse {

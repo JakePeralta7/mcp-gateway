@@ -1,3 +1,5 @@
+import { ApiError } from "../api/client";
+
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
@@ -26,6 +28,16 @@ export function truncate(value: string, max = 40): string {
   return `${value.slice(0, max)}...`;
 }
 
+/** Resolve an API-provided URL against the current origin when it is relative. */
+export function absoluteUrl(value: string | null | undefined): string {
+  if (!value) return "";
+  try {
+    return new URL(value, window.location.origin).toString();
+  } catch {
+    return value;
+  }
+}
+
 export function errorDetail(err: unknown): string {
   if (err instanceof Error && "detail" in err) {
     const detail = (err as { detail: unknown }).detail;
@@ -33,6 +45,47 @@ export function errorDetail(err: unknown): string {
   }
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+export interface FormattedApiError {
+  /** Actionable, user-facing message. Never contains raw backend internals. */
+  message: string;
+  /** Optional technical context, shown only inside a collapsed disclosure. */
+  detail?: string;
+}
+
+const TECHNICAL_DETAIL = /network_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
+
+/** Map API failures to an actionable primary message plus optional detail. */
+export function formatApiError(err: unknown): FormattedApiError {
+  const status = err instanceof ApiError ? err.status : 0;
+  const raw = errorDetail(err);
+  const message =
+    status === 0
+      ? "Network unavailable. Check your connection and try again."
+      : status === 401
+        ? "Your session has expired. Sign in again."
+        : status === 403
+          ? "You don't have permission to do that."
+          : status === 404
+            ? "That item no longer exists. Refresh the page."
+            : status === 409
+              ? "Someone else changed this while you were editing. The latest server values were loaded."
+              : status === 429
+                ? "Too many attempts. Wait a moment and try again."
+                : status >= 500
+                  ? "The server could not complete the request. Try again shortly."
+                  : "The request could not be completed. Check your input and try again.";
+  const detail = TECHNICAL_DETAIL.test(raw) || raw === message ? undefined : raw.slice(0, 400);
+  return { message, detail };
+}
+
+export function isConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409;
+}
+
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
 }
 
 export function parseCommand(s: string): string[] {

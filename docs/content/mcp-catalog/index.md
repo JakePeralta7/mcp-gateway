@@ -1,22 +1,33 @@
 # MCP catalog
 
-Downstream servers are declared as YAML files in
-`src/mcp_gateway/mcps/catalog_data/*.yaml`. They are loaded at import time, so
-restart the app after editing (the wheel packages the YAML files).
+Catalog entries are stored in Postgres and managed from **MCPs → Catalog →
+Catalog management**. The YAML files shipped in
+`src/mcp_gateway/mcps/catalog_data/*.yaml` are presets: they seed a fresh
+database once on first boot. After that the database is the source of truth —
+editing a YAML file does not overwrite an existing entry. Deleting a seeded
+entry leaves a tombstone so it stays deleted across restarts and upgrades.
+
+Changes are validated, audited, and hot-reloaded across replicas over Postgres
+`LISTEN/NOTIFY`. Existing MCPs pick up catalog changes on the next manager
+reconcile; no app restart is required.
 
 ## Rules
 
-- The `key` field must equal the filename stem.
-- Unknown keys are rejected (`extra="forbid"`).
+- Keys must be 2–100 lowercase letters, digits, hyphens or underscores and start
+  with a letter or digit. A key is immutable after creation.
+- Unknown fields are rejected (`extra="forbid"`).
 - A `secret` env var may not declare a `default`.
 - `transport: http` requires `container_port`.
-- Invalid files are logged and skipped; one bad entry cannot stop startup.
+- Env var names must be unique and non-blank.
+- An entry can't be deleted while an MCP still references its key.
+- Invalid shipped YAML files are logged and skipped during seeding; one bad file
+  cannot stop startup.
 
 ## Fields
 
 | Field | Meaning |
 | --- | --- |
-| `key` | Stable catalog identifier (filename stem) |
+| `key` | Stable catalog identifier (filename stem for shipped presets) |
 | `name` | Display name |
 | `description` | Short description shown in the UI |
 | `image` | Container image (pinned or `:latest`) |
@@ -31,7 +42,11 @@ restart the app after editing (the wheel packages the YAML files).
 | `network` | Docker network for the container |
 | `headers` | HTTP headers, with `${ENV_VAR}` interpolation |
 
-## Complete example
+The admin API also returns `source` (`builtin` or `custom`), `seed_hash`,
+`drifted`, `revision`, `updated_at`, and `updated_by`. These are read-only; a GET
+response can be sent back to `PUT` unchanged.
+
+## Complete preset example
 
 ```yaml
 # catalog_data/github.yaml
@@ -42,7 +57,7 @@ image: ghcr.io/github/github-mcp-server:latest
 # command: []  # optional override
 env:
   - name: GITHUB_PERSONAL_ACCESS_TOKEN
-    description: "GitHub personal access token (repo, read:org, read:user scope)"
+    description: "GitHub personal access token"
     required: true
     secret: true
   - name: GITHUB_TOOLSET
@@ -65,23 +80,44 @@ headers:
   X-Custom-Header: "value"
 ```
 
+`secret: true` declares that an env var is a credential. It never supplies the
+credential itself — values are entered when an MCP is created and are stored on
+that MCP, not in the catalog. Never commit real tokens to docs or YAML.
+
 ## Images and updates
 
 Catalog images float on `:latest` by design. Upstream drift is accepted and
 tracked out of band rather than pinned. The default pull policy is `missing`,
 so an existing `:latest` is never re-pulled — to bump, remove the local image or
-change `GATEWAY_DOCKER_DEFAULT_PULL_POLICY`.
+change `docker_default_pull_policy` in **Settings**.
 
-Where reproducibility matters, pin an exact tag or digest in the YAML entry.
+Where reproducibility matters, pin an exact tag or digest in the catalog entry.
 
 ## Adding an entry
 
-1. Create `catalog_data/<key>.yaml`.
-2. Set `key` to the filename stem.
-3. Declare every env var, marking secrets `secret: true` and never giving them
-   a default.
-4. Restart the gateway.
-5. Create the MCP from **MCPs → Catalog** in the UI.
+1. In **MCPs → Catalog**, choose **New entry**.
+2. Set a unique key, name, description, image, and command.
+3. Declare every env var, marking credentials as **Secret** with no default.
+4. Save. The entry is live in all replicas immediately.
+5. Click **Add to workspace** to create an MCP from it.
+
+To add a shipped preset for a *new* key, add a YAML file under
+`catalog_data/` and rebuild/restart; presets for keys already in the database
+are ignored. The UI flags edited built-ins as **changed from shipped default**.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/admin/mcp-catalog` | List entries plus global revision |
+| `POST` | `/api/admin/mcp-catalog` | Create an entry |
+| `PUT` | `/api/admin/mcp-catalog/{key}` | Update an entry |
+| `DELETE` | `/api/admin/mcp-catalog/{key}` | Tombstone an entry |
+| `POST` | `/api/admin/mcp-catalog/reload` | Reload the in-process snapshot |
+
+Mutations accept an optional `expected_revision` query parameter. A mismatch
+returns `409` so two admins cannot silently overwrite each other. Reads for
+adding MCPs remain at `/api/admin/mcps/catalog`.
 
 ## See also
 
