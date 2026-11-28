@@ -12,7 +12,11 @@ import {
 import { useCallback, type ReactNode } from "react";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
-import { REPOSITORY_ICON_URL, type UiIconName } from "../../lib/icons";
+import {
+  REPOSITORY_ICON_DARK_URL,
+  REPOSITORY_ICON_URL,
+  type UiIconName,
+} from "../../lib/icons";
 import { formatSectionLabel, settingsSectionPath } from "../../lib/settings-sections";
 import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
@@ -52,12 +56,25 @@ const ADMIN_NAV_ITEMS: NavItem[] = [
   { path: "/groups", label: "Groups", icon: Users },
 ];
 
+function RepositoryIcon() {
+  const dark = useIsDark();
+  return (
+    <img
+      src={dark ? REPOSITORY_ICON_DARK_URL : REPOSITORY_ICON_URL}
+      alt="GitHub"
+      width={16}
+      height={16}
+      className="shrink-0"
+    />
+  );
+}
+
 const FOOTER_LINKS: NavFooterLink[] = [
   {
     href: "https://github.com/JakePeralta7/mcp-gateway",
     label: "GitHub",
     title: "View on GitHub",
-    icon: <img src={REPOSITORY_ICON_URL} alt="GitHub" width={16} height={16} className="shrink-0" />,
+    icon: <RepositoryIcon />,
   },
 ];
 
