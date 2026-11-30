@@ -40,7 +40,7 @@ export function CachePage() {
         <CardBody className="flex flex-col gap-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard
-              label="cached entries"
+              label="Cached entries"
               value={cache.data?.entries ?? 0}
               icon={<Zap className="h-5 w-5" />}
               iconClassName="bg-accent-50 text-accent-600"
@@ -49,7 +49,7 @@ export function CachePage() {
               onRetry={() => cache.refetch()}
             />
             <StatCard
-              label="cache hits"
+              label="Cache hits"
               value={cache.data?.hits ?? 0}
               icon={<Activity className="h-5 w-5" />}
               iconClassName="bg-success-50 text-success-600"
@@ -58,7 +58,7 @@ export function CachePage() {
               onRetry={() => cache.refetch()}
             />
             <StatCard
-              label="cache misses"
+              label="Cache misses"
               value={cache.data?.misses ?? 0}
               icon={<Activity className="h-5 w-5" />}
               iconClassName="bg-danger-50 text-danger-600"
@@ -70,7 +70,7 @@ export function CachePage() {
           <div className="flex items-center gap-2">
             {isAdmin ? (
               <Button
-                variant="danger"
+                variant="danger-outline"
                 onClick={() => setConfirmOpen(true)}
                 loading={flush.isPending}
               >

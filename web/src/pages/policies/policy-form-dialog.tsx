@@ -113,7 +113,7 @@ export function PolicyFormDialog({
       }
     >
       <form id={FORM_ID} onSubmit={onSubmit} className="flex flex-col gap-6">
-        {error ? <p className="text-sm text-danger-500">{error}</p> : null}
+        {error ? <p className="text-sm text-danger-700">{error}</p> : null}
 
         <FormSection title="General">
           <div className="space-y-4">
@@ -373,7 +373,7 @@ export function PolicyFormDialog({
                 onRetry={() => agents.refetch()}
               />
             ) : (agents.data ?? []).length === 0 ? (
-              <p className="px-2 py-3 text-center text-xs text-fg-subtle">
+              <p className="px-2 py-3 text-center text-xs text-fg-faint">
                 No agents in this workspace yet.
               </p>
             ) : (

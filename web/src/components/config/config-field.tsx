@@ -104,7 +104,7 @@ export function ConfigField({
     <Field
       label={
         <span className="inline-flex items-center gap-2">
-          {entry.key}
+          {entry.label}
           {restartBadge}
         </span>
       }
@@ -171,7 +171,7 @@ export function SecretConfigRow({ entry, onRotate, onClear }: SecretConfigRowPro
         {entry.configured && onClear ? (
           <button
             type="button"
-            className="text-sm font-medium text-danger-500 hover:underline"
+            className="text-sm font-medium text-danger-700 hover:underline"
             onClick={onClear}
           >
             Clear

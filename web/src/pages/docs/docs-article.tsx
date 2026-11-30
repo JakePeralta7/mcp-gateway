@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getDocsMarkdown } from "../../docs/content";
+import { getDocsMarkdown, getDocsPage } from "../../docs/content";
 import { DocsMarkdown } from "../../docs/markdown";
 
 interface TocHeading {
@@ -13,6 +13,11 @@ export function DocsArticle({ slug }: { slug: string }) {
   const markdown = getDocsMarkdown(slug);
   const containerRef = useRef<HTMLDivElement>(null);
   const [headings, setHeadings] = useState<TocHeading[]>([]);
+
+  useEffect(() => {
+    const page = getDocsPage(slug);
+    document.title = page ? `${page.title} · mcp-gateway` : "Docs · mcp-gateway";
+  }, [slug]);
 
   useEffect(() => {
     const root = containerRef.current;
@@ -45,7 +50,7 @@ export function DocsArticle({ slug }: { slug: string }) {
       {headings.length > 0 ? (
         <aside className="hidden w-44 shrink-0 xl:block">
           <div className="sticky top-0">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-subtle">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-faint">
               On this page
             </p>
             <ul className="border-l border-border-default">

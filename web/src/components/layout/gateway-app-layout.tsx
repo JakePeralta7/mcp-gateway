@@ -15,7 +15,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import type { ConfigListOut } from "../../api/types";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
@@ -25,6 +25,7 @@ import {
   type UiIconName,
 } from "../../lib/icons";
 import { visibleNavDefs, type NavIcon } from "../../lib/routes";
+import { pageTitleFor } from "../../lib/page-title";
 import { formatSectionLabel, settingsSectionPath } from "../../lib/settings-sections";
 import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
@@ -175,6 +176,14 @@ export function GatewayAppLayout({ children }: { children: ReactNode }) {
   const me = useMe();
   const config = useConfig({ enabled: me.data?.role === "admin" });
   const signOut = useSignOut();
+  const location = useLocation();
+
+  // The docs reader owns its own title from page frontmatter.
+  useEffect(() => {
+    if (location.pathname.startsWith("/docs")) return;
+    const page = pageTitleFor(location.pathname, config.data?.section_labels);
+    document.title = page ? `${page} · mcp-gateway` : "mcp-gateway";
+  }, [location.pathname, config.data?.section_labels]);
 
   if (me.isLoading) return <LoadingSpinner fullPage />;
 

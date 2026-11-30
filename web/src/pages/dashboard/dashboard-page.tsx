@@ -38,7 +38,7 @@ export function DashboardPage() {
       subtitle={workspace ? `${workspace.name} overview` : "Gateway overview"}
     >
       <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <StatCard
             label="MCPs"
             value={`${connected}/${mcpRows.length}`}
@@ -79,7 +79,7 @@ export function DashboardPage() {
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader
               title="MCPs"

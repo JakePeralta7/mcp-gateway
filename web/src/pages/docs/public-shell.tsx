@@ -17,7 +17,7 @@ export function PublicDocsShell({ children }: { children: ReactNode }) {
             <Icon name="logo-mark" category="brand" size={18} />
           </span>
           <span className="text-sm font-semibold text-fg">mcp-gateway</span>
-          <span className="hidden items-center gap-1 text-sm text-fg-subtle sm:flex">
+          <span className="hidden items-center gap-1 text-sm text-fg-faint sm:flex">
             <BookOpen className="h-3.5 w-3.5" />
             docs
           </span>

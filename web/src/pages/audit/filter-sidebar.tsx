@@ -263,19 +263,22 @@ function FieldSection({
                 className="group flex w-full items-center gap-2 px-3 py-1 text-left text-xs transition-colors hover:bg-bg-muted"
                 title={`Add ${meta?.label ?? field} = ${value} to the query`}
               >
-                <span className="min-w-0 flex-1 truncate text-fg">
+                <span
+                  className="line-clamp-2 min-w-0 flex-1 break-words text-fg"
+                  title={prettyValue(field, value)}
+                >
                   {prettyValue(field, value)}
                 </span>
 
                 <span className="flex shrink-0 items-center gap-1.5">
-                  <span className="relative h-1.5 w-14 overflow-hidden rounded-full bg-bg-inset">
+                  <span className="relative h-1.5 w-10 overflow-hidden rounded-full bg-bg-inset">
                     <span
                       className="absolute inset-y-0 left-0 rounded-full bg-fg-subtle group-hover:bg-fg-muted"
                       style={{ width: `${barWidth}%` }}
                     />
                   </span>
                   <span className="w-7 text-right tabular-nums text-fg-muted">{count}</span>
-                  <span className="w-9 text-right tabular-nums text-fg-subtle">{pct}%</span>
+                  <span className="w-9 text-right tabular-nums text-fg-faint">{pct}%</span>
                 </span>
               </button>
             );
@@ -331,7 +334,7 @@ export function FieldDiscovery({
   }
 
   return (
-    <div className="flex w-full flex-col overflow-hidden rounded-lg border border-border-default bg-bg-surface lg:w-56 lg:shrink-0">
+    <div className="flex w-full flex-col overflow-hidden rounded-lg border border-border-default bg-bg-surface lg:w-64 lg:shrink-0">
       <div className="flex items-center justify-between border-b border-border-default px-3 py-2">
         <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
           Fields
@@ -355,7 +358,7 @@ export function FieldDiscovery({
             <Skeleton lines={0} height="h-3" />
           </div>
         ) : !hasAnyField ? (
-          <p className="px-3 py-3 text-xs text-fg-subtle">
+          <p className="px-3 py-3 text-xs text-fg-faint">
             No fields to discover — run a query to see value distributions.
           </p>
         ) : (

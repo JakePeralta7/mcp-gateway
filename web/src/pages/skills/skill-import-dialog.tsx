@@ -162,7 +162,7 @@ export function SkillImportDialog({
         {error ? (
           <div
             role="alert"
-            className="whitespace-pre-line rounded-lg border border-danger-500/40 bg-danger-500/10 p-3 text-sm text-danger-500"
+            className="whitespace-pre-line rounded-lg border border-danger-500/40 bg-danger-500/10 p-3 text-sm text-danger-700"
           >
             {error}
           </div>
@@ -194,7 +194,7 @@ export function SkillImportDialog({
                 disabled={parsing}
               />
               <div className="flex items-center gap-3">
-                <span className="text-xs text-fg-subtle">or</span>
+                <span className="text-xs text-fg-faint">or</span>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -290,7 +290,7 @@ export function SkillImportDialog({
                   />
                 </label>
               </div>
-              <p className="text-xs text-fg-subtle">
+              <p className="text-xs text-fg-faint">
                 Global skills appear in the global catalog and every workspace catalog;
                 the owner workspace still controls access.
               </p>

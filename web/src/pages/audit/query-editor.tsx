@@ -2,11 +2,23 @@ import { useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
 import type { Monaco, OnMount } from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
-import { Database, Pencil, Play, Save, Settings2, Trash2, Calendar, Clock } from "lucide-react";
+import {
+  Calendar,
+  Clock,
+  Database,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  Play,
+  Save,
+  Settings2,
+  Trash2,
+} from "lucide-react";
 import { CopyButton } from "@ui";
 import { Card, CardBody, CardHeader } from "@ui";
 import { Button } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui";
 import { ApiErrorView } from "@ui";
 import { Field, Input } from "@ui";
 import { useToast } from "../../components/ui/toast";
@@ -45,6 +57,7 @@ export function QueryEditor({
 
   const [saveOpen, setSaveOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
@@ -188,6 +201,9 @@ export function QueryEditor({
     retry: false,
   });
 
+  const visibleQueries = queries.slice(0, 4);
+  const moreQueries = queries.slice(4);
+
   return (
     <Card>
       <CardHeader
@@ -216,6 +232,20 @@ export function QueryEditor({
             >
               <Play className="h-4 w-4" aria-hidden="true" />
               Run
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setExpanded((value) => !value)}
+              title={expanded ? "Collapse editor" : "Expand editor"}
+              aria-label={expanded ? "Collapse SQL editor" : "Expand SQL editor"}
+              aria-expanded={expanded}
+            >
+              {expanded ? (
+                <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+              )}
             </Button>
             <CopyButton
               value={query}
@@ -249,7 +279,7 @@ export function QueryEditor({
         <div className="border-b border-border-default">
           <Editor
             onMount={handleEditorMount}
-            height="200px"
+            height={expanded ? "320px" : "120px"}
             language="sql"
             value={query}
             onChange={(value) => onQueryChange(value || "")}
@@ -275,8 +305,8 @@ export function QueryEditor({
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-muted">
             Saved queries
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {queries.map((saved) => {
+          <div className="flex flex-wrap items-center gap-1.5">
+            {visibleQueries.map((saved) => {
               const active = saved.query.trim() === query.trim();
               return (
                 <Button
@@ -291,6 +321,22 @@ export function QueryEditor({
                 </Button>
               );
             })}
+            {moreQueries.length > 0 ? (
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button size="sm" variant="ghost" title="More saved queries">
+                    {moreQueries.length} more…
+                  </Button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  {moreQueries.map((saved) => (
+                    <MenuItem key={saved.id} onSelect={() => handleSelectSaved(saved.query)}>
+                      {saved.name}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            ) : null}
             {queries.length === 0 ? (
               <span className="text-xs text-fg-muted">No saved queries yet.</span>
             ) : null}

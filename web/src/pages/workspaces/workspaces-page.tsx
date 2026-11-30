@@ -7,7 +7,7 @@ import { EmptyState } from "@ui";
 import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { type Column } from "@ui";
-import { formatDateTime } from "../../lib/utils";
+import { countLabel, formatDateTime } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { WorkspaceSharingDialog } from "./workspace-sharing-dialog";
@@ -110,9 +110,8 @@ export function WorkspacesPage() {
     >
       <div className="flex flex-col gap-6">
           <ResourceCard
-          title="Workspaces"
           caption="Workspaces"
-          countLabel={workspaces.isError ? "—" : `${workspaces.data?.length ?? 0} workspace(s)`}
+          countLabel={workspaces.isError ? "—" : countLabel(workspaces.data?.length ?? 0, "workspace")}
           columns={columns}
           data={workspaces.data ?? []}
           keyExtractor={(w) => w.id}

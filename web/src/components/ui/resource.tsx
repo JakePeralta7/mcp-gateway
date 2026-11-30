@@ -100,8 +100,10 @@ export function ResourceCard<T>({
   actions,
   isRowExpanded,
   renderExpandedRow,
+  renderCard,
 }: {
-  title: string;
+  /** Optional; omit when the page H1 already names the resource. */
+  title?: string;
   countLabel: string;
   columns: Column<T>[];
   data: T[];
@@ -114,6 +116,7 @@ export function ResourceCard<T>({
   actions?: ReactNode;
   isRowExpanded?: (row: T) => boolean;
   renderExpandedRow?: (row: T) => ReactNode;
+  renderCard?: (row: T) => ReactNode;
 }) {
   return (
     <Card>
@@ -130,6 +133,7 @@ export function ResourceCard<T>({
           emptyState={emptyState}
           isRowExpanded={isRowExpanded}
           renderExpandedRow={renderExpandedRow}
+          renderCard={renderCard}
         />
       </CardBody>
     </Card>

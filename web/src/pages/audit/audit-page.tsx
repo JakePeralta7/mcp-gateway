@@ -5,7 +5,7 @@ import { Button } from "@ui";
 import { Card, CardBody } from "@ui";
 import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail } from "../../lib/utils";
+import { countLabel, errorDetail } from "../../lib/utils";
 import { QueryEditor } from "./query-editor";
 import { FieldDiscovery } from "./filter-sidebar";
 import { ResultsTable } from "./results-table";
@@ -29,6 +29,7 @@ export function AuditPage() {
   const [sqlRows, setSqlRows] = useState<AuditEntry[]>([]);
   const [sqlError, setSqlError] = useState<string | null>(null);
   const [sqlExecuted, setSqlExecuted] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(100);
 
   const sqlMutation = useAuditQuery();
 
@@ -42,6 +43,7 @@ export function AuditPage() {
       sqlMutation.mutate(safeQuery, {
         onSuccess: (response) => {
           setSqlRows(normalizeQueryRows(response.rows ?? []));
+          setVisibleCount(100);
           setSqlExecuted(true);
         },
         onError: (err) => {
@@ -127,7 +129,7 @@ export function AuditPage() {
         />
 
         {/* Results region: field discovery (derived from results) + results table */}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div className="flex flex-col-reverse gap-4 lg:flex-row lg:items-start">
           <FieldDiscovery
             rows={sqlRows}
             onSelect={handleSelectField}
@@ -137,13 +139,21 @@ export function AuditPage() {
           <div className="min-w-0 flex-1">
             <ResultsTable
               mode="sql"
-              items={sqlRows}
+              items={sqlRows.slice(0, visibleCount)}
               total={sqlRows.length}
+              hasNextPage={visibleCount < sqlRows.length}
+              onLoadMore={() =>
+                setVisibleCount((count) => Math.min(count + 100, sqlRows.length))
+              }
               isLoading={sqlMutation.isPending}
               error={sqlError}
               onRetry={runSql}
               onExport={handleExport}
-              descriptionOverride={sqlExecuted ? undefined : "Run the query to see results."}
+              descriptionOverride={
+                sqlExecuted
+                  ? `Showing ${Math.min(visibleCount, sqlRows.length)} of ${countLabel(sqlRows.length, "row")}`
+                  : "Run the query to see results."
+              }
               emptyTitle={sqlExecuted ? "Query returned no rows" : "No results yet"}
               emptyDescription={
                 sqlExecuted

@@ -211,7 +211,16 @@ def _boot(key: str, fallback: Any) -> Any:
     return STATIC_DEFAULTS.get(key, fallback)
 
 
-_ACRONYMS = {"oidc": "OIDC", "mcp": "MCP", "db": "DB", "url": "URL", "ttl": "TTL"}
+_ACRONYMS = {
+    "oidc": "OIDC",
+    "mcp": "MCP",
+    "db": "DB",
+    "url": "URL",
+    "ttl": "TTL",
+    "http": "HTTP",
+    "sse": "SSE",
+    "api": "API",
+}
 
 
 def _label_for(key: str) -> str:

@@ -18,7 +18,7 @@ import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { Switch } from "@ui";
 import { type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail, formatDateTime } from "../../lib/utils";
+import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
 export function UsersPage() {
   const { toast } = useToast();
@@ -88,12 +88,11 @@ export function UsersPage() {
     <PageLayout title="Users" subtitle="Manage OIDC-authenticated users and their access">
       <div className="flex flex-col gap-6">
           <ResourceCard
-          title="Users"
           caption="Users"
           countLabel={
             users.isError
               ? "—"
-              : `${users.data?.length ?? 0} user(s) — provisioned automatically on first OIDC login`
+              : `${countLabel(users.data?.length ?? 0, "user")} — provisioned automatically on first OIDC login`
           }
           columns={columns}
           data={users.data ?? []}

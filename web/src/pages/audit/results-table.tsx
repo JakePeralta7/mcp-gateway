@@ -161,7 +161,7 @@ export function ResultsTable({
       <CardBody className="overflow-auto p-0">
         {error ? (
           <div role="alert" className="flex flex-col items-start gap-2 px-5 py-8">
-            <p className="text-sm font-medium text-danger-500">Could not load audit results</p>
+            <p className="text-sm font-medium text-danger-700">Could not load audit results</p>
             <p className="break-words text-sm text-fg-muted">{error}</p>
             {onRetry ? (
               <Button size="sm" variant="secondary" onClick={onRetry}>
@@ -242,7 +242,7 @@ export function ResultsTable({
                     <SortIcon active={sortKey === "actor_type"} direction={sortDir} />
                   </button>
                 </th>
-                <th scope="col" className="px-3 py-2">
+                <th scope="col" className="hidden px-3 py-2 lg:table-cell">
                   Summary
                 </th>
               </tr>
@@ -345,12 +345,12 @@ function FragmentRow({
         <td className="px-3 py-2 align-top text-xs text-fg-muted">
           <span className="block">{entry.actor_type}</span>
           {entry.actor_id ? (
-            <span className="block max-w-48 truncate font-mono text-[11px] text-fg-subtle">
+            <span className="block max-w-48 truncate font-mono text-[11px] text-fg-faint">
               {entry.actor_id}
             </span>
           ) : null}
         </td>
-        <td className="max-w-md px-3 py-2 align-top text-xs text-fg">
+        <td className="hidden max-w-md px-3 py-2 align-top text-xs text-fg lg:table-cell">
           <span className="line-clamp-2" title={entry.summary}>
             {entry.summary}
           </span>

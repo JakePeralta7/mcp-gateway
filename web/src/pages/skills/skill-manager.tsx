@@ -46,7 +46,8 @@ import {
 import { useWorkspaces } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail, isConflict, isNotFound } from "../../lib/utils";
+import { errorDetail, isConflict, isNotFound, truncateMiddle } from "../../lib/utils";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { SkillFormDialog } from "./skill-form-dialog";
 import { SkillImportDialog } from "./skill-import-dialog";
 
@@ -221,6 +222,41 @@ export function SkillManager() {
     }
   };
 
+  const skillActions = (row: SkillCatalogEntryOut) => (
+    <div className="flex items-center justify-end gap-1">
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Edit ${row.name}`}
+        title="Edit skill"
+        onClick={() => {
+          setConflictNotice(null);
+          setEditing(row);
+        }}
+      >
+        <Pencil className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Download ${row.name} as ZIP`}
+        title="Download skill ZIP"
+        onClick={() => downloadSkillZip(row)}
+      >
+        <Download className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Delete ${row.name}`}
+        title="Delete skill"
+        onClick={() => setDeleting(row)}
+      >
+        <Trash2 className="h-4 w-4 text-danger-500" />
+      </Button>
+    </div>
+  );
+
   const columns: Column<SkillCatalogEntryOut>[] = [
     {
       id: "workspace",
@@ -252,9 +288,11 @@ export function SkillManager() {
       id: "global",
       header: "Global",
       sortable: true,
-      sortValue: (row) => (row.is_global ? "True" : "False"),
+      sortValue: (row) => (row.is_global ? "Global" : "Workspace"),
       cell: (row) => (
-        <span className="text-fg-muted">{row.is_global ? "True" : "False"}</span>
+        <Badge variant={row.is_global ? "info" : "neutral"}>
+          {row.is_global ? "Global" : "Workspace"}
+        </Badge>
       ),
     },
     {
@@ -275,54 +313,20 @@ export function SkillManager() {
     {
       id: "actions",
       header: "",
-      cell: (row) => (
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Edit ${row.name}`}
-            title="Edit skill"
-            onClick={() => {
-              setConflictNotice(null);
-              setEditing(row);
-            }}
-          >
-            <Pencil className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Download ${row.name} as ZIP`}
-            title="Download skill ZIP"
-            onClick={() => downloadSkillZip(row)}
-          >
-            <Download className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Delete ${row.name}`}
-            title="Delete skill"
-            onClick={() => setDeleting(row)}
-          >
-            <Trash2 className="h-4 w-4 text-danger-500" />
-          </Button>
-        </div>
-      ),
+      cell: skillActions,
     },
   ];
 
   return (
     <Card>
       <CardHeader
-        title="Skills"
         description={
           workspace
             ? `Showing global skills and skills owned by ${workspace.name}. Adding skills needs no client config change.`
             : "One catalog URL per scope. Adding skills needs no client config change."
         }
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <RevisionBadge revision={revision} label="Catalog revision" />
             <Button
               size="sm"
@@ -405,7 +409,7 @@ export function SkillManager() {
                     return (
                       <div
                         key={item.workspace_id ?? "global"}
-                        className="rounded-lg border border-border-default p-4"
+                        className="min-w-0 overflow-hidden rounded-lg border border-border-default p-4"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -458,6 +462,23 @@ export function SkillManager() {
               loading={catalog.isLoading}
               caption="Skills"
               emptyState={<EmptyState title="No skills" />}
+              renderCard={(row) => (
+                <MobileRecordCard
+                  title={row.name}
+                  subtitle={<span className="line-clamp-3">{row.description}</span>}
+                  status={<StatusBadge status={row.enabled ? "enabled" : "disabled"} />}
+                  meta={[
+                    {
+                      label: "Workspace",
+                      value: workspaceNames.get(row.workspace_id) ?? `#${row.workspace_id}`,
+                    },
+                    { label: "Scope", value: row.is_global ? "Global" : "Workspace" },
+                    { label: "Version", value: truncateMiddle(row.version, 6, 4) },
+                    { label: "Files", value: row.files.length + 1 },
+                  ]}
+                  actions={skillActions(row)}
+                />
+              )}
             />
           </>
         )}

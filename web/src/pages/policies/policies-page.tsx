@@ -9,7 +9,7 @@ import { EmptyState, Loading } from "@ui";
 import { ApiErrorView } from "@ui";
 import { DeleteDialog } from "../../components/ui/resource";
 import { StatCard } from "@ui";
-import { truncate } from "../../lib/utils";
+import { countLabel, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { Badge, DataTable, PageLayout, type Column } from "@ui";
 import { PolicyFormDialog } from "./policy-form-dialog";
@@ -106,8 +106,7 @@ export function PoliciesPage() {
           <div className="w-full shrink-0 lg:w-80">
             <Card>
               <CardHeader
-                title="Policies"
-                description={policies.isError ? "—" : `${policyList.length} policy(ies)`}
+                description={policies.isError ? "—" : countLabel(policyList.length, "policy", "policies")}
               />
               <CardBody className="p-0">
                 <div className="max-h-150 overflow-y-auto">
@@ -179,7 +178,11 @@ export function PoliciesPage() {
                         <Button variant="secondary" size="sm" onClick={() => setEditing(selected)}>
                           Edit
                         </Button>
-                        <Button variant="danger" size="sm" onClick={() => setDeleting(selected)}>
+                        <Button
+                          variant="danger-outline"
+                          size="sm"
+                          onClick={() => setDeleting(selected)}
+                        >
                           Delete
                         </Button>
                       </div>

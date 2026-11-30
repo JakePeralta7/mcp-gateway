@@ -14,10 +14,11 @@ import { Button } from "@ui";
 import { ConfirmDialog, Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { CopyButton, PageLayout } from "@ui";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { Switch } from "@ui";
+import { StatusBadge, Switch } from "@ui";
 import { type Column } from "@ui";
-import { absoluteUrl, formatDateTime, truncate } from "../../lib/utils";
+import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { AgentFormDialog } from "./agent-form-dialog";
 
@@ -67,6 +68,53 @@ export function AgentsPage() {
   const canManageAgent = (agent: AgentOut): boolean =>
     canManage && (isAdmin || agent.owner_user_id === me.data?.id);
 
+  const agentEnabled = (agent: AgentOut) => (
+    <Switch
+      aria-label={`Enabled for ${agent.name}`}
+      checked={agent.enabled}
+      onCheckedChange={(value) => void toggleEnabled(agent, value)}
+      disabled={!canManageAgent(agent)}
+    />
+  );
+
+  const agentActions = (agent: AgentOut) => (
+    <div className="flex items-center justify-end gap-1">
+      {canManageAgent(agent) ? (
+        <>
+          {agent.auth_type !== "oidc" ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Rotate API key for ${agent.name}`}
+              title="Rotate API key"
+              onClick={() => setRotateTarget(agent)}
+            >
+              <KeyRound className="h-4 w-4" />
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Edit ${agent.name}`}
+            title="Edit"
+            onClick={() => setEditing(agent)}
+          >
+            <Pencil className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Delete ${agent.name}`}
+            title="Delete"
+            onClick={() => setDeleting(agent)}
+          >
+            <Trash2 className="h-4 w-4 text-danger-500" />
+          </Button>
+        </>
+      ) : null}
+    </div>
+  );
+
   const columns: Column<AgentOut>[] = [
     {
       id: "name",
@@ -101,7 +149,7 @@ export function AgentsPage() {
             <CopyButton value={mcpUrl} label="MCP URL" />
           </div>
         ) : (
-          <span className="text-xs text-fg-subtle">—</span>
+          <span className="text-xs text-fg-faint">—</span>
         );
       },
     },
@@ -121,7 +169,7 @@ export function AgentsPage() {
             ))}
           </div>
         ) : (
-          <span className="text-xs text-fg-subtle">none</span>
+          <span className="text-xs text-fg-faint">none</span>
         ),
     },
     {
@@ -132,48 +180,13 @@ export function AgentsPage() {
     {
       id: "enabled",
       header: "Enabled",
-      cell: (a) => (
-        <Switch
-          aria-label={`Enabled for ${a.name}`}
-          checked={a.enabled}
-          onCheckedChange={(v) => void toggleEnabled(a, v)}
-          disabled={!canManageAgent(a)}
-        />
-      ),
+      cell: agentEnabled,
     },
     {
       id: "actions",
       header: "Actions",
       className: "text-right",
-      cell: (a) => (
-        <div className="flex items-center justify-end gap-1">
-          {canManageAgent(a) ? (
-            <>
-              {a.auth_type !== "oidc" ? (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  title="Rotate API key"
-                  onClick={() => setRotateTarget(a)}
-                >
-                  <KeyRound className="h-4 w-4" />
-                </Button>
-              ) : null}
-              <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(a)}>
-                <Pencil className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Delete"
-                onClick={() => setDeleting(a)}
-              >
-                <Trash2 className="h-4 w-4 text-danger-500" />
-              </Button>
-            </>
-          ) : null}
-        </div>
-      ),
+      cell: agentActions,
     },
   ];
 
@@ -192,9 +205,8 @@ export function AgentsPage() {
     >
       <div className="flex flex-col gap-6">
           <ResourceCard
-          title="Agents"
           caption="Agents"
-          countLabel={agents.isError ? "—" : `${agents.data?.length ?? 0} agent(s)`}
+          countLabel={agents.isError ? "—" : countLabel(agents.data?.length ?? 0, "agent")}
           columns={columns}
           data={agents.data ?? []}
           keyExtractor={(a) => a.id}
@@ -215,6 +227,51 @@ export function AgentsPage() {
               }
             />
           }
+          renderCard={(agent) => {
+            const mcpUrl = agent.mcp_url ? absoluteUrl(agent.mcp_url) : "";
+            return (
+              <MobileRecordCard
+                title={agent.name}
+                subtitle={
+                  <span className="inline-flex items-center gap-1">
+                    {agent.auth_type === "oidc" ? (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
+                    {agent.auth_type === "oidc" ? "OIDC" : "API key"}
+                    {!isAdmin && agent.owner_user_id === me.data?.id ? " · you" : null}
+                  </span>
+                }
+                status={<StatusBadge status={agent.enabled ? "enabled" : "disabled"} />}
+                meta={[
+                  {
+                    label: "Policies",
+                    value:
+                      agent.policies.length > 0
+                        ? agent.policies.map((policy) => policy.name).join(", ")
+                        : "None",
+                  },
+                  { label: "Last seen", value: formatDateTime(agent.last_seen_at) },
+                ]}
+                actions={
+                  <>
+                    {agentEnabled(agent)}
+                    {agentActions(agent)}
+                  </>
+                }
+              >
+                {mcpUrl ? (
+                  <div className="flex items-center gap-1 text-xs text-accent-600">
+                    <span className="truncate" title={mcpUrl}>
+                      {mcpUrl}
+                    </span>
+                    <CopyButton value={mcpUrl} label="MCP URL" />
+                  </div>
+                ) : null}
+              </MobileRecordCard>
+            );
+          }}
         />
 
         <AgentFormDialog

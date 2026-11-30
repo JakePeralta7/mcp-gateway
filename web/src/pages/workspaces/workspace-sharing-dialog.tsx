@@ -110,7 +110,7 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
       cell: (m) => (
         <div className="flex items-center justify-end gap-1">
           {m.source_group_id ? (
-            <span className="text-xs text-fg-subtle">Managed by group</span>
+            <span className="text-xs text-fg-faint">Managed by group</span>
           ) : null}
           {!m.source_group_id ? (
             <>

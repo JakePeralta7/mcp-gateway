@@ -261,7 +261,7 @@ export function SettingsPage() {
 
                 {saveError ? (
                   <div role="alert" className="flex flex-wrap items-center gap-3">
-                    <p className="text-xs text-danger-500">{saveError}</p>
+                    <p className="text-xs text-danger-700">{saveError}</p>
                     <Button size="sm" variant="secondary" onClick={() => void config.refetch()}>
                       Refresh values
                     </Button>
@@ -382,7 +382,7 @@ function RotateSecretDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} title={`Set ${entry.key}`}>
+    <Dialog open onOpenChange={(open) => !open && onClose()} title={`Set ${entry.label}`}>
       <div className="flex flex-col gap-4">
         <p className="text-xs text-fg-muted">
           Encrypted at rest and write-only — the value cannot be displayed again.
@@ -406,7 +406,7 @@ function RotateSecretDialog({
           />
         </Field>
         {notice ? <ConflictPanel>{notice}</ConflictPanel> : null}
-        {error ? <p className="text-xs text-danger-500">{error}</p> : null}
+        {error ? <p className="text-xs text-danger-700">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Cancel

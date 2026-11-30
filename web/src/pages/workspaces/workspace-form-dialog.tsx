@@ -80,7 +80,7 @@ export function WorkspaceFormDialog({
       }
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        {error && <p className="text-sm text-danger-500">{error}</p>}
+        {error && <p className="text-sm text-danger-700">{error}</p>}
 
         <Field
           label="Name"

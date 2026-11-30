@@ -213,7 +213,7 @@ function AdminStep({
             autoComplete="new-password"
           />
         </Field>
-        {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
+        {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
         <Button type="submit" loading={bootstrap.isPending} className="mt-1">
           Create admin account
         </Button>
@@ -361,7 +361,7 @@ function ConfigStep({
           {visibleSecrets.map((entry) => (
             <Field
               key={entry.key}
-              label={entry.key}
+              label={entry.label}
               htmlFor={`setup-secret-${entry.key}`}
               hint={entry.description}
             >
@@ -376,7 +376,7 @@ function ConfigStep({
               />
             </Field>
           ))}
-          {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
+          {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
           <Button onClick={save} loading={update.isPending || setSecret.isPending}>
             Save and continue
           </Button>
@@ -429,7 +429,7 @@ function FinishStep({
           in Settings; everything else applies immediately across replicas.
         </p>
         <RevisionBadge revision={revision} />
-        {error ? <p className="text-xs text-danger-500" role="alert">{error}</p> : null}
+        {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
         <Button onClick={finish} loading={complete.isPending}>
           Finish setup
         </Button>

@@ -1,0 +1,34 @@
+import { formatSectionLabel } from "./settings-sections";
+
+const FIXED_TITLES: Record<string, string> = {
+  "/": "Dashboard",
+  "/mcps": "MCPs",
+  "/mcps/configured": "MCPs · Configured",
+  "/mcps/catalog": "MCPs · Catalog",
+  "/agents": "Agents",
+  "/skills": "Skills",
+  "/workspaces": "Access · Workspaces",
+  "/users": "Access · Users",
+  "/groups": "Access · Groups",
+  "/policies": "Access · Policies",
+  "/audit": "Operations · Audit",
+  "/cache": "Operations · Cache",
+  "/settings": "Settings",
+  "/settings/trusted-cas": "Settings · Trusted CAs",
+};
+
+/** Human-readable browser tab title for an authenticated route. */
+export function pageTitleFor(
+  pathname: string,
+  sectionLabels?: Record<string, string>,
+): string | undefined {
+  const fixed = FIXED_TITLES[pathname];
+  if (fixed) return fixed;
+
+  if (pathname.startsWith("/settings/")) {
+    const section = pathname.slice("/settings/".length).replace(/\/$/, "");
+    if (section) return `Settings · ${formatSectionLabel(section, sectionLabels)}`;
+  }
+
+  return undefined;
+}

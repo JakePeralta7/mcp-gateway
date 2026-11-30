@@ -28,6 +28,11 @@ export function truncate(value: string, max = 40): string {
   return `${value.slice(0, max)}...`;
 }
 
+/** Count label with a real plural instead of the old "N item(s)" copy. */
+export function countLabel(count: number, singular: string, plural?: string): string {
+  return `${count} ${count === 1 ? singular : (plural ?? `${singular}s`)}`;
+}
+
 /** Resolve an API-provided URL against the current origin when it is relative. */
 export function absoluteUrl(value: string | null | undefined): string {
   if (!value) return "";

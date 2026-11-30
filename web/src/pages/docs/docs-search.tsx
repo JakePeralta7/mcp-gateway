@@ -25,7 +25,7 @@ export function DocsSearch({ className }: { className?: string }) {
       {trimmed ? (
         <ul className="space-y-1">
           {results.length === 0 ? (
-            <li className="px-2 py-1 text-sm text-fg-subtle">No matches</li>
+            <li className="px-2 py-1 text-sm text-fg-faint">No matches</li>
           ) : (
             results.map((result) => (
               <li key={result.slug || "index"}>
@@ -35,7 +35,7 @@ export function DocsSearch({ className }: { className?: string }) {
                   className="block rounded-md px-2 py-1.5 hover:bg-bg-muted"
                 >
                   <span className="block text-sm font-medium text-fg">{result.title}</span>
-                  <span className="block truncate text-xs text-fg-subtle">{result.snippet}</span>
+                  <span className="block truncate text-xs text-fg-faint">{result.snippet}</span>
                 </DocsLink>
               </li>
             ))

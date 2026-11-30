@@ -168,7 +168,7 @@ export function McpFormDialog({
     >
       <form id="mcp-form" onSubmit={onSubmit} className="flex flex-col gap-4">
         {error ? (
-          <p className="text-sm text-danger-500" role="alert">
+          <p className="text-sm text-danger-700" role="alert">
             {error}
           </p>
         ) : null}
@@ -223,7 +223,7 @@ export function McpFormDialog({
                 {mcp?.persistent ? "persistent" : "ephemeral"}
               </span>
             </div>
-            <p className="text-xs text-fg-subtle">The catalog entry cannot be changed after creation.</p>
+            <p className="text-xs text-fg-faint">The catalog entry cannot be changed after creation.</p>
           </div>
         )}
 
@@ -231,8 +231,8 @@ export function McpFormDialog({
           <div className="rounded-md border border-border-default bg-bg-inset px-3 py-2 text-xs text-fg-muted">
             <p className="font-medium text-fg">{preset.name}</p>
             <p className="mt-0.5">{preset.description}</p>
-            <code className="mt-1 block font-mono text-fg-subtle">{preset.image}</code>
-            <p className="mt-1 font-mono text-fg-subtle">
+            <code className="mt-1 block font-mono text-fg-faint">{preset.image}</code>
+            <p className="mt-1 font-mono text-fg-faint">
               {preset.transport === "http" ? `${preset.transport} · port ${preset.container_port ?? "?"}${preset.path ? ` · ${preset.path}` : ""}` : preset.transport}
             </p>
           </div>

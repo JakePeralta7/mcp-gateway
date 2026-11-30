@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Card, CardBody } from "@ui";
 import { Icon } from "../ui/icon";
 import { ToastViewport } from "../ui/toast";
@@ -14,6 +14,10 @@ export function AuthLayout({
   wide?: boolean;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    document.title = `${title} · mcp-gateway`;
+  }, [title]);
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg-app p-4">
       <div className={`w-full ${wide ? "max-w-2xl" : "max-w-sm"}`}>

@@ -77,7 +77,7 @@ export function DocsMarkdown({ markdown, baseSlug = "" }: { markdown: string; ba
     (window as any).__DOCS_BASE_SLUG__ = baseSlug;
   }
   return (
-    <div className="prose prose-sm max-w-none prose-headings:scroll-mt-20">
+    <div className="prose prose-sm max-w-prose prose-headings:scroll-mt-20">
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[

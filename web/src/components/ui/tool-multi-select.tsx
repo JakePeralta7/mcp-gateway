@@ -96,7 +96,7 @@ export function ToolMultiSelect({
               ))}
             </div>
           ) : (
-            <p className="px-2.5 pb-2 pt-1 text-xs text-fg-subtle">
+            <p className="px-2.5 pb-2 pt-1 text-xs text-fg-faint">
               No tools exposed by this MCP.
             </p>
           )}

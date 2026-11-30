@@ -70,20 +70,23 @@
     min-height: 100vh;
   }
 
-  .prose :where(code):not(:where([class~="not-prose"] *)) {
-    background-color: hsl(var(--bg-muted));
-    border-radius: var(--token-radius-sm);
-    padding: 0.15em 0.35em;
-    font-weight: 400;
-  }
+}
 
-  .prose :where(code):not(:where([class~="not-prose"] *))::before,
-  .prose :where(code):not(:where([class~="not-prose"] *))::after {
-    content: "";
-  }
+/* The typography plugin writes code pseudo-element rules outside the base
+   layer, so these resets must stay unlayered to win in both themes. */
+.prose :where(code):not(:where([class~="not-prose"] *)) {
+  background-color: hsl(var(--bg-muted));
+  border-radius: var(--token-radius-sm);
+  padding: 0.15em 0.35em;
+  font-weight: 400;
+}
 
-  .prose :where(pre code):not(:where([class~="not-prose"] *)) {
-    background-color: transparent;
-    padding: 0;
-  }
+.prose :where(code):not(:where([class~="not-prose"] *))::before,
+.prose :where(code):not(:where([class~="not-prose"] *))::after {
+  content: "";
+}
+
+.prose :where(pre code):not(:where([class~="not-prose"] *)) {
+  background-color: transparent;
+  padding: 0;
 }

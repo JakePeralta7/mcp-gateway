@@ -56,7 +56,7 @@ function SectionHeader({
       type="button"
       onClick={onToggle}
       className={cn(
-        "flex items-center gap-1.5 w-full px-2.5 py-1.5 text-sm font-medium text-fg-subtle hover:text-fg transition-colors rounded-md",
+        "flex items-center gap-1.5 w-full px-2.5 py-1.5 text-sm font-medium text-fg-faint hover:text-fg transition-colors rounded-md",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500",
       )}
       aria-expanded={isOpen}

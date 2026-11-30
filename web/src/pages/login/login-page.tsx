@@ -69,7 +69,7 @@ export function LoginPage() {
                 autoComplete="current-password"
               />
             </Field>
-            {error ? <p role="alert" className="text-xs text-danger-500">{error}</p> : null}
+            {error ? <p role="alert" className="text-xs text-danger-700">{error}</p> : null}
             <Button type="submit" loading={login.isPending} className="mt-1">
               Sign in
             </Button>
@@ -96,7 +96,7 @@ export function LoginPage() {
               autoComplete="current-password"
             />
           </Field>
-          {error ? <p role="alert" className="text-xs text-danger-500">{error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-danger-700">{error}</p> : null}
           <Button type="submit" loading={login.isPending} className="mt-1">
             Sign in
           </Button>

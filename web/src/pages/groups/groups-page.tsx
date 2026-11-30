@@ -21,7 +21,7 @@ import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
 import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail, formatDateTime } from "../../lib/utils";
+import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
 export function GroupsPage() {
   const groups = useGroups();
@@ -88,9 +88,8 @@ export function GroupsPage() {
     >
       <div className="flex flex-col gap-6">
           <ResourceCard
-          title="Groups"
           caption="Groups"
-          countLabel={groups.isError ? "—" : `${groups.data?.length ?? 0} group(s)`}
+          countLabel={groups.isError ? "—" : countLabel(groups.data?.length ?? 0, "group")}
           columns={columns}
           data={groups.data ?? []}
           keyExtractor={(g) => g.id}
@@ -194,7 +193,7 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
       open
       onOpenChange={(open) => !open && onClose()}
       title={`${group.name} members`}
-      description={`${members.data?.length ?? 0} member(s)`}
+      description={countLabel(members.data?.length ?? 0, "member")}
       maxWidth="max-w-2xl"
     >
       <div className="flex flex-col gap-4">

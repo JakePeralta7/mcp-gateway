@@ -91,7 +91,7 @@ export function CatalogBrowser({
                   </code>
                 ) : null}
                 {entry.persistent && entry.data_path ? (
-                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-fg-subtle">
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-fg-faint">
                     <Icon name="database" category="ui" size={14} className="shrink-0" />
                     Data persisted at <code className="font-mono">{entry.data_path}</code>
                   </p>

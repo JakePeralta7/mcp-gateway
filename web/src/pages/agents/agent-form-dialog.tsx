@@ -182,7 +182,7 @@ export function AgentFormDialog({
           <span className="text-sm font-medium text-fg">Enabled</span>
           <Switch checked={enabled} onCheckedChange={setEnabled} />
         </label>
-        {error ? <p className="text-xs text-danger-500">{error}</p> : null}
+        {error ? <p className="text-xs text-danger-700">{error}</p> : null}
       </form>
     </Dialog>
   );
