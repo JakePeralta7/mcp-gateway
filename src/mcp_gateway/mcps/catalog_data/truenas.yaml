@@ -6,11 +6,6 @@ image: ghcr.io/jakeperalta7/truenas-mcp:latest
 # override, persistent volume or HTTP fields are needed. TRUENAS_LOCAL is
 # deliberately not declared: the local middleware Unix socket does not exist
 # inside the gateway's container, so a remote URL and API key are required.
-# Upstream's Dockerfile runs `pip install .` before COPY src/, so the wheel
-# contains no package and /usr/local/bin/truenas-mcp dies with
-# ModuleNotFoundError: No module named 'truenas_mcp'. The module is copied to
-# /app/src in the final stage; this PYTHONPATH is the minimal workaround until
-# upstream fixes the build order.
 # Upstream marks its read tools with readOnlyHint, which would make the gateway
 # cache them. NAS state changes constantly, so override both hints at connect
 # time to keep reads fresh.
@@ -19,10 +14,6 @@ tool_annotations:
     readOnlyHint: false
     idempotentHint: false
 env:
-  - name: PYTHONPATH
-    description: "Internal workaround for the upstream image's broken install order; do not change"
-    required: false
-    default: /app/src
   - name: TRUENAS_URL
     description: "TrueNAS WebSocket API URL, e.g. wss://nas.example.com/api/current"
     required: true
