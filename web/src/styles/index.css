@@ -28,6 +28,29 @@
   --tw-prose-td-borders: hsl(var(--border-default));
 }
 
+/* The typography plugin writes light-mode defaults directly on .prose in the
+   utilities layer, so restate the token mapping unlayered to win in both themes. */
+.prose {
+  --tw-prose-body: hsl(var(--fg-muted));
+  --tw-prose-headings: hsl(var(--fg-default));
+  --tw-prose-lead: hsl(var(--fg-muted));
+  --tw-prose-links: hsl(var(--accent-600));
+  --tw-prose-bold: hsl(var(--fg-default));
+  --tw-prose-counters: hsl(var(--fg-subtle));
+  --tw-prose-bullets: hsl(var(--border-strong));
+  --tw-prose-hr: hsl(var(--border-default));
+  --tw-prose-quotes: hsl(var(--fg-muted));
+  --tw-prose-quote-borders: hsl(var(--border-default));
+  --tw-prose-captions: hsl(var(--fg-subtle));
+  --tw-prose-kbd: hsl(var(--fg-default));
+  --tw-prose-kbd-shadows: hsl(var(--border-strong) / 0.1);
+  --tw-prose-code: hsl(var(--fg-default));
+  --tw-prose-pre-code: hsl(var(--fg-default));
+  --tw-prose-pre-bg: hsl(var(--bg-inset));
+  --tw-prose-th-borders: hsl(var(--border-default));
+  --tw-prose-td-borders: hsl(var(--border-default));
+}
+
 @layer base {
   *,
   ::before,

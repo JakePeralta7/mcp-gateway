@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.schemas.agents import AgentCreateOut, AgentOut
-from mcp_gateway.api.services import agent_out, audit_ctx, load_policies
+from mcp_gateway.api.services import agent_out, load_policies
 from mcp_gateway.auth.dependencies import (
     AuthenticatedUser,
     current_user_or_admin,
@@ -157,7 +157,6 @@ async def create_my_agent(
     assert agent is not None
 
     await record_audit(
-        ctx=audit_ctx(request, "user", str(auth.user.id)),
         operation="agent_created",
         workspace_id=agent.workspace_id,
         details=details(
@@ -222,7 +221,6 @@ async def update_my_agent(
     assert agent is not None
 
     await record_audit(
-        ctx=audit_ctx(request, "user", str(auth.user.id)),
         operation="agent_updated",
         workspace_id=agent.workspace_id,
         details=details(
@@ -260,7 +258,6 @@ async def delete_my_agent(
     await invalidate_grant_cache(agent_id)
 
     await record_audit(
-        ctx=audit_ctx(request, "user", str(auth.user.id)),
         operation="agent_deleted",
         workspace_id=workspace_id,
         details=details(
@@ -297,7 +294,6 @@ async def rotate_my_agent_key(
     assert agent is not None
 
     await record_audit(
-        ctx=audit_ctx(request, "user", str(auth.user.id)),
         operation="agent_key_rotated",
         workspace_id=agent.workspace_id,
         details=details(

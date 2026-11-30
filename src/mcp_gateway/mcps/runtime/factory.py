@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 from mcp_gateway.config import settings
+from mcp_gateway.mcps.runtime.registry import adapter_class_path, resolve_runtime
 
 if TYPE_CHECKING:
     from .base import ContainerRuntime
@@ -38,43 +39,19 @@ def create_runtime(
     Returns:
         A ContainerRuntime implementation (DockerContainerRuntime or PodmanContainerRuntime).
     """
-    from .docker import DockerContainerRuntime
-    from .podman import PodmanContainerRuntime
+    rt_type = resolve_runtime(runtime_type or settings.container_runtime or "auto")
+    class_path = adapter_class_path(rt_type)
+    module_name, _, class_name = class_path.rpartition(".")
+    runtime_class = getattr(import_module(module_name), class_name)
 
-    rt_type = (runtime_type or settings.container_runtime or "auto").strip().lower()
-
-    if rt_type == "auto":
-        # Auto-detect: prefer docker if available, then podman
-        if shutil.which("docker"):
-            rt_type = "docker"
-        elif shutil.which("podman"):
-            rt_type = "podman"
-        else:
-            rt_type = "docker"  # Default to docker, will fail at preflight if not found
-
-    if rt_type == "docker":
-        bin_name = binary or "docker"
-        sock = docker_socket or os.environ.get("DOCKER_HOST") or settings.docker_socket
-        return DockerContainerRuntime(
-            binary=bin_name,
-            docker_socket=sock,
-            compose_project=compose_project,
-        )
-    elif rt_type == "podman":
-        bin_name = binary or "podman"
-        # Default Podman socket for rootless: $XDG_RUNTIME_DIR/podman/podman.sock
-        # But we use docker_socket setting for DOCKER_HOST compatibility
-        sock = docker_socket or os.environ.get("DOCKER_HOST") or settings.docker_socket
-        return PodmanContainerRuntime(
-            binary=bin_name,
-            docker_socket=sock,
-            compose_project=compose_project,
-        )
-    else:
-        raise ValueError(
-            f"Unknown container runtime: {rt_type!r}. "
-            "Use 'docker', 'podman', or 'auto'."
-        )
+    bin_name = binary or rt_type
+    # Podman uses the same DOCKER_HOST/socket setting for daemon compatibility.
+    sock = docker_socket or os.environ.get("DOCKER_HOST") or settings.docker_socket
+    return runtime_class(
+        binary=bin_name,
+        docker_socket=sock,
+        compose_project=compose_project,
+    )
 
 
 def get_runtime() -> ContainerRuntime:

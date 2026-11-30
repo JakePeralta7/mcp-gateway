@@ -1,3 +1,9 @@
+---
+title: "Connections"
+section: "Architecture"
+order: 5
+---
+
 # Connections
 
 How the gateway connects to MCP servers inside containers.

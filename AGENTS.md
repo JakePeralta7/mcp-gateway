@@ -11,17 +11,28 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - deps: `uv sync`
 - backend dev: `uv run uvicorn mcp_gateway.main:app --reload --port 8000`
 - lint: `uv run ruff check .`
-- tests: `uv run pytest` (needs Postgres, ClickHouse **and** Docker — see Tests)
+- architecture checks: `uv run python scripts/check_architecture.py --all` (service-free)
+- tests: `uv run pytest` (includes service-free `tests/static` plus e2e; e2e needs Postgres,
+  ClickHouse **and** Docker — see Tests)
+- service-free tests only: `uv run pytest tests/static -q`
+- Pre-commit hooks are deliberately not used: CI runs Ruff, `scripts/check_architecture.py --all`,
+  and the service-free tests on every push/PR. Run those commands locally before committing.
 - fast dependency-upgrade validation: use the reduced pytest command in `docs/content/development/testing.md` (full suite stays nightly/manual)
 - single test: `uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list`
 - migration: `uv run alembic revision --autogenerate -m "describe change"`
+- API snapshot: `uv run python scripts/export_openapi.py` (regenerate), `--check` (verify)
 - frontend (in `web/`): `pnpm install`, `pnpm dev` (:5173), `pnpm typecheck`,
-  `pnpm check:icons`, `pnpm build` → `web/dist`
+  `pnpm check:api`, `pnpm check:docs`, `pnpm check:icons`,
+  `pnpm check:icons:coverage`, `pnpm check:resources`, `pnpm check:routes`,
+  `pnpm check:tokens`, `pnpm build` → `web/dist`
 - full stack: `docker compose up -d --build` (UI on host :8001)
 
 ## Tests
-- Tests run the **real `DockerContainerRuntime`** and need a running Docker daemon plus Postgres
-  and ClickHouse (`testpaths = tests/e2e`, marker `e2e`). There is no fake runtime.
+- `tests/static/` runs without services and holds architecture/registry checks; CI runs it on
+  every push/PR together with Ruff and `scripts/check_architecture.py`.
+- E2E tests run the **real `DockerContainerRuntime`** and need a running Docker daemon plus
+  Postgres and ClickHouse (`testpaths = tests/static, tests/e2e`, marker `e2e`). There is no fake
+  runtime.
 - Test DB DSN: `GATEWAY_TEST_DATABASE_URL`, default
   `postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test`. Start it with
   `docker compose up -d db` (host :5433; init SQL creates `gateway_test`).
@@ -63,6 +74,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   `service_healthy`) and the
   viewer answers 503. No TTL — rows are retained forever. Knobs (Settings): `clickhouse_url`,
   `clickhouse_database`, `audit_spool_dir`.
+  Operation facts live once in `audit/schema.py` (`DATASETS` / `EventSpec`, including viewer summary
+  rules); `api/audit_log.py` renders from `summarize_audit_row()` and never branches on operation
+  prefixes. `scripts/check_architecture.py --audit` checks operation/identity/summary completeness
+  without services.
 - Agents see namespaced tool names `{ws_slug}__{mcp_slug}__{tool_name}`; names from `mcp_slug()` in
   `mcps/handle.py`: container `mcp-gw-{ws}-{mcp}`, data volume `-data` suffix.
 - Tool cache only caches tools carrying `readOnlyHint`/`idempotentHint`.
@@ -78,10 +93,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   `mcp-gateway-ca` (`/etc/mcp-gateway`; `ca_bundle_volume`, or `ca_bundle_path` bare-metal).
 - DB schema owned by the ORM (`db/models.py`) and materialised through Alembic: the app runs
   `alembic upgrade head` at startup (`db/migrate.py`, serialised by a Postgres advisory lock).
-  `0001_initial_schema` builds the DB from empty; `0002_groups_and_source_group` adds groups and
-  workspace sharing; `0003_config_store` adds DB config/secrets; `0004_mcp_catalog` adds the
-  DB-backed catalog; `0005_mcp_runtime_leases` adds HA ownership leases.
-  Schema changes go in the models + a new revision; `create_all` is test-only.
+  `0001_initial_schema` is the sole baseline and builds the entire DB from empty (tables plus the
+  `authtype`/`mcpeventstatus`/`mcpeventphase`/`approvalstatus` enum types). Later model changes add
+  new revisions; the released baseline is never edited. `create_all` is test-only.
 - Groups expand into `WorkspaceMember` rows tagged with `source_group_id` (`db/group_sync.py`);
   individual memberships (`NULL` source) take precedence. Use those helpers when changing group
   membership or workspace shares.
@@ -95,16 +109,31 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   dotenv file, or secret file configures the app (test-only `GATEWAY_TEST_*`, Docker's own
   `DOCKER_HOST`, and `COMPOSE_PROJECT_NAME` are the exceptions). Windows local Docker: set
   `docker_socket=npipe:////./pipe/docker_engine` in Settings.
-- `config_registry.py` owns types/defaults/validation/restart flags; `validate_config_snapshot()`
-  is the single cross-field validator. `ConfigStore` owns row-locked global revisions,
+- `config_registry.py` owns types/seed defaults/single-field validation, UI labels and ordering,
+  wizard groups/visibility, section labels, and restart flags; `validate_config_snapshot()` only
+  applies those rules plus cross-field OAuth invariants. `STATIC_DEFAULTS` mirrors the `Settings`
+  fields and is checked by `scripts/check_architecture.py --config`; every registry key must have a
+  `Settings` field (only `database_url` is bootstrap-only) and every API entry is built from the
+  spec. `ConfigStore` owns row-locked global revisions,
   encrypted secrets, desired vs effective snapshots, and
   `pg_notify('mcp_gateway_config', revision)` hot reload. Every mutation requires
   `expected_revision`; a stale revision is `409`. `create_app()` preloads DB config before building
   snapshots so restart-required values apply consistently.
+- Application composition and security policy are declarative: `composition.py` owns router
+  inclusion/order with `MCP_FIRST` and `FRONTEND_LAST` sentinels, `catalog_registry.py` names the
+  two catalog domains, `middleware/registry.py` owns middleware priorities/rate limits/metrics
+  exclusions, `auth/registry.py` owns agent identity strategies and OAuth route predicates, and
+  `mcps/runtime/registry.py` owns Docker/Podman adapters. `main.py` must not include routers or add
+  middleware directly. `--composition`, `--catalogs`, `--middleware`, and `--auth` fail on drift.
 - Config/catalog listeners use `config_notifier.ResourceNotifier`: reconnecting LISTEN plus
   singleton-revision polling, exported as `gateway_notifier_healthy` and
-  `gateway_notifier_reconnects_total`. Catalog notifications trigger `manager.tick()` so existing
-  MCPs reconcile immediately on a remote catalog change.
+  `gateway_notifier_reconnects_total`. `db/revisioned.py` is the source of truth for the three
+  revisioned snapshots (config, MCP catalog, skill catalog): it owns the state model, NOTIFY
+  channel, derived poller SQL, and row-locked revision helpers; all notifier instances and
+  lifecycle loops derive from `REVISIONED_RESOURCES`. Catalog notifications trigger
+  `manager.tick()` so existing MCPs reconcile immediately on a remote catalog change.
+  `scripts/check_architecture.py --resources` fails on channel/poller drift, hardcoded revision
+  SQL, or a notifier/reloader that is not in the registry.
 - Shipped compose never mounts the raw Docker socket into the app: a `socket-proxy` service
   (`tecnativa/docker-socket-proxy`) is the sole holder, kept off `mcp-gateway-net` and allow-listing
   only the CONTAINERS/IMAGES/NETWORKS/VOLUMES/INFO API sections (plus POST/DELETE methods). The
@@ -152,8 +181,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 
 ## MCP catalog
 - Shipped `src/mcp_gateway/mcps/catalog_data/*.yaml` seed a fresh DB once; wheel packages the YAMLs.
-  Afterwards `mcp_catalog_entries` is authoritative and CRUD happens in **MCPs → Catalog → Catalog
-  management** or `/api/admin/mcp-catalog`. Deletes are tombstones, so seeded entries stay deleted.
+  Afterwards `mcp_catalog_entries` is authoritative and CRUD happens through `/api/admin/mcp-catalog`;
+  the UI lists available MCPs under **MCPs → Catalog** for adding to a workspace. Deletes are
+  tombstones, so seeded entries stay deleted.
 - `mcps/catalog.py` holds the schema plus the in-process `CATALOG` snapshot; `mcps/catalog_store.py`
   owns validation, global revision/`409` conflicts, tombstones, and `pg_notify('mcp_gateway_catalog')`
   hot reload. `create_app()` preloads the catalog before building components.
@@ -171,15 +201,35 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   re-pulled — bump by removing the local image or changing the pull policy. Pin an exact tag/digest
   per catalog entry where reproducibility matters.
 
+## Frontend registries
+- `web/src/lib/routes.json` is the primary route, sidebar, and workspace-scope manifest.
+  `web/src/router.tsx` keeps literal typed paths for link inference; `routes.ts` derives nav defs and
+  workspace scope, and `pnpm check:routes` fails on orphan nav entries, missing route declarations,
+  or dead workspace paths.
+- `web/src/api/openapi.json` and `web/src/api/generated/operations.json` are generated by
+  `scripts/export_openapi.py` from the composable routers, without services. `scripts/check_architecture.py --api`
+  fails on snapshot drift; `web/src/api/api-surface.json` names operations intentionally outside the
+  SPA (`backendOnly`, each with a reason) and `pnpm check:api` fails on ad-hoc `queryKey` literals,
+  endpoint wrappers that resolve to no operation, or stale allowlist entries. All cache keys come
+  from `web/src/api/query-keys.ts`.
+- Simple CRUD pages use `web/src/components/ui/resource-manager.tsx` with a descriptor that owns only
+  labels, columns, dialogs, and messages; Trusted CAs is the reference implementation. Pages that
+  still own the legacy dialog/delete state must be listed with a reason in `web/src/resources.json`;
+  `pnpm check:resources` fails on unregistered legacy pages or stale opt-outs.
+- Icon registries in `web/src/lib/icons.ts` stay authoritative for names; `web/src/lib/mcp-icons.json`
+  aliases shipped catalog keys to MCP icons. `pnpm check:icons` is the fast registry→file gate and
+  `pnpm check:icons:coverage` adds unused-SVG, catalog-coverage, and alias-target checks.
+
 ## Docs
 - Project documentation is plain Markdown under `docs/content/`, organized in section folders
   (`getting-started/`, `architecture/`, `operations/`, `security/`, `mcp-catalog/`, `development/`).
   Vite globs `docs/content/**/*.md` (in `web/src/docs/content.ts`) and renders at `/docs` — inside
   the admin shell when signed in, in a public shell otherwise. No separate docs container or build;
   a docs change needs a web rebuild (`pnpm build` / `docker compose up -d --build app`).
-- Add new pages to `web/src/docs/nav.ts` (page order, titles, and `section` for sidebar grouping);
-  dev warns about unlisted or stale slugs. `section/index.md` is the section landing page at
-  `/docs/section`. Relative `*.md` links are
+- Each page declares `title`, `section`, and a unique integer `order` in frontmatter;
+  `web/src/docs/content.ts` and `nav.ts` derive slugs, sidebar groups, and the search index from the
+  glob. `pnpm check:docs` fails on missing metadata or duplicate slugs/orders. `section/index.md` is
+  the section landing page at `/docs/section`. Relative `*.md` links are
   resolved against the current page's directory by `web/src/docs/markdown.tsx`; MkDocs-only syntax
   (admonitions, tabs) is not supported, but GFM tables/task lists and code highlighting are.
 - The docs live at the repo-root `docs/content/`; the Docker frontend stage copies it to

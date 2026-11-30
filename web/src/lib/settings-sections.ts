@@ -1,17 +1,5 @@
 /** Shared helpers for the config sections shown in the Settings sidebar. */
 
-export const SECTION_LABELS: Record<string, string> = {
-  general: "General",
-  authentication: "Authentication",
-  "sso-oidc": "SSO / OIDC",
-  "tools-discovery": "Tools & discovery",
-  "mcp-servers": "MCP servers",
-  "containers-resources": "Containers & resources",
-  "security-approvals": "Security & approvals",
-  "monitoring-audit": "Monitoring & audit",
-  "trusted-cas": "Trusted CAs",
-};
-
 /** Old section slugs keep working as URLs after the Settings reorg. */
 export const SECTION_ALIASES: Record<string, string> = {
   auth: "authentication",
@@ -28,8 +16,15 @@ export const SECTION_ALIASES: Record<string, string> = {
   "trusted-ca-certificates": "trusted-cas",
 };
 
-export function formatSectionLabel(section: string): string {
-  const known = SECTION_LABELS[section];
+/**
+ * Prefer the backend registry's labels; the derivation is only an offline
+ * fallback for not-yet-loaded config and legacy URL aliases.
+ */
+export function formatSectionLabel(
+  section: string,
+  labels: Record<string, string> | undefined,
+): string {
+  const known = labels?.[section];
   if (known) return known;
   return section
     .split(/[_-]/)

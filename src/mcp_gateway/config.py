@@ -19,169 +19,41 @@ from mcp_gateway.bootstrap import load_bootstrap
 
 
 def validate_config_snapshot(values: Mapping[str, Any]) -> None:
-    """Validate cross-field invariants for a complete config snapshot.
+    """Validate a complete config snapshot.
 
-    This is shared by ``Settings`` validation and the database config store so
-    an API write cannot bypass rules that are otherwise enforced at startup.
-    Missing keys fall back to the static defaults below.
+    Single-field rules live on :class:`ConfigSpec`; this function only applies
+    them and checks the cross-field OAuth invariants. It is shared by
+    ``Settings`` validation and the database config store so an API write cannot
+    bypass rules that are otherwise enforced at startup.
     """
+    from mcp_gateway.config_registry import CONFIG_SPECS
 
-    def value(key: str, default: Any) -> Any:
-        return values[key] if key in values else default
+    normalized = dict(values)
+    for key, value in list(normalized.items()):
+        spec = CONFIG_SPECS.get(key)
+        if spec is not None:
+            normalized[key] = spec.validate(value)
 
-    valid_auth_modes = {"api_key", "oauth2"}
-    agent_auth_mode = value("agent_auth_mode", "api_key")
-    if agent_auth_mode not in valid_auth_modes:
-        raise ValueError(
-            f"agent_auth_mode must be one of {sorted(valid_auth_modes)}, "
-            f"got {agent_auth_mode!r}"
-        )
+    def value(key: str) -> Any:
+        if key in normalized:
+            return normalized[key]
+        return CONFIG_SPECS[key].default
 
-    oidc_issuer_url = value("oidc_issuer_url", "")
-    oidc_client_id = value("oidc_client_id", "")
-    oidc_redirect_uri = value("oidc_redirect_uri", "")
-    oidc_agent_redirect_uri = value("oidc_agent_redirect_uri", "")
-    if agent_auth_mode == "oauth2":
-        if not oidc_issuer_url:
+    if value("agent_auth_mode") == "oauth2":
+        if not value("oidc_issuer_url"):
             raise ValueError("agent_auth_mode=oauth2 requires oidc_issuer_url to be set")
-        if not oidc_client_id:
+        if not value("oidc_client_id"):
             raise ValueError("agent_auth_mode=oauth2 requires oidc_client_id to be set")
-        if oidc_client_id and not oidc_redirect_uri:
+        if not value("oidc_redirect_uri"):
             raise ValueError(
                 "oidc_client_id is set (AS facade) but oidc_redirect_uri is empty "
                 "(e.g. http://localhost:8000/api/auth/oidc/callback)"
             )
-        if oidc_client_id and not oidc_agent_redirect_uri:
+        if not value("oidc_agent_redirect_uri"):
             raise ValueError(
                 "oidc_client_id is set (AS facade) but oidc_agent_redirect_uri is empty "
                 "(e.g. http://127.0.0.1:19876/callback)"
             )
-
-    valid_exposure_modes = {"full", "search"}
-    tool_exposure_mode = value("tool_exposure_mode", "full")
-    if tool_exposure_mode not in valid_exposure_modes:
-        raise ValueError(
-            f"tool_exposure_mode must be one of {sorted(valid_exposure_modes)}, "
-            f"got {tool_exposure_mode!r}"
-        )
-
-    valid_search_strategies = {"bm25", "regex"}
-    tool_search_strategy = value("tool_search_strategy", "bm25")
-    if tool_search_strategy not in valid_search_strategies:
-        raise ValueError(
-            f"tool_search_strategy must be one of {sorted(valid_search_strategies)}, "
-            f"got {tool_search_strategy!r}"
-        )
-
-    valid_result_formats = {"json", "markdown"}
-    tool_search_result_format = value("tool_search_result_format", "json")
-    if tool_search_result_format not in valid_result_formats:
-        raise ValueError(
-            f"tool_search_result_format must be one of {sorted(valid_result_formats)}, "
-            f"got {tool_search_result_format!r}"
-        )
-
-    valid_address_modes = {"auto", "network", "published"}
-    mcp_http_address_mode = value("mcp_http_address_mode", "auto")
-    if mcp_http_address_mode not in valid_address_modes:
-        raise ValueError(
-            f"mcp_http_address_mode must be one of {sorted(valid_address_modes)}, "
-            f"got {mcp_http_address_mode!r}"
-        )
-
-    valid_env_delivery = {"auto", "env_file", "argv"}
-    mcp_env_delivery = value("mcp_env_delivery", "auto")
-    if mcp_env_delivery not in valid_env_delivery:
-        raise ValueError(
-            f"mcp_env_delivery must be one of {sorted(valid_env_delivery)}, "
-            f"got {mcp_env_delivery!r}"
-        )
-
-    valid_frontend_modes = {"auto", "dist", "vite"}
-    frontend_mode = value("frontend_mode", "auto")
-    if frontend_mode not in valid_frontend_modes:
-        raise ValueError(
-            f"frontend_mode must be one of {sorted(valid_frontend_modes)}, "
-            f"got {frontend_mode!r}"
-        )
-
-    valid_pull_policies = {"missing", "always", "never"}
-    docker_default_pull_policy = value("docker_default_pull_policy", "missing")
-    if docker_default_pull_policy not in valid_pull_policies:
-        raise ValueError(
-            f"docker_default_pull_policy must be one of {sorted(valid_pull_policies)}, "
-            f"got {docker_default_pull_policy!r}"
-        )
-
-    valid_networks = {"none", "bridge", "host"}
-    docker_default_network = value("docker_default_network", "bridge")
-    if docker_default_network not in valid_networks:
-        if not docker_default_network or any(ch.isspace() for ch in docker_default_network):
-            raise ValueError(
-                f"docker_default_network must be one of {sorted(valid_networks)} "
-                f"or a valid custom network name, got {docker_default_network!r}"
-            )
-
-    valid_runtimes = {"docker", "podman", "auto"}
-    container_runtime = value("container_runtime", "auto")
-    if container_runtime not in valid_runtimes:
-        raise ValueError(
-            f"container_runtime must be one of {sorted(valid_runtimes)}, "
-            f"got {container_runtime!r}"
-        )
-
-    log_level = str(value("log_level", "info")).lower()
-    valid_log_levels = {"debug", "info", "warning", "error", "critical"}
-    if log_level not in valid_log_levels:
-        raise ValueError(f"log_level must be one of {sorted(valid_log_levels)}, got {log_level!r}")
-
-    if value("session_ttl_hours", 12) <= 0:
-        raise ValueError("session_ttl_hours must be > 0")
-    if value("tool_cache_ttl_seconds", 3600) < 0:
-        raise ValueError("tool_cache_ttl_seconds must be >= 0 (0 disables caching)")
-    if value("tool_cache_max_entries", 10_000) <= 0:
-        raise ValueError("tool_cache_max_entries must be > 0")
-    if value("mcp_memory_limit_mb", 512) < 0:
-        raise ValueError("mcp_memory_limit_mb must be >= 0")
-    if value("mcp_cpus_limit", 1.0) < 0:
-        raise ValueError("mcp_cpus_limit must be >= 0")
-    if value("mcp_pids_limit", 256) < 0:
-        raise ValueError("mcp_pids_limit must be >= 0")
-    if value("mcp_container_stop_timeout_seconds", 10) <= 0:
-        raise ValueError("mcp_container_stop_timeout_seconds must be > 0")
-    if value("docker_cli_timeout_seconds", 30.0) <= 0:
-        raise ValueError("docker_cli_timeout_seconds must be > 0")
-    if value("max_request_size_mb", 50) <= 0:
-        raise ValueError("max_request_size_mb must be > 0")
-    if value("mcp_heartbeat_interval_seconds", 15.0) < 0:
-        raise ValueError("mcp_heartbeat_interval_seconds must be >= 0")
-    if value("mcp_heartbeat_timeout_seconds", 5.0) <= 0:
-        raise ValueError("mcp_heartbeat_timeout_seconds must be > 0")
-    if value("hitl_timeout_seconds", 300.0) <= 0:
-        raise ValueError("hitl_timeout_seconds must be > 0")
-
-    valid_otel_protocols = {"grpc", "http"}
-    otel_protocol = str(value("otel_exporter_otlp_protocol", "grpc")).lower()
-    if otel_protocol not in valid_otel_protocols:
-        raise ValueError(
-            "otel_exporter_otlp_protocol must be one of "
-            f"{sorted(valid_otel_protocols)}, got {otel_protocol!r}"
-        )
-    otel_endpoint = value("otel_exporter_otlp_endpoint", "")
-    if otel_endpoint and not str(otel_endpoint).startswith(("http://", "https://")):
-        raise ValueError(
-            "otel_exporter_otlp_endpoint must be an http(s) URL, "
-            f"got {otel_endpoint!r}"
-        )
-
-    if value("mcp_http_connect_timeout_seconds", 60.0) <= 0:
-        raise ValueError("mcp_http_connect_timeout_seconds must be > 0")
-    if value("mcp_http_probe_interval_seconds", 0.5) <= 0:
-        raise ValueError("mcp_http_probe_interval_seconds must be > 0")
-    if value("mcp_http_request_timeout_seconds", 30.0) <= 0:
-        raise ValueError("mcp_http_request_timeout_seconds must be > 0")
-    if value("mcp_http_sse_read_timeout_seconds", 300.0) <= 0:
-        raise ValueError("mcp_http_sse_read_timeout_seconds must be > 0")
 
 
 class Settings(BaseSettings):
@@ -412,6 +284,15 @@ class Settings(BaseSettings):
     vite_dev_url: str = "http://localhost:5173"
     web_dist_dir: Path = Path("web/dist")
 
+    # Registry-backed operational values that used to be applied only to the
+    # legacy Settings overlay. Declaring them here makes registry/Settings parity
+    # checkable and removes the silent hasattr() skip in ConfigStore.
+    setup_completed: bool = False
+    rbac_cache_ttl: int = 300
+    db_retry_max_attempts: int = 3
+    db_retry_base_delay_ms: int = 100
+    db_retry_max_delay_ms: int = 5000
+
     # Public-facing base URL used in RFC 9728 Protected Resource Metadata.
     # Defaults to http://{host}:{port}; set this in production.
     public_base_url: str = ""
@@ -431,7 +312,22 @@ class Settings(BaseSettings):
             )
         return self.session_cookie_secure
 
-    # --- Cross-field validation ------------------------------------------
+    # --- Validation -------------------------------------------------------
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_registry_values(cls, values: Any) -> Any:
+        """Apply the registry's single-field rules before Pydantic coercion."""
+        if not isinstance(values, dict):
+            return values
+        from mcp_gateway.config_registry import CONFIG_SPECS
+
+        normalized = dict(values)
+        for key, value in list(normalized.items()):
+            spec = CONFIG_SPECS.get(key)
+            if spec is not None:
+                normalized[key] = spec.validate(value)
+        return normalized
 
     @model_validator(mode="after")
     def _validate_auth_config(self) -> Settings:

@@ -1,3 +1,9 @@
+---
+title: "Users, groups & sharing"
+section: "Security"
+order: 15
+---
+
 # Users, groups & workspace sharing
 
 The gateway has two kinds of identities and a role-based model for who can use

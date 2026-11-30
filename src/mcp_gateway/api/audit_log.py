@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from datetime import UTC, datetime
@@ -12,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
+from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 from mcp_gateway.auth.dependencies import require_admin
 
 router = APIRouter(
@@ -19,133 +19,6 @@ router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _summarize(row: dict[str, Any]) -> str:
-    """Human-readable summary for an audit row dict.
-
-    Sourced from the typed columns and the ``details`` payload so every
-    operation (admin actions, tool calls, login attempts, cache flushes) reads
-    as a sentence rather than a snake-case code.
-    """
-    op = row.get("operation", "")
-    det: dict[str, Any] = row.get("details") or {}
-    actor = row.get("actor_type", "")
-    actor_name = row.get("actor_name") or det.get("actor_name")
-    if isinstance(actor_name, str) and actor_name:
-        actor = actor_name
-    elif actor == "system":
-        actor = "system"
-
-    if op in ("tool_call", "tool_call_denied", "tool_call_unavailable"):
-        mcp = row.get("mcp_name") or det.get("mcp_name") or ""
-        tool = row.get("tool") or det.get("tool") or ""
-        target = (f"{mcp} / {tool}" if mcp or tool else "tool").strip(" /")
-        if op == "tool_call":
-            latency = row.get("duration_ms")
-            if latency is None:
-                latency = det.get("duration_ms")
-            cached = det.get("cached")
-            ms = f" ({latency} ms)" if isinstance(latency, int) else ""
-            cache_note = " (cached)" if cached else ""
-            return f"{actor} called {target}{ms}{cache_note}"
-        why = f" — {row.get('reason')}" if row.get("reason") else ""
-        verb = "was denied" if op == "tool_call_denied" else "could not reach"
-        return f"{actor} {verb} {target}{why}"
-
-    if op.startswith("mcp_"):
-        verb = op[len("mcp_"):].replace("_", " ")
-        mcp_name = row.get("mcp_name") or det.get("mcp_name") or ""
-        subject = mcp_name or "MCP"
-        return f"{actor}: MCP {subject} — {verb}"
-
-    if op.startswith("catalog_entry_"):
-        verb = op[len("catalog_entry_"):].replace("_", " ")
-        key = det.get("catalog_key") or row.get("object_name") or "entry"
-        name = det.get("name")
-        subject = f"{name} ({key})" if name else key
-        return f"{actor}: catalog entry {subject} — {verb}"
-
-    if op == "tool_approval_requested":
-        tool = row.get("tool") or det.get("tool") or "tool"
-        mcp = row.get("mcp_name") or det.get("mcp_name")
-        target = f"{mcp} / {tool}" if mcp else tool
-        return f"{actor} requested approval for {target}"
-
-    if op in (
-        "admin_login",
-        "admin_login_failed",
-        "admin_logout",
-        "admin_bootstrapped",
-        "user_login",
-        "user_login_failed",
-        "user_logout",
-    ):
-        # ``username`` is promoted to ``object_name``; older rows kept it in
-        # details, so fall back to that.
-        username = row.get("object_name") or det.get("username")
-        if op in ("admin_login_failed", "user_login_failed"):
-            return f"{actor}: failed login for {username!r}"
-        if op in ("admin_login", "user_login"):
-            return f"{actor}: {username} logged in"
-        if op in ("admin_logout", "user_logout"):
-            return f"{actor} logged out"
-        if op == "admin_bootstrapped":
-            return f"{actor}: bootstrap complete — created admin {username}"
-
-    if op.startswith("agent_"):
-        verb = op[len("agent_"):].replace("_", " ")
-        agent = det.get("agent_name") or row.get("object_name")
-        subject = f"agent {agent}" if agent else "agent"
-        return f"{actor}: {subject} — {verb}"
-
-    if op.startswith("group_"):
-        verb = op[len("group_"):].replace("_", " ")
-        group = det.get("group_name") or row.get("object_name")
-        subject = f"group {group}" if group else "group"
-        return f"{actor}: {subject} — {verb}"
-
-    if op in ("user_updated", "user_deleted"):
-        username = row.get("object_name") or det.get("username")
-        verb = "updated" if op == "user_updated" else "deleted"
-        subject = f"user {username}" if username else "user"
-        return f"{actor}: {subject} — {verb}"
-
-    if op.startswith("trusted_ca_"):
-        verb = "created" if op == "trusted_ca_created" else "deleted"
-        name = det.get("ca_name") or row.get("object_name")
-        subject = f"trusted CA {name}" if name else "trusted CA"
-        return f"{actor}: {subject} — {verb}"
-
-    if op.startswith("policy_"):
-        verb = op[len("policy_"):].replace("_", " ")
-        policy = det.get("policy_name") or row.get("object_name")
-        subject = f"policy {policy}" if policy else "policy"
-        return f"{actor}: {subject} — {verb}"
-
-    if op.startswith("workspace_"):
-        verb = op[len("workspace_"):].replace("_", " ")
-        workspace = det.get("workspace_name") or row.get("object_name")
-        subject = f"workspace {workspace}" if workspace else "workspace"
-        return f"{actor}: {subject} — {verb}"
-
-    if op.startswith("role_"):
-        verb = op[len("role_"):].replace("_", " ")
-        role = det.get("role_name")
-        subject = f"role {role}" if role else "role"
-        return f"{actor}: {subject} — {verb}"
-
-    if op == "setting_updated":
-        key = det.get("setting_key") or row.get("object_name")
-        return f"{actor}: updated setting {key}" if key else f"{actor}: updated a setting"
-
-    if op == "cache_flushed":
-        cleared = det.get("cache_entries")
-        n = f" ({cleared} entries)" if isinstance(cleared, int) else ""
-        return f"{actor} flushed the tool cache{n}"
-
-    pretty = op.replace("_", " ")
-    return f"{actor}: {pretty}"
 
 
 async def query_audit(
@@ -245,15 +118,7 @@ async def query_audit(
 
     items = []
     for r in rows:
-        raw_details = r.get("details") or "{}"
-        det: dict[str, Any] = {}
-        if isinstance(raw_details, str):
-            try:
-                det = json.loads(raw_details)
-            except json.JSONDecodeError:
-                pass
-        elif isinstance(raw_details, dict):
-            det = raw_details
+        det = parse_details(r.get("details"))
 
         ts_val = r.get("ts")
         if isinstance(ts_val, datetime):
@@ -291,7 +156,7 @@ async def query_audit(
             "ip": r.get("ip"),
             "user_agent": r.get("user_agent"),
         }
-        row_dict["summary"] = _summarize(row_dict)
+        row_dict["summary"] = summarize_audit_row(row_dict)
         items.append(row_dict)
 
     return {"total": total, "items": items, "status_counts": status_counts}
@@ -448,16 +313,8 @@ async def run_audit_query(body: AuditQueryRequest) -> dict:
     normalized_rows = []
     for r in rows:
         row_copy = dict(r)
-        raw_details = r.get("details") or "{}"
-        det: dict[str, Any] = {}
-        if isinstance(raw_details, str):
-            try:
-                det = json.loads(raw_details)
-            except json.JSONDecodeError:
-                pass
-        elif isinstance(raw_details, dict):
-            det = raw_details
+        det = parse_details(r.get("details"))
         row_copy["details"] = det
         normalized_rows.append(row_copy)
-    
+
     return {"success": True, "rows": normalized_rows, "count": len(normalized_rows)}

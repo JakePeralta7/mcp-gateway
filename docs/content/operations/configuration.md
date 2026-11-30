@@ -1,3 +1,9 @@
+---
+title: "Configuration"
+section: "Operations"
+order: 9
+---
+
 # Configuration reference
 
 Runtime configuration is stored in Postgres and edited in the admin UI. The
@@ -7,19 +13,22 @@ private prefix), dotenv file, or secret file can override application settings;
 `DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain deployment wiring for the
 container runtime.
 
-> Source of truth: `src/mcp_gateway/config_registry.py` (types/validation) and
-> the `app_config` / `app_secrets` tables (values). Static defaults live in
-> `src/mcp_gateway/config.py`.
+> Source of truth: `src/mcp_gateway/config_registry.py` (types, seed defaults,
+> validation, UI metadata, wizard metadata, and section labels) and the
+> `app_config` / `app_secrets` tables (values). `Settings` mirrors the registry
+> fields for startup; `scripts/check_architecture.py --config` fails on drift.
 
 Changes are validated and audited. Keys marked `restart_required` in the UI are
 applied on the next app start; other keys are hot-reloaded across replicas over
 Postgres `LISTEN/NOTIFY`. Secrets are write-only: the UI shows a masked hint,
 never the stored value.
 
-Settings uses task-oriented sub-tabs in the admin sidebar. Old section URLs such
-as `/settings/auth`, `/settings/cache`, and `/settings/observability` redirect to
-their new equivalents. Deployment wiring is intentionally **not** shown in the
-Settings UI; see [Deployment-only keys](#deployment-only-keys-hidden-from-settings).
+Settings uses task-oriented sub-tabs in the admin sidebar. Section titles, field
+labels, ordering, and wizard visibility come from `/api/admin/config`; the UI does
+not keep a second metadata list. Old section URLs such as `/settings/auth`,
+`/settings/cache`, and `/settings/observability` still redirect to their new
+equivalents. Deployment wiring is intentionally **not** shown in the Settings UI;
+see [Deployment-only keys](#deployment-only-keys-hidden-from-settings).
 
 ## Settings → General
 

@@ -57,6 +57,9 @@ class Workspace(Base):
     group_shares: Mapped[list[WorkspaceGroup]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
     )
+    skill_entries: Mapped[list[SkillCatalogEntry]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
 
 
 class Group(Base):
@@ -284,6 +287,79 @@ class McpCatalogEntry(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class SkillCatalogState(Base):
+    """Singleton revision for skill catalog writes and cross-replica notifications."""
+
+    __tablename__ = "skill_catalog_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SkillCatalogEntry(Base):
+    """One hosted skill, owned by a workspace and optionally globally visible.
+
+    ``workspace_id`` is the RBAC owner: deleting the workspace cascades to the
+    skill and its files. ``is_global`` is an independent visibility flag: global
+    skills are served by the global catalog and every workspace catalog. Entries
+    serving the same catalog scope share a token.
+
+    The token is a bearer credential because clients send plain GETs with no auth
+    headers. Deletes are tombstones so a rotated/deleted catalog stays gone.
+    """
+
+    __tablename__ = "skill_catalog_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    is_global: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    manifest: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    catalog_token: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    deleted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, index=True
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    files: Mapped[list[SkillCatalogFile]] = relationship(
+        back_populates="entry", cascade="all, delete-orphan"
+    )
+    workspace: Mapped[Workspace] = relationship(back_populates="skill_entries")
+
+
+class SkillCatalogFile(Base):
+    """An auxiliary file belonging to a hosted skill (``SKILL.md`` is inline)."""
+
+    __tablename__ = "skill_catalog_files"
+    __table_args__ = (UniqueConstraint("entry_id", "path", name="uq_skill_file_entry_path"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(
+        ForeignKey("skill_catalog_entries.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    path: Mapped[str] = mapped_column(String(500), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    digest: Mapped[str] = mapped_column(String(71), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    entry: Mapped[SkillCatalogEntry] = relationship(back_populates="files")
 
 
 class Mcp(Base):

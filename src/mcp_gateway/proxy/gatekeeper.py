@@ -26,7 +26,7 @@ from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.tool_annotations import annotation_value
 from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
-from mcp_gateway.proxy.audit import AuditContext, details, hash_args, record_audit
+from mcp_gateway.proxy.audit import current_audit_context, details, hash_args, record_audit
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.rbac import (
     AgentPrincipal,
@@ -232,7 +232,6 @@ class Gatekeeper:
     async def _handle_call_proxy(
         self,
         principal: AgentPrincipal,
-        info: dict[str, str | None],
         arguments: dict[str, Any],
         name: str,
     ) -> ToolCallOutcome:
@@ -247,14 +246,13 @@ class Gatekeeper:
             return ctx.denied("arguments must be an object", reason="bad_request")
         # Delegate to the normal path so RBAC/IP/HITL/cache/audit all apply and
         # the audit entry records the real tool that was called.
-        return await self.call_tool(principal, info, inner_name, inner_args)
+        return await self.call_tool(principal, inner_name, inner_args)
 
     # -- tools/call ---------------------------------------------------------
 
     async def call_tool(
         self,
         principal: AgentPrincipal,
-        info: dict[str, str | None],
         name: str,
         arguments: dict[str, Any],
     ) -> ToolCallOutcome:
@@ -264,7 +262,7 @@ class Gatekeeper:
         if name == GATEWAY_SEARCH_TOOL:
             return await self._handle_search(principal, arguments)
         if name == GATEWAY_CALL_TOOL:
-            return await self._handle_call_proxy(principal, info, arguments, name)
+            return await self._handle_call_proxy(principal, arguments, name)
 
         parsed = _parse_tool_name(name)
         if parsed is None:
@@ -313,8 +311,9 @@ class Gatekeeper:
                 )
                 return ctx.denied(f"tool not allowed: {name}", reason="no_permission")
 
-            # IP restriction check
-            if not grant.check_ip(info.get("ip")):
+            # IP restriction check (IP comes from the shared request context)
+            client_ip = current_audit_context().ip
+            if not grant.check_ip(client_ip):
                 logger.warning(
                     "tool_call_denied",
                     extra={
@@ -325,7 +324,7 @@ class Gatekeeper:
                         "mcp_name": handle.mcp.name,
                         "tool": name,
                         "reason": "ip_restricted",
-                        "client_ip": info.get("ip"),
+                        "client_ip": client_ip,
                     },
                 )
                 return ctx.denied(f"tool not allowed from this IP: {name}", reason="ip_restricted")
@@ -376,7 +375,6 @@ class Gatekeeper:
                     tool_name=native.name,
                     arguments=arguments,
                     webhook_url=hitl_webhook_url,
-                    info=info,
                     agent_name=agent.name,
                     mcp_name=handle.mcp.name,
                     policy_name=hitl_policy_name or "",
@@ -484,7 +482,6 @@ class Gatekeeper:
         tool_name: str,
         arguments: dict[str, Any],
         webhook_url: str,
-        info: dict[str, str | None],
         agent_name: str,
         mcp_name: str,
         policy_name: str,
@@ -516,14 +513,6 @@ class Gatekeeper:
         # the approval callbacks, but a request that never gets a decision must
         # still leave a row in ClickHouse.
         await record_audit(
-            ctx=AuditContext(
-                actor_type="agent",
-                actor_id=str(agent_id),
-                actor_name=agent_name,
-                ip=info.get("ip"),
-                user_agent=info.get("user_agent"),
-                mcp_session_id=info.get("mcp_session_id"),
-            ),
             operation="tool_approval_requested",
             workspace_id=workspace_id,
             details=details(
@@ -561,7 +550,7 @@ class Gatekeeper:
             mcp_name=mcp_name,
             policy_name=policy_name,
             arguments=arguments,
-            ip_address=info.get("ip"),
+            ip_address=current_audit_context().ip,
             approve_url=approve_url,
             reject_url=reject_url,
             expires_at=expires_at.isoformat(),

@@ -29,7 +29,7 @@ from mcp_gateway.config import settings
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
 
 router = APIRouter(prefix="/api", tags=["admin-auth"])
@@ -108,11 +108,8 @@ async def bootstrap(
     _set_session_cookie(response, raw)
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="system",
-            actor_id=None,
-        ),
+        actor_type="system",
+        actor_id=None,
         operation="admin_bootstrapped",
         details=details(username=user.username),
     )
@@ -131,11 +128,8 @@ async def login(
     ).scalar_one_or_none()
     if user is None or not verify_password(user.password_hash, body.password):
         await record_audit(
-            ctx=AuditContext.from_request(
-                request,
-                actor_type="admin",
-                actor_id=None,
-            ),
+            actor_type="admin",
+            actor_id=None,
             operation="admin_login_failed",
             status="error",
             reason="invalid_credentials",
@@ -153,11 +147,9 @@ async def login(
     response.status_code = 204
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="admin",
-            actor_id=str(user.id),
-        ),
+        actor_type="admin",
+        actor_id=str(user.id),
+        actor_name=user.username,
         operation="admin_login",
         details=details(username=user.username),
     )
@@ -197,12 +189,9 @@ async def logout(
         operation = "admin_logout"
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type=actor_type,
-            actor_id=str(actor_id) if actor_id is not None else None,
-            actor_name=actor_name,
-        ),
+        actor_type=actor_type,
+        actor_id=str(actor_id) if actor_id is not None else None,
+        actor_name=actor_name,
         operation=operation,
     )
     response.status_code = 204
@@ -342,11 +331,6 @@ async def update_user(
         await revoke_all_user_sessions(db, user.id)
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="admin",
-            actor_id=str(request.state.admin_user_id),
-        ),
         operation="user_updated",
         details=details(user_id=user.id, username=user.username, **changed),
     )
@@ -378,11 +362,6 @@ async def delete_user(
     await db.commit()
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="admin",
-            actor_id=str(request.state.admin_user_id),
-        ),
         operation="user_deleted",
         details=details(user_id=user_id, username=username),
     )

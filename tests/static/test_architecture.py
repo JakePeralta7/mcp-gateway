@@ -1,0 +1,291 @@
+"""Service-free architecture and audit registry checks."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+from scripts.architecture.api import check_api
+from scripts.architecture.audit import SOURCE_ROOT, check_audit
+from scripts.architecture.auth import check_auth
+from scripts.architecture.catalogs import check_catalogs
+from scripts.architecture.composition import check_composition
+from scripts.architecture.config import check_config
+from scripts.architecture.middleware import check_middleware
+from scripts.architecture.resources import check_resources
+
+
+def test_api_check_is_clean() -> None:
+    assert check_api() == []
+
+
+def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:
+    import scripts.export_openapi as exporter
+
+    original = exporter.build_schema
+
+    def with_synthetic_route() -> dict:
+        schema = original()
+        paths = schema.setdefault("paths", {})
+        paths["/api/synthetic"] = {
+            "get": {
+                "operationId": "synthetic_get",
+                "responses": {"200": {"description": "ok"}},
+            }
+        }
+        return schema
+
+    monkeypatch.setattr(exporter, "build_schema", with_synthetic_route)
+    violations = check_api()
+    assert any("stale" in message for message in violations)
+
+
+def test_audit_architecture_check_is_clean() -> None:
+    assert check_audit(SOURCE_ROOT) == []
+
+
+def test_config_check_is_clean() -> None:
+    assert check_config(SOURCE_ROOT) == []
+
+
+def test_config_check_rejects_unregistered_key(monkeypatch) -> None:
+    from mcp_gateway.config_registry import CONFIG_SPECS
+
+    spec = CONFIG_SPECS["app_name"]
+    monkeypatch.setitem(CONFIG_SPECS, "synthetic_key", replace(spec, key="synthetic_key"))
+    violations = check_config(SOURCE_ROOT)
+    assert any("synthetic_key" in message for message in violations)
+
+
+def test_config_check_rejects_default_drift(monkeypatch) -> None:
+    from mcp_gateway.config_registry import CONFIG_SPECS
+
+    monkeypatch.setitem(
+        CONFIG_SPECS, "app_name", replace(CONFIG_SPECS["app_name"], default="wrong")
+    )
+    violations = check_config(SOURCE_ROOT)
+    assert any("'app_name' default" in message for message in violations)
+
+
+def test_config_check_rejects_unknown_visibility_key(monkeypatch) -> None:
+    from mcp_gateway.config_registry import CONFIG_SPECS
+
+    spec = CONFIG_SPECS["app_name"]
+    monkeypatch.setitem(
+        CONFIG_SPECS,
+        "app_name",
+        replace(spec, visible_when={"key": "not_a_config_key", "equals": "x"}),
+    )
+    violations = check_config(SOURCE_ROOT)
+    assert any("visible_when for unknown key" in message for message in violations)
+
+
+def test_auth_check_is_clean() -> None:
+    assert check_auth(SOURCE_ROOT) == []
+
+
+def test_auth_check_rejects_unregistered_auth_type(monkeypatch) -> None:
+    from mcp_gateway.auth import registry as auth_registry
+
+    monkeypatch.delitem(auth_registry.AUTH_STRATEGIES, "oidc")
+    violations = check_auth(SOURCE_ROOT)
+    assert any("AUTH_STRATEGIES and AuthType disagree" in message for message in violations)
+
+
+def test_catalog_check_is_clean() -> None:
+    assert check_catalogs(SOURCE_ROOT) == []
+
+
+def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
+    from mcp_gateway.catalog_registry import CATALOG_DOMAINS
+
+    spec = CATALOG_DOMAINS["mcp_catalog"]
+    monkeypatch.setitem(
+        CATALOG_DOMAINS, "mcp_catalog", replace(spec, revision="not_a_revision")
+    )
+    violations = check_catalogs(SOURCE_ROOT)
+    assert any("unknown revision" in message for message in violations)
+
+
+def test_composition_check_is_clean() -> None:
+    assert check_composition(SOURCE_ROOT) == []
+
+
+def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
+    import mcp_gateway.composition as composition
+
+    features = tuple(
+        feature for feature in composition.BASE_FEATURES if feature.name != "frontend"
+    )
+    monkeypatch.setattr(composition, "BASE_FEATURES", features)
+    violations = check_composition(SOURCE_ROOT)
+    assert any("frontend_last sentinel" in message for message in violations)
+
+
+def test_middleware_check_is_clean() -> None:
+    assert check_middleware(SOURCE_ROOT) == []
+
+
+def test_middleware_check_rejects_missing_rate_limit(monkeypatch) -> None:
+    import scripts.architecture.middleware as middleware_check
+
+    monkeypatch.setattr(middleware_check, "RATE_LIMIT_RULES", ())
+    violations = check_middleware(SOURCE_ROOT)
+    assert any("rate-limit registry is missing" in message for message in violations)
+
+
+def test_resource_registry_check_is_clean() -> None:
+    assert check_resources(SOURCE_ROOT) == []
+
+
+def test_resource_check_rejects_channel_drift(monkeypatch) -> None:
+    from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+
+    spec = REVISIONED_RESOURCES["config"]
+    monkeypatch.setitem(
+        REVISIONED_RESOURCES, "config", replace(spec, channel="mcp_gateway_wrong")
+    )
+    violations = check_resources(SOURCE_ROOT)
+    assert any("db/channels.py and REVISIONED_RESOURCES disagree" in v for v in violations)
+
+
+def test_resource_check_rejects_hardcoded_revision_sql(tmp_path: Path) -> None:
+    source = tmp_path / "store.py"
+    source.write_text(
+        'SQL = "SELECT revision FROM config_state WHERE id = 1"\n',
+        encoding="utf-8",
+    )
+    violations = check_resources(tmp_path)
+    assert any("hardcodes revision SQL" in message for message in violations)
+
+
+def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:
+    source = tmp_path / "app.py"
+    source.write_text(
+        "from mcp_gateway.proxy.audit import record_audit\n\n"
+        "async def go():\n"
+        "    await record_audit(operation='synthetic_unregistered')\n",
+        encoding="utf-8",
+    )
+    violations = check_audit(tmp_path)
+    assert any("synthetic_unregistered" in message for message in violations)
+
+
+def test_audit_check_rejects_unsupported_summary_kind(monkeypatch) -> None:
+    from mcp_gateway.audit.schema import DATASETS, EventSpec, SummarySpec
+
+    monkeypatch.setitem(
+        DATASETS,
+        "synthetic_unsupported",
+        EventSpec(
+            "x",
+            "x",
+            "x",
+            "x",
+            summary=SummarySpec(kind="bogus"),  # type: ignore[arg-type]
+        ),
+    )
+    violations = check_audit(SOURCE_ROOT)
+    assert any("unsupported summary kind" in message for message in violations)
+
+
+def test_audit_summaries_stay_registered() -> None:
+    from mcp_gateway.audit.schema import parse_details, summarize_audit_row
+
+    cases = [
+        (
+            {
+                "operation": "tool_call",
+                "actor_type": "admin",
+                "actor_name": "alice",
+                "mcp_name": "filesystem",
+                "tool": "read_file",
+                "duration_ms": 12,
+                "details": '{"cached": true}',
+            },
+            "alice called filesystem / read_file (12 ms) (cached)",
+        ),
+        (
+            {
+                "operation": "tool_call_denied",
+                "actor_type": "agent",
+                "tool": "exec",
+                "reason": "rbac",
+                "details": "{}",
+            },
+            "agent was denied exec — rbac",
+        ),
+        (
+            {
+                "operation": "admin_login_failed",
+                "actor_type": "admin",
+                "object_name": "root",
+                "details": "{}",
+            },
+            "admin: failed login for 'root'",
+        ),
+        (
+            {
+                "operation": "group_member_added",
+                "actor_type": "admin",
+                "object_name": "eng",
+                "details": "{}",
+            },
+            "admin: group eng — member added",
+        ),
+        (
+            {
+                "operation": "mcp_image_pulled",
+                "actor_type": "admin",
+                "mcp_name": "git",
+                "details": "{}",
+            },
+            "admin: MCP git — image pulled",
+        ),
+        (
+            {
+                "operation": "skill_catalog_index_served",
+                "actor_type": "skill_catalog",
+                "details": '{"name": "docs", "skill_count": 3}',
+            },
+            "skill_catalog served skill catalog docs index (3 skills)",
+        ),
+        (
+            {"operation": "config_updated", "actor_type": "admin", "details": "{}"},
+            "admin: config updated",
+        ),
+        (
+            {
+                "operation": "tool_approval_approved",
+                "actor_type": "approver",
+                "details": "{}",
+            },
+            "approver: tool approval approved",
+        ),
+        (
+            {
+                "operation": "cache_flushed",
+                "actor_type": "admin",
+                "details": '{"cache_entries": 4}',
+            },
+            "admin flushed the tool cache (4 entries)",
+        ),
+        (
+            {
+                "operation": "setting_updated",
+                "actor_type": "admin",
+                "details": '{"setting_key": "otel_exporter_otlp_endpoint"}',
+            },
+            "admin: updated setting otel_exporter_otlp_endpoint",
+        ),
+        (
+            {"operation": "brand_new_operation", "actor_type": "admin", "details": "{}"},
+            "admin: brand new operation",
+        ),
+    ]
+    for row, expected in cases:
+        assert summarize_audit_row(row) == expected, row["operation"]
+
+    assert parse_details("not json") == {}
+    assert parse_details(None) == {}
+    assert parse_details('{"a": 1}') == {"a": 1}

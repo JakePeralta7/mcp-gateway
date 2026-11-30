@@ -60,10 +60,11 @@ export function ToolMultiSelect({
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
+        {/* Portaled to body, so it must match the dialog layer to paint above it. */}
         <PopoverPrimitive.Content
           align="start"
           sideOffset={6}
-          className="z-dropdown min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
+          className="z-modal min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
         >
           <div className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted">
             <CheckboxField

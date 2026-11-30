@@ -20,7 +20,6 @@ from mcp_gateway.api.schemas.workspaces import (
 )
 from mcp_gateway.api.services import (
     add_workspace_member_and_audit,
-    admin_audit_ctx,
     commit_refresh,
     create_workspace_record,
     get_manager,
@@ -55,7 +54,6 @@ async def create_workspace(
     ws = await create_workspace_record(db, body)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="workspace_created",
         workspace_id=ws.id,
         details=details(workspace_id=ws.id, workspace_name=ws.name),
@@ -104,7 +102,6 @@ async def update_workspace(
     await commit_refresh(db, ws)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="workspace_updated",
         workspace_id=ws.id,
         details=details(
@@ -137,7 +134,6 @@ async def delete_workspace(
     await db.commit()
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="workspace_deleted",
         details=details(workspace_id=workspace_id, workspace_name=previous_name),
     )
@@ -172,7 +168,6 @@ async def add_workspace_member(
         workspace_id,
         body.user_id,
         body.role,
-        ctx=admin_audit_ctx(request),
     )
 
 
@@ -197,9 +192,7 @@ async def update_workspace_member(
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
 
-    return await update_workspace_member_and_audit(
-        db, workspace_id, member, user, body.role, ctx=admin_audit_ctx(request)
-    )
+    return await update_workspace_member_and_audit(db, workspace_id, member, user, body.role)
 
 
 @router.delete("/{workspace_id}/members/{user_id}", status_code=204)
@@ -220,6 +213,4 @@ async def remove_workspace_member(
         raise HTTPException(status_code=404, detail="member not found")
     user = await db.get(User, user_id)
 
-    await remove_workspace_member_and_audit(
-        db, workspace_id, user_id, member, user, ctx=admin_audit_ctx(request)
-    )
+    await remove_workspace_member_and_audit(db, workspace_id, user_id, member, user)

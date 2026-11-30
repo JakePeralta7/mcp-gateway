@@ -19,9 +19,7 @@ import time
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp_gateway.metrics import record_http_request
-
-#: Paths whose traffic is not interesting for API latency dashboards.
-_SKIP_PREFIXES = ("/metrics", "/assets/", "/favicon", "/static/")
+from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES
 
 
 class MetricsMiddleware:
@@ -42,7 +40,7 @@ class MetricsMiddleware:
             nonlocal recorded
             if message["type"] == "http.response.start" and not recorded:
                 recorded = True
-                if not scope["path"].startswith(_SKIP_PREFIXES):
+                if not scope["path"].startswith(METRICS_SKIP_PREFIXES):
                     record_http_request(
                         scope["method"],
                         _endpoint(scope),

@@ -17,7 +17,7 @@ from mcp_gateway.config_registry import CONFIG_SPECS
 from mcp_gateway.config_store import ConfigError, ConfigRevisionConflict, ConfigStore
 from mcp_gateway.db.models import AppConfig
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/settings",
@@ -115,11 +115,7 @@ async def update_setting(
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    ctx = AuditContext.from_request(
-        request, actor_type="admin", actor_id=_actor(request)
-    )
     await record_audit(
-        ctx=ctx,
         operation="setting_updated",
         details=details(setting_key=key, old_value=old_value, new_value=str(value)),
     )

@@ -1,0 +1,39 @@
+key: clickhouse
+name: ClickHouse
+description: "ClickHouse SQL access with per-call database selection: list databases/tables, describe tables, and run arbitrary SQL."
+image: ghcr.io/jakeperalta7/clickhouse-mcp:latest
+# stdio is the only transport this image supports; no command override or
+# persistent volume is needed. There is deliberately no CLICKHOUSE_DATABASE:
+# every database-touching tool takes `database` as a validated argument.
+env:
+  - name: CLICKHOUSE_HOST
+    description: "ClickHouse hostname or IP reachable from the MCP container"
+    required: true
+  - name: CLICKHOUSE_USER
+    description: "ClickHouse user to connect as (use a dedicated least-privilege account)"
+    required: true
+  - name: CLICKHOUSE_PASSWORD
+    description: "Password for CLICKHOUSE_USER"
+    required: false
+    secret: true
+  - name: CLICKHOUSE_PORT
+    description: "ClickHouse HTTP/HTTPS port (driver defaults: 8123, or 8443 with TLS)"
+    required: false
+  - name: CLICKHOUSE_SECURE
+    description: "Use HTTPS/TLS for the ClickHouse connection"
+    required: false
+    default: "false"
+  - name: CLICKHOUSE_VERIFY
+    description: "Verify the ClickHouse TLS certificate"
+    required: false
+    default: "true"
+  - name: CLICKHOUSE_TIMEOUT
+    description: "Connect/read timeout and max execution time in seconds"
+    required: false
+    default: "30"
+  - name: CLICKHOUSE_MAX_ROWS
+    description: "Hard cap on rows returned per tool call"
+    required: false
+    default: "1000"
+# No tool_annotations: execute_sql can run DDL/DML, so a blanket read-only
+# hint would let the gateway cache mutating calls.

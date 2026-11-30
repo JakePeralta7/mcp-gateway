@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
+from tests.e2e.audit_source_guard import load_audit_source_guard, recorded_operations
 from tests.e2e.conftest import (
     bootstrap_and_login,
     create_oidc_user,
@@ -12,6 +15,66 @@ from tests.e2e.conftest import (
 )
 
 _PEM = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"
+_SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+
+
+def test_audit_operation_registry_covers_all_recorded_operations() -> None:
+    from mcp_gateway.audit.schema import DATASETS
+
+    missing = sorted(recorded_operations(_SOURCE_ROOT) - DATASETS.keys())
+    assert not missing, f"unregistered audit operations: {', '.join(missing)}"
+
+
+def test_implicit_audit_calls_are_bound_to_a_request_actor() -> None:
+    guard = load_audit_source_guard(_SOURCE_ROOT)
+    calls = ", ".join(str(call) for call in guard.unbound_identity_calls)
+    assert not guard.unbound_identity_calls, (
+        "audit calls without explicit actor_* overrides must be reachable from an "
+        "authenticated route or MCP entry point: " + calls
+    )
+
+
+def test_explicit_audit_identity_overrides_are_reviewed() -> None:
+    guard = load_audit_source_guard(_SOURCE_ROOT)
+    calls = ", ".join(str(call) for call in guard.unreviewed_override_calls)
+    assert not guard.unreviewed_override_calls, (
+        "explicit audit actor overrides are only allowed for login/logout, public "
+        "approval/catalog, and system bootstrap entry points: " + calls
+    )
+
+
+def test_admin_audit_rows_share_one_request_context(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    admin_id = str(client.get("/api/me").json()["id"])
+    created = client.post(
+        "/api/admin/workspaces",
+        json={"name": "audit-context-ws"},
+        headers={
+            "x-trace-id": "api-context-trace",
+            "user-agent": "audit-context-agent",
+        },
+    )
+    assert created.status_code == 201, created.text
+    workspace_id = created.json()["id"]
+
+    rows = client.get(
+        "/api/admin/audit", params={"operation": "workspace_created"}
+    ).json()["items"]
+    row = next(item for item in rows if item["workspace_id"] == workspace_id)
+    assert (row["actor_type"], row["actor_id"]) == ("admin", admin_id)
+    assert row["user_agent"] == "audit-context-agent"
+
+    import clickhouse_connect
+
+    ch = clickhouse_connect.get_client(host="127.0.0.1", port=8123, database="gateway_test")
+    try:
+        traced = ch.query(
+            "SELECT count() FROM audit_logs "
+            "WHERE operation = 'workspace_created' AND trace_id = 'api-context-trace'"
+        ).result_rows
+        assert traced[0][0] >= 1
+    finally:
+        ch.close()
 
 
 def test_user_agent_mutations_are_audited(client: TestClient) -> None:
@@ -89,6 +152,7 @@ def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
     from mcp_gateway.db.models import Agent, Mcp, Policy, Workspace
     from mcp_gateway.db.session import session_factory
     from mcp_gateway.proxy import gatekeeper as gatekeeper_module
+    from mcp_gateway.proxy.audit import audit_request_context, bind_audit_identity
     from mcp_gateway.proxy.gatekeeper import Gatekeeper
 
     async def _no_webhook(**kwargs) -> None:
@@ -113,20 +177,28 @@ def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
             )
             db.add_all([mcp, policy, agent])
             await db.flush()
-            await Gatekeeper(manager=None, db_factory=None)._create_hitl_approval(
-                db=db,
-                agent_id=agent.id,
-                workspace_id=ws.id,
-                policy_id=policy.id,
-                mcp_id=mcp.id,
-                tool_name="echo",
-                arguments={"text": "hi"},
-                webhook_url="http://approver.test/hook",
-                info={"ip": "127.0.0.1", "user_agent": "test"},
-                agent_name=agent.name,
-                mcp_name=mcp.name,
-                policy_name=policy.name,
-            )
+            scope = {
+                "type": "http",
+                "client": ("127.0.0.1", 1234),
+                "headers": [(b"user-agent", b"hitl-test"), (b"x-trace-id", b"hitl-trace")],
+            }
+            with audit_request_context(scope):  # type: ignore[arg-type]
+                bind_audit_identity(
+                    actor_type="agent", actor_id=str(agent.id), actor_name=agent.name
+                )
+                await Gatekeeper(manager=None, db_factory=None)._create_hitl_approval(
+                    db=db,
+                    agent_id=agent.id,
+                    workspace_id=ws.id,
+                    policy_id=policy.id,
+                    mcp_id=mcp.id,
+                    tool_name="echo",
+                    arguments={"text": "hi"},
+                    webhook_url="http://approver.test/hook",
+                    agent_name=agent.name,
+                    mcp_name=mcp.name,
+                    policy_name=policy.name,
+                )
             return ws.id, agent.id
 
     # Run in the app's event loop: the ClickHouse writer's async client is
@@ -140,6 +212,8 @@ def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
     row = rows[0]
     assert row["actor_type"] == "agent"
     assert row["actor_id"] == str(agent_id)
+    assert row["ip"] == "127.0.0.1"
+    assert row["user_agent"] == "hitl-test"
     assert row["dataset"] == "approval_decision"
     assert row["action"] == "request"
     assert row["tool"] == "echo"
@@ -236,6 +310,49 @@ def test_all_recorded_operations_have_dataset_metadata() -> None:
         "setting_updated": ("configuration_change", "configuration", "update", "setting"),
         "trusted_ca_created": ("configuration_change", "configuration", "create", "trusted_ca"),
         "trusted_ca_deleted": ("configuration_change", "configuration", "delete", "trusted_ca"),
+        # Hosted skill catalogs
+        "skill_catalog_created": (
+            "skill_catalog_change",
+            "configuration",
+            "create",
+            "skill_catalog",
+        ),
+        "skill_catalog_updated": (
+            "skill_catalog_change",
+            "configuration",
+            "update",
+            "skill_catalog",
+        ),
+        "skill_catalog_deleted": (
+            "skill_catalog_change",
+            "configuration",
+            "delete",
+            "skill_catalog",
+        ),
+        "skill_catalog_token_rotated": (
+            "skill_catalog_change",
+            "configuration",
+            "rotate_token",
+            "skill_catalog",
+        ),
+        "skill_catalog_reloaded": (
+            "skill_catalog_change",
+            "configuration",
+            "reload",
+            "skill_catalog",
+        ),
+        "skill_catalog_index_served": (
+            "skill_catalog_activity",
+            "operations",
+            "serve_index",
+            "skill_catalog",
+        ),
+        "skill_catalog_file_served": (
+            "skill_catalog_activity",
+            "operations",
+            "serve_file",
+            "skill_catalog",
+        ),
     }
 
     for operation, expected_spec in expected.items():
@@ -264,3 +381,14 @@ def test_all_recorded_operations_have_dataset_metadata() -> None:
         actor_id="1",
     )
     assert (group_event["object_id"], group_event["object_name"]) == ("3", "eng")
+
+    skill_event = normalize_event(
+        operation="skill_catalog_file_served",
+        status="ok",
+        reason=None,
+        details={"skill_catalog_id": 11, "skill_name": "git-release", "file_path": "SKILL.md"},
+        workspace_id=4,
+        actor_type="skill_catalog",
+        actor_id=None,
+    )
+    assert (skill_event["object_id"], skill_event["object_name"]) == ("11", "git-release")

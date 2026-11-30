@@ -1,3 +1,9 @@
+---
+title: "Security"
+section: "Security"
+order: 13
+---
+
 # Security
 
 ## Admin sessions
@@ -27,6 +33,11 @@ Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 | Request size limit | Rejects bodies over `max_request_size_mb` |
 | Rate limit | Throttles login, bootstrap, `/oauth/register` and `/oauth/token` |
 | Metrics | Counts requests/latency with bounded labels (no body/PII) |
+
+Order, rate-limit rules, and metrics exclusions are declared in
+`middleware/registry.py`; `scripts/check_architecture.py --middleware` fails on
+duplicate priorities or an auth route without a policy. Stream-safe middlewares
+remain raw ASGI so the MCP stream is untouched.
 
 `GET /metrics` is deliberately unauthenticated so Prometheus can scrape it.
 Expose it only on an internal network or behind your reverse proxy's ACL; it

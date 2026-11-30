@@ -1,11 +1,11 @@
 """Typed registry of every application configuration key.
 
 The database is the runtime source of truth for configuration. This registry
-describes each key's type, validation, section (for the Settings UI), and
-whether changing it requires a restart. Defaults are captured from the boot
-contract (:mod:`mcp_gateway.config`) so a fresh database can be seeded with the
-values an existing deployment already uses; once a row exists, the database
-value wins. There is no environment fallback for any application setting.
+describes each key's type, validation, section (for the Settings UI), UI
+metadata, and whether changing it requires a restart. Defaults are literal here
+so the registry is importable without a bootstrap file or a database; once a
+row exists, the database value wins. There is no environment fallback for any
+application setting.
 
 Secret keys are registered here too, but their values live in ``app_secrets``
 (envelope-encrypted) and are never returned by a read API.
@@ -14,13 +14,97 @@ Secret keys are registered here too, but their values live in ``app_secrets``
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp_gateway.config import settings
-
 ConfigType = Literal["string", "int", "float", "bool", "enum", "string_list"]
+
+# Seed defaults are declared here, not read from ``Settings`` at import time.
+# This keeps the registry service-free and makes every default a reviewable fact.
+STATIC_DEFAULTS: dict[str, Any] = {
+    "app_name": "mcp-gateway",
+    "public_base_url": "",
+    "log_level": "info",
+    "host": "127.0.0.1",
+    "port": 8000,
+    "frontend_mode": "auto",
+    "vite_dev_url": "http://localhost:5173",
+    "web_dist_dir": "web/dist",
+    "setup_completed": False,
+    "agent_auth_mode": "api_key",
+    "session_cookie_name": "mcp_admin_session",
+    "session_cookie_secure": False,
+    "session_ttl_hours": 12,
+    "agent_key_prefix": "mcpk_",
+    "oidc_issuer_url": "",
+    "oidc_audience": "mcp-gateway",
+    "oidc_role_claim": "groups",
+    "oidc_jwks_cache_ttl": 3600,
+    "oidc_ssl_verify": True,
+    "oidc_client_id": "",
+    "oidc_redirect_uri": "",
+    "oidc_agent_redirect_uri": "",
+    "oidc_client_secret": "",
+    "tool_cache_ttl_seconds": 3600,
+    "tool_cache_max_entries": 10_000,
+    "rbac_cache_ttl": 300,
+    "tool_exposure_mode": "full",
+    "tool_search_strategy": "bm25",
+    "tool_search_max_results": 5,
+    "tool_search_min_tools": 0,
+    "tool_search_always_visible": "",
+    "tool_search_result_format": "json",
+    "mcp_heartbeat_interval_seconds": 15.0,
+    "mcp_heartbeat_timeout_seconds": 5.0,
+    "mcp_http_address_mode": "auto",
+    "mcp_env_delivery": "auto",
+    "mcp_env_dir": "/var/lib/mcp-gateway/env",
+    "mcp_gateway_network": "mcp-gateway-net",
+    "ca_bundle_volume": "",
+    "ca_bundle_path": "",
+    "mcp_http_connect_timeout_seconds": 60.0,
+    "mcp_http_probe_interval_seconds": 0.5,
+    "mcp_http_request_timeout_seconds": 30.0,
+    "mcp_http_sse_read_timeout_seconds": 300.0,
+    "docker_socket": "/var/run/docker.sock",
+    "docker_cli_timeout_seconds": 30.0,
+    "compose_project": "",
+    "docker_default_pull_policy": "missing",
+    "docker_default_network": "bridge",
+    "container_runtime": "auto",
+    "mcp_memory_limit_mb": 512,
+    "mcp_cpus_limit": 1.0,
+    "mcp_pids_limit": 256,
+    "mcp_container_stop_timeout_seconds": 10,
+    "db_retry_max_attempts": 3,
+    "db_retry_base_delay_ms": 100,
+    "db_retry_max_delay_ms": 5000,
+    "max_request_size_mb": 50,
+    "allowed_origins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    "allowed_hosts": [
+        "localhost",
+        "127.0.0.1",
+        "localhost:8000",
+        "127.0.0.1:8000",
+        "testserver",
+    ],
+    "trusted_proxies": "",
+    "hitl_timeout_seconds": 300.0,
+    "approval_secret": "",
+    "webhook_secret": "",
+    "clickhouse_url": "http://clickhouse:8123",
+    "clickhouse_database": "gateway",
+    "audit_spool_dir": "/var/lib/mcp-gateway/spool",
+    "environment": "development",
+    "otel_exporter_otlp_endpoint": "",
+    "otel_exporter_otlp_protocol": "grpc",
+}
 
 
 @dataclass(frozen=True)
@@ -38,6 +122,15 @@ class ConfigSpec:
     exclusive_minimum: bool = False
     optional: bool = False
     ui_hidden: bool = False
+    # UI metadata is owned here so new keys render without frontend edits.
+    label: str = ""
+    order: int = 0
+    wizard_group: str | None = None
+    visible_when: dict[str, str] | None = None
+    # Single-field validators used by both DB writes and Settings construction.
+    case_insensitive: bool = False
+    allow_custom: bool = False
+    http_url: bool = False
 
     def validate(self, value: Any) -> Any:
         """Coerce and validate a DB value, raising ValueError on bad input."""
@@ -91,8 +184,15 @@ class ConfigSpec:
             value = ""
         if not isinstance(value, str):
             raise ValueError(f"{self.key} must be a string")
+        if self.type == "enum" and self.case_insensitive:
+            value = value.lower()
         if self.choices is not None and value not in self.choices:
-            raise ValueError(f"{self.key} must be one of {', '.join(self.choices)}")
+            if not self.allow_custom or not value or any(ch.isspace() for ch in value):
+                choices = ", ".join(self.choices)
+                suffix = " or a valid custom name" if self.allow_custom else ""
+                raise ValueError(f"{self.key} must be one of {choices}{suffix}, got {value!r}")
+        if self.http_url and value and not value.startswith(("http://", "https://")):
+            raise ValueError(f"{self.key} must be an http(s) URL, got {value!r}")
         return value
 
     def _check_range(self, value: float) -> float:
@@ -107,8 +207,18 @@ class ConfigSpec:
 
 
 def _boot(key: str, fallback: Any) -> Any:
-    """Read the seed value from the boot contract, if the field exists."""
-    return getattr(settings, key, fallback)
+    """Return the declared seed default without importing runtime ``Settings``."""
+    return STATIC_DEFAULTS.get(key, fallback)
+
+
+_ACRONYMS = {"oidc": "OIDC", "mcp": "MCP", "db": "DB", "url": "URL", "ttl": "TTL"}
+
+
+def _label_for(key: str) -> str:
+    words = []
+    for word in key.split("_"):
+        words.append(_ACRONYMS.get(word, word.capitalize()))
+    return " ".join(words)
 
 
 _TYPE_FALLBACK: dict[ConfigType, Any] = {
@@ -158,6 +268,22 @@ SECTION_ORDER: tuple[str, ...] = (
     "monitoring-audit",
 )
 
+SECTION_LABELS: dict[str, str] = {
+    "general": "General",
+    "authentication": "Authentication",
+    "sso-oidc": "SSO / OIDC",
+    "tools-discovery": "Tools & discovery",
+    "mcp-servers": "MCP servers",
+    "containers-resources": "Containers & resources",
+    "security-approvals": "Security & approvals",
+    "monitoring-audit": "Monitoring & audit",
+}
+
+
+def section_labels() -> dict[str, str]:
+    """Labels for every visible Settings section, keyed by section slug."""
+    return {section: SECTION_LABELS.get(section, section) for section in SECTION_ORDER}
+
 
 def _spec(
     key: str,
@@ -174,6 +300,7 @@ def _spec(
     if resolved is None:
         resolved = _TYPE_FALLBACK[type_]
     ui_hidden = kwargs.pop("ui_hidden", key in UI_HIDDEN_KEYS)
+    label = kwargs.pop("label", _label_for(key))
     return ConfigSpec(
         key=key,
         type=type_,
@@ -181,6 +308,7 @@ def _spec(
         section=section,
         description=description,
         ui_hidden=ui_hidden,
+        label=label,
         **kwargs,
     )
 
@@ -629,6 +757,61 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         choices=("grpc", "http"),
     ),
 }
+
+# Every key has a stable order; the wizard subset additionally declares its
+# group and conditional visibility. Unknown keys get a derived label and fall
+# outside the wizard, so adding a config key never needs a frontend edit.
+for _index, (_key, _spec) in enumerate(list(CONFIG_SPECS.items()), start=1):
+    CONFIG_SPECS[_key] = replace(_spec, order=_index)
+
+WIZARD_GROUP_ORDER: tuple[str, ...] = (
+    "general",
+    "authentication",
+    "oidc",
+    "audit",
+    "secrets",
+)
+
+
+def wizard_groups() -> list[str]:
+    """Ordered first-run wizard groups declared by the registry."""
+    return list(WIZARD_GROUP_ORDER)
+
+
+_OAUTH_WHEN = {"key": "agent_auth_mode", "equals": "oauth2"}
+_WIZARD_METADATA: dict[str, tuple[str, int, dict[str, str] | None]] = {
+    "app_name": ("general", 1, None),
+    "public_base_url": ("general", 2, None),
+    "log_level": ("general", 3, None),
+    "session_cookie_secure": ("general", 4, None),
+    "agent_auth_mode": ("authentication", 1, None),
+    "session_ttl_hours": ("authentication", 2, None),
+    "oidc_issuer_url": ("oidc", 1, _OAUTH_WHEN),
+    "oidc_audience": ("oidc", 2, _OAUTH_WHEN),
+    "oidc_role_claim": ("oidc", 3, _OAUTH_WHEN),
+    "oidc_client_id": ("oidc", 4, _OAUTH_WHEN),
+    "oidc_redirect_uri": ("oidc", 5, _OAUTH_WHEN),
+    "oidc_agent_redirect_uri": ("oidc", 6, _OAUTH_WHEN),
+    "oidc_ssl_verify": ("oidc", 7, _OAUTH_WHEN),
+    "clickhouse_url": ("audit", 1, None),
+    "clickhouse_database": ("audit", 2, None),
+    "oidc_client_secret": ("secrets", 1, _OAUTH_WHEN),
+    "webhook_secret": ("secrets", 2, None),
+}
+for _key, (_group, _order, _when) in _WIZARD_METADATA.items():
+    CONFIG_SPECS[_key] = replace(
+        CONFIG_SPECS[_key], wizard_group=_group, order=_order, visible_when=_when
+    )
+
+# Single-field rules that used to live in config.py now live with each spec.
+for _key in ("log_level", "otel_exporter_otlp_protocol"):
+    CONFIG_SPECS[_key] = replace(CONFIG_SPECS[_key], case_insensitive=True)
+CONFIG_SPECS["docker_default_network"] = replace(
+    CONFIG_SPECS["docker_default_network"], allow_custom=True
+)
+CONFIG_SPECS["otel_exporter_otlp_endpoint"] = replace(
+    CONFIG_SPECS["otel_exporter_otlp_endpoint"], http_url=True
+)
 
 
 SECRET_KEYS: frozenset[str] = frozenset(k for k, s in CONFIG_SPECS.items() if s.secret)

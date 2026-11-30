@@ -56,7 +56,7 @@ export function ConfigField({
       <div className="flex items-center justify-between gap-4 rounded-lg border border-border-default px-3 py-2">
         <div>
           <label htmlFor={id} className="text-sm font-medium text-fg">
-            {entry.key}
+            {entry.label}
           </label>
           {hint ? <p className="text-xs text-fg-muted">{hint}</p> : null}
           {restartBadge}
@@ -65,7 +65,7 @@ export function ConfigField({
           id={id}
           checked={Boolean(value)}
           onCheckedChange={(checked) => onChange(checked)}
-          aria-label={entry.key}
+          aria-label={entry.label}
         />
       </div>
     );
@@ -76,7 +76,7 @@ export function ConfigField({
       <Field
         label={
           <span className="inline-flex items-center gap-2">
-            {entry.key}
+            {entry.label}
             {restartBadge}
           </span>
         }
@@ -151,7 +151,7 @@ export function SecretConfigRow({ entry, onRotate, onClear }: SecretConfigRowPro
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-fg">{entry.key}</span>
+          <span className="text-sm font-medium text-fg">{entry.label}</span>
           <MaskedSecret
             configured={entry.configured}
             hint={entry.hint}

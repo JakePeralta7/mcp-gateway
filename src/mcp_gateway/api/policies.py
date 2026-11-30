@@ -18,7 +18,7 @@ from mcp_gateway.api.services import load_mcps, policy_out
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.rbac import invalidate_grant_cache_for_agents
 from mcp_gateway.security.ssrf import check_webhook_url
 
@@ -169,11 +169,7 @@ async def create_policy(
     await db.refresh(policy)
     await db.refresh(policy, attribute_names=["permissions", "agents"])
 
-    ctx = AuditContext.from_request(
-        request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-    )
     await record_audit(
-        ctx=ctx,
         operation="policy_created",
         workspace_id=policy.workspace_id,
         details=details(
@@ -242,11 +238,7 @@ async def update_policy(
     await db.commit()
     await db.refresh(policy, attribute_names=["permissions", "agents"])
 
-    ctx = AuditContext.from_request(
-        request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-    )
     await record_audit(
-        ctx=ctx,
         operation="policy_updated",
         workspace_id=policy.workspace_id,
         details=details(
@@ -282,11 +274,7 @@ async def update_permissions(
     await db.commit()
     await db.refresh(policy, attribute_names=["permissions"])
 
-    ctx = AuditContext.from_request(
-        request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-    )
     await record_audit(
-        ctx=ctx,
         operation="policy_permissions_updated",
         workspace_id=policy.workspace_id,
         details=details(
@@ -319,9 +307,6 @@ async def delete_policy(
     await invalidate_grant_cache_for_agents(agent_ids)
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-        ),
         operation="policy_deleted",
         workspace_id=workspace_id,
         details=details(policy_id=policy_id, policy_name=policy_name, workspace_id=workspace_id),

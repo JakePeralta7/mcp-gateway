@@ -1,5 +1,11 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { AppLayout, LoadingSpinner, type NavFooterLink, type NavItem } from "@ui";
+import {
+  AppLayout,
+  LoadingSpinner,
+  type NavFooterLink,
+  type NavItem,
+  type NavSubItem,
+} from "@ui";
 import {
   BookOpen,
   LayoutDashboard,
@@ -10,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, type ReactNode } from "react";
+import type { ConfigListOut } from "../../api/types";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
 import {
@@ -17,6 +24,7 @@ import {
   REPOSITORY_ICON_URL,
   type UiIconName,
 } from "../../lib/icons";
+import { visibleNavDefs, type NavIcon } from "../../lib/routes";
 import { formatSectionLabel, settingsSectionPath } from "../../lib/settings-sections";
 import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
@@ -32,29 +40,64 @@ function uiIcon(name: UiIconName) {
   return UiIcon;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { path: "/", label: "Dashboard", icon: LayoutDashboard },
-  {
-    path: "/mcps",
-    label: "MCPs",
-    icon: uiIcon("server"),
-    sub: [
-      { path: "/mcps/catalog", label: "Catalog" },
-      { path: "/mcps/configured", label: "Configured" },
-    ],
-  },
-  { path: "/agents", label: "Agents", icon: uiIcon("agent") },
-  { path: "/policies", label: "Policies", icon: uiIcon("policy") },
-  { path: "/workspaces", label: "Workspaces", icon: uiIcon("workspace") },
-  { path: "/audit", label: "Audit", icon: uiIcon("audit") },
-  { path: "/cache", label: "Cache", icon: uiIcon("cache") },
-  { path: "/docs", label: "Docs", icon: BookOpen },
-];
+interface NavLike {
+  path: string;
+  label: string;
+  icon?: NavIcon;
+  dynamic?: "settings-sections";
+  children?: NavLike[];
+}
 
-const ADMIN_NAV_ITEMS: NavItem[] = [
-  { path: "/users", label: "Users", icon: UserRound },
-  { path: "/groups", label: "Groups", icon: Users },
-];
+type SettingsConfig = Pick<ConfigListOut, "sections" | "section_labels"> | undefined;
+
+function navIconComponent(name: NavIcon | undefined) {
+  if (!name) return undefined;
+  switch (name) {
+    case "dashboard":
+      return LayoutDashboard;
+    case "settings":
+      return Settings;
+    case "user":
+      return UserRound;
+    case "users":
+      return Users;
+    case "docs":
+      return BookOpen;
+    default:
+      return uiIcon(name);
+  }
+}
+
+function navSubItems(def: NavLike, config: SettingsConfig): NavSubItem[] {
+  const children = [...(def.children ?? [])];
+  if (def.dynamic === "settings-sections" && config) {
+    children.unshift(
+      ...config.sections.map((section) => ({
+        path: settingsSectionPath(section),
+        label: formatSectionLabel(section, config.section_labels),
+      })),
+    );
+  }
+  return children.map((child) => ({
+    path: child.path,
+    label: child.label,
+    ...(child.icon ? { icon: navIconComponent(child.icon) } : {}),
+  }));
+}
+
+function toNavItem(def: NavLike, config: SettingsConfig): NavItem {
+  const sub = navSubItems(def, config);
+  return {
+    path: def.path,
+    label: def.label,
+    icon: navIconComponent(def.icon) ?? uiIcon("tool"),
+    ...(sub.length ? { sub } : {}),
+  };
+}
+
+function buildNavItems(isAdmin: boolean, config: SettingsConfig): NavItem[] {
+  return visibleNavDefs(isAdmin).map((def) => toNavItem(def, config));
+}
 
 function RepositoryIcon() {
   const dark = useIsDark();
@@ -70,6 +113,13 @@ function RepositoryIcon() {
 }
 
 const FOOTER_LINKS: NavFooterLink[] = [
+  {
+    href: "/docs",
+    label: "Docs",
+    title: "Open documentation",
+    icon: <BookOpen className="h-4 w-4" />,
+    internal: true,
+  },
   {
     href: "https://github.com/JakePeralta7/mcp-gateway",
     label: "GitHub",
@@ -131,22 +181,7 @@ export function GatewayAppLayout({ children }: { children: ReactNode }) {
   if (!me.data) return <>{children}</>;
 
   const user = me.data;
-  const settingsItem: NavItem = {
-    path: "/settings",
-    label: "Settings",
-    icon: Settings,
-    sub: [
-      ...(config.data?.sections ?? []).map((section) => ({
-        path: settingsSectionPath(section),
-        label: formatSectionLabel(section),
-      })),
-      { path: "/settings/trusted-cas", label: "Trusted CAs" },
-    ],
-  };
-  const items =
-    user.role === "admin"
-      ? [...NAV_ITEMS, ...ADMIN_NAV_ITEMS, settingsItem]
-      : NAV_ITEMS;
+  const items = buildNavItems(user.role === "admin", config.data);
 
   return (
     <WorkspaceProvider>

@@ -1,3 +1,9 @@
+---
+title: "Bootstrap & first-run setup"
+section: "Getting started"
+order: 2
+---
+
 # Bootstrap and first-run setup
 
 All runtime configuration lives in Postgres and is edited in the admin UI. The

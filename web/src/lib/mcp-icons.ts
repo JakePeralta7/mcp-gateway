@@ -1,4 +1,13 @@
-import type { McpIconName } from "./icons";
+import iconAliases from "./mcp-icons.json";
+import { MCP_FALLBACK_ICON, type McpIconName } from "./icons";
+
+/**
+ * Catalog keys are mapped explicitly in `mcp-icons.json`; `check:icons:coverage`
+ * keeps that alias table in lockstep with the shipped catalog. The keyword
+ * rules below are only a convenience for custom catalog entries added at
+ * runtime.
+ */
+const CATALOG_ICON_ALIASES = iconAliases as Record<string, McpIconName>;
 
 /**
  * Maps an MCP catalog key or display name to its vendored brand icon in the
@@ -7,6 +16,7 @@ import type { McpIconName } from "./icons";
  */
 export function getMcpIcon(key: string): McpIconName {
   const k = key.toLowerCase();
+  if (k in CATALOG_ICON_ALIASES) return CATALOG_ICON_ALIASES[k]!;
   if (k.includes("github")) return "github";
   if (k.includes("gitlab")) return "gitlab";
   if (k.includes("gitea")) return "gitea";
@@ -38,5 +48,5 @@ export function getMcpIcon(key: string): McpIconName {
   if (k.includes("slack")) return "slack";
   if (k.includes("jira") || k.includes("confluence")) return "jira";
   if (k.includes("file") || k.includes("fs") || k.includes("filesystem")) return "folder";
-  return "generic";
+  return MCP_FALLBACK_ICON;
 }

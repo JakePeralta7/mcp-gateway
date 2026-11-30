@@ -1,0 +1,16 @@
+{
+  "clickhouse": "clickhouse",
+  "duckduckgo": "duckduckgo",
+  "everything": "generic",
+  "fetch": "generic",
+  "forgejo": "forgejo",
+  "github": "github",
+  "memory": "generic",
+  "playwright": "playwright",
+  "poznote": "generic",
+  "s3": "s3",
+  "sequential-thinking": "generic",
+  "time": "generic",
+  "truenas": "truenas",
+  "youtube-transcript": "youtube"
+}

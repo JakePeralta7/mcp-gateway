@@ -1,3 +1,9 @@
+---
+title: "Troubleshooting"
+section: "Operations"
+order: 12
+---
+
 # Troubleshooting
 
 ## Gateway won't start
@@ -15,8 +21,8 @@
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `preflight` fails: image not found | Image not pulled / wrong name | `POST /api/admin/mcps/{id}/pull-image` or check catalog `image` |
-| `preflight` fails: `container_port` missing | `transport: http` without port | Add `container_port` in **MCPs → Catalog → Catalog management** |
-| New catalog entry doesn't appear | Another replica's snapshot is stale | Wait for `LISTEN/NOTIFY` or use **Reload from DB** |
+| `preflight` fails: `container_port` missing | `transport: http` without port | Set `container_port` via `PUT /api/admin/mcp-catalog/{key}` |
+| New catalog entry doesn't appear | Another replica's snapshot is stale | Wait for `LISTEN/NOTIFY` or `POST /api/admin/mcp-catalog/reload` |
 | Catalog delete returns `409` | An MCP still references the key | Remove or repoint that MCP, then retry |
 | Container crashes immediately | Entrypoint error / missing env | Check `GET /api/admin/mcps/{id}/container-logs` |
 | HTTP MCP: connection timeout | Wrong address mode | Check `mcp_http_address_mode` (auto/network/published) |

@@ -1,4 +1,4 @@
-const WORKSPACE_SCOPED_PATHS = ["/", "/mcps", "/agents", "/policies", "/cache"] as const;
+import { WORKSPACE_SCOPED_PATHS } from "./routes";
 
 /**
  * Whether the current route is scoped to a single workspace. The workspace

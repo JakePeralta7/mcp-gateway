@@ -23,19 +23,18 @@ import secrets as pysecrets
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway import secrets as secret_crypto
 from mcp_gateway.config import settings, validate_config_snapshot
 from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, ConfigSpec
-from mcp_gateway.db.channels import CONFIG_CHANNEL
 from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState
+from mcp_gateway.db.revisioned import CONFIG_RESOURCE, STATE_ID, bump_revision, lock_revision
 
 logger = logging.getLogger(__name__)
 
-_STATE_ID = 1
 _LEGACY_ENV_PREFIX = "GATEWAY_"
 
 
@@ -83,6 +82,14 @@ class ConfigRevisionConflict(ConfigError):
         super().__init__(f"config revision conflict: expected {expected}, current {actual}")
         self.expected = expected
         self.actual = actual
+
+
+def _missing_config() -> Exception:
+    return ConfigError("config has not been initialised")
+
+
+def _config_conflict(expected: int, actual: int) -> Exception:
+    return ConfigRevisionConflict(expected, actual)
 
 
 class ConfigStore:
@@ -229,7 +236,7 @@ class ConfigStore:
                 async with factory() as db:
                     revision_before = (
                         await db.execute(
-                            select(ConfigState.revision).where(ConfigState.id == _STATE_ID)
+                            select(ConfigState.revision).where(ConfigState.id == STATE_ID)
                         )
                     ).scalar_one_or_none() or 0
                     rows = (await db.execute(select(AppConfig))).scalars().all()
@@ -257,7 +264,7 @@ class ConfigStore:
                             )
                     revision_after = (
                         await db.execute(
-                            select(ConfigState.revision).where(ConfigState.id == _STATE_ID)
+                            select(ConfigState.revision).where(ConfigState.id == STATE_ID)
                         )
                     ).scalar_one_or_none() or 0
 
@@ -310,7 +317,7 @@ class ConfigStore:
         """
         for key in SECRET_KEYS:
             if not hasattr(settings, key):
-                continue
+                raise ConfigError(f"config key {key} has no Settings field")
             spec = CONFIG_SPECS[key]
             if not initial and spec.restart_required:
                 continue
@@ -318,10 +325,12 @@ class ConfigStore:
             setattr(settings, key, value)
             self._applied_secrets[key] = value
         for key, value in self._values.items():
+            if key not in CONFIG_SPECS:
+                raise ConfigError(f"config key {key} is not registered")
             if not hasattr(settings, key):
-                continue
-            spec = CONFIG_SPECS.get(key)
-            if not initial and spec is not None and spec.restart_required:
+                raise ConfigError(f"config key {key} has no Settings field")
+            spec = CONFIG_SPECS[key]
+            if not initial and spec.restart_required:
                 continue
             # Track the persisted representation so "" is not reported as a
             # pending restart just because the legacy consumer sees None.
@@ -341,12 +350,12 @@ class ConfigStore:
         """
         legacy_values, legacy_secrets = legacy_env_seed_values(self._master_key)
         async with factory() as db:
-            state = await db.get(ConfigState, _STATE_ID)
+            state = await db.get(ConfigState, STATE_ID)
             existing_config = set((await db.execute(select(AppConfig.key))).scalars().all())
             existing_secrets = set((await db.execute(select(AppSecret.key))).scalars().all())
 
             if state is None:
-                db.add(ConfigState(id=_STATE_ID, revision=1))
+                db.add(ConfigState(id=STATE_ID, revision=1))
 
             added = 0
             for key, spec in CONFIG_SPECS.items():
@@ -448,18 +457,13 @@ class ConfigStore:
 
         async with factory() as db:
             async with db.begin():
-                state = (
-                    await db.execute(
-                        select(ConfigState)
-                        .where(ConfigState.id == _STATE_ID)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if state is None:
-                    raise ConfigError("config has not been initialised")
-                current = state.revision
-                if expected_revision != current:
-                    raise ConfigRevisionConflict(expected_revision, current)
+                current = await lock_revision(
+                    db,
+                    CONFIG_RESOURCE,
+                    expected_revision,
+                    missing_error=_missing_config,
+                    conflict_error=_config_conflict,
+                )
 
                 for key, value in validated.items():
                     spec = CONFIG_SPECS[key]
@@ -502,13 +506,8 @@ class ConfigStore:
                             row.revision = current + 1
                             row.updated_by = actor
 
-                state.revision = current + 1
                 # NOTIFY is delivered on commit, so every replica sees it.
-                await db.execute(
-                    text("SELECT pg_notify(:channel, :payload)"),
-                    {"channel": CONFIG_CHANNEL, "payload": str(current + 1)},
-                )
-                new_revision = current + 1
+                new_revision = await bump_revision(db, CONFIG_RESOURCE, current)
 
         await self.reload(factory)
         return new_revision
@@ -530,24 +529,17 @@ class ConfigStore:
         count = 0
         async with factory() as db:
             async with db.begin():
-                state = (
-                    await db.execute(
-                        select(ConfigState)
-                        .where(ConfigState.id == _STATE_ID)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if state is None:
-                    raise ConfigError("config has not been initialised")
+                current = await lock_revision(
+                    db,
+                    CONFIG_RESOURCE,
+                    None,
+                    missing_error=_missing_config,
+                )
                 rows = (await db.execute(select(AppSecret))).scalars().all()
                 for row in rows:
                     row.ciphertext = secret_crypto.rewrap(row.ciphertext, old_key, new_key)
                     count += 1
-                state.revision += 1
-                await db.execute(
-                    text("SELECT pg_notify(:channel, :payload)"),
-                    {"channel": CONFIG_CHANNEL, "payload": str(state.revision)},
-                )
+                await bump_revision(db, CONFIG_RESOURCE, current)
         if count:
             self._master_key = new_key
             await self.reload(factory, initial=True)
@@ -574,29 +566,19 @@ class ConfigStore:
 
         async with factory() as db:
             async with db.begin():
-                state = (
-                    await db.execute(
-                        select(ConfigState)
-                        .where(ConfigState.id == _STATE_ID)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if state is None:
-                    raise ConfigError("config has not been initialised")
-                current = state.revision
-                if expected_revision != current:
-                    raise ConfigRevisionConflict(expected_revision, current)
+                current = await lock_revision(
+                    db,
+                    CONFIG_RESOURCE,
+                    expected_revision,
+                    missing_error=_missing_config,
+                    conflict_error=_config_conflict,
+                )
 
                 row = await db.get(AppSecret, key)
                 if row is not None:
                     await db.delete(row)
 
-                state.revision = current + 1
-                await db.execute(
-                    text("SELECT pg_notify(:channel, :payload)"),
-                    {"channel": CONFIG_CHANNEL, "payload": str(current + 1)},
-                )
-                new_revision = current + 1
+                new_revision = await bump_revision(db, CONFIG_RESOURCE, current)
 
         await self.reload(factory)
         return new_revision

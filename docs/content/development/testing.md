@@ -1,7 +1,49 @@
+---
+title: "Testing"
+section: "Development"
+order: 26
+---
+
 # Testing
 
-The e2e suite uses the **real `DockerContainerRuntime`** — there is no fake
-runtime. Tests spin up real containers, talk to real Postgres and ClickHouse.
+Tests are split in two layers:
+
+- `tests/static/` is service-free: Ruff, architecture/registry checks, and pure
+  unit tests run everywhere, including CI.
+- `tests/e2e/` uses the **real `DockerContainerRuntime`** — there is no fake
+  runtime. Tests spin up real containers, talk to real Postgres and ClickHouse.
+
+Run the service-free layer with:
+
+```bash
+uv run ruff check .
+uv run python scripts/check_architecture.py --all
+uv run pytest tests/static -q
+```
+
+Each architecture checker has a deliberately failing synthetic probe in
+`tests/static/test_architecture.py`. A registry check that cannot fail is not a
+gate. Pre-commit hooks are deliberately not used; the same commands gate every
+push/PR in CI, so run them locally before committing.
+
+Frontend gates run from `web/` without a browser or backend service:
+
+```bash
+pnpm typecheck
+pnpm check:api            # OpenAPI descriptors, wrappers, query keys
+pnpm check:docs           # frontmatter, slugs, generated nav
+pnpm check:icons          # registered icons have SVG files
+pnpm check:icons:coverage # file/registry/catalog alias symmetry
+pnpm check:resources      # CRUD descriptor or reviewed opt-out
+pnpm check:routes         # route manifest vs router, sidebar, workspace scope
+pnpm check:tokens         # shared UI token usage
+pnpm build
+```
+
+Regenerate backend API artifacts with `uv run python scripts/export_openapi.py`
+after changing a route; `--check` and `--api` fail on stale snapshots. The
+checker scripts are also manually probed: introduce a synthetic violation,
+observe the named failure, revert, and confirm green again before merging.
 
 ## Prerequisites
 
@@ -20,17 +62,20 @@ Override with `GATEWAY_TEST_DATABASE_URL` and `GATEWAY_TEST_CLICKHOUSE_URL`.
 ## Running tests
 
 ```bash
-# Full suite
+# Full suite (service-free tests + e2e)
 uv run pytest
+
+# Service-free tests only
+uv run pytest tests/static -q
+
+# Service-bound e2e only
+uv run pytest -m e2e
 
 # Single test
 uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list
 
 # With verbose output
 uv run pytest -v -s
-
-# Specific marker
-uv run pytest -m e2e
 ```
 
 ## Fast validation for dependency upgrades
@@ -77,11 +122,10 @@ config-validation tests.
 crash-safe audit spool replay, and config/catalog `NOTIFY` convergence after a
 remote write.
 
-Keep models and migrations in sync; `0001_initial_schema` is the baseline,
-`0002_groups_and_source_group` adds groups, `0003_config_store` adds DB config,
-`0004_mcp_catalog` adds the catalog, and `0005_mcp_runtime_leases` is the
-current head. The suite also upgrades a populated `0002` database to head and
-checks that legacy settings and workspace rows survive.
+Keep models and migrations in sync; `0001_initial_schema` is the full baseline
+that builds the database from empty, and every later model change adds a new
+revision. The suite proves an empty database upgrades to exactly the ORM schema
+and that the migration history has a single head.
 
 ## Test configuration
 
@@ -98,13 +142,33 @@ cannot leak OAuth2 settings into the suite.
 
 ## Writing tests
 
-- Tests live in `tests/e2e/`; `asyncio_mode = auto` and
-  `asyncio_default_fixture_loop_scope = "fixture-scope"` are set in `pyproject.toml`
-- Fixtures: `app`, `client`, `audit_rows_from_clickhouse`
-- Helpers: `bootstrap_and_login`, `create_workspace`, `create_oidc_user`,
+- Service-free tests live in `tests/static/`; e2e tests live in `tests/e2e/`
+- `asyncio_mode = auto` and `asyncio_default_fixture_loop_scope = "fixture-scope"`
+  are set in `pyproject.toml`
+- E2E fixtures: `app`, `client`, `audit_rows_from_clickhouse`
+- E2E helpers: `bootstrap_and_login`, `create_workspace`, `create_oidc_user`,
   `login_oidc_user`
 - Assert audit rows via `/api/admin/audit` or `audit_rows_from_clickhouse`,
   not via `record_audit` (which writes them)
+- `scripts/check_architecture.py --api` keeps the service-free OpenAPI snapshot
+  and generated operation descriptors aligned with `composition.py`
+- `scripts/check_architecture.py --audit` enforces both the operation registry
+  and request identity on every push/PR: recorded operations and `DATASETS` must
+  match exactly, every registered operation must have a supported summary path,
+  and a `record_audit` call must be reachable from an authenticated route or MCP
+  entry point (or be an explicitly reviewed public/system identity event)
+- `scripts/check_architecture.py --config` keeps the config registry aligned
+  with `Settings` and the API view: keys, types, defaults, section labels, wizard
+  metadata, and single-field validation must have one owner
+- `--auth`, `--catalogs`, `--composition`, and `--middleware` enforce the
+  strategy, catalog, route, and middleware registries: no silent fallbacks,
+  orphan routers, duplicate priorities, or auth routes without rate limits
+- `scripts/check_architecture.py --resources` keeps the revisioned snapshot
+  seams aligned: notifier instances, poller SQL, revision helpers, and reload
+  hooks must match `REVISIONED_RESOURCES` with no hardcoded channel/table SQL
+- `tests/e2e/test_audit_gaps.py` keeps the service-bound runtime assertions;
+  `tests/static/test_architecture.py` keeps the static checks and their failure
+  probes
 
 ## Debugging
 

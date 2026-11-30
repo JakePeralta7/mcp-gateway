@@ -1,3 +1,9 @@
+---
+title: "Quick start"
+section: "Getting started"
+order: 1
+---
+
 # Quick start
 
 ```bash
@@ -59,9 +65,9 @@ applied on the next app start.
 
 Navigate to **MCPs → Catalog**. Pick a server (e.g., **Fetch**) and click
 **Add to workspace**. Fill in any required environment variables (for Fetch,
-none are required). Superadmins can also use **Catalog management** on that page
-to create, edit, or delete presets; changes are stored in Postgres and apply
-without a restart.
+none are required). Catalog entries are managed through
+`/api/admin/mcp-catalog`; changes are stored in Postgres and apply without a
+restart.
 
 ### 5. Create a workspace and agent
 

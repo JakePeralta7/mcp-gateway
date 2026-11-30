@@ -13,7 +13,7 @@ from mcp_gateway.api.schemas.catalog import (
     CatalogReloadOut,
     catalog_entry_out,
 )
-from mcp_gateway.api.services import admin_audit_ctx, get_manager
+from mcp_gateway.api.services import get_manager
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
@@ -57,7 +57,6 @@ def _conflict(exc: CatalogRevisionConflict) -> HTTPException:
 
 async def _audit(request: Request, operation: str, key: str, **fields: object) -> None:
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation=operation,
         details=details(catalog_key=key, **fields),
     )

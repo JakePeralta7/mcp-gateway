@@ -1,3 +1,9 @@
+---
+title: "MCP lifecycle"
+section: "MCP catalog"
+order: 19
+---
+
 # MCP lifecycle
 
 Operations for managing MCP server containers after they're created from the

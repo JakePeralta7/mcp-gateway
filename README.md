@@ -126,8 +126,9 @@ full key list.
 
 ## MCP catalog
 
-Catalog entries are stored in Postgres and managed in **MCPs → Catalog →
-Catalog management** (or `/api/admin/mcp-catalog`). The YAML files in
+Catalog entries are stored in Postgres and managed through `/api/admin/mcp-catalog`;
+the UI lists available MCPs under **MCPs → Catalog** for adding to a workspace.
+The YAML files in
 `src/mcp_gateway/mcps/catalog_data/` (e.g. `memory`, `playwright`, `github`,
 `forgejo`, `s3`, `poznote`, `duckduckgo`, `fetch`, `sequential-thinking`,
 `time`, `youtube-transcript`, `truenas`, `everything`) seed a fresh database
@@ -148,10 +149,9 @@ re-pulls an existing `:latest`.
 
 The schema is owned by the ORM (`mcp_gateway.db.models`) and materialised through
 Alembic: the app runs `alembic upgrade head` at startup (serialised by a Postgres
-advisory lock). `0001_initial_schema` builds the database from empty;
-`0002_groups_and_source_group` adds groups, `0003_config_store` adds DB config
-and secrets, and `0004_mcp_catalog` adds the DB-backed catalog. Add a revision
-for every model change so deployments auto-migrate on boot:
+advisory lock). `0001_initial_schema` is the sole baseline and builds the whole
+database from empty; later model changes add new revisions. Add a revision for
+every model change so deployments auto-migrate on boot:
 
 ```bash
 uv run alembic revision --autogenerate -m "describe change"

@@ -1,3 +1,9 @@
+---
+title: "Database"
+section: "Operations"
+order: 11
+---
+
 # Database
 
 ## Migrations
@@ -5,9 +11,8 @@
 The ORM owns the schema (`src/mcp_gateway/db/models.py`) and Alembic materializes it.
 
 At startup the app runs `alembic upgrade head`, serialized by a Postgres advisory
-lock. `0001_initial_schema` builds the database from empty; later revisions add
-groups/workspace sharing, DB-backed config/catalog, and MCP runtime leases.
-`0005_mcp_runtime_leases` is the current head.
+lock. `0001_initial_schema` is the sole baseline and builds the whole database
+from empty; later model changes add new revisions.
 
 ### Creating a migration
 

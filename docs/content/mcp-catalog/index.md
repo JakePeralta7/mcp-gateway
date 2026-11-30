@@ -1,7 +1,14 @@
+---
+title: "MCP catalog"
+section: "MCP catalog"
+order: 17
+---
+
 # MCP catalog
 
-Catalog entries are stored in Postgres and managed from **MCPs → Catalog →
-Catalog management**. The YAML files shipped in
+Catalog entries are stored in Postgres and managed through
+`/api/admin/mcp-catalog`. The admin UI lists available MCPs under **MCPs →
+Catalog** for adding to a workspace; the YAML files shipped in
 `src/mcp_gateway/mcps/catalog_data/*.yaml` are presets: they seed a fresh
 database once on first boot. After that the database is the source of truth —
 editing a YAML file does not overwrite an existing entry. Deleting a seeded
@@ -95,15 +102,42 @@ Where reproducibility matters, pin an exact tag or digest in the catalog entry.
 
 ## Adding an entry
 
-1. In **MCPs → Catalog**, choose **New entry**.
-2. Set a unique key, name, description, image, and command.
-3. Declare every env var, marking credentials as **Secret** with no default.
-4. Save. The entry is live in all replicas immediately.
-5. Click **Add to workspace** to create an MCP from it.
+Catalog entries are managed through the admin API (see [API](#api)); the UI only
+lists available MCPs.
+
+1. `POST /api/admin/mcp-catalog` with a unique key, name, description, image,
+   and command.
+2. Declare every env var, marking credentials as `secret` with no `default`.
+3. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
+4. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
 
 To add a shipped preset for a *new* key, add a YAML file under
 `catalog_data/` and rebuild/restart; presets for keys already in the database
-are ignored. The UI flags edited built-ins as **changed from shipped default**.
+are ignored. The API response marks edited built-ins as `drifted: true`.
+
+## ClickHouse preset
+
+The shipped `clickhouse` preset runs
+`ghcr.io/jakeperalta7/clickhouse-mcp:latest` over stdio. It connects with
+`CLICKHOUSE_HOST` and `CLICKHOUSE_USER` (plus an optional secret
+`CLICKHOUSE_PASSWORD`); `CLICKHOUSE_PORT`, `CLICKHOUSE_SECURE`,
+`CLICKHOUSE_VERIFY`, `CLICKHOUSE_TIMEOUT` and `CLICKHOUSE_MAX_ROWS` tune the
+connection and cap result sizes.
+
+There is deliberately no `CLICKHOUSE_DATABASE` setting: `database` is a
+required argument on `list_tables`, `describe_table` and `execute_sql`, so one
+MCP can serve many databases without reconnecting. Names must be simple
+identifiers (letters, digits and underscores, starting with a letter or
+underscore, at most 128 characters); quoted, dotted or Unicode names are
+rejected.
+
+`execute_sql` accepts full SQL, including DDL and DML. Access control lives in
+ClickHouse, not in the MCP server: connect with a dedicated least-privilege
+user, and treat `CLICKHOUSE_MAX_ROWS` and `CLICKHOUSE_TIMEOUT` as guardrails
+rather than a permission boundary. Like other shipped presets, this entry is
+inserted on startup if its key has never existed in this database; an existing
+`clickhouse` row is never overwritten, and a deleted one stays deleted via its
+tombstone.
 
 ## API
 

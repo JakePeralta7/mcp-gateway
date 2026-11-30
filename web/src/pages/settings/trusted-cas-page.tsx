@@ -1,35 +1,11 @@
-import { useRef, useState, type ChangeEvent } from "react";
 import { Eye, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useCreateTrustedCA, useDeleteTrustedCA, useTrustedCAs } from "../../api/hooks";
 import { getTrustedCA } from "../../api/endpoints";
-import type { TrustedCADetailOut } from "../../api/types";
-import {
-  ApiErrorView,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  DataTable,
-  Dialog,
-  EmptyState,
-  Field,
-  Input,
-  PageLayout,
-  Textarea,
-  type Column,
-} from "@ui";
-import { DeleteDialog } from "../../components/ui/resource";
-import { useToast } from "../../components/ui/toast";
-import { errorDetail } from "../../lib/utils";
+import type { TrustedCAIn, TrustedCAOut, TrustedCADetailOut } from "../../api/types";
+import { Button, EmptyState, type Column } from "@ui";
+import { ResourceManagerPage } from "../../components/ui/resource-manager";
 
-interface CARow {
-  id: number;
-  name: string;
-  fingerprint: string;
-  created_at: string;
-}
-
-const caColumns: Column<CARow>[] = [
+const caColumns: Column<TrustedCAOut>[] = [
   { id: "name", header: "Name", cell: (row) => row.name },
   {
     id: "fingerprint",
@@ -43,222 +19,118 @@ const caColumns: Column<CARow>[] = [
   },
 ];
 
+const PEM_PLACEHOLDER = "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----";
+
+/** The page is policy only: the CRUD state machine lives in ResourceManagerPage. */
 export function TrustedCAsPage() {
-  const { toast } = useToast();
-  const cas = useTrustedCAs();
-  const deleteCA = useDeleteTrustedCA();
-
-  const [addOpen, setAddOpen] = useState(false);
-  const [deleting, setDeleting] = useState<{ id: number; name: string } | null>(null);
-  const [viewing, setViewing] = useState<TrustedCADetailOut | null>(null);
-
-  const actionsCol: Column<CARow> = {
-    id: "actions",
-    header: "",
-    cell: (row) => (
-      <div className="flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`View ${row.name} certificate`}
-          title="View certificate"
-          onClick={async () => {
-            try {
-              setViewing(await getTrustedCA(row.id));
-            } catch (err) {
-              toast("error", "Failed to load CA", errorDetail(err));
-            }
-          }}
-        >
-          <Eye className="h-4 w-4" aria-hidden="true" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`Delete ${row.name}`}
-          title="Delete CA"
-          onClick={() => setDeleting({ id: row.id, name: row.name })}
-        >
-          <Trash2 className="h-4 w-4 text-danger-500" aria-hidden="true" />
-        </Button>
-      </div>
-    ),
-  };
-
   return (
-    <PageLayout
-      title="Trusted CA Certificates"
-      subtitle="Custom certificate authorities used for TLS verification."
-      actions={
-        <Button size="sm" onClick={() => setAddOpen(true)}>
-          <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-          Add CA
-        </Button>
-      }
-    >
-      <Card>
-        <CardHeader
-          title="Certificates"
-          description="CAs used when verifying TLS for OIDC providers and HTTP MCPs."
-        />
-        <CardBody>
-          {cas.isError ? (
-            <ApiErrorView
-              error={cas.error}
-              title="Could not load trusted CAs"
-              onRetry={() => void cas.refetch()}
-            />
-          ) : (
-            <DataTable
-              data={cas.data ?? []}
-              columns={[...caColumns, actionsCol]}
-              keyExtractor={(r) => r.id}
-              loading={cas.isLoading}
-              caption="Trusted CA certificates"
-              emptyState={
-                <EmptyState icon={<ShieldCheck className="h-8 w-8" />} title="No trusted CAs configured" />
-              }
-            />
-          )}
-        </CardBody>
-      </Card>
-
-      {addOpen ? (
-        <AddCADialog
-          open={addOpen}
-          onOpenChange={setAddOpen}
-          onSuccess={() => {
-            void cas.refetch();
-            setAddOpen(false);
-          }}
-        />
-      ) : null}
-
-      <DeleteDialog
-        target={deleting}
-        onClose={() => setDeleting(null)}
-        mutation={deleteCA}
-        title="Delete CA certificate?"
-        description={(ca) =>
-          `Remove "${ca.name}" from trusted CAs. Future TLS connections using this CA will fail.`
-        }
-        successMessage="CA deleted"
-      />
-
-      {viewing ? (
-        <Dialog
-          open={!!viewing}
-          onOpenChange={(open) => !open && setViewing(null)}
-          title={viewing.name}
-          description="Certificate details"
-        >
-          <div className="flex flex-col gap-3">
-            <div>
-              <p className="text-xs font-medium text-fg-muted">Fingerprint (SHA-256)</p>
-              <code className="text-xs break-all text-fg">{viewing.fingerprint}</code>
+    <ResourceManagerPage<TrustedCAOut, TrustedCAIn, TrustedCADetailOut>
+      descriptor={{
+        page: {
+          title: "Trusted CA Certificates",
+          subtitle: "Custom certificate authorities used for TLS verification.",
+          addLabel: "Add CA",
+          addIcon: <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />,
+        },
+        list: {
+          useList: useTrustedCAs,
+          columns: caColumns,
+          keyExtractor: (row) => row.id,
+          cardTitle: "Certificates",
+          cardDescription: "CAs used when verifying TLS for OIDC providers and HTTP MCPs.",
+          caption: "Trusted CA certificates",
+          errorTitle: "Could not load trusted CAs",
+          emptyState: (
+            <EmptyState icon={<ShieldCheck className="h-8 w-8" />} title="No trusted CAs configured" />
+          ),
+          actions: (row, { view, remove }) => (
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`View ${row.name} certificate`}
+                title="View certificate"
+                onClick={() => view(row.id)}
+              >
+                <Eye className="h-4 w-4" aria-hidden="true" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`Delete ${row.name}`}
+                title="Delete CA"
+                onClick={() => remove(row)}
+              >
+                <Trash2 className="h-4 w-4 text-danger-500" aria-hidden="true" />
+              </Button>
             </div>
-            <div>
-              <p className="text-xs font-medium text-fg-muted">Certificate Content</p>
-              <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-bg-muted p-3 text-xs text-fg">
-                {viewing.content}
-              </pre>
+          ),
+        },
+        create: {
+          useCreate: useCreateTrustedCA,
+          dialogTitle: "Add Trusted CA",
+          submitLabel: "Add CA",
+          successToast: "CA added",
+          failureToast: "Failed to add CA",
+          fields: [
+            {
+              id: "name",
+              label: "Name",
+              placeholder: "e.g. Keycloak Self-Signed CA",
+              required: true,
+            },
+            {
+              id: "content",
+              label: "Certificate (PEM)",
+              kind: "textarea",
+              className: "h-40 font-mono text-xs",
+              placeholder: PEM_PLACEHOLDER,
+              required: true,
+            },
+          ],
+          fileUpload: {
+            label: "Upload file",
+            accept: ".pem,.crt,.cer",
+            ariaLabel: "Upload CA certificate file",
+            validate: (content) => content.includes("-----BEGIN CERTIFICATE-----"),
+            invalidToast: {
+              title: "Invalid file",
+              detail: "File does not appear to be a PEM certificate",
+            },
+            deriveName: (file, values) =>
+              values.name || file.name.replace(/\.(pem|crt|cer)$/i, ""),
+          },
+          toInput: (values) => ({ name: values.name ?? "", content: values.content ?? "" }),
+        },
+        remove: {
+          useDelete: useDeleteTrustedCA,
+          title: "Delete CA certificate?",
+          description: (ca) =>
+            `Remove "${ca.name}" from trusted CAs. Future TLS connections using this CA will fail.`,
+          successMessage: "CA deleted",
+          target: (row) => ({ id: row.id, name: row.name }),
+        },
+        detail: {
+          fetch: getTrustedCA,
+          title: (detail) => detail.name,
+          description: "Certificate details",
+          failureToast: "Failed to load CA",
+          content: (detail) => (
+            <div className="flex flex-col gap-3">
+              <div>
+                <p className="text-xs font-medium text-fg-muted">Fingerprint (SHA-256)</p>
+                <code className="text-xs break-all text-fg">{detail.fingerprint}</code>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-fg-muted">Certificate Content</p>
+                <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-bg-muted p-3 text-xs text-fg">
+                  {detail.content}
+                </pre>
+              </div>
             </div>
-          </div>
-        </Dialog>
-      ) : null}
-    </PageLayout>
-  );
-}
-
-function AddCADialog({
-  open,
-  onOpenChange,
-  onSuccess,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSuccess: () => void;
-}) {
-  const { toast } = useToast();
-  const createCA = useCreateTrustedCA();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState("");
-  const [content, setContent] = useState("");
-
-  const handleFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    if (!text.includes("-----BEGIN CERTIFICATE-----")) {
-      toast("error", "Invalid file", "File does not appear to be a PEM certificate");
-      return;
-    }
-    setContent(text);
-    if (!name) setName(file.name.replace(/\.(pem|crt|cer)$/i, ""));
-  };
-
-  const handleSubmit = async () => {
-    try {
-      await createCA.mutateAsync({ name, content });
-      toast("success", "CA added");
-      setName("");
-      setContent("");
-      onSuccess();
-    } catch (err) {
-      toast("error", "Failed to add CA", errorDetail(err));
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Add Trusted CA">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void handleSubmit();
-        }}
-      >
-        <Field label="Name" htmlFor="ca-name">
-          <Input
-            id="ca-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Keycloak Self-Signed CA"
-            required
-          />
-        </Field>
-        <Field label="Certificate (PEM)" htmlFor="ca-content">
-          <Textarea
-            id="ca-content"
-            className="h-40 font-mono text-xs"
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"}
-            required
-          />
-        </Field>
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" type="button" onClick={() => fileRef.current?.click()}>
-            Upload file
-          </Button>
-          <Input
-            ref={fileRef}
-            type="file"
-            accept=".pem,.crt,.cer"
-            className="hidden"
-            aria-label="Upload CA certificate file"
-            onChange={(e) => void handleFile(e)}
-          />
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" type="button" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={createCA.isPending} disabled={!name || !content}>
-            Add CA
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+          ),
+        },
+      }}
+    />
   );
 }

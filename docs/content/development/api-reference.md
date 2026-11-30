@@ -1,3 +1,9 @@
+---
+title: "Admin API reference"
+section: "Development"
+order: 25
+---
+
 # API reference (administrative)
 
 This reference covers the config/catalog/setup and observability endpoints

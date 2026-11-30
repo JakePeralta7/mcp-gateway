@@ -1,3 +1,9 @@
+---
+title: "Overview"
+section: ""
+order: 0
+---
+
 # MCP Gateway
 
 A centralized proxy between AI agents and downstream [Model Context Protocol](https://modelcontextprotocol.io)

@@ -1,8 +1,11 @@
 """Audit log recording helper — writes to ClickHouse.
 
-Audit rows carry an explicit :class:`AuditContext`; no SQLAlchemy session is
-needed. All rows go to ClickHouse (via ``mcp_gateway.audit.clickhouse``), with a
-local JSONL spool as a fail-open buffer when ClickHouse is unreachable.
+Every HTTP request gets one request-scoped :class:`AuditContext` carrying the
+transport identity (IP, user agent, trace/MCP session IDs). Auth dependencies
+and public entry points bind the actor identity onto that same context, so
+audit call sites only supply operation-specific fields. Rows go to ClickHouse
+(via :mod:`mcp_gateway.audit.clickhouse`) with a local JSONL spool as a
+fail-open buffer when ClickHouse is unreachable.
 """
 
 from __future__ import annotations
@@ -10,12 +13,21 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from typing import Any
 
-from mcp_gateway.security.client_ip import client_ip_from_request
+from starlette.types import Scope
+
+from mcp_gateway.security.client_ip import client_ip_from_scope
 
 logger = logging.getLogger(__name__)
+
+_current_audit_context: ContextVar[AuditContext | None] = ContextVar(
+    "mcp_gateway_audit_context", default=None
+)
 
 
 def hash_args(arguments: dict | None) -> str | None:
@@ -29,50 +41,80 @@ def hash_args(arguments: dict | None) -> str | None:
 
 @dataclass(frozen=True)
 class AuditContext:
-    """Per-request info that every audit row should carry.
+    """Identity and transport metadata shared by every audit row in a request."""
 
-    Use ``AuditContext.from_request`` for FastAPI handlers; the tool-call path
-    constructs one directly from the values already on its contextvar.
-    """
-
-    actor_type: str
-    actor_id: str | None
-    ip: str | None
-    user_agent: str | None
+    actor_type: str = "system"
+    actor_id: str | None = None
     actor_name: str | None = None
+    ip: str | None = None
+    user_agent: str | None = None
     trace_id: str | None = None
     mcp_session_id: str | None = None
 
     @classmethod
-    def from_request(
+    def from_scope(
         cls,
-        request: Any,
+        scope: Scope,
         *,
-        actor_type: str,
-        actor_id: str | None,
+        actor_type: str = "system",
+        actor_id: str | None = None,
         actor_name: str | None = None,
     ) -> AuditContext:
-        ip: str | None = None
-        user_agent: str | None = None
-        trace_id: str | None = None
-        mcp_session_id: str | None = None
-        if actor_name is None and request is not None:
-            # Set by the auth dependencies; avoids a per-call DB lookup.
-            actor_name = getattr(request.state, "actor_name", None)
-        if request is not None:
-            ip = client_ip_from_request(request)
-            user_agent = request.headers.get("user-agent")
-            trace_id = getattr(request.state, "trace_id", None)
-        # mcp_session_id comes from current_request_info contextvar in gatekeeper path
+        """Build the transport half of the context from an ASGI HTTP scope."""
+        headers = {
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in scope.get("headers") or []
+        }
+        state = scope.get("state") or {}
+        mcp_session_id = headers.get("mcp-session-id")
+        trace_id = (
+            state.get("trace_id")
+            or headers.get("x-trace-id")
+            or mcp_session_id
+            or headers.get("x-request-id")
+        )
         return cls(
             actor_type=actor_type,
             actor_id=actor_id,
-            ip=ip,
-            user_agent=user_agent,
             actor_name=actor_name,
+            ip=client_ip_from_scope(scope),
+            user_agent=headers.get("user-agent"),
             trace_id=trace_id,
             mcp_session_id=mcp_session_id,
         )
+
+
+@contextmanager
+def audit_request_context(scope: Scope) -> Iterator[None]:
+    """Install a fresh transport context for one HTTP request."""
+    token = _current_audit_context.set(AuditContext.from_scope(scope))
+    try:
+        yield
+    finally:
+        _current_audit_context.reset(token)
+
+
+def current_audit_context() -> AuditContext:
+    """Return the active request context (system identity outside HTTP)."""
+    return _current_audit_context.get() or AuditContext()
+
+
+def bind_audit_identity(
+    *,
+    actor_type: str,
+    actor_id: str | None = None,
+    actor_name: str | None = None,
+) -> AuditContext:
+    """Bind the authenticated actor onto the active request context."""
+    previous = current_audit_context()
+    ctx = replace(
+        previous,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        actor_name=actor_name if actor_name is not None else previous.actor_name,
+    )
+    _current_audit_context.set(ctx)
+    return ctx
 
 
 def details(**kwargs: Any) -> dict[str, Any]:
@@ -83,20 +125,36 @@ def details(**kwargs: Any) -> dict[str, Any]:
 
 async def record_audit(
     *,
-    ctx: AuditContext,
     operation: str,
     status: str = "ok",
     reason: str | None = None,
     details: dict | None = None,
     workspace_id: int | None = None,
+    actor_type: str | None = None,
+    actor_id: str | None = None,
+    actor_name: str | None = None,
 ) -> None:
-    """Write one audit row to ClickHouse (spools to disk on failure)."""
+    """Write one audit row using the active request context.
+
+    ``actor_*`` overrides are for events whose identity differs from the
+    request's authenticated actor (login/logout, public catalog reads, HITL
+    decisions). Normal call sites never construct an ``AuditContext``.
+    """
     from mcp_gateway.audit.clickhouse import get_writer
 
     writer = get_writer()
     if writer is None:
         logger.debug("audit_writer_not_ready", extra={"operation": operation})
         return
+
+    ctx = current_audit_context()
+    if actor_type is not None or actor_id is not None or actor_name is not None:
+        ctx = replace(
+            ctx,
+            actor_type=actor_type if actor_type is not None else ctx.actor_type,
+            actor_id=actor_id if actor_id is not None else ctx.actor_id,
+            actor_name=actor_name if actor_name is not None else ctx.actor_name,
+        )
     await writer.insert(
         actor_type=ctx.actor_type,
         actor_id=ctx.actor_id,

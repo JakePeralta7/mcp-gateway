@@ -1,3 +1,9 @@
+---
+title: "Development"
+section: "Development"
+order: 24
+---
+
 # Development
 
 ## Requirements
@@ -13,13 +19,26 @@
 uv sync
 uv run uvicorn mcp_gateway.main:app --reload --port 8000
 uv run ruff check .
-uv run pytest
+uv run python scripts/check_architecture.py --all
+uv run pytest tests/static -q   # no services required
+uv run pytest                  # includes the service-bound e2e suite
+
+# Service-free API snapshot consumed by the frontend gates
+uv run python scripts/export_openapi.py
+uv run python scripts/export_openapi.py --check
 
 # Frontend
 cd web
 pnpm install
 pnpm dev          # Vite on :5173
 pnpm typecheck
+pnpm check:api
+pnpm check:docs
+pnpm check:icons
+pnpm check:icons:coverage
+pnpm check:resources
+pnpm check:routes
+pnpm check:tokens
 pnpm build        # web/dist
 ```
 
@@ -28,9 +47,13 @@ except `/api`, `/mcp`, `/healthz`, and `/metrics` to Vite at `127.0.0.1:5173`.
 
 ## Key topics
 
-- [Testing](testing.md) — e2e suite with real Docker, DB/CH, single test
+- [Testing](testing.md) — service-free checks, architecture gates, synthetic failure probes,
+  and e2e with real Docker, DB/CH
 - [Writing docs](writing-docs.md) — Markdown, nav, links, rebuild rules
 - [Code conventions](#code-conventions)
+
+Every `check:*` command is a blocking gate in CI. The route, API, docs, icon,
+and resource-page registries are described in the [architecture overview](../architecture/index.md#frontend-registries).
 
 ## Code conventions
 
@@ -77,8 +100,5 @@ uv run alembic upgrade head
 ```
 
 The app runs `alembic upgrade head` at startup, serialized by a Postgres
-advisory lock. `0001_initial_schema` builds the database from empty;
-`0002_groups_and_source_group` adds groups and workspace sharing,
-`0003_config_store` adds DB-backed config, `0004_mcp_catalog` adds the catalog,
-and `0005_mcp_runtime_leases` is the current head. Add a revision for every
-model change.
+advisory lock. `0001_initial_schema` is the sole baseline and builds the whole
+database from empty. Add a revision for every model change.

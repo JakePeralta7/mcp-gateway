@@ -24,7 +24,7 @@ from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.approval_notifier import CHANNEL, notifier
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.approval_tokens import ApprovalTokenError, verify_approval_token
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
@@ -124,7 +124,8 @@ async def _decide(
     notifier.notify_local(approval_id)
 
     await record_audit(
-        ctx=AuditContext.from_request(request, actor_type="approver", actor_id=actor),
+        actor_type="approver",
+        actor_id=actor,
         operation=operation,
         workspace_id=workspace_id,
         details=details(

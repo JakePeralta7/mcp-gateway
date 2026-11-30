@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/cache", tags=["admin-cache"], dependencies=[Depends(require_admin)]
@@ -32,11 +32,6 @@ async def flush_cache(
     cache = request.app.state.tool_cache
     cleared = await cache.clear(scope=workspace_id)
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="admin",
-            actor_id=str(getattr(request.state, "admin_user_id", None)),
-        ),
         operation="cache_flushed",
         status="ok",
         workspace_id=workspace_id,

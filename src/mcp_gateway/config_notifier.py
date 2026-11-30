@@ -21,7 +21,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from mcp_gateway.db.channels import CATALOG_CHANNEL, CONFIG_CHANNEL
+from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 from mcp_gateway.metrics import record_notifier_reconnect, set_notifier_healthy
 
 logger = logging.getLogger(__name__)
@@ -204,9 +204,14 @@ class ResourceNotifier:
             logger.exception("%s change callback failed", self._label)
 
 
-config_notifier = ResourceNotifier(
-    CONFIG_CHANNEL, "config", "SELECT revision FROM config_state WHERE id = 1"
-)
-catalog_notifier = ResourceNotifier(
-    CATALOG_CHANNEL, "catalog", "SELECT revision FROM catalog_state WHERE id = 1"
-)
+# Instance identity comes from the revisioned-resource registry. The store
+# modules still own validation and snapshot reloads; only LISTEN/poll identity is
+# derived here.
+notifiers: dict[str, ResourceNotifier] = {
+    spec.name: ResourceNotifier(spec.channel, spec.label, spec.revision_sql)
+    for spec in REVISIONED_RESOURCES.values()
+}
+
+config_notifier = notifiers["config"]
+catalog_notifier = notifiers["catalog"]
+skill_catalog_notifier = notifiers["skill_catalog"]

@@ -15,7 +15,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.auth.dependencies import require_admin
-from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, sections
+from mcp_gateway.config_registry import (
+    CONFIG_SPECS,
+    SECRET_KEYS,
+    SECTION_LABELS,
+    section_labels,
+    sections,
+    wizard_groups,
+)
 from mcp_gateway.config_store import (
     ConfigError,
     ConfigRevisionConflict,
@@ -23,7 +30,7 @@ from mcp_gateway.config_store import (
 )
 from mcp_gateway.db.models import AppConfig, AppSecret
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/config",
@@ -32,15 +39,28 @@ router = APIRouter(
 )
 
 
+class ConfigVisibility(BaseModel):
+    """Declarative condition for showing a wizard field."""
+
+    key: str
+    equals: str
+
+
 class ConfigEntryOut(BaseModel):
     key: str
     value: Any | None
     effective_value: Any | None = None
     type: str
     section: str
+    section_label: str
     description: str
+    label: str
+    order: int
+    wizard_group: str | None = None
+    visible_when: ConfigVisibility | None = None
     secret: bool
     restart_required: bool
+    optional: bool = False
     ui_hidden: bool = False
     pending_restart: bool = False
     choices: list[str] | None = None
@@ -57,6 +77,8 @@ class ConfigEntryOut(BaseModel):
 class ConfigListOut(BaseModel):
     revision: int
     sections: list[str]
+    section_labels: dict[str, str]
+    wizard_groups: list[str]
     entries: list[ConfigEntryOut]
 
 
@@ -85,16 +107,8 @@ def _actor(request: Request) -> str:
     return str(getattr(request.state, "admin_user_id", "admin"))
 
 
-def _ctx(request: Request) -> AuditContext:
-    return AuditContext.from_request(
-        request, actor_type="admin", actor_id=_actor(request)
-    )
-
-
-async def _audit(
-    request: Request, operation: str, **fields: Any
-) -> None:
-    await record_audit(ctx=_ctx(request), operation=operation, details=details(**fields))
+async def _audit(operation: str, **fields: Any) -> None:
+    await record_audit(operation=operation, details=details(**fields))
 
 
 def _constraints(spec: Any) -> dict[str, Any]:
@@ -110,6 +124,45 @@ def _pending_restart(store: ConfigStore, key: str, spec: Any) -> bool:
     # Single source of truth for desired vs applied; it also normalises optional
     # values that are stored as "" but exposed to legacy consumers as None.
     return store.pending_restart(key)
+
+
+def _entry_out(
+    store: ConfigStore,
+    spec: Any,
+    row: Any,
+    *,
+    value: Any = None,
+    effective_value: Any = None,
+    choices: list[str] | None = None,
+    hint: str | None = None,
+) -> ConfigEntryOut:
+    """Build one config view from the registry; never duplicate its metadata."""
+    visible_when = spec.visible_when
+    return ConfigEntryOut(
+        key=spec.key,
+        value=value,
+        effective_value=effective_value,
+        type=spec.type,
+        section=spec.section,
+        section_label=SECTION_LABELS.get(spec.section, spec.section),
+        description=spec.description,
+        label=spec.label or spec.key,
+        order=spec.order,
+        wizard_group=spec.wizard_group,
+        visible_when=ConfigVisibility(**visible_when) if visible_when else None,
+        secret=spec.secret,
+        restart_required=spec.restart_required,
+        ui_hidden=spec.ui_hidden,
+        optional=spec.optional,
+        pending_restart=_pending_restart(store, spec.key, spec),
+        **_constraints(spec),
+        choices=choices,
+        revision=row.revision if row else 0,
+        updated_at=row.updated_at.isoformat() if row else None,
+        updated_by=row.updated_by if row else None,
+        configured=row is not None,
+        hint=hint,
+    )
 
 
 def _update_out(revision: int, keys: list[str], store: ConfigStore) -> ConfigUpdateOut:
@@ -137,54 +190,29 @@ async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
     for key, spec in CONFIG_SPECS.items():
         if spec.secret:
             row = secret_rows.get(key)
-            entries.append(
-                ConfigEntryOut(
-                    key=key,
-                    value=None,
-                    effective_value=None,
-                    type=spec.type,
-                    section=spec.section,
-                    description=spec.description,
-                    secret=True,
-                    restart_required=spec.restart_required,
-                    ui_hidden=spec.ui_hidden,
-                    pending_restart=_pending_restart(store, key, spec),
-                    **_constraints(spec),
-                    revision=row.revision if row else 0,
-                    updated_at=row.updated_at.isoformat() if row else None,
-                    updated_by=row.updated_by if row else None,
-                    configured=row is not None,
-                    hint=row.hint if row else None,
-                )
-            )
+            entries.append(_entry_out(store, spec, row, hint=row.hint if row else None))
         else:
             row = config_rows.get(key)
             entries.append(
-                ConfigEntryOut(
-                    key=key,
+                _entry_out(
+                    store,
+                    spec,
+                    row,
                     value=store.get(key) if store.loaded else spec.default,
                     effective_value=(
                         store.get_effective(key, spec.default)
                         if store.loaded
                         else spec.default
                     ),
-                    type=spec.type,
-                    section=spec.section,
-                    description=spec.description,
-                    secret=False,
-                    restart_required=spec.restart_required,
-                    ui_hidden=spec.ui_hidden,
-                    pending_restart=_pending_restart(store, key, spec),
-                    **_constraints(spec),
                     choices=list(spec.choices) if spec.choices else None,
-                    revision=row.revision if row else 0,
-                    updated_at=row.updated_at.isoformat() if row else None,
-                    updated_by=row.updated_by if row else None,
-                    configured=row is not None,
                 )
             )
     return ConfigListOut(
-        revision=store.revision, sections=sections(), entries=entries
+        revision=store.revision,
+        sections=sections(),
+        section_labels=section_labels(),
+        wizard_groups=wizard_groups(),
+        entries=entries,
     )
 
 
@@ -197,26 +225,7 @@ async def list_secrets(db: AsyncSession = Depends(get_session)) -> list[ConfigEn
     for key in SECRET_KEYS:
         spec = CONFIG_SPECS[key]
         row = rows.get(key)
-        result.append(
-            ConfigEntryOut(
-                key=key,
-                value=None,
-                effective_value=None,
-                type=spec.type,
-                section=spec.section,
-                description=spec.description,
-                secret=True,
-                restart_required=spec.restart_required,
-                ui_hidden=spec.ui_hidden,
-                pending_restart=_pending_restart(store, key, spec),
-                **_constraints(spec),
-                revision=row.revision if row else 0,
-                updated_at=row.updated_at.isoformat() if row else None,
-                updated_by=row.updated_by if row else None,
-                configured=row is not None,
-                hint=row.hint if row else None,
-            )
-        )
+        result.append(_entry_out(store, spec, row, hint=row.hint if row else None))
     return result
 
 
@@ -252,7 +261,6 @@ async def update_config(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     await _audit(
-        request,
         "config_updated",
         keys=list(body.changes),
         old_values={k: str(v) for k, v in before.items()},
@@ -288,7 +296,6 @@ async def set_secret(
 
     # Never log the value — only the key, who rotated it, and whether it is set.
     await _audit(
-        request,
         "config_secret_rotated",
         setting_key=key,
         configured=bool(body.value),
@@ -321,7 +328,7 @@ async def clear_secret(
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await _audit(
-        request, "config_secret_rotated", setting_key=key, configured=False, revision=revision
+        "config_secret_rotated", setting_key=key, configured=False, revision=revision
     )
     return _update_out(revision, [key], store)
 
@@ -331,5 +338,5 @@ async def reload_config(request: Request) -> ReloadOut:
     """Force this replica to reload config from the database."""
     store = ConfigStore.instance()
     await store.reload()
-    await _audit(request, "config_reloaded", revision=store.revision)
+    await _audit("config_reloaded", revision=store.revision)
     return ReloadOut(revision=store.revision)

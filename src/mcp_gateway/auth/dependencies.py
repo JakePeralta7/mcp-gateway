@@ -13,6 +13,7 @@ from mcp_gateway.auth.sessions import verify_admin_session, verify_user_session
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
+from mcp_gateway.proxy.audit import bind_audit_identity
 
 WorkspaceRole = Literal["owner", "admin", "member"]
 
@@ -90,6 +91,7 @@ async def current_user_or_admin(
         request.state.admin_user_id = admin.id
         request.state.actor_name = admin.username
         request.state.auth_role = "admin"
+        bind_audit_identity(actor_type="admin", actor_id=str(admin.id), actor_name=admin.username)
         return AuthenticatedUser(admin=admin)
 
     user = await verify_user_session(db, raw)
@@ -99,6 +101,7 @@ async def current_user_or_admin(
         request.state.admin_user_id = user.id
         request.state.actor_name = user.username
         request.state.auth_role = "user"
+        bind_audit_identity(actor_type="user", actor_id=str(user.id), actor_name=user.username)
         return AuthenticatedUser(user=user)
 
     raise HTTPException(status_code=401, detail="unauthenticated")
@@ -112,6 +115,7 @@ async def require_admin(
         raise HTTPException(status_code=401, detail="unauthenticated")
     request.state.admin_user_id = admin.id
     request.state.actor_name = admin.username
+    bind_audit_identity(actor_type="admin", actor_id=str(admin.id), actor_name=admin.username)
     return admin
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,34 +14,9 @@ from sqlalchemy import select
 from starlette.routing import Mount
 
 from mcp_gateway import __version__
-from mcp_gateway.api import (
-    agents,
-    audit_log,
-    cache_control,
-    groups,
-    health,
-    mcps,
-    policies,
-    trusted_cas,
-    user_resources,
-    user_workspaces,
-    workspaces,
-)
-from mcp_gateway.api import (
-    config as config_api,
-)
-from mcp_gateway.api import (
-    settings as settings_api,
-)
-from mcp_gateway.api.admin_auth import router as admin_auth_router
-from mcp_gateway.api.approvals import router as approvals_router
-from mcp_gateway.api.catalog import router as catalog_router
-from mcp_gateway.api.setup import router as setup_router
-from mcp_gateway.api.user_agents import router as user_agents_router
 from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter, set_writer
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.oauth_metadata import prm_endpoint
-from mcp_gateway.auth.oidc_auth import router as oidc_auth_router
 from mcp_gateway.auth.oidc_discovery import OidcDiscovery
 from mcp_gateway.auth.oidc_proxy import (
     as_metadata_endpoint,
@@ -49,28 +25,31 @@ from mcp_gateway.auth.oidc_proxy import (
     dcr_endpoint,
     token_endpoint,
 )
+from mcp_gateway.auth.registry import as_facade_enabled, oauth_routes_enabled
 from mcp_gateway.auth.sessions import purge_expired_sessions
+from mcp_gateway.composition import MCP_FIRST, include_features
 from mcp_gateway.config import bootstrap, settings
-from mcp_gateway.config_notifier import catalog_notifier, config_notifier
+from mcp_gateway.config_notifier import notifiers as resource_notifiers
 from mcp_gateway.config_store import ConfigStore, reload_on_notification
 from mcp_gateway.db.models import TrustedCA
-from mcp_gateway.frontend import router as frontend_router
+from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 from mcp_gateway.mcps.ca_bundle import set_gateway_ca_bundle, write_ca_bundle
 from mcp_gateway.mcps.catalog_store import catalog_store, reload_on_catalog_notification
 from mcp_gateway.mcps.leases import mcp_id_for_namespace, non_owner_hint
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerRuntime, get_runtime
 from mcp_gateway.metrics import metrics_endpoint
-from mcp_gateway.middleware.metrics import MetricsMiddleware
-from mcp_gateway.middleware.trace_id import TraceIDMiddleware
+from mcp_gateway.middleware.registry import apply_middlewares
 from mcp_gateway.proxy.approval_notifier import notifier
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gateway_server import build_gateway_server
 from mcp_gateway.proxy.http_transport import AgentAuthMiddleware
 from mcp_gateway.proxy.settings import ProxySettings
 from mcp_gateway.runtime_identity import REPLICA_ID
-from mcp_gateway.security.middleware import RateLimitMiddleware, RequestSizeLimitMiddleware
-from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+from mcp_gateway.skills.catalog_store import (
+    reload_on_skill_catalog_notification,
+    skill_catalog_store,
+)
 from mcp_gateway.telemetry import init_telemetry
 
 logger = logging.getLogger(__name__)
@@ -105,6 +84,7 @@ def _preload_config() -> None:
         assert session_factory is not None
         await ConfigStore.instance().start(session_factory)
         await catalog_store.start(session_factory)
+        await skill_catalog_store.start(session_factory)
         # asyncio.run owns a temporary event loop. asyncpg pools bind their
         # connections to it, so release them before uvicorn's lifespan loop
         # reuses this engine; otherwise startup fails with "attached to a
@@ -243,23 +223,41 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         store = ConfigStore.instance()
         await store.start(session_factory)
         await catalog_store.start(session_factory)
+        await skill_catalog_store.start(session_factory)
 
-        async def _on_config_change(revision: int) -> None:
+        async def _reload_config(revision: int) -> None:
             await reload_on_notification(store, revision)
 
-        async def _on_catalog_change(revision: int) -> None:
+        async def _reload_catalog(revision: int) -> None:
             await reload_on_catalog_notification(catalog_store, revision)
             # A catalog change alters launch specs; reconcile so existing MCPs
             # pick up the new entry without waiting for the next 5s tick.
             await manager.tick()
 
-        config_notifier.subscribe(_on_config_change)
-        catalog_notifier.subscribe(_on_catalog_change)
+        async def _reload_skill_catalog(revision: int) -> None:
+            await reload_on_skill_catalog_notification(skill_catalog_store, revision)
+
+        resource_reloaders = {
+            "config": _reload_config,
+            "catalog": _reload_catalog,
+            "skill_catalog": _reload_skill_catalog,
+        }
+
+        def _subscribe(name: str) -> Callable[[int], Awaitable[None]]:
+            async def handler(revision: int) -> None:
+                await resource_reloaders[name](revision)
+
+            resource_notifiers[name].subscribe(handler)
+            return handler
+
+        resource_handlers = {
+            spec.name: _subscribe(spec.name) for spec in REVISIONED_RESOURCES.values()
+        }
 
         # Listen for cross-replica config/catalog changes and approval decisions (fail-open).
         assert engine is not None
-        await config_notifier.start(engine)
-        await catalog_notifier.start(engine)
+        for resource_notifier in resource_notifiers.values():
+            await resource_notifier.start(engine)
         await notifier.start(engine)
 
         # Initialise ClickHouse audit writer (fail-open: app starts even if CH is down).
@@ -317,10 +315,10 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             await manager.shutdown()
             await ch_writer.close()
             set_writer(None)
-            config_notifier.unsubscribe(_on_config_change)
-            catalog_notifier.unsubscribe(_on_catalog_change)
-            await config_notifier.stop()
-            await catalog_notifier.stop()
+            for name, handler in resource_handlers.items():
+                resource_notifiers[name].unsubscribe(handler)
+            for resource_notifier in resource_notifiers.values():
+                await resource_notifier.stop()
             await notifier.stop()
 
     # Swagger/ReDoc are moved off /docs, which now serves the project docs.
@@ -335,27 +333,8 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     app.state.tool_cache = tool_cache
     app.state.jwt_validator = jwt_validator
 
-    # Security middleware: rate limiting and request size validation
-    # Add middlewares in reverse order (last added runs first)
-    app.add_middleware(
-        RateLimitMiddleware,
-        requests_per_window=5,
-        window_seconds=60,
-        endpoints=[
-            "/api/auth/login",
-            "/api/admin/bootstrap",
-            "/oauth/register",
-            "/oauth/token",
-        ],
-    )
-    app.add_middleware(
-        RequestSizeLimitMiddleware,
-        max_size_bytes=settings.max_request_size_mb * 1024 * 1024,
-    )
-    app.add_middleware(TransportSecurityMiddleware)
-    app.add_middleware(TraceIDMiddleware)
-    # Outermost so it measures everything (including the MCP stream route).
-    app.add_middleware(MetricsMiddleware)
+    # Security middleware: order, rate limits, and exclusions come from the registry.
+    apply_middlewares(app, max_request_size_bytes=settings.max_request_size_mb * 1024 * 1024)
 
     # Debug endpoints
     from fastapi import APIRouter
@@ -378,43 +357,26 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         public_base_url=resource_base,
         owner_hint=_owner_hint,
     )
+    # MCP mount is the explicit first route; see composition.MCP_FIRST.
     app.router.routes.insert(0, Mount("/mcp", app=mcp_starlette_app))
+    assert MCP_FIRST == "mcp_first"  # named sentinel, checked by --composition
 
-    # Admin API (session-cookie auth) + health + frontend.
-    app.include_router(health.router)
     # Prometheus metrics endpoint (public, no auth)
     app.add_route("/metrics", metrics_endpoint, methods=["GET"])
-    app.include_router(admin_auth_router)
-    app.include_router(setup_router)
-    app.include_router(oidc_auth_router)
-    app.include_router(catalog_router)
-    app.include_router(mcps.router)
-    app.include_router(agents.router)
-    app.include_router(policies.router)
-    # Mount specific settings sub-resources before the generic "/{key}" routes
-    # in settings_api, otherwise GET /api/admin/settings/trusted-cas is captured
-    # by get_setting() and returns 404.
-    app.include_router(trusted_cas.router)
-    app.include_router(settings_api.router)
-    app.include_router(config_api.router)
-    app.include_router(approvals_router)
-    app.include_router(audit_log.router)
-    app.include_router(workspaces.router)
-    app.include_router(groups.router)
-    app.include_router(user_workspaces.router)
-    app.include_router(user_resources.router)
-    app.include_router(cache_control.router)
-    app.include_router(user_agents_router)
 
-    # RFC 9728 Protected Resource Metadata — only in OAuth2 mode.
-    if settings.agent_auth_mode == "oauth2" and settings.oidc_issuer_url:
-        # When the AS facade is active (oidc_client_id set), point
-        # authorization_servers at the gateway so MCP clients talk to
-        # us for discovery/DCR/authorize instead of going to the issuer.
-        if settings.oidc_client_id:
-            as_servers = [resource_base]
-        else:
-            as_servers = [settings.oidc_issuer_url]
+    # RFC 9728 Protected Resource Metadata — only in OAuth2 mode. Route
+    # predicates come from the auth registry, not ad-hoc conditionals here.
+    auth_context = {
+        "agent_auth_mode": settings.agent_auth_mode,
+        "oidc_issuer_url": settings.oidc_issuer_url,
+        "oidc_client_id": settings.oidc_client_id,
+    }
+    if oauth_routes_enabled(auth_context):
+        # When the AS facade is active, point authorization_servers at the
+        # gateway so MCP clients talk to us for discovery/DCR/authorize.
+        as_servers = (
+            [resource_base] if as_facade_enabled(auth_context) else [settings.oidc_issuer_url]
+        )
 
         app.add_route(
             prm_url,
@@ -428,7 +390,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         # OIDC AS facade endpoints — intercept DCR, proxy authorize/token.
         # MCP clients use the dedicated loopback callback; admin UI login keeps
         # its own oidc_redirect_uri.
-        if settings.oidc_client_id:
+        if as_facade_enabled(auth_context):
             # Fixed callback registered with the provider: it receives the
             # upstream authorization response so the facade can rewrite `iss`
             # before handing the code to the MCP client's loopback listener.
@@ -484,7 +446,9 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
                 methods=["POST"],
             )
 
-    app.include_router(frontend_router)  # catch-all: must be last
+    # Admin API, public skill catalog, and health come from the feature registry.
+    # The frontend catch-all is the last registered feature.
+    include_features(app)
 
     return app
 

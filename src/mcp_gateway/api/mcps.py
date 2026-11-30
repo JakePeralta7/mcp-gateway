@@ -17,7 +17,6 @@ from mcp_gateway.api.schemas.mcps import (
     McpTestOut,
 )
 from mcp_gateway.api.services import (
-    admin_audit_ctx,
     catalog_entry_out,
     get_manager,
     mcp_cfg,
@@ -182,9 +181,7 @@ async def create_mcp(
     await db.commit()
     await db.refresh(mcp)
 
-    ctx = admin_audit_ctx(request)
     await record_audit(
-        ctx=ctx,
         operation="mcp_created",
         workspace_id=mcp.workspace_id,
         details=details(
@@ -279,9 +276,7 @@ async def update_mcp(
     await db.commit()
     await db.refresh(mcp)
 
-    ctx = admin_audit_ctx(request)
     await record_audit(
-        ctx=ctx,
         operation="mcp_updated",
         workspace_id=mcp.workspace_id,
         details=details(
@@ -316,7 +311,6 @@ async def delete_mcp(
     await db.commit()
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="mcp_deleted",
         workspace_id=workspace_id,
         details=details(mcp_id=mcp_id, mcp_name=previous_name, workspace_id=workspace_id),
@@ -336,7 +330,6 @@ async def preflight_mcp(
 
     result = await get_manager(request).preflight_connection(mcp)
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="mcp_preflight",
         status="ok" if result.ok else "error",
         reason=result.diagnostic.code,
@@ -370,7 +363,6 @@ async def test_mcp(
     try:
         tools, diagnostic = await manager.test_connection(mcp)
         await record_audit(
-            ctx=admin_audit_ctx(request),
             operation="mcp_tested",
             status="ok" if diagnostic.status == "ok" else "error",
             reason=diagnostic.code,
@@ -389,7 +381,6 @@ async def test_mcp(
         )
     except Exception as exc:  # noqa: BLE001
         await record_audit(
-            ctx=admin_audit_ctx(request),
             operation="mcp_tested",
             status="error",
             reason="exception",
@@ -440,7 +431,6 @@ async def reconnect_mcp(
     new_status = handle.status if handle else "disabled"
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="mcp_reconnected",
         status="ok" if new_status in ("connecting", "connected") else "error",
         workspace_id=mcp.workspace_id,
@@ -473,7 +463,6 @@ async def pull_mcp_image(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="mcp_image_pulled",
         status="ok",
         workspace_id=mcp.workspace_id,

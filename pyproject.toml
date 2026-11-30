@@ -50,8 +50,11 @@ include = ["src/mcp_gateway/mcps/catalog_data/*.yaml", "src/mcp_gateway/mcps/cat
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "fixture-scope"
-testpaths = ["tests/e2e"]
-markers = ["e2e: end-to-end tests requiring Docker and Postgres"]
+testpaths = ["tests/static", "tests/e2e"]
+markers = [
+  "e2e: end-to-end tests requiring Docker, Postgres and ClickHouse",
+  "security: security regression tests",
+]
 
 [tool.ruff]
 line-length = 100

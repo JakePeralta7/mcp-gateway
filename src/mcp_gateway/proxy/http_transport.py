@@ -32,11 +32,11 @@ from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import Agent
 from mcp_gateway.metrics import record_agent_auth, record_non_owner_response
+from mcp_gateway.proxy.audit import bind_audit_identity
 from mcp_gateway.proxy.auth_strategies import AuthStrategyFactory
-from mcp_gateway.proxy.gateway_server import current_principal, current_request_info
+from mcp_gateway.proxy.gateway_server import current_principal
 from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.tool_search import GATEWAY_CALL_TOOL
-from mcp_gateway.security.client_ip import client_ip_from_scope
 
 logger = logging.getLogger(__name__)
 
@@ -261,9 +261,6 @@ class AgentAuthMiddleware:
             )
         )
 
-        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers") or []}
-        # Extract MCP session ID for per-tenant tracking and audit correlation
-        mcp_session_id = headers.get("mcp-session-id")
         principal_token = current_principal.set(
             AgentPrincipal(
                 agent.id,
@@ -271,18 +268,13 @@ class AgentAuthMiddleware:
                 workspace_id=agent.workspace_id,
             )
         )
-        info_token = current_request_info.set(
-            {
-                "ip": client_ip_from_scope(scope),
-                "user_agent": headers.get("user-agent"),
-                "mcp_session_id": mcp_session_id,
-            }
-        )
+        # The transport half (IP, UA, trace, MCP session) already came from
+        # AuditContextMiddleware; bind the authenticated agent onto that context.
+        bind_audit_identity(actor_type="agent", actor_id=str(agent.id), actor_name=agent.name)
         try:
             await self.app(scope, receive, send)
         finally:
             current_principal.reset(principal_token)
-            current_request_info.reset(info_token)
 
 
 class StreamableMCPApp:

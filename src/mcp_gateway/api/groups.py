@@ -13,7 +13,7 @@ from mcp_gateway.api.schemas.groups import (
     GroupMemberUpdate,
     GroupOut,
 )
-from mcp_gateway.api.services import admin_audit_ctx, commit_refresh
+from mcp_gateway.api.services import commit_refresh
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.group_sync import (
     add_group_member_to_workspaces,
@@ -66,7 +66,6 @@ async def create_group(
     await commit_refresh(db, group)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_created",
         details=details(group_id=group.id, group_name=group.name),
     )
@@ -105,7 +104,6 @@ async def update_group(
     await commit_refresh(db, group)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_updated",
         details=details(group_id=group.id, group_name=group.name, previous_name=previous_name),
     )
@@ -129,7 +127,6 @@ async def delete_group(
     await db.commit()
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_deleted",
         details=details(group_id=group_id, group_name=name),
     )
@@ -179,7 +176,6 @@ async def add_group_member(
     await commit_refresh(db, member)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_member_added",
         details=details(
             group_id=group_id, group_name=group.name, user_id=user.id, username=user.username
@@ -205,7 +201,6 @@ async def update_group_member(
     assert user is not None
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_member_updated",
         details=details(group_id=group_id, user_id=user_id, role=body.role),
     )
@@ -229,7 +224,6 @@ async def remove_group_member(
     await db.commit()
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="group_member_removed",
         details=details(
             group_id=group_id, user_id=user_id, username=user.username if user else None

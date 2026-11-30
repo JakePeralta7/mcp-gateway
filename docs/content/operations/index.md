@@ -1,3 +1,9 @@
+---
+title: "Operations"
+section: "Operations"
+order: 8
+---
+
 # Operations
 
 ## Compose stack

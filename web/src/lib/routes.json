@@ -1,0 +1,113 @@
+{
+  "routes": [
+    { "name": "rootRoute", "id": "root" },
+    { "name": "setupRoute", "parent": "rootRoute", "path": "/setup" },
+    { "name": "loginRoute", "parent": "rootRoute", "path": "/login" },
+    { "name": "protectedLayoutRoute", "parent": "rootRoute", "id": "protected" },
+    { "name": "indexRoute", "parent": "protectedLayoutRoute", "path": "/", "workspaceScoped": true },
+    { "name": "mcpsLayoutRoute", "parent": "protectedLayoutRoute", "path": "/mcps", "workspaceScoped": true },
+    { "name": "mcpsIndexRoute", "parent": "mcpsLayoutRoute", "path": "/" },
+    { "name": "mcpsCatalogRoute", "parent": "mcpsLayoutRoute", "path": "/catalog" },
+    { "name": "mcpsConfiguredRoute", "parent": "mcpsLayoutRoute", "path": "/configured" },
+    { "name": "agentsRoute", "parent": "protectedLayoutRoute", "path": "/agents", "workspaceScoped": true },
+    { "name": "policiesRoute", "parent": "protectedLayoutRoute", "path": "/policies", "workspaceScoped": true },
+    { "name": "auditRoute", "parent": "protectedLayoutRoute", "path": "/audit" },
+    { "name": "cacheRoute", "parent": "protectedLayoutRoute", "path": "/cache", "workspaceScoped": true },
+    { "name": "workspacesRoute", "parent": "protectedLayoutRoute", "path": "/workspaces" },
+    { "name": "adminLayoutRoute", "parent": "protectedLayoutRoute", "id": "admin" },
+    { "name": "skillsRoute", "parent": "adminLayoutRoute", "path": "/skills", "workspaceScoped": true },
+    { "name": "usersRoute", "parent": "adminLayoutRoute", "path": "/users" },
+    { "name": "groupsRoute", "parent": "adminLayoutRoute", "path": "/groups" },
+    { "name": "settingsLayoutRoute", "parent": "adminLayoutRoute", "path": "/settings" },
+    { "name": "settingsIndexRoute", "parent": "settingsLayoutRoute", "path": "/" },
+    { "name": "settingsCARoute", "parent": "settingsLayoutRoute", "path": "trusted-cas" },
+    { "name": "settingsSectionRoute", "parent": "settingsLayoutRoute", "path": "$section" },
+    { "name": "docsLayoutRoute", "parent": "rootRoute", "path": "/docs" },
+    { "name": "docsIndexRoute", "parent": "docsLayoutRoute", "path": "/" },
+    { "name": "docsPageRoute", "parent": "docsLayoutRoute", "path": "$" }
+  ],
+  "nav": [
+    {
+      "path": "/",
+      "label": "Dashboard",
+      "icon": "dashboard",
+      "route": "indexRoute"
+    },
+    {
+      "path": "/mcps",
+      "label": "MCPs",
+      "icon": "server",
+      "route": "mcpsLayoutRoute",
+      "children": [
+        {
+          "path": "/mcps/configured",
+          "label": "Configured",
+          "route": "mcpsConfiguredRoute"
+        },
+        { "path": "/mcps/catalog", "label": "Catalog", "route": "mcpsCatalogRoute" }
+      ]
+    },
+    {
+      "path": "/agents",
+      "label": "Agents",
+      "icon": "agent",
+      "route": "agentsRoute"
+    },
+    {
+      "path": "/skills",
+      "label": "Skills",
+      "icon": "tool",
+      "route": "skillsRoute",
+      "adminOnly": true
+    },
+    {
+      "path": "/workspaces",
+      "label": "Access",
+      "icon": "workspace",
+      "route": "workspacesRoute",
+      "children": [
+        { "path": "/workspaces", "label": "Workspaces", "route": "workspacesRoute" },
+        {
+          "path": "/users",
+          "label": "Users",
+          "icon": "user",
+          "route": "usersRoute",
+          "adminOnly": true
+        },
+        {
+          "path": "/groups",
+          "label": "Groups",
+          "icon": "users",
+          "route": "groupsRoute",
+          "adminOnly": true
+        },
+        { "path": "/policies", "label": "Policies", "icon": "policy", "route": "policiesRoute" }
+      ]
+    },
+    {
+      "path": "/audit",
+      "label": "Operations",
+      "icon": "audit",
+      "route": "auditRoute",
+      "children": [
+        { "path": "/audit", "label": "Audit", "icon": "audit", "route": "auditRoute" },
+        { "path": "/cache", "label": "Cache", "icon": "cache", "route": "cacheRoute" }
+      ]
+    },
+    {
+      "path": "/settings",
+      "label": "Settings",
+      "icon": "settings",
+      "route": "settingsLayoutRoute",
+      "adminOnly": true,
+      "dynamic": "settings-sections",
+      "children": [
+        {
+          "path": "/settings/trusted-cas",
+          "label": "Trusted CAs",
+          "route": "settingsCARoute"
+        }
+      ]
+    }
+  ]
+}

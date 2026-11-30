@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   QUERY_KEYS,
   useBootstrap,
@@ -23,21 +23,35 @@ import { RevisionBadge } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
-const GENERAL_KEYS = ["app_name", "public_base_url", "log_level", "session_cookie_secure"];
-const AUTH_KEYS = ["agent_auth_mode", "session_ttl_hours"];
-const OIDC_KEYS = [
-  "oidc_issuer_url",
-  "oidc_audience",
-  "oidc_role_claim",
-  "oidc_client_id",
-  "oidc_redirect_uri",
-  "oidc_agent_redirect_uri",
-  "oidc_ssl_verify",
-];
-const AUDIT_KEYS = ["clickhouse_url", "clickhouse_database"];
-const SECRET_KEYS = ["oidc_client_secret", "webhook_secret"];
-
 type Step = 0 | 1 | 2;
+
+/** Wizard fields come from backend metadata; no key lists live in the UI. */
+function wizardEntries(
+  data: ConfigListOut | undefined,
+  draft: Record<string, unknown>,
+  secret: boolean,
+): ConfigEntryOut[] {
+  if (!data) return [];
+  const groupOrder = new Map(data.wizard_groups.map((group, index) => [group, index]));
+  const visible = (entry: ConfigEntryOut) => {
+    const when = entry.visible_when;
+    return !when || String(draft[when.key] ?? "") === when.equals;
+  };
+  return data.entries
+    .filter(
+      (entry) =>
+        entry.secret === secret &&
+        Boolean(entry.wizard_group) &&
+        !entry.ui_hidden &&
+        visible(entry),
+    )
+    .sort((a, b) => {
+      const groupDiff =
+        (groupOrder.get(a.wizard_group ?? "") ?? 999) -
+        (groupOrder.get(b.wizard_group ?? "") ?? 999);
+      return groupDiff !== 0 ? groupDiff : a.order - b.order;
+    });
+}
 
 export function SetupPage() {
   const [reviewStep, setReviewStep] = useState<Step | null>(null);
@@ -243,22 +257,8 @@ function ConfigStep({
     seedFrom(config.data);
   }, [config.data, initialised]);
 
-  const entries = useMemo(
-    () => new Map((config.data?.entries ?? []).map((entry) => [entry.key, entry])),
-    [config.data],
-  );
-  const mode = String(draft.agent_auth_mode ?? "api_key");
-  const visibleNonSecrets = [
-    ...GENERAL_KEYS,
-    ...AUTH_KEYS,
-    ...(mode === "oauth2" ? OIDC_KEYS : []),
-    ...AUDIT_KEYS,
-  ]
-    .map((key) => entries.get(key))
-    .filter((entry): entry is ConfigEntryOut => Boolean(entry));
-  const visibleSecrets = (mode === "oauth2" ? SECRET_KEYS : ["webhook_secret"])
-    .map((key) => entries.get(key))
-    .filter((entry): entry is ConfigEntryOut => Boolean(entry));
+  const visibleNonSecrets = wizardEntries(config.data, draft, false);
+  const visibleSecrets = wizardEntries(config.data, draft, true);
 
   // Each phase commits independently, so a later conflict leaves earlier
   // writes in place. Report exactly what was applied instead of pretending

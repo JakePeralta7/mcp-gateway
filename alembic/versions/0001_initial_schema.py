@@ -1,15 +1,15 @@
-"""initial schema
+"""Initial schema
 
-Sole baseline revision. The schema is owned by the ORM (mcp_gateway.db.models)
-and applied at startup with ``alembic upgrade head``; this revision builds the
-entire database (4 enum types + 15 tables) from empty. Everyone starts from
-this version, so schema changes are folded in here rather than chained as extra
-revisions. Keep this file in sync with the ORM — the migration drift guard in
-tests/e2e/test_migrations.py compares empty→head against Base.metadata.
+Sole baseline revision. The schema is owned by the ORM (``mcp_gateway.db.models``)
+and materialised through Alembic: this revision builds the entire database from
+empty, including the ``authtype``, ``mcpeventstatus``, ``mcpeventphase`` and
+``approvalstatus`` enum types. Everyone starts here, so later model changes add
+new revisions rather than editing this file. The drift guard in
+``tests/e2e/test_migrations.py`` compares empty→head against ``Base.metadata``.
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-10-10 15:00:22.106890
+Create Date: 2026-11-30 19:38:17.980524
 
 """
 
@@ -46,6 +46,47 @@ def upgrade() -> None:
         sa.UniqueConstraint("username"),
     )
     op.create_table(
+        "app_config",
+        sa.Column("key", sa.String(length=120), nullable=False),
+        sa.Column("value", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column("updated_by", sa.String(length=100), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("key"),
+    )
+    op.create_table(
+        "app_secrets",
+        sa.Column("key", sa.String(length=120), nullable=False),
+        sa.Column("ciphertext", sa.Text(), nullable=False),
+        sa.Column("hint", sa.String(length=64), nullable=True),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column("updated_by", sa.String(length=100), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("key"),
+    )
+    op.create_table(
         "app_settings",
         sa.Column("key", sa.String(length=64), nullable=False),
         sa.Column("value", sa.Text(), nullable=False),
@@ -62,6 +103,106 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("key"),
+    )
+    op.create_table(
+        "catalog_state",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_table(
+        "config_state",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_table(
+        "groups",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(length=100), nullable=False),
+        sa.Column("slug", sa.String(length=100), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("name"),
+        sa.UniqueConstraint("slug"),
+    )
+    op.create_table(
+        "mcp_catalog_entries",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("key", sa.String(length=100), nullable=False),
+        sa.Column("name", sa.String(length=200), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("image", sa.String(length=500), nullable=False),
+        sa.Column("command", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("env", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("persistent", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("data_path", sa.String(length=500), nullable=True),
+        sa.Column("tool_annotations", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("transport", sa.String(length=16), nullable=False),
+        sa.Column("container_port", sa.Integer(), nullable=True),
+        sa.Column("path", sa.String(length=200), nullable=False),
+        sa.Column("publish", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("network", sa.String(length=255), nullable=True),
+        sa.Column("disable_network", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("headers", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("source", sa.String(length=16), nullable=False),
+        sa.Column("seed_hash", sa.String(length=64), nullable=True),
+        sa.Column("deleted", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column("updated_by", sa.String(length=100), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        op.f("ix_mcp_catalog_entries_deleted"), "mcp_catalog_entries", ["deleted"], unique=False
+    )
+    op.create_index(op.f("ix_mcp_catalog_entries_key"), "mcp_catalog_entries", ["key"], unique=True)
+    op.create_table(
+        "skill_catalog_state",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
     )
     op.create_table(
         "trusted_cas",
@@ -194,29 +335,19 @@ def upgrade() -> None:
     op.create_index(op.f("ix_agents_owner_user_id"), "agents", ["owner_user_id"], unique=False)
     op.create_index(op.f("ix_agents_workspace_id"), "agents", ["workspace_id"], unique=False)
     op.create_table(
-        "workspace_members",
-        sa.Column("workspace_id", sa.Integer(), nullable=False),
+        "group_members",
+        sa.Column("group_id", sa.Integer(), nullable=False),
         sa.Column("user_id", sa.Integer(), nullable=False),
         sa.Column("role", sa.String(length=20), nullable=False),
         sa.Column(
-            "joined_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
+            "joined_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
         ),
+        sa.ForeignKeyConstraint(["group_id"], ["groups.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("workspace_id", "user_id"),
+        sa.PrimaryKeyConstraint("group_id", "user_id"),
     )
-    op.create_index(
-        op.f("ix_workspace_members_user_id"), "workspace_members", ["user_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_workspace_members_workspace_id"),
-        "workspace_members",
-        ["workspace_id"],
-        unique=False,
-    )
+    op.create_index(op.f("ix_group_members_group_id"), "group_members", ["group_id"], unique=False)
+    op.create_index(op.f("ix_group_members_user_id"), "group_members", ["user_id"], unique=False)
     op.create_table(
         "mcps",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -274,6 +405,59 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_policies_workspace_id"), "policies", ["workspace_id"], unique=False)
     op.create_table(
+        "skill_catalog_entries",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("workspace_id", sa.Integer(), nullable=False),
+        sa.Column("is_global", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("name", sa.String(length=64), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("manifest", sa.Text(), nullable=False),
+        sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("catalog_token", sa.String(length=100), nullable=False),
+        sa.Column("version", sa.String(length=64), nullable=False),
+        sa.Column("deleted", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column("updated_by", sa.String(length=100), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_entries_catalog_token"),
+        "skill_catalog_entries",
+        ["catalog_token"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_entries_deleted"), "skill_catalog_entries", ["deleted"], unique=False
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_entries_is_global"),
+        "skill_catalog_entries",
+        ["is_global"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_entries_name"), "skill_catalog_entries", ["name"], unique=False
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_entries_workspace_id"),
+        "skill_catalog_entries",
+        ["workspace_id"],
+        unique=False,
+    )
+    op.create_table(
         "user_sessions",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("user_id", sa.Integer(), nullable=False),
@@ -295,6 +479,50 @@ def upgrade() -> None:
         op.f("ix_user_sessions_token_hash"), "user_sessions", ["token_hash"], unique=True
     )
     op.create_index(op.f("ix_user_sessions_user_id"), "user_sessions", ["user_id"], unique=False)
+    op.create_table(
+        "workspace_groups",
+        sa.Column("workspace_id", sa.Integer(), nullable=False),
+        sa.Column("group_id", sa.Integer(), nullable=False),
+        sa.Column("role", sa.String(length=20), nullable=False),
+        sa.ForeignKeyConstraint(["group_id"], ["groups.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("workspace_id", "group_id"),
+    )
+    op.create_index(
+        op.f("ix_workspace_groups_group_id"), "workspace_groups", ["group_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_workspace_groups_workspace_id"), "workspace_groups", ["workspace_id"], unique=False
+    )
+    op.create_table(
+        "workspace_members",
+        sa.Column("workspace_id", sa.Integer(), nullable=False),
+        sa.Column("user_id", sa.Integer(), nullable=False),
+        sa.Column("role", sa.String(length=20), nullable=False),
+        sa.Column(
+            "joined_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+        ),
+        sa.Column("source_group_id", sa.Integer(), nullable=True),
+        sa.ForeignKeyConstraint(["source_group_id"], ["groups.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("workspace_id", "user_id"),
+    )
+    op.create_index(
+        op.f("ix_workspace_members_source_group_id"),
+        "workspace_members",
+        ["source_group_id"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_workspace_members_user_id"), "workspace_members", ["user_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_workspace_members_workspace_id"),
+        "workspace_members",
+        ["workspace_id"],
+        unique=False,
+    )
     op.create_table(
         "agent_policies",
         sa.Column("agent_id", sa.Integer(), nullable=False),
@@ -362,6 +590,23 @@ def upgrade() -> None:
         op.f("ix_mcp_connection_events_ts"), "mcp_connection_events", ["ts"], unique=False
     )
     op.create_table(
+        "mcp_runtime_leases",
+        sa.Column("mcp_id", sa.Integer(), nullable=False),
+        sa.Column("owner_id", sa.String(length=64), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["mcp_id"], ["mcps.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("mcp_id"),
+    )
+    op.create_index(
+        op.f("ix_mcp_runtime_leases_owner_id"), "mcp_runtime_leases", ["owner_id"], unique=False
+    )
+    op.create_table(
         "policy_permissions",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("policy_id", sa.Integer(), nullable=False),
@@ -379,6 +624,21 @@ def upgrade() -> None:
         op.f("ix_policy_permissions_policy_id"), "policy_permissions", ["policy_id"], unique=False
     )
     op.create_table(
+        "skill_catalog_files",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("entry_id", sa.Integer(), nullable=False),
+        sa.Column("path", sa.String(length=500), nullable=False),
+        sa.Column("content", sa.Text(), nullable=False),
+        sa.Column("digest", sa.String(length=71), nullable=False),
+        sa.Column("size", sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(["entry_id"], ["skill_catalog_entries.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("entry_id", "path", name="uq_skill_file_entry_path"),
+    )
+    op.create_index(
+        op.f("ix_skill_catalog_files_entry_id"), "skill_catalog_files", ["entry_id"], unique=False
+    )
+    op.create_table(
         "tool_approvals",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("agent_id", sa.Integer(), nullable=False),
@@ -389,9 +649,7 @@ def upgrade() -> None:
         sa.Column("args_hash", sa.String(length=64), nullable=False),
         sa.Column(
             "status",
-            sa.Enum(
-                "pending", "approved", "rejected", "expired", "failed", name="approvalstatus"
-            ),
+            sa.Enum("pending", "approved", "rejected", "expired", "failed", name="approvalstatus"),
             server_default=sa.text("'pending'::approvalstatus"),
             nullable=False,
         ),
@@ -439,26 +697,45 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_tool_approvals_args_hash"), table_name="tool_approvals")
     op.drop_index(op.f("ix_tool_approvals_agent_id"), table_name="tool_approvals")
     op.drop_table("tool_approvals")
+    op.drop_index(op.f("ix_skill_catalog_files_entry_id"), table_name="skill_catalog_files")
+    op.drop_table("skill_catalog_files")
     op.drop_index(op.f("ix_policy_permissions_policy_id"), table_name="policy_permissions")
     op.drop_index(op.f("ix_policy_permissions_mcp_id"), table_name="policy_permissions")
     op.drop_table("policy_permissions")
+    op.drop_index(op.f("ix_mcp_runtime_leases_owner_id"), table_name="mcp_runtime_leases")
+    op.drop_table("mcp_runtime_leases")
     op.drop_index(op.f("ix_mcp_connection_events_ts"), table_name="mcp_connection_events")
     op.drop_index(op.f("ix_mcp_connection_events_status"), table_name="mcp_connection_events")
     op.drop_index(op.f("ix_mcp_connection_events_operation"), table_name="mcp_connection_events")
     op.drop_index(op.f("ix_mcp_connection_events_mcp_id"), table_name="mcp_connection_events")
     op.drop_table("mcp_connection_events")
     op.drop_table("agent_policies")
+    op.drop_index(op.f("ix_workspace_members_workspace_id"), table_name="workspace_members")
+    op.drop_index(op.f("ix_workspace_members_user_id"), table_name="workspace_members")
+    op.drop_index(op.f("ix_workspace_members_source_group_id"), table_name="workspace_members")
+    op.drop_table("workspace_members")
+    op.drop_index(op.f("ix_workspace_groups_workspace_id"), table_name="workspace_groups")
+    op.drop_index(op.f("ix_workspace_groups_group_id"), table_name="workspace_groups")
+    op.drop_table("workspace_groups")
     op.drop_index(op.f("ix_user_sessions_user_id"), table_name="user_sessions")
     op.drop_index(op.f("ix_user_sessions_token_hash"), table_name="user_sessions")
     op.drop_table("user_sessions")
+    op.drop_index(op.f("ix_skill_catalog_entries_workspace_id"), table_name="skill_catalog_entries")
+    op.drop_index(op.f("ix_skill_catalog_entries_name"), table_name="skill_catalog_entries")
+    op.drop_index(op.f("ix_skill_catalog_entries_is_global"), table_name="skill_catalog_entries")
+    op.drop_index(op.f("ix_skill_catalog_entries_deleted"), table_name="skill_catalog_entries")
+    op.drop_index(
+        op.f("ix_skill_catalog_entries_catalog_token"), table_name="skill_catalog_entries"
+    )
+    op.drop_table("skill_catalog_entries")
     op.drop_index(op.f("ix_policies_workspace_id"), table_name="policies")
     op.drop_table("policies")
     op.drop_index(op.f("ix_mcps_workspace_id"), table_name="mcps")
     op.drop_index(op.f("ix_mcps_catalog_key"), table_name="mcps")
     op.drop_table("mcps")
-    op.drop_index(op.f("ix_workspace_members_workspace_id"), table_name="workspace_members")
-    op.drop_index(op.f("ix_workspace_members_user_id"), table_name="workspace_members")
-    op.drop_table("workspace_members")
+    op.drop_index(op.f("ix_group_members_user_id"), table_name="group_members")
+    op.drop_index(op.f("ix_group_members_group_id"), table_name="group_members")
+    op.drop_table("group_members")
     op.drop_index(op.f("ix_agents_workspace_id"), table_name="agents")
     op.drop_index(op.f("ix_agents_owner_user_id"), table_name="agents")
     op.drop_index(op.f("ix_agents_oidc_subject"), table_name="agents")
@@ -473,6 +750,22 @@ def downgrade() -> None:
     op.drop_table("users")
     op.drop_index(op.f("ix_trusted_cas_fingerprint"), table_name="trusted_cas")
     op.drop_table("trusted_cas")
+    op.drop_table("skill_catalog_state")
+    op.drop_index(op.f("ix_mcp_catalog_entries_key"), table_name="mcp_catalog_entries")
+    op.drop_index(op.f("ix_mcp_catalog_entries_deleted"), table_name="mcp_catalog_entries")
+    op.drop_table("mcp_catalog_entries")
+    op.drop_table("groups")
+    op.drop_table("config_state")
+    op.drop_table("catalog_state")
     op.drop_table("app_settings")
+    op.drop_table("app_secrets")
+    op.drop_table("app_config")
     op.drop_table("admin_users")
+
+    # Enum types are created as part of the columns above but are not removed
+    # when their tables are dropped, so drop them explicitly for reversibility.
+    op.execute(sa.text("DROP TYPE IF EXISTS authtype"))
+    op.execute(sa.text("DROP TYPE IF EXISTS mcpeventstatus"))
+    op.execute(sa.text("DROP TYPE IF EXISTS mcpeventphase"))
+    op.execute(sa.text("DROP TYPE IF EXISTS approvalstatus"))
     # ### end Alembic commands ###

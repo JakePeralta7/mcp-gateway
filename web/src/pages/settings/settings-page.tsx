@@ -209,7 +209,9 @@ export function SettingsPage() {
       <div className="flex flex-col gap-6">
           <Card>
             <CardHeader
-              title={active ? formatSectionLabel(active) : "Configuration"}
+              title={
+                active ? formatSectionLabel(active, config.data?.section_labels) : "Configuration"
+              }
             description='Changes marked "restart required" apply on next app start; others hot-reload across replicas.'
             actions={<RevisionBadge revision={revision} />}
           />

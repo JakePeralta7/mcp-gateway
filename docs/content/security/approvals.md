@@ -1,3 +1,9 @@
+---
+title: "HITL approvals"
+section: "Security"
+order: 14
+---
+
 # HITL approvals
 
 Human-in-the-loop (HITL) approvals let you require a manual decision before a

@@ -31,5 +31,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
+      - run: pnpm check:api
+      - run: pnpm check:docs
       - run: pnpm check:icons
+      - run: pnpm check:icons:coverage
+      - run: pnpm check:resources
+      - run: pnpm check:routes
       - run: pnpm check:tokens

@@ -29,6 +29,7 @@ export function PolicyFormDialog({
 }) {
   const { workspace } = useWorkspace();
   const mcps = useMcps(workspace?.id ?? 0);
+  const refetchMcps = mcps.refetch;
   const agents = useAgents(workspace?.id ?? 0);
   const createPolicy = useCreatePolicy();
   const updatePolicy = useUpdatePolicy();
@@ -43,6 +44,12 @@ export function PolicyFormDialog({
       setError(null);
     }
   }, [open, policy]);
+
+  // Tool options come from live MCP connections, so refresh them whenever the
+  // dialog opens instead of showing a stale list from before a reconnect.
+  useEffect(() => {
+    if (open) void refetchMcps();
+  }, [open, refetchMcps]);
 
   const patch = (changes: Partial<PolicyDraft>) => setDraft((prev) => ({ ...prev, ...changes }));
   const patchPerm = (index: number, changes: Partial<PermissionDraft>) =>

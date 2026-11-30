@@ -21,6 +21,7 @@ import { CachePage } from "./pages/cache/cache-page";
 import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
 import { UsersPage } from "./pages/users/users-page";
 import { GroupsPage } from "./pages/groups/groups-page";
+import { SkillsPage } from "./pages/skills/skills-page";
 import {
   SettingsIndexRoute,
   SettingsLayout,
@@ -118,6 +119,12 @@ const adminLayoutRoute = createRoute({
   component: AdminLayout,
 });
 
+const skillsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: "/skills",
+  component: SkillsPage,
+});
+
 const usersRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: "/users",
@@ -197,6 +204,7 @@ const routeTree = rootRoute.addChildren([
     cacheRoute,
     workspacesRoute,
     adminLayoutRoute.addChildren([
+      skillsRoute,
       usersRoute,
       groupsRoute,
       settingsLayoutRoute.addChildren([

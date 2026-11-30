@@ -1,0 +1,1 @@
+"""Hosted HTTP skill catalogs."""

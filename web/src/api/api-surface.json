@@ -1,0 +1,23 @@
+{
+  "backendOnly": {
+    "approve_tool_call_api_approvals__approval_id__approve_post": "External HITL approver calls this with a decision token; the admin UI does not post approvals.",
+    "get_agent_api_admin_agents__agent_id__get": "Admin agent detail is embedded in the list response; no client wrapper needs the single-item route.",
+    "get_mcp_api_admin_mcps__mcp_id__get": "Configured MCP detail is embedded in the list response; diagnostics use the action endpoints.",
+    "get_my_agent_api_user_agents__agent_id__get": "User agent detail is embedded in the workspace-scoped list response.",
+    "get_my_workspace_api_workspaces__workspace_id__get": "The workspace provider reads the list and selects locally; no single-workspace fetch is needed.",
+    "get_policy_api_admin_policies__policy_id__get": "Policy detail is embedded in the workspace-scoped list response.",
+    "healthz_healthz_get": "Deployment probes and container health checks call this directly, not the admin API client.",
+    "list_my_agents_api_user_agents_get": "User agents are listed through the workspace-scoped route so membership gating stays in one place.",
+    "list_secrets_api_admin_config_secrets_get": "Secret presence is returned by the config list; the raw secret list is an operator maintenance endpoint.",
+    "list_workspace_members_api_admin_workspaces__workspace_id__members_get": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
+    "add_workspace_member_api_admin_workspaces__workspace_id__members_post": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
+    "update_workspace_member_api_admin_workspaces__workspace_id__members__user_id__patch": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
+    "remove_workspace_member_api_admin_workspaces__workspace_id__members__user_id__delete": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
+    "oidc_callback_api_auth_oidc_callback_get": "Browser redirect for OIDC login; the SPA does not fetch it through apiFetch.",
+    "reject_tool_call_api_approvals__approval_id__reject_post": "External HITL approver calls this with a decision token; the admin UI does not post approvals.",
+    "skill_catalog_file__well_known_skills__token___name___file_path__get": "Agents fetch skill files from the public /.well-known catalog with their token, not the admin client.",
+    "skill_catalog_index__well_known_skills__token__index_json_get": "Agents discover skills from the public /.well-known catalog with their token, not the admin client.",
+    "update_permissions_api_admin_policies__policy_id__permissions_put": "Policy permissions are saved through the full policy update; the granular route serves external tooling.",
+    "oidc_authorize_api_auth_oidc_authorize_get": "Browser redirect for OIDC login; the SPA does not fetch it through apiFetch."
+  }
+}

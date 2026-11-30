@@ -5,9 +5,15 @@ Implements Strategy pattern to allow swappable auth mechanisms.
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Protocol
 
 from mcp_gateway.auth.jwt_validator import JWTValidator
+from mcp_gateway.auth.registry import (
+    UnknownAuthStrategyError,
+    strategy_class_path,
+    validate_auth_registry,
+)
 from mcp_gateway.db.models import Agent, User
 
 
@@ -73,12 +79,23 @@ class AuthStrategyFactory:
     def __init__(self, jwt_validator: JWTValidator | None, db_factory) -> None:
         self.jwt_validator = jwt_validator
         self.db_factory = db_factory
-        self._strategies: dict[str, AuthStrategy] = {
-            "api_key": ApiKeyStrategy(),
-        }
+        validate_auth_registry()
+        self._strategies: dict[str, AuthStrategy] = {"api_key": ApiKeyStrategy()}
 
     def get_strategy(self, auth_type: str) -> AuthStrategy:
-        """Get strategy for auth type, creating OIDC strategy on demand."""
-        if auth_type == "oidc":
-            return OidcStrategy(self.jwt_validator, self.db_factory)
-        return self._strategies.get(auth_type, ApiKeyStrategy())
+        """Resolve a registered strategy; unknown identity types fail fast."""
+        normalized = str(auth_type).strip().lower()
+        if cached := self._strategies.get(normalized):
+            return cached
+
+        class_path = strategy_class_path(normalized)
+        module_name, _, class_name = class_path.rpartition(".")
+        strategy_class = getattr(import_module(module_name), class_name)
+        if strategy_class is OidcStrategy:
+            strategy = OidcStrategy(self.jwt_validator, self.db_factory)
+        elif strategy_class is ApiKeyStrategy:
+            strategy = ApiKeyStrategy()
+        else:
+            raise UnknownAuthStrategyError(f"unsupported strategy class: {class_path}")
+        self._strategies[normalized] = strategy
+        return strategy

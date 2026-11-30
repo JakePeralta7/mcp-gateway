@@ -1,3 +1,9 @@
+---
+title: "Connect an agent"
+section: "Getting started"
+order: 3
+---
+
 # Connect an agent
 
 Agents call the gateway at `/mcp/{agent_guid}` over Streamable HTTP with a

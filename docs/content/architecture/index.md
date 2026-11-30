@@ -1,3 +1,9 @@
+---
+title: "Architecture"
+section: "Architecture"
+order: 4
+---
+
 # Architecture
 
 ## Request paths
@@ -15,6 +21,9 @@ The frontend catch-all is registered **last**, and the MCP route is inserted
 before it. Only `/mcp/{agent_guid}` is an endpoint: bare `/mcp` has no handler
 and falls through to the SPA. `/docs` is also a frontend route, with Markdown
 pages bundled into the web app and rendered in the admin or public shell.
+Router inclusion comes from `composition.py`; `MCP_FIRST` and `FRONTEND_LAST`
+are explicit sentinels, and `scripts/check_architecture.py --composition` fails
+on an orphan router or a missing sentinel.
 
 ## Agent request flow
 
@@ -36,7 +45,9 @@ pages bundled into the web app and rendered in the admin or public shell.
   deployment it only mutates MCPs whose Postgres runtime lease it holds; a
   remote catalog notification also triggers an immediate reconcile.
 - **Container runtime** — talks to Docker (through the socket proxy in
-  compose), launches one container per MCP, and enforces resource limits.
+  compose) or Podman, launches one container per MCP, and enforces resource
+  limits. Adapters are registered in `mcps/runtime/registry.py`; an unknown mode
+  fails fast instead of falling back.
 
 ### Multi-replica ownership
 
@@ -48,7 +59,33 @@ replicas leave it untouched. `/mcp/{agent_guid}` returns a retryable `503` when
 the routing layer sends an agent request to a non-owner. Sticky routing is
 therefore required for HA; the retryable response is a safety net, not request
 forwarding. Configuration, catalog, and approvals converge through Postgres
-`NOTIFY` plus revision polling.
+`NOTIFY` plus revision polling. The three revisioned snapshots (config, MCP
+catalog, skill catalog) are declared once in `db/revisioned.py`; their NOTIFY
+channels, poller SQL, and lifecycle wiring are derived from that registry, and
+`scripts/check_architecture.py --resources` blocks drift. The two catalog
+domains are named in `catalog_registry.py`; `--catalogs` checks that each store,
+revision, and router stays wired.
+
+## Frontend registries
+
+The SPA keeps one primary declaration per cross-cutting fact; generated or
+derived consumers cannot drift silently:
+
+| Registry | Owner | Gate |
+| --- | --- | --- |
+| Routes, sidebar, workspace scope | `web/src/lib/routes.json` | `pnpm check:routes` |
+| API operations | `scripts/export_openapi.py` → `web/src/api/openapi.json` and `generated/operations.json` | `scripts/check_architecture.py --api`, `pnpm check:api` |
+| Query cache keys | `web/src/api/query-keys.ts` | `pnpm check:api` |
+| Docs nav and search | frontmatter in `docs/content/**/*.md` | `pnpm check:docs` |
+| Icons and catalog aliases | `web/src/lib/icons.ts`, `web/src/lib/mcp-icons.json` | `pnpm check:icons`, `pnpm check:icons:coverage` |
+| CRUD page opt-outs | `web/src/resources.json` | `pnpm check:resources` |
+
+`router.tsx` still declares literal typed paths so TanStack link inference stays
+strong; the checker proves it matches the manifest. Endpoint wrappers in
+`web/src/api/endpoints.ts` and `skills.ts` resolve to real generated operations,
+and operations intentionally outside the SPA are named in
+`web/src/api/api-surface.json` with a reason. Simple CRUD pages are descriptors
+consumed by `components/ui/resource-manager.tsx`; Trusted CAs is the reference.
 
 ## Data stores
 

@@ -1,3 +1,9 @@
+---
+title: "Transports"
+section: "MCP catalog"
+order: 18
+---
+
 # Transports
 
 How the gateway connects to MCP servers.

@@ -14,13 +14,18 @@ import re
 from dataclasses import replace
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mcp_gateway.db.channels import CATALOG_CHANNEL
 from mcp_gateway.db.models import CatalogState, Mcp
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
+from mcp_gateway.db.revisioned import (
+    CATALOG_RESOURCE,
+    STATE_ID,
+    bump_revision,
+    lock_revision,
+)
 from mcp_gateway.mcps.catalog import (
     CatalogEntryModel,
     EnvVarSpec,
@@ -32,7 +37,6 @@ from mcp_gateway.mcps.catalog import (
 
 logger = logging.getLogger(__name__)
 
-_STATE_ID = 1
 _KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
 
 
@@ -45,6 +49,14 @@ class CatalogRevisionConflict(CatalogError):
         super().__init__(f"catalog revision conflict: expected {expected}, current {actual}")
         self.expected = expected
         self.actual = actual
+
+
+def _missing_catalog() -> Exception:
+    return CatalogError("catalog has not been initialised")
+
+
+def _catalog_conflict(expected: int, actual: int) -> Exception:
+    return CatalogRevisionConflict(expected, actual)
 
 
 class CatalogKeyError(CatalogError):
@@ -207,7 +219,7 @@ class CatalogStore:
                     entries[row.key] = entry_from_row(row)
                 except Exception:  # noqa: BLE001 - one bad row must not stop startup
                     logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
-            state = await db.get(CatalogState, _STATE_ID)
+            state = await db.get(CatalogState, STATE_ID)
             revision = state.revision if state else 0
         replace_catalog(entries)
         self._revision = revision
@@ -217,9 +229,9 @@ class CatalogStore:
         """Insert shipped presets that have never existed in this database."""
         shipped = load_catalog()
         async with factory() as db:
-            state = await db.get(CatalogState, _STATE_ID)
+            state = await db.get(CatalogState, STATE_ID)
             if state is None:
-                db.add(CatalogState(id=_STATE_ID, revision=1))
+                db.add(CatalogState(id=STATE_ID, revision=1))
             existing = set((await db.execute(select(CatalogEntryRow.key))).scalars().all())
             added = 0
             for key, entry in shipped.items():
@@ -256,7 +268,13 @@ class CatalogStore:
         assert factory is not None
         async with factory() as db:
             async with db.begin():
-                current = await _lock_revision(db, expected_revision)
+                current = await lock_revision(
+                    db,
+                    CATALOG_RESOURCE,
+                    expected_revision,
+                    missing_error=_missing_catalog,
+                    conflict_error=_catalog_conflict,
+                )
                 row = await _row_by_key(db, entry.key)
                 if row is not None and not row.deleted:
                     raise CatalogDuplicateError(f"catalog entry {entry.key!r} already exists")
@@ -270,7 +288,7 @@ class CatalogStore:
                     # must stay deleted across restarts.
                     for key, value in values.items():
                         setattr(row, key, value)
-                await _bump(db, current)
+                await bump_revision(db, CATALOG_RESOURCE, current)
         await self.reload(factory)
         return entry
 
@@ -292,7 +310,13 @@ class CatalogStore:
         assert factory is not None
         async with factory() as db:
             async with db.begin():
-                current = await _lock_revision(db, expected_revision)
+                current = await lock_revision(
+                    db,
+                    CATALOG_RESOURCE,
+                    expected_revision,
+                    missing_error=_missing_catalog,
+                    conflict_error=_catalog_conflict,
+                )
                 row = await _row_by_key(db, key)
                 if row is None or row.deleted:
                     raise CatalogNotFoundError(f"catalog entry {key!r} not found")
@@ -307,7 +331,7 @@ class CatalogStore:
                 values["seed_hash"] = row.seed_hash
                 for field_name, value in values.items():
                     setattr(row, field_name, value)
-                await _bump(db, current)
+                await bump_revision(db, CATALOG_RESOURCE, current)
         await self.reload(factory)
         return entry
 
@@ -323,7 +347,13 @@ class CatalogStore:
         assert factory is not None
         async with factory() as db:
             async with db.begin():
-                current = await _lock_revision(db, expected_revision)
+                current = await lock_revision(
+                    db,
+                    CATALOG_RESOURCE,
+                    expected_revision,
+                    missing_error=_missing_catalog,
+                    conflict_error=_catalog_conflict,
+                )
                 row = await _row_by_key(db, key)
                 if row is None or row.deleted:
                     raise CatalogNotFoundError(f"catalog entry {key!r} not found")
@@ -340,7 +370,7 @@ class CatalogStore:
                 row.deleted = True
                 row.revision = current + 1
                 row.updated_by = actor
-                await _bump(db, current)
+                await bump_revision(db, CATALOG_RESOURCE, current)
         await self.reload(factory)
 
 
@@ -368,33 +398,6 @@ async def _row_by_key(db: AsyncSession, key: str) -> CatalogEntryRow | None:
     return (
         await db.execute(select(CatalogEntryRow).where(CatalogEntryRow.key == key))
     ).scalar_one_or_none()
-
-
-async def _lock_revision(db: AsyncSession, expected_revision: int) -> int:
-    """Lock the singleton revision row so only one writer can advance it."""
-    state = (
-        await db.execute(
-            select(CatalogState)
-            .where(CatalogState.id == _STATE_ID)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if state is None:
-        raise CatalogError("catalog has not been initialised")
-    current = state.revision
-    if expected_revision != current:
-        raise CatalogRevisionConflict(expected_revision, current)
-    return current
-
-
-async def _bump(db: AsyncSession, current: int) -> None:
-    state = await db.get(CatalogState, _STATE_ID)
-    assert state is not None
-    state.revision = current + 1
-    await db.execute(
-        text("SELECT pg_notify(:channel, :payload)"),
-        {"channel": CATALOG_CHANNEL, "payload": str(current + 1)},
-    )
 
 
 async def reload_on_catalog_notification(store: CatalogStore, revision: int) -> None:

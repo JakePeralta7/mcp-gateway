@@ -11,6 +11,7 @@ import { ApiErrorView } from "@ui";
 import { Field, Input } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { getAuditColumns } from "../../api/endpoints";
+import { QUERY_KEYS } from "../../api/query-keys";
 import { useIsDark } from "../../lib/theme";
 import { useSavedQueries, isDefaultSavedQuery } from "./saved-queries";
 import { TIME_RANGES, applyTimeBounds, stripLimitOffset, type TimeRangeValue } from "./audit-range";
@@ -181,7 +182,7 @@ export function QueryEditor({
   };
 
   const columnsQuery = useQuery({
-    queryKey: ["audit", "columns"],
+    queryKey: QUERY_KEYS.auditColumns,
     queryFn: getAuditColumns,
     staleTime: Infinity,
     retry: false,

@@ -26,7 +26,7 @@ from mcp_gateway.config import settings
 from mcp_gateway.db.models import User
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
 
 logger = logging.getLogger(__name__)
@@ -334,12 +334,9 @@ async def oidc_callback(
 
     if not user.enabled:
         await record_audit(
-            ctx=AuditContext.from_request(
-                request,
-                actor_type="user",
-                actor_id=str(user.id),
-                actor_name=user.username,
-            ),
+            actor_type="user",
+            actor_id=str(user.id),
+            actor_name=user.username,
             operation="user_login_failed",
             status="error",
             reason="user_disabled",
@@ -356,12 +353,9 @@ async def oidc_callback(
     )
 
     await record_audit(
-        ctx=AuditContext.from_request(
-            request,
-            actor_type="user",
-            actor_id=str(user.id),
-            actor_name=user.username,
-        ),
+        actor_type="user",
+        actor_id=str(user.id),
+        actor_name=user.username,
         operation="user_login",
         details=details(username=user.username),
     )

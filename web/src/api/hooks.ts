@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspace } from "../contexts/workspace-context";
 import * as api from "./endpoints";
+import { QUERY_KEYS } from "./query-keys";
+export { QUERY_KEYS } from "./query-keys";
 import type {
   AgentIn,
   AuditFilter,
@@ -13,35 +15,6 @@ import type {
   UserUpdateIn,
   WorkspaceIn,
 } from "./types";
-
-export const QUERY_KEYS = {
-  bootstrapStatus: ["bootstrap", "status"] as const,
-  setupStatus: ["setup", "status"] as const,
-  me: ["me"] as const,
-  health: ["health"] as const,
-  workspaces: ["workspaces"] as const,
-  mcps: (workspaceId: number) => ["mcps", workspaceId] as const,
-  mcpEvents: (id: number) => ["mcps", id, "events"] as const,
-  mcpCatalog: ["mcp", "catalog"] as const,
-  adminCatalog: ["mcp", "catalog", "admin"] as const,
-  policies: (workspaceId: number) => ["policies", workspaceId] as const,
-  agents: (workspaceId: number) => ["agents", workspaceId] as const,
-  audit: (filter: AuditFilter) => ["audit", filter] as const,
-  cache: (workspaceId: number) => ["cache", "stats", workspaceId] as const,
-  trustedCAs: ["trusted-cas"] as const,
-  users: ["users"] as const,
-  user: (id: number) => ["users", id] as const,
-  groups: ["groups"] as const,
-  group: (id: number) => ["groups", id] as const,
-  groupMembers: (id: number) => ["groups", id, "members"] as const,
-  myWorkspaces: ["workspaces", "me"] as const,
-  workspaceMembers: (id: number) => ["workspaces", id, "members"] as const,
-  workspaceGroups: (id: number) => ["workspaces", id, "groups"] as const,
-  invitableUsers: (id: number) => ["workspaces", id, "invitable-users"] as const,
-  invitableGroups: (id: number) => ["workspaces", id, "invitable-groups"] as const,
-  settings: ["settings"] as const,
-  config: ["config"] as const,
-};
 
 export function useBootstrapStatus() {
   return useQuery({
@@ -74,7 +47,7 @@ export function useCompleteSetup() {
 
 export function useOIDCConfig() {
   return useQuery({
-    queryKey: ["oidc-config"] as const,
+    queryKey: QUERY_KEYS.oidcConfig,
     queryFn: api.oidcConfig,
     staleTime: 60_000,
     retry: false,
@@ -185,7 +158,9 @@ export function useMcps(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.mcps(workspaceId), isAdmin ? "admin" : "user"] as const,
+    queryKey: isAdmin
+      ? QUERY_KEYS.adminMcps(workspaceId)
+      : QUERY_KEYS.mcps(workspaceId),
     queryFn: () => (isAdmin ? api.listMcps(workspaceId) : api.listUserMcps(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -199,7 +174,7 @@ export function useMcpCatalog() {
   return useQuery({
     // Keep this key distinct from QUERY_KEYS.adminCatalog ("mcp/catalog/admin"),
     // which stores CatalogListOut; this query stores McpCatalogEntry[].
-    queryKey: [...QUERY_KEYS.mcpCatalog, "entries", isAdmin ? "global" : workspace?.id ?? 0] as const,
+    queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : workspace?.id ?? 0),
     queryFn: () =>
       isAdmin ? api.listMcpCatalog() : api.listUserMcpCatalog(workspace?.id ?? 0),
     enabled: isAdmin || (workspace != null && me.data != null),
@@ -280,7 +255,7 @@ export function useReloadCatalog() {
 
 export function useMcpEvents(id: number | null) {
   return useQuery({
-    queryKey: id == null ? ["mcps", "events", "none"] : QUERY_KEYS.mcpEvents(id),
+    queryKey: id == null ? QUERY_KEYS.mcpEventsNone : QUERY_KEYS.mcpEvents(id),
     queryFn: () => api.listMcpEvents(id as number),
     enabled: id != null,
   });
@@ -290,7 +265,9 @@ export function usePolicies(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.policies(workspaceId), isAdmin ? "admin" : "user"] as const,
+    queryKey: isAdmin
+      ? QUERY_KEYS.adminPolicies(workspaceId)
+      : QUERY_KEYS.policies(workspaceId),
     queryFn: () => (isAdmin ? api.listPolicies(workspaceId) : api.listUserPolicies(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -301,7 +278,9 @@ export function useAgents(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.agents(workspaceId), isAdmin ? "admin" : "user"] as const,
+    queryKey: isAdmin
+      ? QUERY_KEYS.adminAgents(workspaceId)
+      : QUERY_KEYS.agents(workspaceId),
     queryFn: () => (isAdmin ? api.listAgents(workspaceId) : api.listUserAgents(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -312,7 +291,7 @@ export function useAudit(filter: AuditFilter, enabled = true) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.audit(filter), isAdmin ? "admin" : "user"] as const,
+    queryKey: isAdmin ? QUERY_KEYS.adminAudit(filter) : QUERY_KEYS.audit(filter),
     queryFn: () => (isAdmin ? api.listAudit(filter) : api.listUserAudit(filter)),
     enabled: enabled && (isAdmin || (filter.workspace_id ?? 0) > 0),
     placeholderData: (prev) => prev,
@@ -322,7 +301,7 @@ export function useAudit(filter: AuditFilter, enabled = true) {
 /** Filtered audit rows for a single workspace (user-scoped, read-only). */
 export function useUserAudit(filter: AuditFilter, enabled = true) {
   return useQuery({
-    queryKey: ["audit", "user", filter] as const,
+    queryKey: QUERY_KEYS.auditUser(filter),
     queryFn: () => api.listUserAudit(filter),
     enabled: enabled && (filter.workspace_id ?? 0) > 0,
     placeholderData: (prev) => prev,
@@ -332,7 +311,7 @@ export function useUserAudit(filter: AuditFilter, enabled = true) {
 /** Paginated audit list used by the audit explorer ("Load more"). */
 export function useAuditInfinite(filter: AuditFilter, enabled = true) {
   return useInfiniteQuery({
-    queryKey: ["audit", "infinite", filter] as const,
+    queryKey: QUERY_KEYS.auditInfinite(filter),
     queryFn: ({ pageParam }) => api.listAudit({ ...filter, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => {
@@ -354,7 +333,9 @@ export function useCacheStats(workspaceId: number | undefined) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: [...QUERY_KEYS.cache(workspaceId as number), isAdmin ? "admin" : "user"] as const,
+    queryKey: isAdmin
+      ? QUERY_KEYS.adminCache(workspaceId as number)
+      : QUERY_KEYS.cache(workspaceId as number),
     queryFn: () =>
       isAdmin
         ? api.cacheStats(workspaceId as number)
@@ -446,7 +427,7 @@ export function usePullMcpImage() {
 
 export function useContainerLogs(id: number | null) {
   return useQuery({
-    queryKey: ["mcps", id, "logs"] as const,
+    queryKey: QUERY_KEYS.mcpLogs(id),
     queryFn: () => api.containerLogs(id as number),
     enabled: id != null,
   });
@@ -707,7 +688,7 @@ export function useReloadConfig() {
 
 export function useUser(id: number | null) {
   return useQuery({
-    queryKey: id == null ? ["users", "none"] : QUERY_KEYS.user(id),
+    queryKey: id == null ? QUERY_KEYS.userNone : QUERY_KEYS.user(id),
     queryFn: () => api.getUser(id as number),
     enabled: id != null,
   });
@@ -715,7 +696,7 @@ export function useUser(id: number | null) {
 
 export function useUserWorkspaces(id: number | null) {
   return useQuery({
-    queryKey: id == null ? ["users", "none", "workspaces"] : ["users", id, "workspaces"],
+    queryKey: id == null ? QUERY_KEYS.userWorkspacesNone : QUERY_KEYS.userWorkspaces(id),
     queryFn: () => api.listUserWorkspaces(id as number),
     enabled: id != null,
   });
@@ -754,7 +735,7 @@ export function useGroups() {
 
 export function useGroup(id: number | null) {
   return useQuery({
-    queryKey: id == null ? ["groups", "none"] : QUERY_KEYS.group(id),
+    queryKey: id == null ? QUERY_KEYS.groupNone : QUERY_KEYS.group(id),
     queryFn: () => api.getGroup(id as number),
     enabled: id != null,
   });
@@ -792,7 +773,9 @@ export function useDeleteGroup() {
 
 export function useGroupMembers(groupId: number | null) {
   return useQuery({
-    queryKey: groupId == null ? ["groups", "none", "members"] : QUERY_KEYS.groupMembers(groupId),
+    queryKey: groupId == null
+      ? QUERY_KEYS.groupMembersNone
+      : QUERY_KEYS.groupMembers(groupId),
     queryFn: () => api.listGroupMembers(groupId as number),
     enabled: groupId != null,
   });
@@ -850,7 +833,10 @@ export function useMyWorkspaces() {
 
 export function useInvitableUsers(workspaceId: number | null) {
   return useQuery({
-    queryKey: workspaceId == null ? ["workspaces", "none", "invitable-users"] : QUERY_KEYS.invitableUsers(workspaceId),
+    queryKey:
+        workspaceId == null
+          ? QUERY_KEYS.invitableUsersNone
+          : QUERY_KEYS.invitableUsers(workspaceId),
     queryFn: () => api.listInvitableUsers(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -858,7 +844,10 @@ export function useInvitableUsers(workspaceId: number | null) {
 
 export function useInvitableGroups(workspaceId: number | null) {
   return useQuery({
-    queryKey: workspaceId == null ? ["workspaces", "none", "invitable-groups"] : QUERY_KEYS.invitableGroups(workspaceId),
+    queryKey:
+        workspaceId == null
+          ? QUERY_KEYS.invitableGroupsNone
+          : QUERY_KEYS.invitableGroups(workspaceId),
     queryFn: () => api.listInvitableGroups(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -866,7 +855,10 @@ export function useInvitableGroups(workspaceId: number | null) {
 
 export function useWorkspaceMembers(workspaceId: number | null) {
   return useQuery({
-    queryKey: workspaceId == null ? ["workspaces", "none", "members"] : QUERY_KEYS.workspaceMembers(workspaceId),
+    queryKey:
+        workspaceId == null
+          ? QUERY_KEYS.workspaceMembersNone
+          : QUERY_KEYS.workspaceMembers(workspaceId),
     queryFn: () => api.listWorkspaceMembers(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -919,7 +911,10 @@ export function useRemoveWorkspaceMember() {
 
 export function useWorkspaceGroups(workspaceId: number | null) {
   return useQuery({
-    queryKey: workspaceId == null ? ["workspaces", "none", "groups"] : QUERY_KEYS.workspaceGroups(workspaceId),
+    queryKey:
+        workspaceId == null
+          ? QUERY_KEYS.workspaceGroupsNone
+          : QUERY_KEYS.workspaceGroups(workspaceId),
     queryFn: () => api.listWorkspaceGroups(workspaceId as number),
     enabled: workspaceId != null,
   });

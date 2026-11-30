@@ -1,3 +1,9 @@
+---
+title: "Tool exposure"
+section: "Architecture"
+order: 6
+---
+
 # Tool exposure
 
 How downstream tools are presented to agents.
@@ -78,8 +84,8 @@ DELETE /api/admin/cache?workspace_id=1
 
 ## Tool annotations in catalog
 
-Catalog entries can declare default annotations per MCP. Edit the **Tool
-annotations (JSON)** field in **MCPs → Catalog → Catalog management**:
+Catalog entries can declare default annotations per MCP. Set `tool_annotations`
+on the entry via `PUT /api/admin/mcp-catalog/{key}`:
 
 ```json
 {

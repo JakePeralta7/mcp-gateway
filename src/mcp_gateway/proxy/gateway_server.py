@@ -3,8 +3,8 @@
 Builds an `mcp` low-level Server whose `tools/list` is RBAC-filtered per agent
 and whose `tools/call` is handled by the Gatekeeper (RBAC gate + response
 cache), recording audit log entries. The authenticated agent identity arrives
-from the HTTP middleware via the `current_principal` context variable (see
-proxy/http_transport.py).
+from the HTTP middleware via `current_principal` and the shared audit request
+context (see proxy/http_transport.py and middleware/audit_context.py).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from mcp.server.lowlevel.server import Server
 
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.metrics import record_tool_call
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome, _error_result
 from mcp_gateway.proxy.rbac import AgentPrincipal
@@ -29,10 +29,6 @@ from mcp_gateway.telemetry import record_tool_call_span
 current_principal: contextvars.ContextVar[AgentPrincipal | None] = contextvars.ContextVar(
     "mcp_principal", default=None
 )
-current_request_info: contextvars.ContextVar[dict[str, str | None] | None] = contextvars.ContextVar(
-    "mcp_request_info", default=None
-)
-
 
 class GatewayServer:
     def __init__(
@@ -64,23 +60,19 @@ class GatewayServer:
             name = params.name
             arguments = params.arguments or {}
             principal = current_principal.get()
-            info = current_request_info.get() or {"ip": None, "user_agent": None}
             if principal is None:
                 return _error_result("unauthenticated")
 
             started = time.perf_counter()
-            outcome = await self.gatekeeper.call_tool(principal, info, name, arguments)
+            outcome = await self.gatekeeper.call_tool(principal, name, arguments)
             latency_ms = int((time.perf_counter() - started) * 1000)
 
-            async with self.db_factory() as db:
-                await self._record_call_audit(
-                    db,
-                    principal,
-                    info,
-                    outcome,
-                    arguments=arguments,
-                    latency_ms=latency_ms,
-                )
+            await self._record_call_audit(
+                principal,
+                outcome,
+                arguments=arguments,
+                latency_ms=latency_ms,
+            )
             return outcome.result
 
         self.server = Server(
@@ -92,9 +84,7 @@ class GatewayServer:
 
     async def _record_call_audit(
         self,
-        db: Any,
         principal: AgentPrincipal,
-        info: dict[str, str | None],
         outcome: ToolCallOutcome,
         *,
         arguments: dict[str, Any],
@@ -106,14 +96,6 @@ class GatewayServer:
             operation, status = "tool_call_unavailable", "error"
         else:
             operation, status = "tool_call", outcome.status
-        ctx = AuditContext(
-            actor_type="agent",
-            actor_id=str(principal.agent_id),
-            actor_name=principal.agent_name,
-            ip=info.get("ip"),
-            user_agent=info.get("user_agent"),
-            mcp_session_id=info.get("mcp_session_id"),
-        )
         mcp_name = None
         ws_label = str(principal.workspace_id or "")
         mcp_label = ""
@@ -141,7 +123,6 @@ class GatewayServer:
         )
 
         await record_audit(
-            ctx=ctx,
             operation=operation,
             status=status,
             reason=outcome.reason,

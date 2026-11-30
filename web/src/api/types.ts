@@ -501,9 +501,15 @@ export interface ConfigEntryOut {
   effective_value?: unknown | null;
   type: "string" | "int" | "float" | "bool" | "enum" | "string_list";
   section: string;
+  section_label: string;
   description: string;
+  label: string;
+  order: number;
+  wizard_group: string | null;
+  visible_when: { key: string; equals: string } | null;
   secret: boolean;
   restart_required: boolean;
+  optional?: boolean;
   ui_hidden: boolean;
   pending_restart?: boolean;
   choices: string[] | null;
@@ -520,6 +526,8 @@ export interface ConfigEntryOut {
 export interface ConfigListOut {
   revision: number;
   sections: string[];
+  section_labels: Record<string, string>;
+  wizard_groups: string[];
   entries: ConfigEntryOut[];
 }
 

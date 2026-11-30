@@ -15,11 +15,40 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 # ``details`` payloads are capped so a misbehaving caller cannot bloat a row.
 MAX_DETAILS_BYTES = 100_000
+
+SummaryKind = Literal[
+    "generic",
+    "raw",
+    "tool_call",
+    "tool_failure",
+    "login",
+    "approval_request",
+    "approval_decision",
+    "cache_flush",
+    "skill_index",
+    "skill_file",
+    "catalog_entry",
+    "mcp_operation",
+    "setting_update",
+]
+
+SUMMARY_KINDS: frozenset[str] = frozenset(SummaryKind.__args__)
+
+
+@dataclass(frozen=True)
+class SummarySpec:
+    """Display rule owned by an audit event, not by the audit viewer."""
+
+    kind: SummaryKind = "generic"
+    subject: str | None = None
+    name_keys: tuple[str, ...] = ()
+    verb: str | None = None
 
 
 @dataclass(frozen=True)
@@ -30,6 +59,7 @@ class EventSpec:
     category: str
     action: str
     object_type: str
+    summary: SummarySpec | None = None
 
 
 DATASETS: dict[str, EventSpec] = {
@@ -129,6 +159,123 @@ DATASETS: dict[str, EventSpec] = {
     "trusted_ca_deleted": EventSpec(
         "configuration_change", "configuration", "delete", "trusted_ca"
     ),
+    # Hosted skill catalogs
+    "skill_catalog_created": EventSpec(
+        "skill_catalog_change", "configuration", "create", "skill_catalog"
+    ),
+    "skill_catalog_updated": EventSpec(
+        "skill_catalog_change", "configuration", "update", "skill_catalog"
+    ),
+    "skill_catalog_deleted": EventSpec(
+        "skill_catalog_change", "configuration", "delete", "skill_catalog"
+    ),
+    "skill_catalog_token_rotated": EventSpec(
+        "skill_catalog_change", "configuration", "rotate_token", "skill_catalog"
+    ),
+    "skill_catalog_reloaded": EventSpec(
+        "skill_catalog_change", "configuration", "reload", "skill_catalog"
+    ),
+    "skill_catalog_index_served": EventSpec(
+        "skill_catalog_activity", "operations", "serve_index", "skill_catalog"
+    ),
+    "skill_catalog_file_served": EventSpec(
+        "skill_catalog_activity", "operations", "serve_file", "skill_catalog"
+    ),
+}
+
+# Operations whose display text cannot be derived from object_type + action
+# alone. This stays next to DATASETS so one registry owns the operation's
+# write-side and viewer-side behavior.
+_SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
+    "tool_call": SummarySpec(kind="tool_call", subject="tool", name_keys=("tool",)),
+    "tool_call_denied": SummarySpec(
+        kind="tool_failure", subject="tool", name_keys=("tool",)
+    ),
+    "tool_call_unavailable": SummarySpec(
+        kind="tool_failure", subject="tool", name_keys=("tool",)
+    ),
+    "admin_login": SummarySpec(kind="login", subject="admin user", verb="logged in"),
+    "admin_login_failed": SummarySpec(
+        kind="login", subject="admin user", verb="failed login"
+    ),
+    "admin_logout": SummarySpec(kind="login", subject="admin user", verb="logged out"),
+    "admin_bootstrapped": SummarySpec(
+        kind="login", subject="admin user", verb="bootstrap complete"
+    ),
+    "user_login": SummarySpec(kind="login", subject="user", verb="logged in"),
+    "user_login_failed": SummarySpec(kind="login", subject="user", verb="failed login"),
+    "user_logout": SummarySpec(kind="login", subject="user", verb="logged out"),
+    "tool_approval_requested": SummarySpec(
+        kind="approval_request", subject="approval", name_keys=("tool",)
+    ),
+    "tool_approval_approved": SummarySpec(
+        kind="approval_decision", subject="tool approval"
+    ),
+    "tool_approval_rejected": SummarySpec(
+        kind="approval_decision", subject="tool approval"
+    ),
+    "cache_flushed": SummarySpec(kind="cache_flush", subject="tool cache"),
+    "setting_updated": SummarySpec(
+        kind="setting_update", subject="setting", name_keys=("setting_key", "object_name")
+    ),
+    "config_updated": SummarySpec(kind="raw"),
+    "config_secret_rotated": SummarySpec(kind="raw"),
+    "config_reloaded": SummarySpec(kind="raw"),
+    "setup_completed": SummarySpec(kind="raw"),
+    "connect": SummarySpec(kind="raw"),
+    "test": SummarySpec(kind="raw"),
+    "preflight": SummarySpec(kind="raw"),
+    "mcp_preflight": SummarySpec(
+        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
+    ),
+    "mcp_tested": SummarySpec(kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)),
+    "mcp_reconnected": SummarySpec(
+        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
+    ),
+    "mcp_image_pulled": SummarySpec(
+        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
+    ),
+    "catalog_entry_created": SummarySpec(
+        kind="catalog_entry", subject="catalog entry", name_keys=("catalog_key", "object_name")
+    ),
+    "catalog_entry_updated": SummarySpec(
+        kind="catalog_entry", subject="catalog entry", name_keys=("catalog_key", "object_name")
+    ),
+    "catalog_entry_deleted": SummarySpec(
+        kind="catalog_entry", subject="catalog entry", name_keys=("catalog_key", "object_name")
+    ),
+    "trusted_ca_created": SummarySpec(
+        kind="generic", subject="trusted CA", name_keys=("ca_name", "object_name")
+    ),
+    "trusted_ca_deleted": SummarySpec(
+        kind="generic", subject="trusted CA", name_keys=("ca_name", "object_name")
+    ),
+    "skill_catalog_created": SummarySpec(
+        kind="generic", subject="skill catalog", name_keys=("name", "skill_name", "object_name")
+    ),
+    "skill_catalog_updated": SummarySpec(
+        kind="generic", subject="skill catalog", name_keys=("name", "skill_name", "object_name")
+    ),
+    "skill_catalog_deleted": SummarySpec(
+        kind="generic", subject="skill catalog", name_keys=("name", "skill_name", "object_name")
+    ),
+    "skill_catalog_token_rotated": SummarySpec(
+        kind="generic", subject="skill catalog", name_keys=("name", "skill_name", "object_name")
+    ),
+    "skill_catalog_reloaded": SummarySpec(
+        kind="generic", subject="skill catalog", name_keys=("name", "skill_name", "object_name")
+    ),
+    "skill_catalog_index_served": SummarySpec(
+        kind="skill_index", subject="skill catalog", name_keys=("name", "skill_name")
+    ),
+    "skill_catalog_file_served": SummarySpec(
+        kind="skill_file", subject="skill catalog", name_keys=("name", "skill_name")
+    ),
+}
+
+DATASETS = {
+    operation: replace(spec, summary=_SUMMARY_OVERRIDES.get(operation, spec.summary))
+    for operation, spec in DATASETS.items()
 }
 
 
@@ -137,6 +284,211 @@ def spec_for(operation: str) -> EventSpec:
     return DATASETS.get(
         operation, EventSpec("unknown", "unknown", operation or "unknown", "unknown")
     )
+
+
+_SUBJECT_LABELS = {
+    "admin_user": "admin user",
+    "user": "user",
+    "agent": "agent",
+    "group": "group",
+    "policy": "policy",
+    "workspace": "workspace",
+    "mcp": "MCP",
+    "tool": "tool",
+    "skill_catalog": "skill catalog",
+    "catalog_entry": "catalog entry",
+    "trusted_ca": "trusted CA",
+    "setting": "setting",
+    "config": "config",
+    "secret": "secret",
+    "setup": "setup",
+    "approval": "approval",
+}
+
+_NAME_KEYS = {
+    "admin_user": ("object_name", "username"),
+    "user": ("object_name", "username"),
+    "agent": ("agent_name", "object_name"),
+    "group": ("group_name", "object_name"),
+    "policy": ("policy_name", "object_name"),
+    "workspace": ("workspace_name", "object_name"),
+    "mcp": ("mcp_name",),
+    "tool": ("tool", "object_name"),
+    "setting": ("setting_key", "object_name"),
+}
+
+_ACTION_VERBS = {
+    "approve": "approved",
+    "add_member": "member added",
+    "bootstrap": "bootstrap complete",
+    "call": "called",
+    "complete": "completed",
+    "connect": "connected",
+    "create": "created",
+    "deny": "denied",
+    "delete": "deleted",
+    "flush": "flushed",
+    "login": "logged in",
+    "logout": "logged out",
+    "pull_image": "image pulled",
+    "reconnect": "reconnected",
+    "reject": "rejected",
+    "reload": "reloaded",
+    "remove_member": "member removed",
+    "request": "requested",
+    "rotate": "rotated",
+    "rotate_key": "key rotated",
+    "rotate_token": "token rotated",
+    "serve_file": "served file",
+    "serve_index": "served index",
+    "share_group": "group shared",
+    "transfer_ownership": "ownership transferred",
+    "unavailable": "unavailable",
+    "unshare_group": "group unshared",
+    "update": "updated",
+    "update_member": "member updated",
+    "update_permissions": "permissions updated",
+}
+
+
+def summary_for(spec: EventSpec) -> SummarySpec:
+    """Return the display rule for an event, deriving the common case."""
+    if spec.summary is not None:
+        return spec.summary
+    if spec.object_type == "unknown":
+        return SummarySpec(kind="raw")
+    return SummarySpec(
+        kind="generic",
+        subject=_SUBJECT_LABELS.get(spec.object_type, spec.object_type.replace("_", " ")),
+        name_keys=_NAME_KEYS.get(spec.object_type, ()),
+        verb=_ACTION_VERBS.get(spec.action, spec.action.replace("_", " ")),
+    )
+
+
+def parse_details(raw: str | Mapping[str, Any] | None) -> dict[str, Any]:
+    """Parse the ClickHouse ``details`` column into a dict, tolerating bad JSON."""
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _first_value(
+    row: Mapping[str, Any], det: Mapping[str, Any], keys: tuple[str, ...]
+) -> str | None:
+    """Resolve the first non-empty display value from typed columns or details."""
+    for key in keys:
+        for source in (row, det):
+            value = source.get(key)
+            if value is not None and value != "":
+                return str(value)
+    return None
+
+
+def _actor_label(row: Mapping[str, Any], det: Mapping[str, Any]) -> str:
+    actor = str(row.get("actor_type") or "")
+    name = row.get("actor_name") or det.get("actor_name")
+    if isinstance(name, str) and name:
+        return name
+    return actor
+
+
+def _tool_target(row: Mapping[str, Any], det: Mapping[str, Any]) -> str:
+    mcp = _first_value(row, det, ("mcp_name",)) or ""
+    tool = _first_value(row, det, ("tool",)) or ""
+    return (f"{mcp} / {tool}" if mcp or tool else "tool").strip(" /")
+
+
+def summarize_audit_row(row: Mapping[str, Any]) -> str:
+    """Render an audit row using the operation's registered display rule."""
+    operation = str(row.get("operation") or "")
+    spec = spec_for(operation)
+    summary = summary_for(spec)
+    det = parse_details(row.get("details"))
+    actor = _actor_label(row, det)
+    verb = summary.verb or _ACTION_VERBS.get(spec.action, spec.action.replace("_", " "))
+    name = _first_value(row, det, summary.name_keys)
+
+    if summary.kind == "raw":
+        return f"{actor}: {operation.replace('_', ' ')}"
+
+    if summary.kind == "tool_call":
+        latency = row.get("duration_ms")
+        if latency is None:
+            latency = det.get("duration_ms")
+        ms = f" ({latency} ms)" if isinstance(latency, int) else ""
+        cache_note = " (cached)" if det.get("cached") else ""
+        return f"{actor} called {_tool_target(row, det)}{ms}{cache_note}"
+
+    if summary.kind == "tool_failure":
+        why = f" — {row.get('reason')}" if row.get("reason") else ""
+        failed = verb == "denied"
+        outcome = "was denied" if failed else "could not reach"
+        return f"{actor} {outcome} {_tool_target(row, det)}{why}"
+
+    if summary.kind == "login":
+        username = _first_value(row, det, ("object_name", "username"))
+        if verb == "failed login":
+            return f"{actor}: failed login for {username!r}"
+        if verb == "logged in":
+            return f"{actor}: {username} logged in"
+        if verb == "logged out":
+            return f"{actor} logged out"
+        if verb == "bootstrap complete":
+            return f"{actor}: bootstrap complete — created admin {username}"
+        return f"{actor}: {verb}"
+
+    if summary.kind == "approval_request":
+        tool = name or "tool"
+        mcp = _first_value(row, det, ("mcp_name",))
+        target = f"{mcp} / {tool}" if mcp else tool
+        return f"{actor} requested approval for {target}"
+
+    if summary.kind == "approval_decision":
+        return f"{actor}: {summary.subject or 'approval'} {verb}"
+
+    if summary.kind == "cache_flush":
+        cleared = det.get("cache_entries")
+        n = f" ({cleared} entries)" if isinstance(cleared, int) else ""
+        return f"{actor} flushed the tool cache{n}"
+
+    if summary.kind == "setting_update":
+        return (
+            f"{actor}: updated setting {name}" if name else f"{actor}: updated a setting"
+        )
+
+    if summary.kind == "skill_index":
+        subject = f"skill catalog {name}" if name else "skill catalog"
+        count = det.get("skill_count")
+        note = f" ({count} skills)" if isinstance(count, int) else ""
+        return f"{actor} served {subject} index{note}"
+
+    if summary.kind == "skill_file":
+        subject = f"skill catalog {name}" if name else "skill catalog"
+        file_path = det.get("file_path")
+        target = f" {file_path}" if file_path else ""
+        return f"{actor} served {subject} file{target}"
+
+    if summary.kind == "catalog_entry":
+        key = name or "entry"
+        entry_name = _first_value(row, det, ("name",))
+        subject = f"{entry_name} ({key})" if entry_name else key
+        return f"{actor}: catalog entry {subject} — {verb}"
+
+    if summary.kind == "mcp_operation":
+        label = summary.subject or "MCP"
+        subject = f"{label} {name}" if name else f"{label} MCP"
+        return f"{actor}: {subject} — {verb}"
+
+    subject = summary.subject or spec.object_type.replace("_", " ")
+    if name:
+        subject = f"{subject} {name}"
+    return f"{actor}: {subject} — {verb}"
 
 
 def severity_for(status: str) -> str:
@@ -281,6 +633,14 @@ def _object_identity(
         name = det.get("workspace_name")
         return (
             str(workspace_id) if workspace_id is not None else None,
+            str(name) if name else None,
+        )
+
+    if spec.object_type == "skill_catalog":
+        catalog_id = det.get("skill_catalog_id")
+        name = det.get("name") or det.get("skill_name")
+        return (
+            str(catalog_id) if catalog_id is not None else None,
             str(name) if name else None,
         )
 

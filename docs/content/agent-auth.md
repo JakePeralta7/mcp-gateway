@@ -1,7 +1,16 @@
+---
+title: "Agent authentication"
+section: "Security"
+order: 16
+---
+
 # Agent authentication
 
 Agents connect to `/mcp/{agent_guid}` and authenticate on every request. Two
-modes are supported, selected with `agent_auth_mode`.
+modes are supported, selected with `agent_auth_mode`. Per-agent identity types
+and their strategies are registered in `auth/registry.py`; an unknown
+`auth_type` now fails fast instead of silently using API keys, and
+`scripts/check_architecture.py --auth` verifies registry coverage.
 
 ## API keys (default)
 

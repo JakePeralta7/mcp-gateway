@@ -1,3 +1,9 @@
+---
+title: "Observability"
+section: "Operations"
+order: 10
+---
+
 # Observability
 
 The gateway exposes Prometheus metrics and exports OpenTelemetry traces. Both
@@ -80,6 +86,20 @@ metrics above, so all series appear on `/metrics`. Custom helpers in
 The resource carries `service.name`, `service.version` and
 `deployment.environment`. Trace ids are also attached to structured logs
 (`trace_id` audit column) and propagated through HTTPX outbound calls.
+
+Every HTTP request — admin API or agent `/mcp/{guid}` — carries one
+request-scoped audit context. Middleware captures client IP, user agent, trace
+id and MCP session id from the ASGI scope; authentication (or the public
+skill-catalog token / HITL approval entry point) binds the actor onto that same
+context. Audit call sites supply only operation-specific fields, so identity
+columns cannot drift between the API and MCP paths.
+
+Each operation is registered once in `mcp_gateway.audit.schema.DATASETS`: the
+dataset/category/action/object facets, object identity promotion, and viewer
+summary all come from that same `EventSpec`. The viewer no longer branches on
+operation prefixes, and `scripts/check_architecture.py --audit` fails when a
+call site records an unregistered operation or a registered operation has no
+summary path.
 
 ## Logs
 

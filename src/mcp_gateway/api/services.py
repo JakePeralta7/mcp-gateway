@@ -1,7 +1,7 @@
 """Shared service helpers for the admin and user-facing API routers.
 
 These functions were extracted from the individual routers so serialization,
-audit-context construction and membership mutations have a single definition.
+audit recording and membership mutations have a single definition.
 """
 
 from __future__ import annotations
@@ -26,19 +26,11 @@ from mcp_gateway.mcps.catalog import entry_config, get_catalog
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerConfig, ContainerStartFailed
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 
 def get_manager(request: Request) -> McpManager:
     return request.app.state.manager
-
-
-def audit_ctx(request: Request, actor_type: str, actor_id: str | None) -> AuditContext:
-    return AuditContext.from_request(request, actor_type=actor_type, actor_id=actor_id)
-
-
-def admin_audit_ctx(request: Request) -> AuditContext:
-    return audit_ctx(request, "admin", str(getattr(request.state, "admin_user_id", None)))
 
 
 async def commit_refresh(db: AsyncSession, obj: object) -> None:
@@ -362,8 +354,6 @@ async def add_workspace_member_and_audit(
     workspace_id: int,
     user_id: int,
     role: str,
-    *,
-    ctx: AuditContext,
 ) -> WorkspaceMemberOut:
     user = await db.get(User, user_id)
     if user is None:
@@ -379,7 +369,6 @@ async def add_workspace_member_and_audit(
     await commit_refresh(db, member)
 
     await record_audit(
-        ctx=ctx,
         operation="workspace_member_added",
         workspace_id=workspace_id,
         details=details(
@@ -395,15 +384,12 @@ async def update_workspace_member_and_audit(
     member: WorkspaceMember,
     user: User,
     role: str,
-    *,
-    ctx: AuditContext,
 ) -> WorkspaceMemberOut:
     previous_role = member.role
     member.role = role
     await commit_refresh(db, member)
 
     await record_audit(
-        ctx=ctx,
         operation="workspace_member_updated",
         workspace_id=workspace_id,
         details=details(
@@ -423,14 +409,11 @@ async def remove_workspace_member_and_audit(
     user_id: int,
     member: WorkspaceMember,
     user: User | None,
-    *,
-    ctx: AuditContext,
 ) -> None:
     await db.delete(member)
     await db.commit()
 
     await record_audit(
-        ctx=ctx,
         operation="workspace_member_removed",
         workspace_id=workspace_id,
         details=details(

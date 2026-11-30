@@ -83,39 +83,49 @@ def test_init_db_migrates_and_seeds_from_empty() -> None:
     assert asyncio.run(run()) == 1
 
 
-def test_upgrade_from_0002_preserves_data() -> None:
-    async def run() -> tuple[str, int, int]:
+def test_skill_catalog_entries_cascade_on_workspace_delete() -> None:
+    async def run() -> tuple[int, int]:
         await _drop_schema()
         async with _eng().connect() as conn:
-            await conn.run_sync(_upgrade, "0002")
+            await conn.run_sync(_upgrade)
         async with _eng().begin() as conn:
             await conn.execute(
                 text(
-                    "INSERT INTO workspaces (name, slug) VALUES ('Upgrade test', 'upgrade-test')"
+                    "INSERT INTO workspaces (name, slug) "
+                    "VALUES ('Cascade upgrade', 'cascade-upgrade')"
                 )
             )
+            workspace_id = (
+                await conn.execute(text("SELECT id FROM workspaces WHERE slug = 'cascade-upgrade'"))
+            ).scalar_one()
             await conn.execute(
-                text(
-                    "INSERT INTO app_settings (key, value) VALUES ('rbac_cache_ttl', '120')"
-                )
+                text("""
+                    INSERT INTO skill_catalog_entries
+                        (workspace_id, is_global, name, description, manifest,
+                         catalog_token, version, revision)
+                    VALUES
+                        (:workspace_id, false, 'local', 'local', 'manifest',
+                         'local-token', 'v1', 1),
+                        (:workspace_id, true, 'global', 'global', 'manifest',
+                         'global-token', 'v1', 1)
+                """),
+                {"workspace_id": workspace_id},
             )
+        async with _eng().begin() as conn:
+            await conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace_id})
         async with _eng().connect() as conn:
-            await conn.run_sync(_upgrade)
-        async with _eng().connect() as conn:
-            workspace = (
-                await conn.execute(text("SELECT slug FROM workspaces WHERE name = 'Upgrade test'"))
-            ).scalar_one()
-            ttl = (
+            entries = (
                 await conn.execute(
-                    text("SELECT value FROM app_config WHERE key = 'rbac_cache_ttl'")
+                    text("SELECT count(*) FROM skill_catalog_entries WHERE workspace_id = :id"),
+                    {"id": workspace_id},
                 )
             ).scalar_one()
-            revision = (
-                await conn.execute(text("SELECT revision FROM config_state WHERE id = 1"))
+            files = (
+                await conn.execute(text("SELECT count(*) FROM skill_catalog_files"))
             ).scalar_one()
-        return workspace, ttl, revision
+        return int(entries), int(files)
 
-    assert asyncio.run(run()) == ("upgrade-test", 120, 1)
+    assert asyncio.run(run()) == (0, 0)
 
 
 def test_migration_history_has_single_head() -> None:

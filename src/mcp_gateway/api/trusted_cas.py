@@ -16,7 +16,7 @@ from mcp_gateway.db.models import TrustedCA
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.ca_bundle import refresh_ca_bundle, set_gateway_ca_bundle
 from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/settings/trusted-cas",
@@ -111,9 +111,6 @@ async def create_trusted_ca(
     # Rewrite the CA bundle so future reconnects and OIDC calls trust the new CA.
     _apply_bundle(request, await refresh_ca_bundle(db))
     await record_audit(
-        ctx=AuditContext.from_request(
-            request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-        ),
         operation="trusted_ca_created",
         details=details(ca_id=ca.id, ca_name=ca.name, fingerprint=ca.fingerprint),
     )
@@ -156,9 +153,6 @@ async def delete_trusted_ca(
     # on their next reconnect, and OIDC calls stop trusting the removed CA.
     _apply_bundle(request, await refresh_ca_bundle(db))
     await record_audit(
-        ctx=AuditContext.from_request(
-            request, actor_type="admin", actor_id=str(request.state.admin_user_id)
-        ),
         operation="trusted_ca_deleted",
         details=details(ca_id=ca_id, ca_name=previous_name, fingerprint=fingerprint),
     )

@@ -20,7 +20,7 @@ from mcp_gateway.config_store import (
 )
 from mcp_gateway.db.models import AdminUser
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
@@ -80,7 +80,6 @@ async def complete_setup(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     await record_audit(
-        ctx=AuditContext.from_request(request, actor_type="admin", actor_id=actor),
         operation="setup_completed",
         details=details(revision=revision),
     )

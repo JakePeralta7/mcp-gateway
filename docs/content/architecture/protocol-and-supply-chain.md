@@ -1,3 +1,9 @@
+---
+title: "Protocol & supply chain"
+section: "Architecture"
+order: 7
+---
+
 # Protocol era and image supply chain
 
 ## MCP protocol era

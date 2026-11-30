@@ -22,7 +22,6 @@ from mcp_gateway.api.schemas.workspaces import (
 )
 from mcp_gateway.api.services import (
     add_workspace_member_and_audit,
-    audit_ctx,
     create_workspace_record,
     remove_workspace_member_and_audit,
     update_workspace_member_and_audit,
@@ -43,7 +42,7 @@ from mcp_gateway.db.models import (
     WorkspaceMember,
 )
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import AuditContext, details, record_audit
+from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(prefix="/api/workspaces", tags=["user-workspaces"])
 
@@ -68,13 +67,6 @@ async def _count_owners(db: AsyncSession, workspace_id: int) -> int:
     return len(rows)
 
 
-def _audit_ctx(request: Request, auth: AuthenticatedUser) -> AuditContext:
-    """Build the audit context for a user/admin-facing request."""
-    if auth.is_admin:
-        return audit_ctx(request, "admin", str(request.state.admin_user_id))
-    return audit_ctx(request, "user", str(auth.user.id) if auth.user else None)
-
-
 @router.post("", status_code=201, response_model=WorkspaceOut)
 async def create_my_workspace(
     body: WorkspaceIn,
@@ -94,7 +86,6 @@ async def create_my_workspace(
     await db.commit()
 
     await record_audit(
-        ctx=_audit_ctx(request, auth),
         operation="workspace_created",
         workspace_id=ws.id,
         details=details(
@@ -199,13 +190,7 @@ async def add_workspace_member(
     ):
         raise HTTPException(status_code=403, detail="only owners can grant the owner role")
 
-    return await add_workspace_member_and_audit(
-        db,
-        workspace_id,
-        body.user_id,
-        body.role,
-        ctx=_audit_ctx(request, auth),
-    )
+    return await add_workspace_member_and_audit(db, workspace_id, body.user_id, body.role)
 
 
 @router.patch("/{workspace_id}/members/{user_id}", response_model=WorkspaceMemberOut)
@@ -235,9 +220,7 @@ async def update_workspace_member(
     user = await db.get(User, user_id)
     assert user is not None
 
-    return await update_workspace_member_and_audit(
-        db, workspace_id, target, user, body.role, ctx=_audit_ctx(request, auth)
-    )
+    return await update_workspace_member_and_audit(db, workspace_id, target, user, body.role)
 
 
 @router.delete("/{workspace_id}/members/{user_id}", status_code=204)
@@ -264,9 +247,7 @@ async def remove_workspace_member(
         raise HTTPException(status_code=400, detail="cannot remove the last owner")
 
     user = await db.get(User, user_id)
-    await remove_workspace_member_and_audit(
-        db, workspace_id, user_id, target, user, ctx=_audit_ctx(request, auth)
-    )
+    await remove_workspace_member_and_audit(db, workspace_id, user_id, target, user)
 
 
 # --- Workspace ↔ Group sharing ---
@@ -318,7 +299,6 @@ async def share_workspace_group(
     await db.commit()
 
     await record_audit(
-        ctx=_audit_ctx(request, auth),
         operation="workspace_group_shared",
         workspace_id=workspace_id,
         details=details(
@@ -346,7 +326,6 @@ async def unshare_workspace_group(
     await db.commit()
 
     await record_audit(
-        ctx=_audit_ctx(request, auth),
         operation="workspace_group_unshared",
         workspace_id=workspace_id,
         details=details(
@@ -387,7 +366,6 @@ async def transfer_ownership(
     await db.commit()
 
     await record_audit(
-        ctx=_audit_ctx(request, auth),
         operation="workspace_ownership_transferred",
         workspace_id=workspace_id,
         details=details(workspace_id=workspace_id, new_owner_id=body.new_owner_id),

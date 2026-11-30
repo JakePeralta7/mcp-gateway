@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { listMyWorkspaces, listWorkspaces } from "../api/endpoints";
 import type { WorkspaceOut } from "../api/types";
 import { useMe } from "../api/hooks";
+import { QUERY_KEYS } from "../api/query-keys";
 
 const STORAGE_KEY = "mcp-gateway:workspace";
 
@@ -20,7 +21,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const isAdmin = me.data?.role === "admin";
 
   const { data, isLoading } = useQuery({
-    queryKey: isAdmin ? ["workspaces"] : ["workspaces", "me"],
+    queryKey: isAdmin ? QUERY_KEYS.workspaces : QUERY_KEYS.myWorkspaces,
     queryFn: isAdmin ? listWorkspaces : listMyWorkspaces,
     enabled: me.data != null,
   });

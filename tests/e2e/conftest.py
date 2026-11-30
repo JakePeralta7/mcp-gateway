@@ -167,6 +167,14 @@ async def _reset_db() -> None:
         )
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark every service-bound test so `pytest -m e2e` selects the whole suite."""
+    for item in items:
+        parts = item.path.parts
+        if "tests" in parts and "e2e" in parts:
+            item.add_marker(pytest.mark.e2e)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_db():
     configure_engine(_TEST_DB_URL, poolclass=NullPool)

@@ -17,6 +17,7 @@ from tests.e2e.conftest import bootstrap_and_login, create_workspace
 CREDENTIAL_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|KEY_ID|CREDENTIAL", re.I)
 
 EXPECTED_SECRETS = {
+    ("clickhouse", "CLICKHOUSE_PASSWORD"),
     ("forgejo", "FORGEJO_ACCESS_TOKEN"),
     ("github", "GITHUB_PERSONAL_ACCESS_TOKEN"),
     ("poznote", "POZNOTE_MCP_AUTH_TOKEN"),

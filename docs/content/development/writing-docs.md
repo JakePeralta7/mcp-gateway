@@ -1,3 +1,9 @@
+---
+title: "Writing docs"
+section: "Development"
+order: 27
+---
+
 # Writing docs
 
 These pages live in `docs/content/` as plain Markdown and are bundled into the
@@ -10,6 +16,7 @@ shell for anonymous visitors). There is no separate docs build or container.
 cd web
 pnpm dev          # docs live at http://127.0.0.1:5173/docs
 pnpm typecheck
+pnpm check:docs   # frontmatter, slugs, and generated nav
 pnpm build        # inlines the Markdown into web/dist
 ```
 
@@ -38,15 +45,27 @@ docs/content/
 
 ## Navigation
 
-Edit `web/src/docs/nav.ts` to add/reorder pages:
+Each Markdown file owns its sidebar metadata in frontmatter; there is no
+hand-maintained nav list:
 
-```ts
-{ slug: "section/page", title: "Page title", section: "Section name" }
+```markdown
+---
+title: "Page title"
+section: "Section name"
+order: 12
+---
+
+# Page title
 ```
 
-- `section` groups pages in the sidebar (empty = top-level overview link)
-- In development, a console warning fires if a Markdown file is missing from
-  nav or vice versa.
+- `title` is the sidebar/search title; `section` groups pages in the sidebar
+  (empty only for the overview page).
+- `order` is a unique integer across all pages and controls sidebar order.
+- `pnpm check:docs` fails on missing fields, duplicate slugs, duplicate
+  orders, and drift between the glob and the generated nav.
+
+The browser derives `DOCS_NAV`, section grouping, and the search index from the
+same frontmatter and strips the block before rendering.
 
 ## Linking
 
@@ -96,8 +115,6 @@ We loosely follow the [Diátaxis](https://diataxis.fr) framework:
 | Explanation | Understanding-oriented | `architecture/index.md`, `security/index.md` |
 
 Keep each page predominantly one type. Don't mix tutorials with reference tables.
-
-The dev server also warns about nav/page mismatches in the console.
 
 ## See also
 

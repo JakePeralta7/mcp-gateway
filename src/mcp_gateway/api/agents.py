@@ -13,7 +13,7 @@ from mcp_gateway.api.schemas.agents import (
     AgentOut,
     AgentPermissionPreview,
 )
-from mcp_gateway.api.services import admin_audit_ctx, agent_out, get_manager, load_policies
+from mcp_gateway.api.services import agent_out, get_manager, load_policies
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from mcp_gateway.db.models import Agent, Policy, Workspace
@@ -99,11 +99,9 @@ async def create_agent(
     agent = await _load_agent(db, agent.id)
     assert agent is not None
 
-    ctx = admin_audit_ctx(request)
     policy_ids = [p.id for p in agent.policies]
     policy_names = [p.name for p in agent.policies]
     await record_audit(
-        ctx=ctx,
         operation="agent_created",
         workspace_id=agent.workspace_id,
         details=details(
@@ -167,11 +165,9 @@ async def update_agent(
     agent = await _load_agent(db, agent.id)
     assert agent is not None
 
-    ctx = admin_audit_ctx(request)
     policy_ids = [p.id for p in agent.policies]
     policy_names = [p.name for p in agent.policies]
     await record_audit(
-        ctx=ctx,
         operation="agent_updated",
         workspace_id=agent.workspace_id,
         details=details(
@@ -205,7 +201,6 @@ async def delete_agent(
     await invalidate_grant_cache(agent_id)
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="agent_deleted",
         workspace_id=workspace_id,
         details=details(
@@ -236,7 +231,6 @@ async def rotate_key(
     assert agent is not None
 
     await record_audit(
-        ctx=admin_audit_ctx(request),
         operation="agent_key_rotated",
         workspace_id=agent.workspace_id,
         details=details(

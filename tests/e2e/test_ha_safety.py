@@ -15,7 +15,7 @@ from mcp_gateway.audit.spool import SpoolRelay
 from mcp_gateway.config_notifier import ResourceNotifier
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db import session as db_session
-from mcp_gateway.db.channels import CATALOG_CHANNEL, CONFIG_CHANNEL
+from mcp_gateway.db.revisioned import CATALOG_RESOURCE, CONFIG_RESOURCE
 from mcp_gateway.mcps import leases
 from mcp_gateway.mcps.catalog_store import catalog_store
 from tests.e2e.conftest import bootstrap_and_login, create_mcp, get_workspace
@@ -181,7 +181,7 @@ async def test_config_notifier_converges_on_remote_update() -> None:
             event.set()
 
     notifier = ResourceNotifier(
-        CONFIG_CHANNEL, "test-config", "SELECT revision FROM config_state WHERE id = 1"
+        CONFIG_RESOURCE.channel, "test-config", CONFIG_RESOURCE.revision_sql
     )
     notifier.subscribe(callback)
     await notifier.start(engine)
@@ -219,7 +219,7 @@ async def test_catalog_notifier_converges_on_remote_update() -> None:
             event.set()
 
     notifier = ResourceNotifier(
-        CATALOG_CHANNEL, "test-catalog", "SELECT revision FROM catalog_state WHERE id = 1"
+        CATALOG_RESOURCE.channel, "test-catalog", CATALOG_RESOURCE.revision_sql
     )
     notifier.subscribe(callback)
     await notifier.start(engine)
