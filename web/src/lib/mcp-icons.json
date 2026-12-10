@@ -5,6 +5,7 @@
   "fetch": "generic",
   "forgejo": "forgejo",
   "github": "github",
+  "huggingface": "generic",
   "memory": "generic",
   "playwright": "playwright",
   "poznote": "generic",

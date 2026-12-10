@@ -1,0 +1,31 @@
+key: huggingface
+name: Hugging Face
+description: "Hugging Face Hub (read-only): model, dataset and Space search and details, repo files/commits/refs, users, collections, and dataset-viewer rows."
+image: ghcr.io/jakeperalta7/huggingface-mcp:latest
+# Every tool is read-only, so the gateway tool cache may store results.
+# repo_id is a per-call argument (there is deliberately no HF_REPO): one MCP
+# serves many repos without reconnecting. Use a read-scoped token.
+env:
+  - name: HF_TOKEN
+    description: "Hugging Face access token (read-scoped); leave empty for anonymous access to public repositories"
+    required: false
+    secret: true
+  - name: HF_ENDPOINT
+    description: "Hub base URL (override for enterprise mirrors)"
+    required: false
+    default: "https://huggingface.co"
+  - name: HF_DATASETS_SERVER
+    description: "Dataset-viewer API base URL"
+    required: false
+    default: "https://datasets-server.huggingface.co"
+  - name: HF_MAX_ITEMS
+    description: "Hard cap on items returned by list, search and viewer-row calls"
+    required: false
+    default: "100"
+  - name: HF_MAX_FILE_BYTES
+    description: "Hard cap on bytes returned by read_repo_file"
+    required: false
+    default: "65536"
+tool_annotations:
+  default:
+    readOnlyHint: true
