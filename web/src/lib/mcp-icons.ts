@@ -35,6 +35,8 @@ export function getMcpIcon(key: string): McpIconName {
   if (k.includes("aws")) return "aws";
   if (k.includes("docker")) return "docker";
   if (k.includes("duckduckgo") || k.includes("ddg")) return "duckduckgo";
+  if (k.includes("searxng")) return "searxng";
+  if (k.includes("huggingface") || k.includes("hugging-face")) return "huggingface";
   if (k.includes("playwright")) return "playwright";
   if (k.includes("youtube")) return "youtube";
   if (k.includes("kubernetes") || k.includes("k8s")) return "kubernetes";

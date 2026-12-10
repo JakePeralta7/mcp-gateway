@@ -20,7 +20,16 @@ const errors = [];
 
 // Finite allowlist: these SVGs belong to the shared Ampy3 UI but are not used
 // by this app's Icon registry. Adding here is a reviewed policy change.
-const SHARED_ONLY_ICONS = new Set(["ampy3", "deezer", "jellyfin", "plex", "spotify", "ytmusic"]);
+const SHARED_ONLY_ICONS = new Set([
+  "ampy3",
+  "deezer",
+  "jellyfin",
+  "opencode",
+  "plex",
+  "spotify",
+  "ytmusic",
+  "zigbee2mqtt",
+]);
 
 function registryList(name) {
   const match = iconsSource.match(

@@ -17,7 +17,6 @@
 
 export const UI_ICONS = [
   "agent",
-  "approval",
   "audit",
   "cache",
   "database",
@@ -43,6 +42,7 @@ export const MCP_ICONS = [
   "github",
   "gitlab",
   "grafana",
+  "huggingface",
   "jira",
   "kafka",
   "keycloak",
@@ -57,6 +57,7 @@ export const MCP_ICONS = [
   "prometheus",
   "redis",
   "s3",
+  "searxng",
   "slack",
   "sqlite",
   "supabase",
