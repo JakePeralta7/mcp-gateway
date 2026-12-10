@@ -1,0 +1,39 @@
+key: searxng
+name: SearXNG
+description: "SearXNG metasearch: web, image, news and video search, autocomplete, and instance/engine discovery."
+image: ghcr.io/jakeperalta7/searxng-mcp:latest
+# SearXNG disables its JSON API by default: the instance must list `json` in
+# search.formats. Every tool is a read-only query, so the gateway tool cache may
+# store results (a short TTL bounds staleness as the web changes).
+env:
+  - name: SEARXNG_URL
+    description: "SearXNG instance base URL reachable from the MCP container (may include a subpath, e.g. https://searxng.example.com)"
+    required: true
+  - name: SEARXNG_API_TOKEN
+    description: "Bearer token for an instance behind an authenticating proxy"
+    required: false
+    secret: true
+  - name: SEARXNG_USER_AGENT
+    description: "HTTP User-Agent header (defaults to searxng-mcp/<version>)"
+    required: false
+  - name: SEARXNG_TIMEOUT
+    description: "HTTP request timeout in seconds"
+    required: false
+    default: "30"
+  - name: SEARXNG_TLS_INSECURE
+    description: "Disable TLS certificate verification for a trusted instance with a self-signed certificate (true/false)"
+    required: false
+    default: "false"
+  - name: SEARXNG_LANGUAGE
+    description: "Default search language when a call omits it (e.g. en)"
+    required: false
+  - name: SEARXNG_SAFESEARCH
+    description: "Default safe-search level (0/1/2) when a call omits it"
+    required: false
+  - name: SEARXNG_MAX_RESULTS
+    description: "Hard cap (1-100) on results returned by search"
+    required: false
+    default: "20"
+tool_annotations:
+  default:
+    readOnlyHint: true

@@ -9,6 +9,7 @@
   "playwright": "playwright",
   "poznote": "generic",
   "s3": "s3",
+  "searxng": "generic",
   "sequential-thinking": "generic",
   "time": "generic",
   "truenas": "truenas",

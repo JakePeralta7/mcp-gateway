@@ -130,7 +130,7 @@ Catalog entries are stored in Postgres and managed through `/api/admin/mcp-catal
 the UI lists available MCPs under **MCPs → Catalog** for adding to a workspace.
 The YAML files in
 `src/mcp_gateway/mcps/catalog_data/` (e.g. `memory`, `playwright`, `github`,
-`forgejo`, `s3`, `poznote`, `duckduckgo`, `fetch`, `sequential-thinking`,
+`forgejo`, `s3`, `poznote`, `duckduckgo`, `searxng`, `fetch`, `sequential-thinking`,
 `time`, `youtube-transcript`, `truenas`, `everything`) seed a fresh database
 once. Afterwards the DB is authoritative; deletions are tombstoned so seeded
 entries stay deleted.
