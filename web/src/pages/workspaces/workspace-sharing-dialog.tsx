@@ -19,7 +19,7 @@ import { Dialog } from "@ui";
 import { EmptyState } from "@ui";
 import { ApiErrorView } from "@ui";
 import { Field, Select } from "@ui";
-import { DataTable, Tabs, type Column } from "@ui";
+import { DataTable, TabItem, TabList, TabPanel, Tabs, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 
@@ -43,16 +43,18 @@ export function WorkspaceSharingDialog({
       maxWidth="max-w-3xl"
     >
       <div className="flex flex-col gap-4">
-        <Tabs
-          tabs={[
-            { id: "members", label: "Members" },
-            { id: "groups", label: "Groups" },
-          ]}
-          activeTab={tab}
-          onChange={(id) => setTab(id as Tab)}
-          label="Workspace access"
-        />
-        {tab === "members" ? <MembersTab workspace={workspace} /> : <GroupsTab workspace={workspace} />}
+        <Tabs activeTab={tab} onChange={(id) => setTab(id as Tab)}>
+          <TabList label="Workspace access">
+            <TabItem id="members">Members</TabItem>
+            <TabItem id="groups">Groups</TabItem>
+          </TabList>
+          <TabPanel id="members" keepMounted={false}>
+            <MembersTab workspace={workspace} />
+          </TabPanel>
+          <TabPanel id="groups" keepMounted={false}>
+            <GroupsTab workspace={workspace} />
+          </TabPanel>
+        </Tabs>
       </div>
     </Dialog>
   );
