@@ -179,6 +179,34 @@ def test_https_public_base_url_requires_secure_session_cookie(
             validate_config_snapshot(changes)
 
 
+@pytest.mark.parametrize(
+    "database,valid",
+    [
+        ("gateway", True),
+        ("gateway_test", True),
+        ("Gateway2", True),
+        ("_audit", True),
+        ("gateway.test", False),
+        ("gateway-test", False),
+        ("1gateway", False),
+        ("gateway; DROP DATABASE gateway", False),
+        ("gateway users", False),
+        ("", False),
+    ],
+)
+def test_clickhouse_database_must_be_plain_identifier(database: str, valid: bool) -> None:
+    if valid:
+        validate_config_snapshot({"clickhouse_database": database})
+    else:
+        with pytest.raises(ValueError, match="clickhouse_database"):
+            validate_config_snapshot({"clickhouse_database": database})
+
+
+def test_settings_reject_invalid_clickhouse_database() -> None:
+    with pytest.raises(ValidationError, match="clickhouse_database"):
+        Settings(_env_file=None, clickhouse_database="gateway; DROP DATABASE gateway")
+
+
 def test_settings_enforce_secure_cookie_behind_https() -> None:
     with pytest.raises(ValidationError, match="session_cookie_secure"):
         Settings(

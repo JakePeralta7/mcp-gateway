@@ -22,6 +22,13 @@ services:
     environment:
       CLICKHOUSE_DB: gateway
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      # Sets the default user's password on a FRESH volume only; the
+      # entrypoint ignores it once data exists. Unset/empty preserves the
+      # passwordless local-dev default. When set, match it with
+      # clickhouse_user/clickhouse_password in Settings (see
+      # docs/content/operations/database.md). This is the ClickHouse
+      # service's own variable, not gateway app config.
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
     ports:
       - "127.0.0.1:8123:8123"
     volumes:

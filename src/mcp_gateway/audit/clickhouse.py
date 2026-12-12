@@ -32,7 +32,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import clickhouse_connect
 from clickhouse_connect.driver.asyncclient import AsyncClient
@@ -145,14 +145,35 @@ _DDL = (
 )
 
 
-def _parse_url(url: str) -> dict[str, Any]:
-    """Parse http[s]://host:port into kwargs for clickhouse_connect.get_async_client."""
+def _parse_url(url: str, user: str = "", password: str = "") -> dict[str, Any]:
+    """Parse http[s]://[user:pass@]host:port into get_async_client kwargs.
+
+    Credentials embedded in the URL are honoured (they were silently dropped
+    before); the explicit ``user``/``password`` settings take precedence per
+    field. Empty user/password omit the kwargs entirely, leaving the driver's
+    server-default user ("default") and passwordless behaviour unchanged.
+    """
     parsed = urlparse(url)
-    return {
+    kwargs: dict[str, Any] = {
         "host": parsed.hostname or "localhost",
         "port": parsed.port or 8123,
         "secure": parsed.scheme == "https",
     }
+    resolved_user = user.strip() or (unquote(parsed.username) if parsed.username else "")
+    resolved_password = password or (unquote(parsed.password) if parsed.password else "")
+    if resolved_user:
+        kwargs["username"] = resolved_user
+    if resolved_password:
+        kwargs["password"] = resolved_password
+    return kwargs
+
+
+def _url_without_credentials(url: str) -> str:
+    """Scheme/host/port only, for log lines (the URL may embed a password)."""
+    parsed = urlparse(url)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 8123
+    return f"{parsed.scheme or 'http'}://{host}:{port}"
 
 
 class ClickHouseAuditWriter:
@@ -172,9 +193,13 @@ class ClickHouseAuditWriter:
         url: str,
         database: str,
         spool_path: Path,
+        user: str = "",
+        password: str = "",
     ) -> None:
         self._url = url
         self._database = database
+        self._user = user
+        self._password = password
         self._spool = SpoolRelay(spool_path)
         self._client: AsyncClient | None = None
         self._schema_ready = False
@@ -207,7 +232,7 @@ class ClickHouseAuditWriter:
         connect_kwargs: dict[str, Any] = {
             "connect_timeout": _HTTP_TIMEOUT_SECONDS,
             "send_receive_timeout": _HTTP_TIMEOUT_SECONDS,
-            **_parse_url(self._url),
+            **_parse_url(self._url, user=self._user, password=self._password),
         }
         bootstrap = await asyncio.wait_for(
             clickhouse_connect.get_async_client(**connect_kwargs),
@@ -244,7 +269,9 @@ class ClickHouseAuditWriter:
             logger.warning("clickhouse_audit_schema_failed", exc_info=True)
             raise
         self._schema_ready = True
-        logger.info("clickhouse_audit_table_ready", extra={"url": self._url})
+        logger.info(
+            "clickhouse_audit_table_ready", extra={"url": _url_without_credentials(self._url)}
+        )
 
     @staticmethod
     def _is_missing_database(exc: Exception) -> bool:

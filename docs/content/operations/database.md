@@ -68,29 +68,57 @@ the **complete tool-call arguments**, so treat ClickHouse as a sensitive store.
 
 The ad-hoc query API is admin-only and every statement is wrapped in a 1000-row
 cap, but application guards are not a substitute for database grants. In
-production, avoid the `default` account and create separate identities:
+production, avoid the `default` account. The gateway authenticates with one
+identity — `clickhouse_user` / `clickhouse_password` in Settings (empty user =
+the server default user, empty password = a passwordless account) — and that
+single identity currently serves schema bootstrap at startup, audit writes,
+spool-replay duplicate checks, and the admin audit viewer queries. Create the
+roles and grants below as a ClickHouse admin (replace the `<...-password>`
+placeholders; never commit real values):
 
 ```sql
-CREATE USER IF NOT EXISTS gateway_bootstrap;
-GRANT CREATE, ALTER ON gateway.* TO gateway_bootstrap;
+-- One-time provisioning / DDL identity.
+CREATE USER IF NOT EXISTS gateway_bootstrap
+  IDENTIFIED WITH sha256_password BY '<bootstrap-password>';
+GRANT CREATE DATABASE ON *.* TO gateway_bootstrap;
+GRANT CREATE, ALTER, INSERT, SELECT ON gateway.audit_logs TO gateway_bootstrap;
+GRANT SELECT ON system.columns TO gateway_bootstrap;
 
-CREATE USER IF NOT EXISTS gateway_writer;
-GRANT INSERT, SELECT ON gateway.audit_logs TO gateway_writer;
+-- Steady-state gateway identity: configure this pair in Settings
+-- (clickhouse_user=gateway_writer, clickhouse_password=<writer-password>).
+CREATE USER IF NOT EXISTS gateway_writer
+  IDENTIFIED WITH sha256_password BY '<writer-password>';
+GRANT CREATE DATABASE ON *.* TO gateway_writer;
+GRANT CREATE, ALTER, INSERT, SELECT ON gateway.audit_logs TO gateway_writer;
+GRANT SELECT ON system.columns TO gateway_writer;
 
-CREATE USER IF NOT EXISTS gateway_reader;
+-- Read-only identity for direct/BI access to audit_logs.
+CREATE USER IF NOT EXISTS gateway_reader
+  IDENTIFIED WITH sha256_password BY '<reader-password>';
 GRANT SELECT ON gateway.audit_logs TO gateway_reader;
 ```
 
-`gateway_bootstrap` is for one-time schema creation/upgrade only. Steady-state
-replicas need `INSERT` to write and `SELECT` on `id` to skip already-written rows
-when replaying spooled audit events; the audit viewer needs only `SELECT`.
-Neither steady-state role needs `ALTER`, `TRUNCATE`, `DROP`, or access to
-`system.*`. The gateway currently runs idempotent
-`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` during
-startup, so the boot identity still needs bootstrap rights until that schema
-bootstrap is moved to an explicit migration step. The shipped compose stack uses
-a single local account for simplicity; external deployments should map these
-roles through an authenticating proxy or per-identity ClickHouse credentials.
+Why the steady-state identity also carries DDL today: every replica, at
+startup and on relay recovery, runs `CREATE DATABASE IF NOT EXISTS`,
+`CREATE TABLE IF NOT EXISTS`, a `system.columns` lookup, and idempotent
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` — and replays spooled rows with a
+`SELECT ... WHERE id = ...` duplicate check before inserting. Until that
+schema bootstrap moves to an explicit migration step, the configured identity
+needs those grants or the writer stays degraded and spools to disk forever
+(fail-open, but no rows reach ClickHouse). No role above needs `TRUNCATE` or
+`DROP`. The gateway viewer shares the configured writer identity rather than
+`gateway_reader`; giving the viewer its own credential is future work, so on
+the gateway side the audit-query SQL guard (single read-only SELECT over the
+unqualified `audit_logs` table, dollar-quoted heredocs rejected) remains the
+boundary for ad-hoc queries.
+
+For a fresh Compose volume you can also set the `default` user's password via
+the host environment (`CLICKHOUSE_PASSWORD=... docker compose up -d`), which
+the shipped `compose.yaml` passes to the ClickHouse service only. The
+entrypoint applies it on first init only — existing volumes ignore it — and
+the gateway does not read it: set `clickhouse_password` in Settings to match.
+The shipped stack otherwise uses the passwordless local default bound to
+loopback; do not expose it beyond that.
 
 ## Test databases
 

@@ -99,6 +99,8 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "webhook_secret": "",
     "clickhouse_url": "http://clickhouse:8123",
     "clickhouse_database": "gateway",
+    "clickhouse_user": "",
+    "clickhouse_password": "",
     "audit_spool_dir": "/var/lib/mcp-gateway/spool",
     "environment": "development",
     "otel_exporter_otlp_endpoint": "",
@@ -736,6 +738,21 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "monitoring-audit",
         "ClickHouse database for audit logs.",
     ),
+    "clickhouse_user": _spec(
+        "clickhouse_user",
+        "string",
+        "monitoring-audit",
+        "ClickHouse user for audit logs (empty uses the server default user).",
+    ),
+    # Grouped with the audit settings so it is discoverable there, while still
+    # being stored write-only as a secret (like oidc_client_secret).
+    "clickhouse_password": _spec(
+        "clickhouse_password",
+        "string",
+        "monitoring-audit",
+        "ClickHouse password for audit logs (empty for a passwordless user).",
+        secret=True,
+    ),
     "audit_spool_dir": _spec(
         "audit_spool_dir",
         "string",
@@ -800,6 +817,8 @@ _WIZARD_METADATA: dict[str, tuple[str, int, dict[str, str] | None]] = {
     "oidc_ssl_verify": ("oidc", 7, _OAUTH_WHEN),
     "clickhouse_url": ("audit", 1, None),
     "clickhouse_database": ("audit", 2, None),
+    "clickhouse_user": ("audit", 3, None),
+    "clickhouse_password": ("secrets", 3, None),
     "oidc_client_secret": ("secrets", 1, _OAUTH_WHEN),
     "webhook_secret": ("secrets", 2, None),
 }

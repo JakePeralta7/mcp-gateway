@@ -271,6 +271,8 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             url=settings.clickhouse_url,
             database=settings.clickhouse_database,
             spool_path=Path(spool_dir) / f"mcp_gateway_audit_spool-{REPLICA_ID}.jsonl",
+            user=settings.clickhouse_user,
+            password=settings.clickhouse_password,
         )
         await ch_writer.init()
         set_writer(ch_writer)

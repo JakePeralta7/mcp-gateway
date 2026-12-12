@@ -8,6 +8,7 @@ variables are deliberately not read: the only out-of-band input is the
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,18 @@ def validate_config_snapshot(values: Mapping[str, Any]) -> None:
         raise ValueError(
             "mcp_gateway_network must not be a built-in network name "
             f"('none'/'bridge'/'host'/'default'), got {gateway_network!r}"
+        )
+
+    # clickhouse_database is interpolated into CREATE DATABASE as a bare
+    # identifier (it cannot be a bind parameter), so only a plain identifier
+    # is safe; anything else could break out of the statement.
+    database_name = value("clickhouse_database")
+    if not isinstance(database_name, str) or not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*", database_name
+    ):
+        raise ValueError(
+            "clickhouse_database must be a plain identifier "
+            f"(^[A-Za-z_][A-Za-z0-9_]*$), got {database_name!r}"
         )
 
     # An HTTPS public base URL with a non-Secure admin session cookie would
@@ -116,6 +129,12 @@ class Settings(BaseSettings):
     # --- ClickHouse (audit log store) ------------------------------------
     clickhouse_url: str = "http://clickhouse:8123"
     clickhouse_database: str = "gateway"
+    # Audit identity. Empty user means the server default user ("default")
+    # and empty password a passwordless account, preserving the local-dev
+    # behaviour; set both for a least-privilege production user
+    # (see operations/database.md). The password is a write-only secret.
+    clickhouse_user: str = ""
+    clickhouse_password: str = ""
     # Directory for the fail-open audit spool (JSONL file written when
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.

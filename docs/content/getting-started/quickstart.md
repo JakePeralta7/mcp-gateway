@@ -64,8 +64,9 @@ Open **Settings** and review the sections. At minimum set:
 
 - **Auth**: `agent_auth_mode` (`api_key` for local testing)
 - **OIDC**: `oidc_client_secret` (write-only) when using OIDC
-- **Audit**: `clickhouse_url` and `clickhouse_database` if they differ from the
-  Compose defaults
+- **Audit**: `clickhouse_url`, `clickhouse_database`, and
+  `clickhouse_user`/`clickhouse_password` if they differ from the Compose
+  defaults
 
 Changes are stored in Postgres and audited. Keys marked *restart required* are
 applied on the next app start.

@@ -212,7 +212,7 @@ _TABLE_REF = re.compile(
 # Only single-quoted strings are literals. Double quotes and backticks delimit
 # identifiers in ClickHouse; blanking them hid qualified table references from
 # the checks below.
-_STRING_LITERAL = re.compile(r"'(?:''|[^'])*'")
+_HEREDOC_OPENER = re.compile(r"\$[A-Za-z0-9_]*\$")
 _LIMIT = re.compile(r"\b(?:limit\s+\d+|offset\s+\d+)", re.IGNORECASE)
 _FORBIDDEN_CLAUSES = re.compile(
     r"\b(?:into\s+(?:outfile|dumpfile)|format|settings)\b", re.IGNORECASE
@@ -232,13 +232,70 @@ class AuditQueryRequest(BaseModel):
 def _without_string_literals(query: str) -> str:
     """Blank out single-quoted literals so keyword checks never fire on data.
 
-    Double-quoted and backtick-quoted identifiers stay visible so table and
-    function checks can inspect them. This is only a guard helper, not a SQL
-    parser: the query is still restricted to a single SELECT over one
-    unqualified table and executed with a read-only ClickHouse role (see the
+    The scan tokenizes the way ClickHouse lexes these forms (verified against
+    a server): inside a single-quoted string a backslash escapes the next
+    character and ``''`` is an escaped quote, so neither ends the literal a
+    scan might wrongly treat as code (or vice versa). Double/backtick-quoted
+    identifiers are copied verbatim (backslash-aware) so table and function
+    checks still see them, and a delimiter inside one cannot be mistaken for
+    a string opener.
+
+    Dollar-quoted heredocs (``$$...$$`` / ``$tag$...$tag$``) are rejected
+    outright wherever one opens outside a literal/identifier: a quote inside
+    a heredoc would otherwise let the scan blank out a real ``FROM
+    system.users`` (or ``url(...)``) that ClickHouse executes. Heredoc
+    markers inside a single-quoted literal are data, not heredoc syntax.
+
+    This is only a guard helper, not a SQL parser: the query is still
+    restricted to a single SELECT over one unqualified table and executed
+    as the gateway's least-privilege ClickHouse identity (see the
     operations docs).
     """
-    return _STRING_LITERAL.sub("''", query)
+    out: list[str] = []
+    index = 0
+    length = len(query)
+    while index < length:
+        char = query[index]
+        if char == "'":
+            index += 1
+            while index < length:
+                current = query[index]
+                if current == "\\":
+                    index += 2
+                    continue
+                if current == "'":
+                    if index + 1 < length and query[index + 1] == "'":
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                index += 1
+            out.append("''")
+            continue
+        if char in {'"', "`"}:
+            start = index
+            index += 1
+            while index < length:
+                current = query[index]
+                if current == "\\":
+                    index += 2
+                    continue
+                index += 1
+                if current == char:
+                    break
+            out.append(query[start:index])
+            continue
+        if char == "$" and _HEREDOC_OPENER.match(query, index):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "dollar-quoted string literals (heredocs) are not allowed; "
+                    "use single-quoted strings"
+                ),
+            )
+        out.append(char)
+        index += 1
+    return "".join(out)
 
 
 def _validated_query(raw: str) -> str:

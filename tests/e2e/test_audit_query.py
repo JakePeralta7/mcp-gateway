@@ -60,6 +60,13 @@ def test_query_allows_keyword_inside_string_literal(client: TestClient) -> None:
         "SELECT operation FROM audit_logs WHERE operation LIKE '%limit 10%'",
         # `//` inside a single-quoted literal is data, not a comment.
         "SELECT operation FROM audit_logs WHERE operation LIKE 'http://example.com'",
+        # Backslash-escaped quote: the `format` keyword stays inside the
+        # literal in ClickHouse too, so the scan must not end the string at \'.
+        r"SELECT operation FROM audit_logs WHERE operation LIKE '%it\'s format%'",
+        # Doubled quote is an escaped quote in ClickHouse, not a string end.
+        "SELECT operation FROM audit_logs WHERE operation LIKE '%it''s format%'",
+        # Heredoc markers inside a single-quoted literal are data, not syntax.
+        "SELECT operation FROM audit_logs WHERE operation LIKE '%$$%'",
     ):
         body = _query(client, sql)
         assert body["success"] is True
@@ -83,6 +90,14 @@ def test_query_allows_keyword_inside_string_literal(client: TestClient) -> None:
         "SELECT * FROM file('/etc/passwd')",
         "SELECT * FROM audit_logs FORMAT JSON",
         "INSERT INTO audit_logs (operation) VALUES ('x')",
+        # Dollar-quoted heredocs are rejected outright: a quote inside one
+        # previously hid `FROM system.users` from the scanner while
+        # ClickHouse executed it (verified bypass).
+        "SELECT $$'$$ FROM system.users --$$",
+        "SELECT $$'$$, name FROM system.users WHERE $$'$$ = $$'$$",
+        # Heredoc-wrapped url() argument.
+        "SELECT * FROM url($$http://example.com$$)",
+        "SELECT $tag$'x'$tag$ FROM system.users",
     ],
 )
 def test_query_rejects_unsafe_sql(client: TestClient, sql: str) -> None:

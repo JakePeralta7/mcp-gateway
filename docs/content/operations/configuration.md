@@ -143,7 +143,9 @@ reverse proxy.
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `clickhouse_url` | `http://clickhouse:8123` | ClickHouse HTTP endpoint for audit logs |
-| `clickhouse_database` | `gateway` | ClickHouse database for audit logs |
+| `clickhouse_database` | `gateway` | ClickHouse database for audit logs (plain identifier only) |
+| `clickhouse_user` | `""` | ClickHouse user for audit logs; empty uses the server default user |
+| `clickhouse_password` | `""` (secret) | ClickHouse password for audit logs; empty for a passwordless user |
 | `environment` | `development` | `deployment.environment` resource attribute |
 | `otel_exporter_otlp_endpoint` | `""` | OTLP collector URL; empty disables trace export (spans are dropped, no console exporter) |
 | `otel_exporter_otlp_protocol` | `grpc` | `grpc` or `http` |
