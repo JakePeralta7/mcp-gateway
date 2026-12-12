@@ -54,6 +54,19 @@ If ClickHouse is unavailable:
    long outage: the oldest rows are then dropped (loud log + metric).
 3. The app still boots (compose uses `service_started`, not
    `service_healthy`), and the audit viewer returns `503`.
+4. A failed insert opens a circuit breaker for 30 seconds: rows then spool
+   immediately without attempting ClickHouse (counted in
+   `gateway_audit_breaker_spooled_total`), and one half-open probe is allowed
+   after the window. An outage therefore costs at most one 5-second stall
+   per 30-second window, not one per row.
+
+At startup the writer also verifies the `audit_logs` schema against
+`system.columns` (names and types; TTL is handled separately). Missing
+columns are added automatically. A column whose type differs is never
+auto-modified (narrowing could destroy data): the writer logs
+`clickhouse_audit_schema_drift`, sets `gateway_audit_schema_drift_issues`,
+keeps serving reads, and spools writes until an operator fixes the type with
+`ALTER TABLE audit_logs MODIFY COLUMN ...`.
 
 By default there is no TTL: audit rows are retained forever. Set
 `audit_retention_days` (> 0) to apply a ClickHouse TTL at startup; returning it

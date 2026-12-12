@@ -74,10 +74,11 @@ class _FakeClient:
         if "SHOW CREATE" in sql:
             tail = "TTL ts + toIntervalDay(30)\n" if self._ttl_present else ""
             return _FakeResult([(f"CREATE TABLE audit_logs (...)\n{tail}",)])
-        # Pretend every column exists so _ensure_columns issues no ALTERs.
-        from mcp_gateway.audit.clickhouse import _COLUMN_DDL
+        # Pretend every column exists with its expected type so
+        # _ensure_columns issues no ALTERs and reports no drift.
+        from mcp_gateway.audit.clickhouse import _COLUMN_DDL, _column_type
 
-        return _FakeResult([(name,) for name in _COLUMN_DDL])
+        return _FakeResult([(name, _column_type(ddl)) for name, ddl in _COLUMN_DDL.items()])
 
     async def close(self) -> None:
         return None

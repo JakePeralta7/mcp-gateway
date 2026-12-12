@@ -12,6 +12,18 @@ Fail-open design:
   layer, but they do not bound DNS resolution (a stopped Docker container
   takes ~4s to NXDOMAIN), hence the outer ``wait_for`` is what actually
   guarantees bounded latency.
+* A failed insert stamps a circuit breaker: for ``_BREAKER_WINDOW_SECONDS``
+  further inserts spool immediately without attempting ClickHouse (counter
+  ``gateway_audit_breaker_spooled_total``), then one half-open probe is
+  allowed through. Worst-case request-path latency during an outage is thus
+  one ``_OP_TIMEOUT_SECONDS`` stall per breaker window, not one per row.
+* Schema ensure compares ``system.columns`` names/types against
+  ``_COLUMN_DDL`` (drift detection). Missing columns are auto-added;
+  type mismatches are a loud error state (``clickhouse_audit_schema_drift``
+  log + ``gateway_audit_schema_drift_issues`` gauge): reads keep working,
+  writes spool without attempting an insert that ClickHouse would reject,
+  until an operator fixes the column type. Types are never auto-modified —
+  narrowing a column could destroy data.
 
 Multi-replica HA:
 
@@ -39,7 +51,12 @@ from clickhouse_connect.driver.asyncclient import AsyncClient
 
 from mcp_gateway.audit.schema import cap_details, normalize_event
 from mcp_gateway.audit.spool import SpoolRelay, canonical_uuid
-from mcp_gateway.metrics import record_audit_write, set_audit_spool_size
+from mcp_gateway.metrics import (
+    record_audit_breaker_spooled,
+    record_audit_write,
+    set_audit_schema_drift_issues,
+    set_audit_spool_size,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +73,18 @@ _HTTP_TIMEOUT_SECONDS = 3
 # Hard bound for any single ClickHouse operation (client creation, DDL,
 # insert, query). Fail-open requires a bounded worst case on the request path.
 _OP_TIMEOUT_SECONDS = 5
+
+# How long after a failed insert the circuit breaker fast-fails to the spool
+# without attempting ClickHouse. Instance-overridable (``_breaker_window``)
+# for tests; the relay tick has the same cadence, so a spool drain is the
+# natural half-open probe.
+_BREAKER_WINDOW_SECONDS = 30
+
+# Bound for client ``close()`` calls: cleanup must never hang shutdown (or a
+# relay tick invalidating a stale client). Shorter than the operation bound
+# because a close that takes seconds is already a wedged transport; the
+# socket is abandoned and garbage-collected rather than awaited.
+_CLOSE_TIMEOUT_SECONDS = 2
 
 # Column name -> DDL fragment. The same mapping drives CREATE (fresh installs)
 # and ALTER ... ADD COLUMN (upgrades), so the two can never drift.
@@ -137,6 +166,18 @@ def _ttl_ddl(retention_days: int) -> str | None:
 def _column_type(ddl: str) -> str:
     """Strip a DDL default expression, leaving the ClickHouse type."""
     return re.sub(r"\s+DEFAULT\s+.*$", "", ddl, flags=re.IGNORECASE)
+
+
+def _normalize_type(type_name: str) -> str:
+    """Canonical type string for drift comparison.
+
+    Whitespace-insensitive (ClickHouse renders ``DateTime64(3, 'UTC')`` with
+    a space after the comma), and the DateTime64 timezone parameter is
+    dropped: ``DateTime64(3)`` and ``DateTime64(3, 'UTC')`` store identically,
+    so a rendering difference there must not read as drift.
+    """
+    text = re.sub(r"\s+", "", str(type_name))
+    return re.sub(r",'(?:UTC|utc)'", "", text)
 
 
 def column_metadata() -> list[dict[str, str]]:
@@ -224,6 +265,20 @@ class ClickHouseAuditWriter:
         self._client: AsyncClient | None = None
         self._schema_ready = False
         self._relay_task: asyncio.Task[None] | None = None
+        # Schema drift detected at the last ensure (issue strings, see
+        # ``_ensure_columns``). ``_drift_blocking`` is True only for type
+        # mismatches, which gate writes to the spool; missing columns are
+        # auto-added and extra columns are harmless to explicit-column
+        # inserts, so neither blocks.
+        self.schema_drift: list[str] = []
+        self._drift_blocking = False
+        # Circuit breaker state. ``_clock``/``_breaker_window`` are instance
+        # attributes so tests can inject a fake clock instead of sleeping.
+        self._clock = time.monotonic
+        self._breaker_window = float(_BREAKER_WINDOW_SECONDS)
+        self._close_timeout = float(_CLOSE_TIMEOUT_SECONDS)
+        self._last_ch_failure_at: float | None = None
+        self._probe_in_flight = False
 
     async def init(self) -> None:
         """Connect to ClickHouse and create the audit_logs table if absent.
@@ -264,21 +319,51 @@ class ClickHouseAuditWriter:
                 timeout=_OP_TIMEOUT_SECONDS,
             )
         finally:
-            await bootstrap.close()
+            await self._close_client(bootstrap)
         self._client = await asyncio.wait_for(
             clickhouse_connect.get_async_client(database=self._database, **connect_kwargs),
             timeout=_OP_TIMEOUT_SECONDS,
         )
 
-    async def _ensure_schema(self) -> None:
-        """Create the audit_logs table; flips ``_schema_ready`` on success."""
+    async def _ensure_schema(self) -> list[str]:
+        """Create the audit_logs table; flips ``_schema_ready`` on success.
+
+        Returns the schema drift issues detected (also stored on
+        ``self.schema_drift``): empty on a fresh or perfectly matching
+        table. Type mismatches do not raise — the table exists and reads
+        keep working — but they set ``_drift_blocking`` so writes spool
+        until an operator fixes the column type.
+        """
         if self._schema_ready:
-            return
+            return list(self.schema_drift)
         if self._client is None:
             raise RuntimeError("ClickHouse client not initialised")
+        self.schema_drift = []
+        self._drift_blocking = False
         try:
             await asyncio.wait_for(self._client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
-            await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
+            issues = await asyncio.wait_for(
+                self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS
+            )
+            self.schema_drift = issues
+            self._drift_blocking = any(
+                issue.startswith("type_mismatch:") for issue in issues
+            )
+            set_audit_schema_drift_issues(len(issues))
+            if issues:
+                log = logger.error if self._drift_blocking else logger.warning
+                log(
+                    "clickhouse_audit_schema_drift",
+                    extra={
+                        "issues": issues,
+                        "hint": (
+                            "audit_logs differs from the expected schema; type "
+                            "mismatches spool writes (no auto-MODIFY — narrowing "
+                            "could destroy data) until fixed with ALTER TABLE "
+                            "audit_logs MODIFY COLUMN"
+                        ),
+                    },
+                )
             ttl_ddl = _ttl_ddl(self._retention_days)
             if ttl_ddl is not None:
                 await asyncio.wait_for(
@@ -318,6 +403,7 @@ class ClickHouseAuditWriter:
         logger.info(
             "clickhouse_audit_table_ready", extra={"url": _url_without_credentials(self._url)}
         )
+        return issues
 
     async def _table_has_ttl(self) -> bool:
         """Best-effort: True when SHOW CREATE TABLE contains a TTL clause."""
@@ -344,33 +430,64 @@ class ClickHouseAuditWriter:
             or "database does not exist" in text
         )
 
+    async def _close_client(self, client: AsyncClient | None) -> None:
+        """Close *client* best-effort, bounded so cleanup can never hang.
+
+        A close that outlives ``_close_timeout`` is a wedged transport; the
+        socket is abandoned (and GC'd) instead of blocking shutdown, a relay
+        tick, or client recreation.
+        """
+        if client is None:
+            return
+        try:
+            await asyncio.wait_for(client.close(), timeout=self._close_timeout)
+        except Exception:
+            logger.debug("clickhouse_audit_client_close_failed", exc_info=True)
+
     async def _invalidate_client(self) -> None:
         """Discard a client bound to a missing database so it can be recreated."""
         client, self._client = self._client, None
         self._schema_ready = False
-        if client is not None:
-            try:
-                await client.close()
-            except Exception:
-                logger.debug("clickhouse_audit_client_close_failed", exc_info=True)
+        await self._close_client(client)
 
-    async def _ensure_columns(self) -> None:
-        """Add envelope columns missing from an older audit_logs table."""
+    async def _ensure_columns(self) -> list[str]:
+        """Reconcile audit_logs columns against ``_COLUMN_DDL``; return drift.
+
+        Compares ``system.columns`` names *and types* (never TTL — retention
+        is applied separately). Missing columns are auto-added (the historic
+        upgrade path) and reported as ``missing_column:<name>``; type
+        mismatches are reported as ``type_mismatch:<name> expected=...
+        actual=...`` and never auto-modified; columns present in the table
+        but not in the expected schema are ``extra_column:<name>`` (harmless:
+        inserts name their columns explicitly).
+        """
         if self._client is None:
             raise RuntimeError("ClickHouse client not initialised")
         result = await self._client.query(
-            "SELECT name FROM system.columns "
+            "SELECT name, type FROM system.columns "
             "WHERE database = {db:String} AND table = 'audit_logs'",
             parameters={"db": self._database},
         )
-        existing = {row[0] for row in result.result_rows}
+        existing = {row[0]: row[1] for row in result.result_rows if row}
+        issues: list[str] = []
         for name, ddl in _COLUMN_DDL.items():
-            if name in existing:
+            if name not in existing:
+                await self._client.command(
+                    f"ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS {name} {ddl}"
+                )
+                logger.info("clickhouse_audit_column_added", extra={"column": name})
+                issues.append(f"missing_column:{name}")
                 continue
-            await self._client.command(
-                f"ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS {name} {ddl}"
-            )
-            logger.info("clickhouse_audit_column_added", extra={"column": name})
+            expected = _normalize_type(_column_type(ddl))
+            actual = _normalize_type(existing[name])
+            if actual != expected:
+                issues.append(
+                    f"type_mismatch:{name} expected={expected} actual={actual}"
+                )
+        for name in existing:
+            if name not in _COLUMN_DDL:
+                issues.append(f"extra_column:{name}")
+        return issues
 
     # -- Spool relay --------------------------------------------------------
 
@@ -403,9 +520,8 @@ class ClickHouseAuditWriter:
     async def close(self) -> None:
         await self.stop_relay_task()
         self._schema_ready = False
-        if self._client is not None:
-            await self._client.close()
-            self._client = None
+        client, self._client = self._client, None
+        await self._close_client(client)
 
     @staticmethod
     def _build_row(
@@ -568,17 +684,70 @@ class ClickHouseAuditWriter:
             return False
         return canonical in await self._existing_ids([canonical])
 
+    # -- circuit breaker ------------------------------------------------------
+    #
+    # A failed insert stamps ``_last_ch_failure_at``; while the stamp is
+    # inside the window, ``insert`` spools without attempting ClickHouse.
+    # After the window one caller becomes the half-open probe
+    # (``_probe_in_flight``); concurrent callers keep spooling, so recovery
+    # cannot stampede a still-dead ClickHouse with parallel 5s stalls. A
+    # probe success clears the stamp; a failure re-stamps it. The spool
+    # relay's drain is an ungated probe of its own (it runs every window)
+    # and its success clears the stamp via ``_do_insert``.
+
+    def _breaker_open(self) -> bool:
+        """True while inserts must fast-fail to the spool (no CH attempt)."""
+        if self._probe_in_flight:
+            return True
+        if self._last_ch_failure_at is None:
+            return False
+        return (self._clock() - self._last_ch_failure_at) < self._breaker_window
+
+    def _stamp_ch_failure(self) -> None:
+        self._last_ch_failure_at = self._clock()
+
+    def _note_ch_success(self) -> None:
+        self._last_ch_failure_at = None
+        self._probe_in_flight = False
+
+    def _spool_row(self, row: dict, operation: str, started: float) -> None:
+        """Spool one built row and record the outcome metric for it."""
+        elapsed = time.perf_counter() - started
+        if self._spool.write(row):
+            set_audit_spool_size(self._spool.size())
+            record_audit_write("spooled", elapsed)
+        else:
+            # A failed spool write loses the row entirely — never report it
+            # as safely buffered.
+            logger.error("clickhouse_audit_spool_failed", extra={"operation": operation})
+            record_audit_write("failed", elapsed)
+
     async def _do_insert(self, row: dict) -> None:
-        """Raw insert to ClickHouse (raises on failure), bounded by wait_for."""
+        """Raw insert to ClickHouse (raises on failure), bounded by wait_for.
+
+        Stamps the circuit breaker on failure and clears it on success.
+        Callers that must not hammer a dead store gate on ``_breaker_open``
+        (the request path in ``insert``) or on their own cadence (the spool
+        relay, once per tick).
+        """
         if self._client is None:
             raise RuntimeError("ClickHouse client not initialised")
         # ``row.get`` keeps spool files written before a schema change replayable.
         row = self._upgrade_spool_row(row, arguments_mode=self._arguments_mode)
         data = [[row.get(column) for column in _COLUMNS]]
-        await asyncio.wait_for(
-            self._client.insert(_TABLE, data, column_names=_COLUMNS),
-            timeout=_OP_TIMEOUT_SECONDS,
-        )
+        try:
+            await asyncio.wait_for(
+                self._client.insert(_TABLE, data, column_names=_COLUMNS),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+        except asyncio.CancelledError:
+            # Caller cancellation is not a ClickHouse failure; ``insert``
+            # still spools the row, but the breaker must not open for it.
+            raise
+        except Exception:
+            self._stamp_ch_failure()
+            raise
+        self._note_ch_success()
 
     async def insert(
         self,
@@ -600,8 +769,12 @@ class ClickHouseAuditWriter:
 
         The whole path is fail-open: even a normalisation bug must cost the
         caller a log line, never a failed request.
+
+        Fast-fail paths spool without a ClickHouse attempt when (a) schema
+        type drift blocks writes (see ``_ensure_schema``) or (b) the circuit
+        breaker is open inside its window — in both cases the row is durable
+        in the spool and replays once the store is healthy/corrected.
         """
-        row: dict | None = None
         started = time.perf_counter()
         try:
             row = self._build_row(
@@ -619,6 +792,34 @@ class ClickHouseAuditWriter:
                 mcp_session_id=mcp_session_id,
                 arguments_mode=self._arguments_mode,
             )
+        except Exception:
+            logger.warning(
+                "clickhouse_audit_insert_failed",
+                extra={"operation": operation},
+                exc_info=True,
+            )
+            record_audit_write("failed", time.perf_counter() - started)
+            return
+        if self._drift_blocking:
+            # Type drift already logged loudly at schema ensure; spooling is
+            # the safe state until an operator fixes the column type.
+            self._spool_row(row, operation, started)
+            return
+        if self._breaker_open():
+            record_audit_breaker_spooled()
+            logger.warning(
+                "clickhouse_audit_breaker_open_spooled",
+                extra={"operation": operation},
+            )
+            self._spool_row(row, operation, started)
+            return
+        # Half-open: the window expired but no success has proven the store
+        # alive yet — this caller is the single probe (no await between the
+        # breaker check above and setting the flag, so only one caller wins).
+        probing = self._last_ch_failure_at is not None
+        if probing:
+            self._probe_in_flight = True
+        try:
             await self._do_insert(row)
             record_audit_write("ok", time.perf_counter() - started)
         except Exception as exc:
@@ -629,19 +830,10 @@ class ClickHouseAuditWriter:
             )
             if self._is_missing_database(exc):
                 await self._invalidate_client()
-            spooled = False
-            if row is not None:
-                spooled = self._spool.write(row)
-                if spooled:
-                    set_audit_spool_size(self._spool.size())
-            elapsed = time.perf_counter() - started
-            if spooled:
-                record_audit_write("spooled", elapsed)
-            else:
-                # A failed spool write loses the row entirely — never report it
-                # as safely buffered.
-                logger.error("clickhouse_audit_spool_failed", extra={"operation": operation})
-                record_audit_write("failed", elapsed)
+            self._spool_row(row, operation, started)
+        finally:
+            if probing:
+                self._probe_in_flight = False
 
     async def drain_spool(self) -> None:
         """Relay tick: recover the writer if degraded, then drain the spool.
@@ -658,6 +850,12 @@ class ClickHouseAuditWriter:
                 await self._ensure_ready()
             except Exception:
                 return  # still down; spool keeps buffering
+        if self._drift_blocking:
+            # Type drift: replaying would fail every row and quarantine them
+            # after 5 attempts. Rows stay spooled until an operator fixes the
+            # column type and a later ensure comes back clean.
+            logger.debug("clickhouse_audit_drain_skipped_schema_drift")
+            return
         drained = await self._spool.drain(self)
         set_audit_spool_size(self._spool.size())
         if not drained:

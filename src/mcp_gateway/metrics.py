@@ -111,6 +111,19 @@ gateway_audit_write_duration_seconds = Histogram(
     registry=registry,
 )
 
+gateway_audit_breaker_spooled_total = Counter(
+    "gateway_audit_breaker_spooled_total",
+    "Audit rows spooled without a ClickHouse attempt because the circuit breaker was open",
+    registry=registry,
+)
+
+gateway_audit_schema_drift_issues = Gauge(
+    "gateway_audit_schema_drift_issues",
+    "audit_logs schema drift issues detected at last schema ensure (0 = in sync); "
+    "type mismatches spool writes until an operator fixes the column type",
+    registry=registry,
+)
+
 # Cross-replica change listeners
 gateway_notifier_healthy = Gauge(
     "gateway_notifier_healthy",
@@ -273,6 +286,16 @@ def record_audit_write(status: str, duration: float) -> None:
     """Record an audit write attempt."""
     gateway_audit_write_total.labels(status=status).inc()
     gateway_audit_write_duration_seconds.observe(duration)
+
+
+def record_audit_breaker_spooled() -> None:
+    """Count one row spooled by the open circuit breaker (no CH attempt made)."""
+    gateway_audit_breaker_spooled_total.inc()
+
+
+def set_audit_schema_drift_issues(count: int) -> None:
+    """Set the audit_logs schema drift issue count from the last schema ensure."""
+    gateway_audit_schema_drift_issues.set(max(0, count))
 
 
 def set_notifier_healthy(channel: str, healthy: bool) -> None:
