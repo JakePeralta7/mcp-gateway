@@ -17,7 +17,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 # ``details`` payloads are capped so a misbehaving caller cannot bloat a row.
 MAX_DETAILS_BYTES = 100_000
@@ -38,7 +38,7 @@ SummaryKind = Literal[
     "setting_update",
 ]
 
-SUMMARY_KINDS: frozenset[str] = frozenset(SummaryKind.__args__)
+SUMMARY_KINDS: frozenset[str] = frozenset(get_args(SummaryKind))
 
 
 @dataclass(frozen=True)

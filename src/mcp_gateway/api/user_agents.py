@@ -210,7 +210,7 @@ async def update_my_agent(
 
     agent.name = body.name
     agent.enabled = body.enabled
-    agent.auth_type = body.auth_type
+    agent.auth_type = body.auth_type  # type: ignore[assignment]
     agent.tool_exposure_mode = body.tool_exposure_mode
     agent.owner_user_id = auth.user.id
     if body.policy_ids is not None:

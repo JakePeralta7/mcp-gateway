@@ -118,7 +118,7 @@ class ToolSearcher:
         if not query or not tools:
             return []
         fast = [_to_fastmcp(t) for t in tools]
-        matched = await self._transform._search(fast, query)  # type: ignore[attr-defined]
+        matched = await self._transform._search(fast, query)
         by_name = {t.name: t for t in tools}
         return [by_name[m.name] for m in matched if m.name in by_name]
 

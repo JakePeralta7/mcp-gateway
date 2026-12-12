@@ -162,12 +162,12 @@ class ConfigSpec:
             if isinstance(value, bool):
                 raise ValueError(f"{self.key} must be a number")
             try:
-                result = float(value)
+                float_result = float(value)
             except (OverflowError, TypeError, ValueError) as exc:
                 raise ValueError(f"{self.key} must be a number") from exc
-            if not math.isfinite(result):
+            if not math.isfinite(float_result):
                 raise ValueError(f"{self.key} must be a finite number")
-            return self._check_range(result)
+            return self._check_range(float_result)
         if isinstance(value, str):
             value = value.strip()
         if self.type == "string_list":
@@ -773,8 +773,8 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
 # Every key has a stable order; the wizard subset additionally declares its
 # group and conditional visibility. Unknown keys get a derived label and fall
 # outside the wizard, so adding a config key never needs a frontend edit.
-for _index, (_key, _spec) in enumerate(list(CONFIG_SPECS.items()), start=1):
-    CONFIG_SPECS[_key] = replace(_spec, order=_index)
+for _index, (_config_key, _config_spec) in enumerate(list(CONFIG_SPECS.items()), start=1):
+    CONFIG_SPECS[_config_key] = replace(_config_spec, order=_index)
 
 WIZARD_GROUP_ORDER: tuple[str, ...] = (
     "general",

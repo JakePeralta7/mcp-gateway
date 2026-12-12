@@ -246,7 +246,7 @@ async def update_policy(
 
     policy.name = body.name
     policy.description = body.description
-    policy.allowed_ips = allowed_ips  # type: ignore[assignment]
+    policy.allowed_ips = allowed_ips
     policy.hitl_webhook_url = body.hitl_webhook_url
     _apply_permissions(db, policy, perms)
     policy.agents = await _load_agents(db, body.agent_ids, policy.workspace_id)

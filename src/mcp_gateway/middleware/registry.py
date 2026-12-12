@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -115,6 +115,6 @@ def apply_middlewares(app: FastAPI, *, max_request_size_bytes: int) -> None:
         middleware_class = resolve_middleware_class(spec.class_path)
         if spec.name == "rate_limit":
             for config in rate_limit_configs():
-                app.add_middleware(middleware_class, **config)
+                app.add_middleware(cast(Any, middleware_class), **config)
             continue
-        app.add_middleware(middleware_class, **kwargs_by_name.get(spec.name, {}))
+        app.add_middleware(cast(Any, middleware_class), **kwargs_by_name.get(spec.name, {}))

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, MutableMapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -64,7 +64,7 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
 
     delivered = False
 
-    async def replay() -> dict[str, Any]:
+    async def replay() -> MutableMapping[str, Any]:
         nonlocal delivered
         if delivered:
             # Subsequent receive() calls are the SDK watching for a client
@@ -321,6 +321,6 @@ def build_mcp_http_app(
         prm_url=prm_url,
         public_base_url=public_base_url,
         owner_hint=owner_hint,
-    )  # type: ignore[arg-type]
+    )
     inner.state.mcp_app = mcp_app
     return inner

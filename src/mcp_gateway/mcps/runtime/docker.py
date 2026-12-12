@@ -84,20 +84,19 @@ class CliContainerRuntime:
             # Strip known prefixes to get the actual filesystem path. Network
             # endpoints (tcp://, http://, https://) are reached through the
             # CLI's DOCKER_HOST and have no on-disk path to validate.
-            if socket_path.startswith(("tcp://", "http://", "https://")):
-                socket_path = None
-            elif socket_path.startswith("unix://"):
-                socket_path = socket_path[7:]
-            elif socket_path.startswith("npipe://"):
-                socket_path = socket_path[8:]
-            if socket_path is not None and not Path(socket_path).exists():
-                return McpDiagnostic(
-                    code=self.PROFILE.socket_missing_code,
-                    message=f"{self.binary} socket not found at {self.docker_socket}",
-                    phase="preflight",
-                    status="error",
-                    container={"socket": self.docker_socket},
-                )
+            if not socket_path.startswith(("tcp://", "http://", "https://")):
+                if socket_path.startswith("unix://"):
+                    socket_path = socket_path[7:]
+                elif socket_path.startswith("npipe://"):
+                    socket_path = socket_path[8:]
+                if not Path(socket_path).exists():
+                    return McpDiagnostic(
+                        code=self.PROFILE.socket_missing_code,
+                        message=f"{self.binary} socket not found at {self.docker_socket}",
+                        phase="preflight",
+                        status="error",
+                        container={"socket": self.docker_socket},
+                    )
         await self._ensure_compose_project()
         return None
 

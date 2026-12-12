@@ -96,27 +96,27 @@ async def create_agent(
     agent.policies = await load_policies(db, body.policy_ids or [], body.workspace_id)
     db.add(agent)
     await db.commit()
-    agent = await _load_agent(db, agent.id)
-    assert agent is not None
+    loaded_agent = await _load_agent(db, agent.id)
+    assert loaded_agent is not None
 
-    policy_ids = [p.id for p in agent.policies]
-    policy_names = [p.name for p in agent.policies]
+    policy_ids = [p.id for p in loaded_agent.policies]
+    policy_names = [p.name for p in loaded_agent.policies]
     await record_audit(
         operation="agent_created",
-        workspace_id=agent.workspace_id,
+        workspace_id=loaded_agent.workspace_id,
         details=details(
-            agent_id=agent.id,
-            agent_name=agent.name,
-            workspace_id=agent.workspace_id,
+            agent_id=loaded_agent.id,
+            agent_name=loaded_agent.name,
+            workspace_id=loaded_agent.workspace_id,
             policy_ids=policy_ids,
             policy_names=policy_names,
-            key_prefix=agent.key_prefix,
-        auth_type=agent.auth_type,
+            key_prefix=loaded_agent.key_prefix,
+        auth_type=loaded_agent.auth_type,
         ),
     )
     # Invalidate grant cache for the new agent
-    await invalidate_grant_cache(agent.id)
-    out = _agent_out(agent)
+    await invalidate_grant_cache(loaded_agent.id)
+    out = _agent_out(loaded_agent)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
 
@@ -155,7 +155,7 @@ async def update_agent(
 
     agent.name = body.name
     agent.enabled = body.enabled
-    agent.auth_type = body.auth_type
+    agent.auth_type = body.auth_type  # type: ignore[assignment]
     agent.owner_user_id = body.owner_user_id
     agent.oidc_subject = body.oidc_subject
     agent.tool_exposure_mode = body.tool_exposure_mode

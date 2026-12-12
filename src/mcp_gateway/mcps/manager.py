@@ -248,10 +248,10 @@ class McpManager:
             for mcp in desired.values():
                 if mcp.id not in owned:
                     continue
-                handle = self._handles.get(mcp.id)
-                if handle is None:
+                existing_handle = self._handles.get(mcp.id)
+                if existing_handle is None:
                     ws_slug, slug, cname, volume = self._names(mcp)
-                    handle = McpHandle(
+                    new_handle = McpHandle(
                         mcp=mcp,
                         slug=slug,
                         ws_slug=ws_slug,
@@ -259,14 +259,14 @@ class McpManager:
                         container_name=cname,
                         volume_name=volume,
                     )
-                    self._handles[mcp.id] = handle
-                    await self._connect(handle)
+                    self._handles[mcp.id] = new_handle
+                    await self._connect(new_handle)
                 elif (
-                    handle.status == "failed"
-                    and handle.reconnect_at is not None
-                    and time.time() >= handle.reconnect_at
+                    existing_handle.status == "failed"
+                    and existing_handle.reconnect_at is not None
+                    and time.time() >= existing_handle.reconnect_at
                 ):
-                    await self._connect(handle)
+                    await self._connect(existing_handle)
 
     async def tick(self) -> None:
         """Reconcile on a timer; reconnects failed MCPs with backoff."""
@@ -667,7 +667,7 @@ class McpManager:
                         )
                         if ann:
                             if tool.annotations is None:
-                                tool.annotations = ToolAnnotations(**ann)
+                                tool.annotations = ToolAnnotations(**ann)  # type: ignore[arg-type]
                             else:
                                 apply_annotations(tool.annotations, ann)
 

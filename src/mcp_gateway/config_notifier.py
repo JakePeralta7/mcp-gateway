@@ -183,9 +183,12 @@ class ResourceNotifier:
             if loop.is_running() and running is loop:
                 asyncio.create_task(self._dispatch(callback, revision))
             else:
-                loop.call_soon_threadsafe(
-                    lambda cb=callback: asyncio.create_task(self._dispatch(cb, revision))
-                )
+                loop.call_soon_threadsafe(self._create_dispatch_task, callback, revision)
+
+    def _create_dispatch_task(
+        self, callback: Callable[[int], Awaitable[None]], revision: int
+    ) -> None:
+        asyncio.create_task(self._dispatch(callback, revision))
 
     def _on_notification(
         self, _connection: Any, _pid: int, _channel: str, payload: str

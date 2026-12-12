@@ -91,6 +91,7 @@ class AuthStrategyFactory:
         class_path = strategy_class_path(normalized)
         module_name, _, class_name = class_path.rpartition(".")
         strategy_class = getattr(import_module(module_name), class_name)
+        strategy: AuthStrategy
         if strategy_class is OidcStrategy:
             strategy = OidcStrategy(self.jwt_validator, self.db_factory)
         elif strategy_class is ApiKeyStrategy:

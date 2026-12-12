@@ -11,11 +11,12 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - deps: `uv sync`
 - backend dev: `uv run uvicorn mcp_gateway.main:app --reload --port 8000`
 - lint: `uv run ruff check .`
+- typecheck (backend): `uv run mypy src` (Python 3.14)
 - architecture checks: `uv run python scripts/check_architecture.py --all` (service-free)
 - tests: `uv run pytest` (includes service-free `tests/static` plus e2e; e2e needs Postgres,
   ClickHouse **and** Docker — see Tests)
 - service-free tests only: `uv run pytest tests/static -q`
-- Pre-commit hooks are deliberately not used: CI runs Ruff, `scripts/check_architecture.py --all`,
+- Pre-commit hooks are deliberately not used: CI runs Ruff, mypy, `scripts/check_architecture.py --all`,
   and the service-free tests on every push/PR. Run those commands locally before committing.
 - fast dependency-upgrade validation: use the reduced pytest command in `docs/content/development/testing.md` (full suite stays nightly/manual)
 - single test: `uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list`

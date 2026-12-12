@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,10 +70,11 @@ async def lock_revision(
     conflict_error: Callable[[int, int], Exception] | None = None,
 ) -> int:
     """Lock the singleton row and optionally check the caller's revision."""
+    state_model: Any = spec.state_model
     state = (
         await db.execute(
-            select(spec.state_model)
-            .where(spec.state_model.id == spec.state_id)
+            select(state_model)
+            .where(state_model.id == spec.state_id)
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -89,7 +91,7 @@ async def bump_revision(
     db: AsyncSession, spec: RevisionedResourceSpec, current: int
 ) -> int:
     """Advance the singleton revision and emit its NOTIFY payload."""
-    state = await db.get(spec.state_model, spec.state_id)
+    state: Any = await db.get(spec.state_model, spec.state_id)
     assert state is not None
     state.revision = current + 1
     await db.execute(

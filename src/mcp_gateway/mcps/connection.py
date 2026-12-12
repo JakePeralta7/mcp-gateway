@@ -40,12 +40,12 @@ from mcp_gateway.mcps.diagnostics import (
 from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
+    ContainerRuntime,
     ContainerStartFailed,
     McpEndpointNotReady,
     env_file_paths,
     runs_in_container,
 )
-from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
 from mcp_gateway.metrics import record_mcp_phase
 
 _BUILTIN_NETWORKS = ("none", "bridge", "host")
@@ -53,7 +53,7 @@ _ADDRESS_MODES = ("auto", "network", "published")
 
 
 async def resolve_http_endpoint(
-    runtime: DockerContainerRuntime,
+    runtime: ContainerRuntime,
     cfg: ContainerConfig,
     name: str,
     *,
@@ -119,7 +119,7 @@ class McpConnection(ABC):
 
     def __init__(
         self,
-        runtime: DockerContainerRuntime,
+        runtime: ContainerRuntime,
         cfg: ContainerConfig,
         name: str,
         ws_slug: str = "",
@@ -258,7 +258,7 @@ class HttpMcpConnection(McpConnection):
 
     def __init__(
         self,
-        runtime: DockerContainerRuntime,
+        runtime: ContainerRuntime,
         cfg: ContainerConfig,
         name: str,
         ws_slug: str = "",
@@ -310,7 +310,7 @@ class HttpMcpConnection(McpConnection):
                 await self._wait_for_endpoint(endpoint)
             client = await stack.enter_async_context(self._http_client(cfg))
             streams = await stack.enter_async_context(
-                streamable_http_client(endpoint, http_client=client)
+                streamable_http_client(endpoint, http_client=client)  # type: ignore[arg-type]
             )
             yield streams[0], streams[1]
 

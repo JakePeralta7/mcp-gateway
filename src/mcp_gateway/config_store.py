@@ -205,7 +205,9 @@ class ConfigStore:
         if self._reload_lock_loop is not loop:
             self._reload_lock_loop = loop
             self._reload_lock = asyncio.Lock()
-        return self._reload_lock
+        lock = self._reload_lock
+        assert lock is not None
+        return lock
 
     # -- loading -----------------------------------------------------------
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
@@ -249,18 +251,18 @@ class ConfigStore:
                         except (ValueError, TypeError) as exc:
                             validation_errors.append(f"{row.key}: {exc}")
                     secret_rows = (await db.execute(select(AppSecret))).scalars().all()
-                    for row in secret_rows:
-                        if row.key not in SECRET_KEYS:
+                    for secret_row in secret_rows:
+                        if secret_row.key not in SECRET_KEYS:
                             continue
                         try:
-                            secret_values[row.key] = secret_crypto.decrypt(
-                                row.ciphertext, self._master_key
+                            secret_values[secret_row.key] = secret_crypto.decrypt(
+                                secret_row.ciphertext, self._master_key
                             )
                         except secret_crypto.SecretsError:
-                            decrypt_failed.append(row.key)
+                            decrypt_failed.append(secret_row.key)
                             logger.error(
                                 "Cannot decrypt stored secret %s (master key changed?)",
-                                row.key,
+                                secret_row.key,
                             )
                     revision_after = (
                         await db.execute(
@@ -321,9 +323,9 @@ class ConfigStore:
             spec = CONFIG_SPECS[key]
             if not initial and spec.restart_required:
                 continue
-            value = self._secret_values.get(key, "")
-            setattr(settings, key, value)
-            self._applied_secrets[key] = value
+            secret_value = self._secret_values.get(key, "")
+            setattr(settings, key, secret_value)
+            self._applied_secrets[key] = secret_value
         for key, value in self._values.items():
             if key not in CONFIG_SPECS:
                 raise ConfigError(f"config key {key} is not registered")
@@ -491,8 +493,8 @@ class ConfigStore:
                             row.revision = current + 1
                             row.updated_by = actor
                     else:
-                        row = await db.get(AppConfig, key)
-                        if row is None:
+                        config_row = await db.get(AppConfig, key)
+                        if config_row is None:
                             db.add(
                                 AppConfig(
                                     key=key,
@@ -502,9 +504,9 @@ class ConfigStore:
                                 )
                             )
                         else:
-                            row.value = value
-                            row.revision = current + 1
-                            row.updated_by = actor
+                            config_row.value = value
+                            config_row.revision = current + 1
+                            config_row.updated_by = actor
 
                 # NOTIFY is delivered on commit, so every replica sees it.
                 new_revision = await bump_revision(db, CONFIG_RESOURCE, current)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,8 @@ class ApprovalNotifier:
 
     def __init__(self) -> None:
         self._waiters: dict[int, set[asyncio.Event]] = {}
-        self._connection = None
-        self._raw_driver = None
+        self._connection: Any = None
+        self._raw_driver: Any = None
         self._listener_task: asyncio.Task | None = None
         self._started = False
         self._loop: asyncio.AbstractEventLoop | None = None

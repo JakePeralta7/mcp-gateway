@@ -192,12 +192,12 @@ async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
             row = secret_rows.get(key)
             entries.append(_entry_out(store, spec, row, hint=row.hint if row else None))
         else:
-            row = config_rows.get(key)
+            config_row = config_rows.get(key)
             entries.append(
                 _entry_out(
                     store,
                     spec,
-                    row,
+                    config_row,
                     value=store.get(key) if store.loaded else spec.default,
                     effective_value=(
                         store.get_effective(key, spec.default)

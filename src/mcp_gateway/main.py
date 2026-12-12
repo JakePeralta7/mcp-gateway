@@ -191,7 +191,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     fastmcp_server = FastMCP("mcp-gateway", version="0.1.0")
     # Replace the internal low-level server with our gateway server
     # which already has the correct on_list_tools and on_call_tool handlers
-    fastmcp_server._mcp_server = gateway_server.server
+    fastmcp_server._mcp_server = gateway_server.server  # type: ignore[assignment]
     
     # Create Starlette app with FastMCP's built-in Streamable HTTP transport
     # Path is relative to mount point, so use /{agent_guid}

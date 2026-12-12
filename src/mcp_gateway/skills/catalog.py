@@ -139,7 +139,7 @@ def validate_and_build(payload: object) -> ValidatedSkill:
     """Validate API input and compute file digests plus the catalog version."""
     if not isinstance(payload, dict):
         try:
-            payload = payload.model_dump()  # type: ignore[union-attr]
+            payload = payload.model_dump()  # type: ignore[attr-defined]
         except AttributeError as exc:
             raise SkillCatalogError("skill catalog entry must be an object") from exc
     try:

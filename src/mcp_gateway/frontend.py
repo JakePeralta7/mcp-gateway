@@ -117,7 +117,7 @@ async def ws_proxy(websocket: WebSocket, path: str) -> None:
     )
     await websocket.accept(subprotocol=subprotocols[0] if subprotocols else None)
     try:
-        async with websockets.connect(target, subprotocols=subprotocols or None) as upstream:
+        async with websockets.connect(target, subprotocols=subprotocols or None) as upstream:  # type: ignore[arg-type]
 
             async def pump_to_upstream() -> None:
                 try:
@@ -132,7 +132,10 @@ async def ws_proxy(websocket: WebSocket, path: str) -> None:
             sender = asyncio.create_task(pump_to_upstream())
             try:
                 async for message in upstream:
-                    await websocket.send_text(message)
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
             finally:
                 sender.cancel()
                 try:

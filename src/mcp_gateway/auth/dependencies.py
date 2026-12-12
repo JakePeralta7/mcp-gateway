@@ -130,7 +130,7 @@ async def get_user_workspaces(
     """
     if auth.is_admin:
         stmt = select(Workspace).order_by(Workspace.name)
-        return (await db.execute(stmt)).scalars().all()
+        return list((await db.execute(stmt)).scalars().all())
 
     if auth.user is None:
         return []
@@ -141,7 +141,7 @@ async def get_user_workspaces(
         .where(WorkspaceMember.user_id == auth.user.id)
         .order_by(Workspace.name)
     )
-    return (await db.execute(stmt)).scalars().all()
+    return list((await db.execute(stmt)).scalars().all())
 
 
 async def get_workspace_membership(

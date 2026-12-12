@@ -141,7 +141,7 @@ class SkillCatalogStore:
         return self._by_id.get(entry_id)
 
     def entries(self, *, enabled_only: bool = False) -> list[HostedSkill]:
-        items = self._by_id.values()
+        items: Iterable[HostedSkill] = self._by_id.values()
         if enabled_only:
             items = [item for item in items if item.enabled]
         return sorted(items, key=lambda item: item.name)
