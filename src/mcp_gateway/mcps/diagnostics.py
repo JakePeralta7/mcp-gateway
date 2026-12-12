@@ -8,7 +8,6 @@ resolve. Image availability is handled during the connect lifecycle
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -33,8 +32,8 @@ _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 def interpolate(text: str, values: dict[str, str]) -> str:
     """Substitute ``${NAME}`` in ``text`` from ``values``, leaving unknowns verbatim.
 
-    ``None`` is treated as an empty value so a reference to an unset variable
-    collapses to nothing rather than leaking the literal ``${NAME}``.
+    Callers that want an unset variable to collapse to nothing coerce it to
+    ``""`` before calling (see :func:`resolve_headers`).
     """
 
     def _sub(m: re.Match[str]) -> str:
@@ -45,20 +44,32 @@ def interpolate(text: str, values: dict[str, str]) -> str:
 
 
 def resolve_env(raw: dict[str, Any] | None) -> dict[str, str]:
-    """Resolve ``${VAR}`` references in an MCP's env against the process env.
+    """Resolve ``${VAR}`` references in an MCP's env against its own env only.
 
-    Unresolvable references are left verbatim so the launch preflight can report
-    them by name (see :func:`missing_env_refs`).
+    The substitution map is the MCP's env values themselves - never the
+    gateway process environment, which would leak operator/host variables
+    (planted or otherwise) into MCP containers. References may chain
+    (``B=${A}``, ``C=${B}``); resolution iterates until stable, bounded so a
+    reference cycle terminates. Unresolvable references are left verbatim so
+    the launch preflight can report them by name (see
+    :func:`missing_env_refs`).
     """
-    return {str(key): os.path.expandvars(str(value)) for key, value in (raw or {}).items()}
+    values = {str(key): str(value) for key, value in (raw or {}).items()}
+    for _ in range(len(values) + 1):
+        resolved = {key: interpolate(value, values) for key, value in values.items()}
+        if resolved == values:
+            break
+        values = resolved
+    return values
 
 
 def missing_env_refs(raw: dict[str, Any] | None) -> list[str]:
-    """Names referenced by ``${VAR}`` in ``raw`` that are absent from the env."""
+    """Names referenced by ``${VAR}`` in ``raw`` that the MCP's env does not define."""
+    own_keys = {str(key) for key in (raw or {})}
     missing: set[str] = set()
     for value in (raw or {}).values():
         for name in _ENV_REF.findall(str(value)):
-            if name not in os.environ:
+            if name not in own_keys:
                 missing.add(name)
     return sorted(missing)
 

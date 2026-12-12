@@ -161,6 +161,33 @@ def test_catalog_validates_secret_defaults_and_duplicate_env(client: TestClient)
     assert resp.status_code in (400, 422), resp.text
 
 
+def test_catalog_rejects_disallowed_network(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    revision = client.get("/api/admin/mcp-catalog").json()["revision"]
+    for network in ("host", "default", "arbitrary-net"):
+        bad = _entry(f"bad-net-{network}")
+        bad["network"] = network
+        resp = client.post(
+            "/api/admin/mcp-catalog", json=bad, params={"expected_revision": revision}
+        )
+        assert resp.status_code in (400, 422), (network, resp.text)
+
+    # The configured gateway network remains allowed through DB CRUD.
+    from mcp_gateway.config import settings
+
+    ok = _entry("gateway-net-ok")
+    ok["network"] = settings.mcp_gateway_network
+    created = client.post(
+        "/api/admin/mcp-catalog", json=ok, params={"expected_revision": revision}
+    )
+    assert created.status_code == 201, created.text
+    deleted = client.delete(
+        "/api/admin/mcp-catalog/gateway-net-ok",
+        params={"expected_revision": created.json()["revision"]},
+    )
+    assert deleted.status_code == 204, deleted.text
+
+
 async def test_deleted_seeded_entry_stays_deleted_across_reseed(client: TestClient) -> None:
     bootstrap_and_login(client)
     listed = client.get("/api/admin/mcp-catalog").json()

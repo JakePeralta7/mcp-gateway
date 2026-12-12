@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from mcp_gateway.config import settings
 from mcp_gateway.mcps.runtime import ContainerConfig, HttpTarget
@@ -136,6 +143,28 @@ class _EntryModel(BaseModel):
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str] = {}
+
+    @field_validator("network")
+    @classmethod
+    def _network_allowed(cls, v: str | None) -> str | None:
+        # A catalog entry may only join no network ("none", or unset, which
+        # entry_config maps to the gateway network for http) or the shared
+        # gateway network itself. "host"/"bridge"/"default", infra networks
+        # (e.g. the socket-proxy's), and arbitrary names would let an MCP
+        # escape its isolation onto host or infrastructure networks. This
+        # model is the shared validator for shipped YAML, the admin API
+        # schema, and catalog_store rows, so every write path is covered.
+        if v is None:
+            return None
+        v = v.strip()
+        gateway = (settings.mcp_gateway_network or "").strip()
+        allowed = {"none", gateway} if gateway else {"none"}
+        if v not in allowed:
+            raise ValueError(
+                f"network {v!r} is not allowed: must be unset, 'none', or the "
+                f"configured gateway network {gateway!r}"
+            )
+        return v
 
     @model_validator(mode="after")
     def _http_fields_present(self) -> _EntryModel:

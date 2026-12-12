@@ -25,7 +25,12 @@ reconcile; no app restart is required.
 - Unknown fields are rejected (`extra="forbid"`).
 - A `secret` env var may not declare a `default`.
 - `transport: http` requires `container_port`.
-- Env var names must be unique and non-blank.
+- `network` must be unset, `none`, or the configured gateway network
+  (`mcp_gateway_network`). `host`, `bridge`, `default`, infrastructure
+  networks, and arbitrary names are rejected.
+- Env var names must be unique and non-blank. `${VAR}` references in env
+  values resolve only against the MCP's own env vars — never the gateway
+  process environment.
 - An entry can't be deleted while an MCP still references its key.
 - Invalid shipped YAML files are logged and skipped during seeding; one bad file
   cannot stop startup.
@@ -46,7 +51,7 @@ reconcile; no app restart is required.
 | `container_port` | Required for `http` |
 | `path` | HTTP path of the MCP endpoint |
 | `publish` | Publish the port to the host (stdio-host gateways) |
-| `network` | Docker network for the container |
+| `network` | Docker network: unset, `none`, or the configured gateway network only |
 | `headers` | HTTP headers, with `${ENV_VAR}` interpolation |
 
 The admin API also returns `source` (`builtin` or `custom`), `seed_hash`,
@@ -82,7 +87,7 @@ transport: stdio
 # container_port: 8080  # required if transport: http
 # path: /mcp
 # publish: false
-# network: custom-net
+# network: none  # or the configured gateway network; unset uses it for http
 headers:
   X-Custom-Header: "value"
 ```

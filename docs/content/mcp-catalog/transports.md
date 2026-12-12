@@ -50,7 +50,10 @@ headers:
 
 HTTP entries join `mcp_gateway_network` (default `mcp-gateway-net`).
 The gateway and HTTP MCPs share this network so they can resolve each other
-by container name.
+by container name. A catalog `network` may only be unset, `none`, or that
+configured gateway network name — `host`, `bridge`, `default`, and arbitrary
+network names are rejected at validation (shipped YAML, admin API, and DB
+catalog writes alike).
 
 ### Environment delivery (`mcp_env_delivery`)
 
@@ -76,7 +79,10 @@ separate firewall/network policy where that control is required.
 ### HTTP headers
 
 Headers support `${ENV_VAR}` interpolation. The variable is resolved from the
-container's environment at request time.
+container's environment at request time. The same own-env-only rule applies
+to `${VAR}` references inside env values themselves: they resolve against
+the MCP's own env vars (chaining allowed), never against the gateway
+process environment.
 
 ```yaml
 headers:

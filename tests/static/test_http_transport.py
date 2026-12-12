@@ -40,14 +40,27 @@ def test_env_ref_interpolation_and_resolution(monkeypatch: pytest.MonkeyPatch) -
     assert interpolate("${NOPE}", {}) == "${NOPE}"
     assert interpolate("plain", {}) == "plain"
 
-    # resolve_env/missing_env_refs against the process environment.
+    # resolve_env/missing_env_refs resolve against the MCP's OWN env only,
+    # never the gateway process environment.
     monkeypatch.delenv("SECRET_TOKEN", raising=False)
     env = {"A": "1", "B": "${SECRET_TOKEN}"}
     assert missing_env_refs(env) == ["SECRET_TOKEN"]
     assert resolve_env(env)["A"] == "1"
+    assert resolve_env(env)["B"] == "${SECRET_TOKEN}"
 
+    # A sentinel planted in the process env must not be readable.
     monkeypatch.setenv("SECRET_TOKEN", "from-process")
-    assert resolve_env({"B": "${SECRET_TOKEN}"})["B"] == "from-process"
+    assert missing_env_refs(env) == ["SECRET_TOKEN"]
+    assert resolve_env(env)["B"] == "${SECRET_TOKEN}"
+
+    # Own-env references (including chained ones) still resolve.
+    own = {"BASE": "https://svc", "URL": "${BASE}/v1", "FULL": "${URL}/items"}
+    assert missing_env_refs(own) == []
+    assert resolve_env(own) == {
+        "BASE": "https://svc",
+        "URL": "https://svc/v1",
+        "FULL": "https://svc/v1/items",
+    }
 
 
 # -- http headers ---------------------------------------------------------
