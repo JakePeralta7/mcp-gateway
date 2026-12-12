@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from mcp_gateway.api.services import mcp_cfg
 from mcp_gateway.mcps.catalog import _load_entry_file, list_catalog
+from mcp_gateway.mcps.env_secrets import (
+    decrypt_env_from_storage,
+    is_encrypted_env_value,
+)
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
 
 # A credential-looking name must be flagged. Kept deliberately blunt so a new
@@ -29,8 +36,29 @@ EXPECTED_SECRETS = {
 }
 
 
-def _stored_env(mcp_id: int) -> dict[str, str]:
+def _stored_env(mcp_id: int) -> dict[str, Any]:
     """Read the env straight from the DB, bypassing the redacting response."""
+    from mcp_gateway.db.models import Mcp
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _fetch() -> dict[str, Any]:
+        async with session_factory() as db:
+            row = await db.get(Mcp, mcp_id)
+            assert row is not None, f"mcp {mcp_id} not found"
+            return dict(row.env or {})
+
+    return asyncio.run(_fetch())
+
+
+def _decrypted_env(mcp_id: int) -> dict[str, str]:
+    """The env a launch would see: stored values after transparent decrypt."""
+    return decrypt_env_from_storage(_stored_env(mcp_id))
+
+
+def _launch_env(mcp_id: int) -> dict[str, str]:
+    """Env from the resolved launch config (``mcp_cfg``) for a stored row."""
     from mcp_gateway.db.models import Mcp
     from mcp_gateway.db.session import session_factory
 
@@ -40,9 +68,42 @@ def _stored_env(mcp_id: int) -> dict[str, str]:
         async with session_factory() as db:
             row = await db.get(Mcp, mcp_id)
             assert row is not None, f"mcp {mcp_id} not found"
-            return dict(row.env or {})
+            return dict(mcp_cfg(row).env)
 
     return asyncio.run(_fetch())
+
+
+def _stored_snapshot(mcp_id: int) -> dict[str, Any]:
+    """Read container_json straight from the DB."""
+    from mcp_gateway.db.models import Mcp
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _fetch() -> dict[str, Any]:
+        async with session_factory() as db:
+            row = await db.get(Mcp, mcp_id)
+            assert row is not None, f"mcp {mcp_id} not found"
+            return dict(row.container_json or {})
+
+    return asyncio.run(_fetch())
+
+
+def _rewrite_stored_env(mcp_id: int, env: dict[str, Any]) -> None:
+    """Overwrite mcps.env directly, simulating a pre-encryption legacy row."""
+    from mcp_gateway.db.models import Mcp
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _write() -> None:
+        async with session_factory() as db:
+            row = await db.get(Mcp, mcp_id)
+            assert row is not None, f"mcp {mcp_id} not found"
+            row.env = env
+            await db.commit()
+
+    asyncio.run(_write())
 
 
 def _create_secret_mcp(client: TestClient, name: str, ws_id: int) -> dict:
@@ -154,7 +215,7 @@ def test_secret_survives_an_update_that_omits_it(client: TestClient) -> None:
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["redacted_env"] == ["FORGEJO_ACCESS_TOKEN"]
-    assert _stored_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "super-secret-token"
+    assert _decrypted_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "super-secret-token"
 
 
 def test_update_can_replace_a_secret_value(client: TestClient) -> None:
@@ -173,7 +234,7 @@ def test_update_can_replace_a_secret_value(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 200, resp.text
-    assert _stored_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "rotated-token"
+    assert _decrypted_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "rotated-token"
     # Still redacted even after being rewritten.
     assert "rotated-token" not in resp.text
 
@@ -235,3 +296,102 @@ def test_create_rejects_clear_secrets(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 400, resp.text
+
+
+# -- encryption at rest ------------------------------------------------------
+
+
+def test_secret_value_is_encrypted_at_rest(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "sec-rest")
+    mcp = _create_secret_mcp(client, "sec-rest-mcp", ws["id"])
+
+    stored = _stored_env(mcp["id"])
+    # No plaintext at rest, and the stored shape is the self-describing
+    # envelope wrapper. Non-secret values stay plaintext by design.
+    assert "super-secret-token" not in json.dumps(stored)
+    assert is_encrypted_env_value(stored["FORGEJO_ACCESS_TOKEN"])
+    assert stored["FORGEJO_URL"] == "https://cf.example"
+    # The launch config decrypts transparently back to the original value.
+    assert _launch_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "super-secret-token"
+    assert _launch_env(mcp["id"])["FORGEJO_URL"] == "https://cf.example"
+
+
+def test_snapshot_strips_all_env_values(client: TestClient) -> None:
+    """container_json masks declared secrets AND undeclared/plaintext keys."""
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "sec-snap")
+    resp = client.post(
+        "/api/admin/mcps",
+        json={
+            "name": "sec-snap-mcp",
+            "catalog_key": "forgejo",
+            "workspace_id": ws["id"],
+            "enabled": False,
+            "env": {
+                "FORGEJO_URL": "https://cf.example",
+                "FORGEJO_ACCESS_TOKEN": "super-secret-token",
+                "UNDECLARED_KEY": "undeclared-value-xyz",
+            },
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    mcp_id = resp.json()["id"]
+
+    snapshot = _stored_snapshot(mcp_id)
+    blob = json.dumps(snapshot)
+    for plaintext in ("super-secret-token", "https://cf.example", "undeclared-value-xyz"):
+        assert plaintext not in blob
+    # Keys are kept, every value masked.
+    assert snapshot["env"]["FORGEJO_ACCESS_TOKEN"] == ""
+    assert snapshot["env"]["FORGEJO_URL"] == ""
+    assert snapshot["env"]["UNDECLARED_KEY"] == ""
+    assert set(snapshot["env"].values()) == {""}
+    # ...while the launch config still resolves the real user values.
+    launch = _launch_env(mcp_id)
+    assert launch["FORGEJO_ACCESS_TOKEN"] == "super-secret-token"
+    assert launch["UNDECLARED_KEY"] == "undeclared-value-xyz"
+
+
+def test_legacy_plaintext_env_row_still_reads(client: TestClient) -> None:
+    """Pre-encryption rows (plaintext strings) decrypt-or-passthrough."""
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "sec-legacy")
+    mcp = _create_secret_mcp(client, "sec-legacy-mcp", ws["id"])
+    _rewrite_stored_env(
+        mcp["id"],
+        {
+            "FORGEJO_URL": "https://legacy.example",
+            "FORGEJO_ACCESS_TOKEN": "legacy-plain-token",
+        },
+    )
+
+    # Launch config resolution yields the legacy plaintext values.
+    launch = _launch_env(mcp["id"])
+    assert launch["FORGEJO_ACCESS_TOKEN"] == "legacy-plain-token"
+    assert launch["FORGEJO_URL"] == "https://legacy.example"
+
+    # The API still redacts the (now legacy) secret value.
+    resp = client.get(f"/api/admin/mcps/{mcp['id']}")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["redacted_env"] == ["FORGEJO_ACCESS_TOKEN"]
+    assert "legacy-plain-token" not in resp.text
+    assert data["container"]["env"]["FORGEJO_URL"] == "https://legacy.example"
+
+    # A subsequent save lazily re-encrypts the legacy secret at rest.
+    resp = client.put(
+        f"/api/admin/mcps/{mcp['id']}",
+        json={
+            "name": "sec-legacy-mcp",
+            "catalog_key": "forgejo",
+            "workspace_id": ws["id"],
+            "enabled": False,
+            "env": {"FORGEJO_URL": "https://legacy.example"},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    stored = _stored_env(mcp["id"])
+    assert "legacy-plain-token" not in json.dumps(stored)
+    assert is_encrypted_env_value(stored["FORGEJO_ACCESS_TOKEN"])
+    assert _decrypted_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "legacy-plain-token"

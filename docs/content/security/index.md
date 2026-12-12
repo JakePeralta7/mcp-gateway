@@ -97,7 +97,10 @@ needs to be added once.
 - Store credentials as encrypted, write-only secrets in
   **Settings → Security & approvals**.
 - Declare MCP credential fields as **Secret** in the catalog; enter the actual
-  values when creating the MCP.
+  values when creating the MCP. Secret env values are sealed at rest in
+  Postgres with the same envelope encryption as Settings secrets (same
+  bootstrap master key); non-secret env values stay plaintext, and the
+  stored container snapshot masks every env value, declared secret or not.
 - Documentation must use placeholders such as `<catalog env>` or
   `<data volume token>` — never real tokens.
 

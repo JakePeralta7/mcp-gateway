@@ -23,6 +23,11 @@ from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
 from mcp_gateway.config import get_public_base_url
 from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
 from mcp_gateway.mcps.catalog import entry_config, get_catalog
+from mcp_gateway.mcps.env_secrets import (
+    config_with_stored_env,
+    decrypt_env_from_storage,
+    encrypted_env_names,
+)
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerConfig, ContainerStartFailed
@@ -217,8 +222,9 @@ def mcp_cfg(mcp: Mcp) -> ContainerConfig:
     if mcp.catalog_key:
         entry = get_catalog(mcp.catalog_key)
         if entry is not None:
-            return entry_config(entry, mcp.env)
-    return ContainerConfig(**mcp.container_json)
+            return entry_config(entry, decrypt_env_from_storage(mcp.env))
+    # Snapshot env values are masked; the stored env (decrypted) is authoritative.
+    return config_with_stored_env(ContainerConfig(**mcp.container_json), mcp.env)
 
 
 def _persistence(mcp: Mcp) -> tuple[bool, str | None]:
@@ -271,10 +277,14 @@ def _redact(
             update["http"] = cfg.http.model_copy(update={"headers": {}})
         return cfg.model_copy(update=update), redacted_all
     entry = get_catalog(mcp.catalog_key) if mcp.catalog_key else None
-    secret_names = entry.secret_env if entry is not None else frozenset()
+    stored = mcp.env or {}
+    # Catalog-declared secrets, plus any value still stored encrypted (the
+    # entry may have been deleted or the flag flipped after it was sealed).
+    secret_names = (entry.secret_env if entry is not None else frozenset()) | encrypted_env_names(
+        stored
+    )
     if not secret_names:
         return cfg, []
-    stored = mcp.env or {}
     redacted = sorted(name for name in secret_names if stored.get(name))
     return (
         cfg.model_copy(update={"env": {k: v for k, v in cfg.env.items() if k not in secret_names}}),

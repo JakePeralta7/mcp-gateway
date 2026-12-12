@@ -50,6 +50,7 @@ from mcp_gateway.mcps.diagnostics import (
     preflight_container,
     resolve_env,
 )
+from mcp_gateway.mcps.env_secrets import config_with_stored_env, decrypt_env_from_storage
 from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
@@ -160,7 +161,7 @@ class McpManager:
         entry = self._catalog_entry(mcp)
         if entry is None:
             return None
-        return entry_config(entry, mcp.env)
+        return entry_config(entry, decrypt_env_from_storage(mcp.env))
 
     def _catalog_persistence(self, mcp: Mcp) -> tuple[bool, str | None]:
         entry = self._catalog_entry(mcp)
@@ -173,7 +174,9 @@ class McpManager:
         if cfg is not None:
             cfg_json = json.dumps(cfg.model_dump(), sort_keys=True, default=str)
         else:
-            cfg_json = json.dumps(mcp.container_json, sort_keys=True, default=str)
+            cfg_json = json.dumps(
+                self._container_config(mcp).model_dump(), sort_keys=True, default=str
+            )
         persistent, data_path = self._catalog_persistence(mcp)
         # The workspace slug (not its display name) is part of the tool
         # namespace and container name and is immutable on rename. MCP renames
@@ -488,7 +491,9 @@ class McpManager:
                 logger.debug("Volume cleanup skipped for %s", volume_name)
 
     def _container_config(self, mcp: Mcp) -> ContainerConfig:
-        return ContainerConfig(**mcp.container_json)
+        # Fallback for a gone catalog entry: the snapshot's env values are
+        # masked, so overlay the decrypted mcps.env column (see env_secrets).
+        return config_with_stored_env(ContainerConfig(**mcp.container_json), mcp.env)
 
     def _with_ca_trust(self, cfg: ContainerConfig) -> ContainerConfig:
         """Mount the trusted-CA bundle and set the standard trust env vars.

@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from mcp_gateway import secrets as secret_crypto
 from mcp_gateway.config import settings, validate_config_snapshot
 from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, ConfigSpec
-from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState
+from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState, Mcp
 from mcp_gateway.db.revisioned import CONFIG_RESOURCE, STATE_ID, bump_revision, lock_revision
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,11 @@ class ConfigStore:
         return cls._instance
 
     # -- snapshot reads ----------------------------------------------------
+    @property
+    def master_key(self) -> bytes:
+        """Bootstrap master key sealing ``app_secrets`` and MCP env secrets."""
+        return self._master_key
+
     @property
     def revision(self) -> int:
         return self._revision
@@ -541,6 +546,30 @@ class ConfigStore:
                 for row in rows:
                     row.ciphertext = secret_crypto.rewrap(row.ciphertext, old_key, new_key)
                     count += 1
+                # MCP env secrets share the master key (mcps/env_secrets.py);
+                # re-wrap their {"__enc": ...} wrappers in the same pass.
+                # Local import: env_secrets pulls in the runtime package.
+                from mcp_gateway.mcps.env_secrets import (
+                    ENCRYPTED_ENV_KEY,
+                    is_encrypted_env_value,
+                )
+
+                for mcp_row in (await db.execute(select(Mcp))).scalars().all():
+                    if not mcp_row.env:
+                        continue
+                    rewrapped = dict(mcp_row.env)
+                    changed = False
+                    for env_name, env_value in rewrapped.items():
+                        if is_encrypted_env_value(env_value):
+                            rewrapped[env_name] = {
+                                ENCRYPTED_ENV_KEY: secret_crypto.rewrap(
+                                    env_value[ENCRYPTED_ENV_KEY], old_key, new_key
+                                )
+                            }
+                            changed = True
+                            count += 1
+                    if changed:
+                        mcp_row.env = rewrapped
                 await bump_revision(db, CONFIG_RESOURCE, current)
         if count:
             self._master_key = new_key

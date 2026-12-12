@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +28,7 @@ from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.catalog import entry_config, get_catalog, list_catalog
+from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.runtime import ImageNotAvailable, ImagePullFailed
 from mcp_gateway.proxy.audit import details, record_audit
@@ -56,7 +59,7 @@ async def _ensure_slug_available(
             )
 
 
-def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, str] | None:
+def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, Any] | None:
     """Fold a request payload into the stored env, protecting secrets.
 
     The response path never returns secret values, so a round-trip edit is
@@ -84,7 +87,9 @@ def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, str] | None:
     merged.update(body.env or {})
     for name in body.clear_secrets:
         merged.pop(name, None)
-    return merged or None
+    # Seal catalog-secret values at rest (preserved wrappers pass through);
+    # non-secret values stay plaintext JSON by design.
+    return encrypt_env_for_storage(merged, secret_names) or None
 
 
 def _resolve_cfg(body: McpIn):
@@ -95,13 +100,17 @@ def _resolve_cfg(body: McpIn):
     return entry, entry_config(entry, body.env)
 
 
-def _snapshot(cfg, entry) -> dict:
-    """Snapshot launch config without copying secret env values into the row."""
-    safe = cfg.model_copy(
-        update={
-            "env": {k: v for k, v in cfg.env.items() if k not in entry.secret_env},
-        }
-    )
+def _snapshot(cfg) -> dict:
+    """Snapshot launch config with *no* env values copied into the row.
+
+    The snapshot is only a fallback/display copy: it used to strip just the
+    catalog-declared secrets, so a mislabeled or arbitrary user key still
+    persisted its plaintext value here. Now every value is masked (keys
+    kept, values ``""``) regardless of declaration. Launch paths take env
+    from the ``mcps.env`` column (decrypted, see ``mcps/env_secrets.py``),
+    overlaying it on this snapshot when the catalog entry is gone.
+    """
+    safe = cfg.model_copy(update={"env": {k: "" for k in cfg.env}})
     return safe.model_dump()
 
 
@@ -169,8 +178,8 @@ async def create_mcp(
         name=body.name,
         description=body.description,
         transport=entry.transport,
-        container_json=_snapshot(cfg, entry),
-        env=body.env or None,
+        container_json=_snapshot(cfg),
+        env=encrypt_env_for_storage(body.env, entry.secret_env) or None,
         catalog_key=entry.key,
         workspace_id=body.workspace_id,
         persistent=entry.persistent,
@@ -267,7 +276,7 @@ async def update_mcp(
     mcp.name = body.name
     mcp.description = body.description
     mcp.transport = entry.transport
-    mcp.container_json = _snapshot(cfg, entry)
+    mcp.container_json = _snapshot(cfg)
     mcp.env = merged_env
     mcp.catalog_key = entry.key
     mcp.persistent = entry.persistent
