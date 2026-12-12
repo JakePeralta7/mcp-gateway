@@ -42,9 +42,16 @@ Audit writes go to ClickHouse only. Every operation is bounded by a 5-second
 timeout because the client's retry/DNS behavior can otherwise stall a request.
 If ClickHouse is unavailable:
 
-1. Rows are spooled as JSONL to `audit_spool_dir`.
+1. Rows are spooled as JSONL to `audit_spool_dir` (created on startup when
+   missing).
 2. A background relay drains the spool every 30 seconds once ClickHouse
-   recovers.
+   recovers. Replay dedup-checks ids against ClickHouse in batches and
+   checkpoints its byte offset, so a crash mid-drain resumes without
+   duplicating rows. A row that keeps failing is retried across drains and
+   quarantined to a `<spool>.dead` file after 5 failed attempts instead of
+   blocking the queue forever; malformed spool lines are skipped and
+   counted. Set `audit_spool_max_mb` (> 0) to cap spool growth during a
+   long outage: the oldest rows are then dropped (loud log + metric).
 3. The app still boots (compose uses `service_started`, not
    `service_healthy`), and the audit viewer returns `503`.
 

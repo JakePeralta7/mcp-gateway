@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -307,7 +308,30 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         from pathlib import Path
 
         spool_dir = settings.audit_spool_dir
-        if not spool_dir or not Path(spool_dir).is_dir():
+        if spool_dir:
+            # Create the configured spool directory instead of silently
+            # falling back to the shared OS temp dir (rows would be stranded
+            # across restarts/containers). Tempdir is only a fallback when
+            # creation actually fails, and that failure is logged loudly.
+            spool_path_dir = Path(spool_dir)
+            dir_existed = spool_path_dir.is_dir()
+            try:
+                spool_path_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                logger.exception(
+                    "audit_spool_dir_create_failed", extra={"dir": spool_dir}
+                )
+                spool_dir = tempfile.gettempdir()
+            else:
+                if not dir_existed:
+                    # Rows can carry full tool arguments: a spool directory
+                    # we create is private (0700). Existing directories are
+                    # left alone (see SpoolRelay).
+                    try:
+                        os.chmod(spool_path_dir, 0o700)
+                    except OSError:
+                        logger.debug("audit_spool_dir_chmod_failed", exc_info=True)
+        else:
             spool_dir = tempfile.gettempdir()
         ch_writer = ClickHouseAuditWriter(
             url=settings.clickhouse_url,
@@ -317,6 +341,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             password=settings.clickhouse_password,
             retention_days=settings.audit_retention_days,
             arguments_mode=settings.audit_arguments_mode,
+            spool_max_bytes=settings.audit_spool_max_mb * 1024 * 1024,
         )
         await ch_writer.init()
         set_writer(ch_writer)

@@ -103,6 +103,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "clickhouse_user": "",
     "clickhouse_password": "",
     "audit_spool_dir": "/var/lib/mcp-gateway/spool",
+    "audit_spool_max_mb": 0,
     "audit_retention_days": 0,
     "audit_arguments_mode": "full",
     "approval_retention_days": 0,
@@ -775,6 +776,15 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "string",
         "audit",
         "Directory for fail-open audit spool files (empty uses the OS temp dir).",
+    ),
+    "audit_spool_max_mb": _spec(
+        "audit_spool_max_mb",
+        "int",
+        "monitoring-audit",
+        "Max audit spool size in MiB (0 = unbounded). Beyond the cap the "
+        "oldest spooled rows are dropped (loud log + metric) so a long "
+        "ClickHouse outage cannot fill the disk; dropping is data loss.",
+        minimum=0,
     ),
     "audit_retention_days": _spec(
         "audit_retention_days",

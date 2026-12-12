@@ -86,6 +86,24 @@ gateway_audit_write_total = Counter(
     registry=registry,
 )
 
+gateway_audit_spool_quarantined_total = Counter(
+    "gateway_audit_spool_quarantined_total",
+    "Audit spool rows quarantined to the .dead file after repeated replay failures",
+    registry=registry,
+)
+
+gateway_audit_spool_dropped_total = Counter(
+    "gateway_audit_spool_dropped_total",
+    "Audit spool rows dropped by the spool byte cap (oldest first)",
+    registry=registry,
+)
+
+gateway_audit_spool_bad_lines_total = Counter(
+    "gateway_audit_spool_bad_lines_total",
+    "Malformed JSON lines skipped during audit spool replay",
+    registry=registry,
+)
+
 gateway_audit_write_duration_seconds = Histogram(
     "gateway_audit_write_duration_seconds",
     "Duration of audit log writes to ClickHouse",
@@ -234,6 +252,21 @@ def record_mcp_connection_event(
 def set_audit_spool_size(size: int) -> None:
     """Set the audit spool size gauge."""
     gateway_audit_spool_size.set(size)
+
+
+def record_audit_spool_quarantined() -> None:
+    """Count one poison spool row quarantined to the .dead file."""
+    gateway_audit_spool_quarantined_total.inc()
+
+
+def record_audit_spool_dropped(count: int) -> None:
+    """Count spool rows dropped by the byte cap (oldest first)."""
+    gateway_audit_spool_dropped_total.inc(max(0, count))
+
+
+def record_audit_spool_bad_line() -> None:
+    """Count one malformed JSON line skipped during spool replay."""
+    gateway_audit_spool_bad_lines_total.inc()
 
 
 def record_audit_write(status: str, duration: float) -> None:

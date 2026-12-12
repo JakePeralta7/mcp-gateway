@@ -193,7 +193,8 @@ recreate.
 | `mcp_gateway_network` | `mcp-gateway-net` | Docker network shared with HTTP MCPs |
 | `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
-| `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL) |
+| `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL); created on startup when missing (the OS temp dir is only a fallback if creation fails) |
+| `audit_spool_max_mb` | `0` | Spool byte cap in MiB (0 = unbounded); beyond the cap the oldest spooled rows are dropped with a loud log + `gateway_audit_spool_dropped_total` metric (data loss by design) |
 | `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
 | `rbac_cache_ttl` | `30` | Grant cache TTL backstop in seconds (policy/agent changes also invalidate other replicas immediately via Postgres `NOTIFY` on channel `mcp_gateway_policy_grants`) |
 | `db_retry_max_attempts` | `3` | Transient DB retry count |

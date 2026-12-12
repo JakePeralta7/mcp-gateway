@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.
     audit_spool_dir: str = "/var/lib/mcp-gateway/spool"
+    # Spool byte cap in MiB: 0 = unbounded (historic behaviour). Beyond the
+    # cap the oldest spooled rows are dropped (loud log + metric) so a long
+    # ClickHouse outage cannot fill the disk with spool files.
+    audit_spool_max_mb: int = 0
     # Audit retention: 0 = retain forever (current behaviour). When > 0 the
     # writer applies a ClickHouse TTL at schema ensure (startup / relay
     # recovery); returning to 0 does not remove an existing TTL automatically.

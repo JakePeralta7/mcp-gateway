@@ -255,6 +255,129 @@ async def test_spool_replay_is_idempotent_against_real_clickhouse(
         await writer.close()
 
 
+async def test_spool_drain_batches_dedup_queries_real_clickhouse(
+    fresh_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 60 spooled rows (5 already in ClickHouse) drain with ONE batched dedup
+    # query — not one SELECT count() per row — and every id lands exactly once.
+    writer = _clickhouse_writer(tmp_path / "spool.jsonl")
+    try:
+        await writer.init()
+        rows = [_spooled_tool_call_row() for _ in range(60)]
+        for row in rows[:5]:
+            await writer._do_insert(row)  # pre-existing in ClickHouse
+        for row in rows:
+            assert writer._spool.write(row)
+
+        dedup_calls = 0
+        has_id_calls = 0
+        real_existing_ids = writer._existing_ids
+        real_has_id = writer._has_id
+
+        async def counting_existing_ids(ids: list[str]) -> set[str]:
+            nonlocal dedup_calls
+            dedup_calls += 1
+            return await real_existing_ids(ids)
+
+        async def counting_has_id(row_id: str) -> bool:
+            nonlocal has_id_calls
+            has_id_calls += 1
+            return await real_has_id(row_id)
+
+        monkeypatch.setattr(writer, "_existing_ids", counting_existing_ids)
+        monkeypatch.setattr(writer, "_has_id", counting_has_id)
+
+        await writer.drain_spool()
+        assert writer._spool.size() == 0
+        assert dedup_calls == 1  # 60 ids fit one ≤500 chunk → one IN query
+        assert has_id_calls == 0  # never the per-row fallback on this path
+        for row in rows:
+            assert _ch_count_for_id(str(row["id"])) == 1
+    finally:
+        await writer.close()
+
+
+async def test_spool_poison_row_quarantined_real_clickhouse(
+    fresh_db, tmp_path: Path
+) -> None:
+    # A row whose insert always fails (non-numeric workspace_id into an
+    # Int64 column) blocks the drain for 4 attempts, is then quarantined to
+    # <spool>.dead on the 5th, and the rows behind it drain normally.
+    writer = _clickhouse_writer(tmp_path / "spool.jsonl")
+    try:
+        await writer.init()
+        poison = _spooled_tool_call_row()
+        poison["workspace_id"] = "not-a-number"
+        good_rows = [_spooled_tool_call_row(), _spooled_tool_call_row()]
+        assert writer._spool.write(poison)
+        for row in good_rows:
+            assert writer._spool.write(row)
+
+        for _ in range(4):
+            await writer.drain_spool()
+            assert writer._spool.size() == 3
+            for row in good_rows:
+                assert _ch_count_for_id(str(row["id"])) == 0
+
+        await writer.drain_spool()
+        assert writer._spool.size() == 0
+        assert _ch_count_for_id(str(poison["id"])) == 0
+        for row in good_rows:
+            assert _ch_count_for_id(str(row["id"])) == 1
+        dead_text = (tmp_path / "spool.jsonl.dead").read_text(encoding="utf-8")
+        assert str(poison["id"]) in dead_text
+        assert not list(tmp_path.glob("*.draining-*"))
+    finally:
+        await writer.close()
+
+
+async def test_spool_crash_resume_from_checkpoint_real_clickhouse(
+    fresh_db, tmp_path: Path
+) -> None:
+    # Simulate a crash mid-drain: two rows already inserted and checkpointed
+    # in a leftover .draining file. A fresh relay must resume from the
+    # checkpoint offset — only the remaining rows are re-queued — and replay
+    # must leave exactly one ClickHouse row per id.
+    spool_path = tmp_path / "spool.jsonl"
+    writer = _clickhouse_writer(spool_path)
+    try:
+        await writer.init()
+        rows = [_spooled_tool_call_row() for _ in range(5)]
+        for row in rows[:2]:
+            await writer._do_insert(row)
+
+        draining = tmp_path / f"{spool_path.name}.draining-deadbeef"
+        raw_lines = [(json.dumps(row, default=str) + "\n").encode() for row in rows]
+        draining.write_bytes(b"".join(raw_lines))
+        offset = sum(len(line) for line in raw_lines[:2])
+        (tmp_path / f"{draining.name}.checkpoint.json").write_text(
+            json.dumps({"offset": offset, "row_key": None, "attempts": 0}),
+            encoding="utf-8",
+        )
+        await writer.close()
+
+        resumed = _clickhouse_writer(spool_path)
+        try:
+            # Recovery (in SpoolRelay construction) queued only rows 3-5.
+            assert resumed._spool.size() == 3
+            queued = [
+                json.loads(line)["id"]
+                for line in spool_path.read_text(encoding="utf-8").splitlines()
+            ]
+            assert queued == [str(rows[i]["id"]) for i in (2, 3, 4)]
+
+            await resumed.init()
+            await resumed.drain_spool()
+            assert resumed._spool.size() == 0
+            for row in rows:
+                assert _ch_count_for_id(str(row["id"])) == 1
+            assert not list(tmp_path.glob("*.draining-*"))
+        finally:
+            await resumed.close()
+    finally:
+        await writer.close()
+
+
 @pytest.mark.parametrize("resource_name", ["config", "catalog"])
 async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str) -> None:
     from mcp_gateway.db.session import engine

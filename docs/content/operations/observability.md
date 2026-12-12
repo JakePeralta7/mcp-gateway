@@ -32,6 +32,9 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 | `gateway_audit_write_total` | counter | `status` (`ok`/`spooled`) | Audit inserts vs spooled rows |
 | `gateway_audit_write_duration_seconds` | histogram | — | Audit insert latency |
 | `gateway_audit_spool_size` | gauge | — | Buffered audit rows awaiting relay |
+| `gateway_audit_spool_quarantined_total` | counter | — | Poison spool rows moved to `<spool>.dead` after 5 failed replay attempts |
+| `gateway_audit_spool_dropped_total` | counter | — | Spool rows dropped by the `audit_spool_max_mb` cap (oldest first) |
+| `gateway_audit_spool_bad_lines_total` | counter | — | Malformed JSON lines skipped during spool replay |
 | `gateway_hitl_approval_total` | counter | `workspace`, `status` | HITL decisions |
 | `gateway_hitl_approval_duration_seconds` | histogram | `workspace`, `status` | Approver wait time |
 | `gateway_agent_auth_total` | counter | `mode`, `status` | Agent authentication |

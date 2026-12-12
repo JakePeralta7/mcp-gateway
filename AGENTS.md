@@ -77,7 +77,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   recovery. The app boots degraded while ClickHouse is down (compose dep `service_started`, not
   `service_healthy`) and the
   viewer answers 503. No TTL — rows are retained forever. Knobs (Settings): `clickhouse_url`,
-  `clickhouse_database`, `audit_spool_dir`.
+  `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb` (0 = unbounded; beyond the
+  cap the oldest spooled rows are dropped, loud log + metric).
   Operation facts live once in `audit/schema.py` (`DATASETS` / `EventSpec`, including viewer summary
   rules); `api/audit_log.py` renders from `summarize_audit_row()` and never branches on operation
   prefixes. `scripts/check_architecture.py --audit` checks operation/identity/summary completeness

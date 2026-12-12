@@ -212,6 +212,7 @@ class ClickHouseAuditWriter:
         password: str = "",
         retention_days: int = 0,
         arguments_mode: str = "full",
+        spool_max_bytes: int = 0,
     ) -> None:
         self._url = url
         self._database = database
@@ -219,7 +220,7 @@ class ClickHouseAuditWriter:
         self._password = password
         self._retention_days = int(retention_days)
         self._arguments_mode = arguments_mode
-        self._spool = SpoolRelay(spool_path)
+        self._spool = SpoolRelay(spool_path, max_bytes=spool_max_bytes)
         self._client: AsyncClient | None = None
         self._schema_ready = False
         self._relay_task: asyncio.Task[None] | None = None
@@ -518,6 +519,40 @@ class ClickHouseAuditWriter:
         out["details"] = cap_details(json.dumps(event["data"], default=str))
         return out
 
+    # Ids per dedup IN-query during spool replay.
+    _DEDUP_CHUNK = 500
+
+    async def _existing_ids(self, row_ids: list[str]) -> set[str]:
+        """Return the subset of *row_ids* already present in ClickHouse.
+
+        One ``SELECT id ... WHERE id IN (...)`` per chunk of 500 ids, instead
+        of a per-row ``SELECT count()`` full scan (audit_logs is a plain
+        MergeTree ordered by (ts, actor_type, operation), so ``id`` is not
+        indexed). Ids are validated as UUIDs before interpolation, so the
+        inline list cannot inject SQL; non-UUID ids from legacy spool files
+        cannot be checked and are treated as absent.
+        """
+        valid: list[str] = []
+        for row_id in row_ids:
+            try:
+                valid.append(str(uuid.UUID(str(row_id))))
+            except (TypeError, ValueError):
+                continue
+        if not valid:
+            return set()
+        if self._client is None:
+            raise RuntimeError("ClickHouse client not initialised")
+        found: set[str] = set()
+        for start in range(0, len(valid), self._DEDUP_CHUNK):
+            chunk = valid[start : start + self._DEDUP_CHUNK]
+            in_list = ",".join(f"'{uid}'" for uid in chunk)
+            result = await asyncio.wait_for(
+                self._client.query(f"SELECT id FROM {_TABLE} WHERE id IN ({in_list})"),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+            found.update(str(row[0]) for row in result.result_rows if row)
+        return found
+
     async def _has_id(self, row_id: str) -> bool:
         """True if an audit row with this id is already in ClickHouse.
 
@@ -527,19 +562,10 @@ class ClickHouseAuditWriter:
         as absent.
         """
         try:
-            uuid.UUID(str(row_id))
+            canonical = str(uuid.UUID(str(row_id)))
         except (TypeError, ValueError):
             return False
-        if self._client is None:
-            raise RuntimeError("ClickHouse client not initialised")
-        result = await asyncio.wait_for(
-            self._client.query(
-                f"SELECT count() FROM {_TABLE} WHERE id = {{id:UUID}}",
-                parameters={"id": str(row_id)},
-            ),
-            timeout=_OP_TIMEOUT_SECONDS,
-        )
-        return bool(result.result_rows and result.result_rows[0][0])
+        return canonical in await self._existing_ids([canonical])
 
     async def _do_insert(self, row: dict) -> None:
         """Raw insert to ClickHouse (raises on failure), bounded by wait_for."""
