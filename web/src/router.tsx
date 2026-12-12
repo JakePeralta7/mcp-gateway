@@ -5,26 +5,65 @@ import {
   lazyRouteComponent,
   Navigate,
 } from "@tanstack/react-router";
+import { ErrorState } from "@ui/ui/ErrorState";
 import { AdminLayout } from "./components/layout/admin-layout";
 import { ProtectedLayout } from "./components/layout/protected-layout";
 import { RootGate } from "./components/layout/root-gate";
 import { AgentsPage } from "./pages/agents/agents-page";
-import { AuditPage } from "./pages/audit/audit-page";
 import { CachePage } from "./pages/cache/cache-page";
 import { DashboardPage } from "./pages/dashboard/dashboard-page";
 import { DocsLayout } from "./pages/docs/docs-layout";
 import { GroupsPage } from "./pages/groups/groups-page";
 import { LoginPage } from "./pages/login/login-page";
-import { CatalogPage } from "./pages/mcps/catalog-page";
-import { ConfiguredPage } from "./pages/mcps/configured-page";
 import { McpsLayout } from "./pages/mcps/mcps-layout";
 import { PoliciesPage } from "./pages/policies/policies-page";
-import { SettingsIndexRoute, SettingsLayout, SettingsPage } from "./pages/settings/settings-page";
-import { TrustedCAsPage } from "./pages/settings/trusted-cas-page";
 import { SetupPage } from "./pages/setup/setup-page";
-import { SkillsPage } from "./pages/skills/skills-page";
 import { UsersPage } from "./pages/users/users-page";
 import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
+
+// Heavy pages are lazy-loaded (same pattern as DocsPage below) so their
+// dependencies stay out of the initial bundle: Audit pulls in Monaco and
+// Recharts, Settings/Skills/MCPs-configured pull in large form trees.
+const AuditPage = lazyRouteComponent(() => import("./pages/audit/audit-page"), "AuditPage");
+const CatalogPage = lazyRouteComponent(() => import("./pages/mcps/catalog-page"), "CatalogPage");
+const ConfiguredPage = lazyRouteComponent(
+  () => import("./pages/mcps/configured-page"),
+  "ConfiguredPage",
+);
+const SkillsPage = lazyRouteComponent(() => import("./pages/skills/skills-page"), "SkillsPage");
+const SettingsLayout = lazyRouteComponent(
+  () => import("./pages/settings/settings-page"),
+  "SettingsLayout",
+);
+const SettingsIndexRoute = lazyRouteComponent(
+  () => import("./pages/settings/settings-page"),
+  "SettingsIndexRoute",
+);
+const SettingsPage = lazyRouteComponent(
+  () => import("./pages/settings/settings-page"),
+  "SettingsPage",
+);
+const TrustedCAsPage = lazyRouteComponent(
+  () => import("./pages/settings/trusted-cas-page"),
+  "TrustedCAsPage",
+);
+
+/** Router-wide fallback for route render/loader errors; `reset` retries the route. */
+function RouteErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
+  return (
+    <div className="flex min-h-75 items-center justify-center p-8">
+      <ErrorState
+        error={error}
+        title="Couldn't load this page"
+        onRetry={reset}
+        formatError={(err) => ({
+          message: "This page could not finish loading. Try again.",
+          detail: err instanceof Error ? err.message : undefined,
+        })}
+      />
+    </div>
+  );
+}
 
 const rootRoute = createRootRoute({
   component: RootGate,
@@ -205,6 +244,10 @@ export const router = createRouter({
   routeTree,
   defaultPreload: false,
   defaultStaleTime: 0,
+  // Router-level default (the API location in current TanStack Router): any
+  // route without its own errorComponent renders this in place, keeping the
+  // surrounding layout mounted.
+  defaultErrorComponent: RouteErrorComponent,
 });
 
 declare module "@tanstack/react-router" {

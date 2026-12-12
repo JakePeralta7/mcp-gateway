@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import Markdown, { type Components } from "react-markdown";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeHighlight from "rehype-highlight";
@@ -44,46 +45,49 @@ function replaceInstanceUrls(markdown: string, instanceUrl: string): string {
     .replace(/http:\/\/localhost:5173/g, instanceUrl);
 }
 
-const components: Components = {
-  a({ href = "", children, ...props }) {
-    // The base slug is captured via a data attribute on the article container
-    const baseSlug = (window as any).__DOCS_BASE_SLUG__ || "";
-    const resolvedHref = resolveHref(href, baseSlug);
+/**
+ * Build the react-markdown component map for one page. The factory closes
+ * over `baseSlug` so relative `.md` links resolve against the page that
+ * rendered them — no shared mutable global, so concurrent renders of two
+ * pages cannot cross-contaminate each other's links.
+ */
+export function componentsFor(baseSlug: string): Components {
+  return {
+    a({ href = "", children, ...props }) {
+      const resolvedHref = resolveHref(href, baseSlug);
 
-    if (resolvedHref.startsWith("http://") || resolvedHref.startsWith("https://")) {
+      if (resolvedHref.startsWith("http://") || resolvedHref.startsWith("https://")) {
+        return (
+          <a href={resolvedHref} target="_blank" rel="noreferrer" {...props}>
+            {children}
+          </a>
+        );
+      }
+      if (resolvedHref.startsWith("#")) {
+        return (
+          <a href={resolvedHref} {...props}>
+            {children}
+          </a>
+        );
+      }
+      // Internal docs link - filter out anchor onClick which has wrong signature for DocsLink
+      const { onClick, ...restProps } = props;
+      const slug = resolvedHref.replace(/^\/docs\//, "").replace(/\/$/, "");
       return (
-        <a href={resolvedHref} target="_blank" rel="noreferrer" {...props}>
+        <DocsLink slug={slug === "index" ? "" : slug} {...restProps}>
           {children}
-        </a>
+        </DocsLink>
       );
-    }
-    if (resolvedHref.startsWith("#")) {
-      return (
-        <a href={resolvedHref} {...props}>
-          {children}
-        </a>
-      );
-    }
-    // Internal docs link - filter out anchor onClick which has wrong signature for DocsLink
-    const { onClick, ...restProps } = props;
-    const slug = resolvedHref.replace(/^\/docs\//, "").replace(/\/$/, "");
-    return (
-      <DocsLink slug={slug === "index" ? "" : slug} {...restProps}>
-        {children}
-      </DocsLink>
-    );
-  },
-};
+    },
+  };
+}
 
 /** Render one docs page with GitHub-flavoured Markdown and app styling. */
 export function DocsMarkdown({ markdown, baseSlug = "" }: { markdown: string; baseSlug?: string }) {
   const instanceUrl = useInstanceUrl();
   const processedMarkdown = replaceInstanceUrls(markdown, instanceUrl);
+  const components = useMemo(() => componentsFor(baseSlug), [baseSlug]);
 
-  // Store baseSlug globally for the anchor handler above
-  if (typeof window !== "undefined") {
-    (window as any).__DOCS_BASE_SLUG__ = baseSlug;
-  }
   return (
     <div className="prose prose-sm max-w-prose prose-headings:scroll-mt-20">
       <Markdown

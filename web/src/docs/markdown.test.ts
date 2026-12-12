@@ -1,5 +1,6 @@
+import { isValidElement } from "react";
 import { describe, expect, it } from "vitest";
-import { resolveHref } from "./markdown";
+import { componentsFor, resolveHref } from "./markdown";
 
 describe("resolveHref", () => {
   it("passes external and anchor links through unchanged", () => {
@@ -48,5 +49,32 @@ describe("resolveHref", () => {
     expect(resolveHref("/api/healthz", "getting-started/quickstart")).toBe("/api/healthz");
     expect(resolveHref("mailto:ops@example.com", "index")).toBe("mailto:ops@example.com");
     expect(resolveHref("page.md#anchor", "getting-started/quickstart")).toBe("page.md#anchor");
+  });
+});
+
+describe("componentsFor", () => {
+  function internalSlugFor(baseSlug: string, href: string): string {
+    // react-markdown types anchor entries as ComponentType (which includes
+    // class components); the factory always returns a function component.
+    const Anchor = componentsFor(baseSlug).a as
+      | ((props: { href: string; children: string }) => unknown)
+      | undefined;
+    if (typeof Anchor !== "function") throw new Error("expected a function component");
+    const element = Anchor({ href, children: "link" });
+    if (!isValidElement(element)) throw new Error("expected a React element");
+    return (element.props as { slug?: string }).slug ?? "";
+  }
+
+  it("closes over the base slug instead of a shared global", () => {
+    // Two factories interleaved: each keeps its own base slug, so a second
+    // page rendering cannot change how the first page's links resolve.
+    const first = componentsFor("getting-started/quickstart");
+    const second = componentsFor("operations/database");
+    expect(typeof first.a).toBe("function");
+    expect(typeof second.a).toBe("function");
+    expect(internalSlugFor("getting-started/quickstart", "bootstrap.md")).toBe(
+      "getting-started/bootstrap",
+    );
+    expect(internalSlugFor("operations/database", "bootstrap.md")).toBe("operations/bootstrap");
   });
 });

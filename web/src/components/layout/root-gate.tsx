@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
+import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { ErrorState } from "@ui/ui/ErrorState";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { useBootstrapStatus, useMe } from "../../api/hooks";
@@ -62,7 +63,11 @@ export function RootGate() {
 
   return (
     <UiRouterBridge>
-      <Outlet />
+      {/* Pathname-keyed: navigating remounts the boundary, so an error on one
+          page never sticks when the user moves to another route. */}
+      <ErrorBoundary key={location.pathname}>
+        <Outlet />
+      </ErrorBoundary>
     </UiRouterBridge>
   );
 }

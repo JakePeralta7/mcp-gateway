@@ -1,4 +1,6 @@
+import { useLocation } from "@tanstack/react-router";
 import { Card, CardBody } from "@ui/ui/Card";
+import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { type ReactNode, useEffect } from "react";
 import { Icon } from "../ui/icon";
 import { ToastViewport } from "../ui/toast";
@@ -14,6 +16,8 @@ export function AuthLayout({
   wide?: boolean;
   children: ReactNode;
 }) {
+  const { pathname } = useLocation();
+
   useEffect(() => {
     document.title = `${title} · mcp-gateway`;
   }, [title]);
@@ -30,7 +34,10 @@ export function AuthLayout({
         </div>
         <main>
           <Card>
-            <CardBody className="flex flex-col gap-4">{children}</CardBody>
+            <CardBody className="flex flex-col gap-4">
+              {/* Pathname-keyed so login/setup navigation resets errors. */}
+              <ErrorBoundary key={pathname}>{children}</ErrorBoundary>
+            </CardBody>
           </Card>
         </main>
       </div>

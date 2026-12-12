@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
+import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { BookOpen, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../components/ui/icon";
@@ -8,6 +9,7 @@ import { useIsDark, useTheme } from "../../lib/theme";
 export function PublicDocsShell({ children }: { children: ReactNode }) {
   const { toggleTheme } = useTheme();
   const dark = useIsDark();
+  const { pathname } = useLocation();
 
   return (
     <div className="flex min-h-screen flex-col bg-bg-app">
@@ -42,7 +44,10 @@ export function PublicDocsShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-6">{children}</main>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-6">
+        {/* Pathname-keyed so navigating to another docs page resets errors. */}
+        <ErrorBoundary key={pathname}>{children}</ErrorBoundary>
+      </main>
     </div>
   );
 }
