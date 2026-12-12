@@ -33,6 +33,7 @@ jobs:
         working-directory: web/ui-components
         run: |
           npm ci
+          npm run typecheck
           npm test
       - run: pnpm typecheck
       - run: pnpm lint

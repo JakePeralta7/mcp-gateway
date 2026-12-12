@@ -1,10 +1,18 @@
 {
   "allowlist": {
+    "src/pages/agents/agent-form-dialog.tsx": "Create/edit dialog half of the allowlisted agents-page workflow: the parent page owns per-row permission checks, key rotation and the one-time secret reveal, and the descriptor has no slot for a custom dialog paired with those row actions.",
     "src/pages/agents/agents-page.tsx": "Agent rows combine enable switches, per-row permission checks, key rotation and a one-time reveal dialog; keep the hand-written state machine until the descriptor supports custom row actions.",
     "src/pages/groups/groups-page.tsx": "Group management nests member CRUD inside a second dialog; the top-level list is simple but the nested workflow is not descriptor-shaped yet.",
     "src/pages/mcps/configured-page.tsx": "Configured MCPs have preflight/test/pull/reconnect actions, log and event panels, expanded diagnostics and admin-only gates; far outside a CRUD descriptor.",
+    "src/pages/mcps/mcp-form-dialog.tsx": "Create/edit dialog half of the allowlisted configured-page workflow: transport, env/secret and publishing fields plus preflight testing are MCP-specific form sections a generic descriptor cannot express.",
+    "src/pages/policies/policy-form-dialog.tsx": "Create/edit dialog half of the allowlisted policies-page workflow: the two-panel list/detail layout pairs this dialog with permission, IP and HITL editors that have no descriptor slot.",
     "src/pages/policies/policies-page.tsx": "Policies use a two-panel list/detail layout with permission, IP and HITL editors plus stat cards; no create/delete table shape to generalize.",
+    "src/pages/settings/settings-page.tsx": "Settings persist one singleton config document through useUpdateConfig; there is no row collection or create/delete lifecycle for a CRUD descriptor to manage.",
+    "src/pages/setup/setup-page.tsx": "The first-run wizard saves the same singleton config document through useUpdateConfig in a one-shot bootstrap flow; not a collection CRUD surface.",
+    "src/pages/skills/skill-manager.tsx": "Skill catalog management needs per-catalog token rotation with a one-time reveal, an import dialog, 409 conflict recovery, a client setup-snippet dialog and zip download; the descriptor has no slots for token reveal/rotation, import or conflict-recovery flows.",
     "src/pages/users/users-page.tsx": "User editing fetches detail, seeds a local draft once, toggles enabled state and renders workspace badges; needs a custom edit-dialog descriptor.",
-    "src/pages/workspaces/workspaces-page.tsx": "Workspace rows need admin-vs-member role logic, a current-workspace badge and a group sharing dialog; opt out until those actions have descriptor slots."
+    "src/pages/workspaces/workspaces-page.tsx": "Workspace rows need admin-vs-member role logic, a current-workspace badge and a group sharing dialog; opt out until those actions have descriptor slots.",
+    "src/pages/workspaces/workspace-form-dialog.tsx": "Create/edit dialog half of the allowlisted workspaces-page workflow: admin role logic and the current-workspace badge live in the parent page, so the dialog stays part of that hand-written state until custom row actions exist.",
+    "src/pages/workspaces/workspace-sharing-dialog.tsx": "Nested sharing dialog half of the allowlisted workspaces-page workflow: member add/role/remove inside a second dialog is not descriptor-shaped, matching the groups-page nested-workflow opt-out."
   }
 }

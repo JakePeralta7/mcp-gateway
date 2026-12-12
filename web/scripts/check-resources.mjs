@@ -29,9 +29,13 @@ const legacyPages = new Map();
 for (const path of walk(pagesDir)) {
   const source = readFileSync(path, "utf8");
   const relative = path.slice(webRoot.length + 1).replace(/\\/g, "/");
-  const usesLegacy = /from\s+["'][^"']*\/ui\/resource["']/.test(source);
+  // Any file calling entity mutation hooks hand-rolls its CRUD state, whether
+  // or not it imports the legacy `ui/resource` helpers. (Gating on that import
+  // let skills/skill-manager.tsx evade review entirely.) Files using
+  // ResourceManagerPage are exempted below; dialog subcomponents of an
+  // opt-out page need their own entry naming the parent workflow.
   const usesMutation = /\buse(Create|Update|Delete|Rotate|Add|Remove)\w*\s*\(/.test(source);
-  if (usesLegacy && usesMutation) legacyPages.set(relative, source);
+  if (usesMutation) legacyPages.set(relative, source);
 }
 
 for (const [relative, source] of legacyPages) {
@@ -39,7 +43,7 @@ for (const [relative, source] of legacyPages) {
   const entry = allowlist[relative];
   if (typeof entry !== "string" || entry.trim().length < 10) {
     errors.push(
-      `${relative} uses the legacy CRUD pattern without a descriptor or allowlist reason`,
+      `${relative} hand-rolls CRUD state (mutation hooks) without ResourceManagerPage or an allowlist reason`,
     );
   }
 }
