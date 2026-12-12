@@ -1,16 +1,9 @@
-import {
-  Button,
-  Dialog,
-  Field,
-  FileTree,
-  FormSection,
-  formatFileSize,
-  Input,
-  RemoveButton,
-  Select,
-  Switch,
-  Textarea,
-} from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { FileTree, formatFileSize } from "@ui/ui/FileTree";
+import { FormSection, RemoveButton } from "@ui/ui/Form";
+import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SkillCatalogEntryIn, SkillCatalogEntryOut } from "../../api/skills";

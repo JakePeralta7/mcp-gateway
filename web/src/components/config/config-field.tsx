@@ -1,4 +1,6 @@
-import { Badge, Field, Input, Select, Switch } from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Field, Input, Select } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import type { ConfigEntryOut } from "../../api/types";
 import { MaskedSecret } from "../ui/masked-secret";
 

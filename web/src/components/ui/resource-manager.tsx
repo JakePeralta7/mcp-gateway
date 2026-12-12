@@ -1,17 +1,10 @@
-import {
-  ApiErrorView,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  type Column,
-  DataTable,
-  Dialog,
-  Field,
-  Input,
-  PageLayout,
-  Textarea,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
 import { errorDetail } from "../../lib/utils";
 import { DeleteDialog } from "./resource";

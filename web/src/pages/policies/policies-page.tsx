@@ -1,17 +1,12 @@
-import {
-  ApiErrorView,
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  type Column,
-  DataTable,
-  EmptyState,
-  Loading,
-  PageLayout,
-  StatCard,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Loading } from "@ui/ui/LoadingSpinner";
+import { StatCard } from "@ui/ui/StatCard";
 import { Plus, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { useDeletePolicy, usePolicies, useWorkspaceRole } from "../../api/hooks";

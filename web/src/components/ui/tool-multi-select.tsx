@@ -1,5 +1,5 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { CheckboxField } from "@ui";
+import { CheckboxField } from "@ui/ui/FormField";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useId } from "react";
 

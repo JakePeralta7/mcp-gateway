@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui/ui/Menu";
 import { Check, ChevronDown, Layers } from "lucide-react";
 import { useWorkspace } from "../../contexts/workspace-context";
 

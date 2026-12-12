@@ -1,4 +1,8 @@
-import { ApiErrorView, Button, Dialog, Field, Input, Select, Switch, Textarea } from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";

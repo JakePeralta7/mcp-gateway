@@ -1,4 +1,5 @@
-import { cn, Input } from "@ui";
+import { cn } from "@ui/lib/cn";
+import { Input } from "@ui/ui/FormField";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { DocsLink } from "../../docs/link";

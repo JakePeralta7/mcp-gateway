@@ -1,4 +1,5 @@
-import { cn, type FormattedApiError, formatApiError as formatSharedApiError } from "@ui";
+import { cn } from "@ui/lib/cn";
+import { type FormattedApiError, formatApiError as formatSharedApiError } from "@ui/ui/ErrorState";
 import { ApiError } from "../api/client";
 
 export type { FormattedApiError };

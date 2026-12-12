@@ -8,4 +8,4 @@ export {
   MenuSeparator as DropdownMenuSeparator,
   MenuShortcut as DropdownMenuShortcut,
   MenuTrigger as DropdownMenuTrigger,
-} from "@ui";
+} from "@ui/ui/Menu";

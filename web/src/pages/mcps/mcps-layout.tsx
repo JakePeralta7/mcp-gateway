@@ -1,5 +1,5 @@
 import { Outlet } from "@tanstack/react-router";
-import { PageLayout } from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
 
 export function McpsLayout() {
   return (

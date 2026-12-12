@@ -1,14 +1,12 @@
-import {
-  Button,
-  type Column,
-  ConfirmDialog,
-  CopyButton,
-  Dialog,
-  EmptyState,
-  PageLayout,
-  StatusBadge,
-  Switch,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { CopyButton } from "@ui/ui/CopyButton";
+import type { Column } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { StatusBadge } from "@ui/ui/StatusBadge";
+import { Switch } from "@ui/ui/Switch";
 import { Bot, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {

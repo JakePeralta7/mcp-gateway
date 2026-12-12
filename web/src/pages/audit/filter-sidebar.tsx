@@ -1,4 +1,5 @@
-import { Button, Skeleton } from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Skeleton } from "@ui/ui/Skeleton";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { AuditEntry } from "../../api/types";

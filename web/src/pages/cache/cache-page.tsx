@@ -1,4 +1,8 @@
-import { Button, Card, CardBody, CardHeader, ConfirmDialog, PageLayout, StatCard } from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { StatCard } from "@ui/ui/StatCard";
 import { Activity, Zap } from "lucide-react";
 import { useState } from "react";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";

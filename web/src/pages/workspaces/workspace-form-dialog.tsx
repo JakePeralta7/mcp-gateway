@@ -1,4 +1,6 @@
-import { Button, Dialog, Field, Input, Textarea } from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { useEffect, useState } from "react";
 import { useCreateWorkspace, useUpdateWorkspace } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";

@@ -1,4 +1,6 @@
-import { Button, Card, CardBody, PageLayout } from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody } from "@ui/ui/Card";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
 import type { AuditEntry } from "../../api/types";

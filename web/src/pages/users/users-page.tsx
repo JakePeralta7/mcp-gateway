@@ -1,15 +1,12 @@
-import {
-  ApiErrorView,
-  Badge,
-  Button,
-  type Column,
-  Dialog,
-  EmptyState,
-  Field,
-  Input,
-  PageLayout,
-  Switch,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import type { Column } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Field, Input } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { useDeleteUser, useUpdateUser, useUser, useUsers } from "../../api/hooks";

@@ -1,4 +1,6 @@
-import { Button, type Column, EmptyState } from "@ui";
+import { Button } from "@ui/ui/Button";
+import type { Column } from "@ui/ui/DataTable";
+import { EmptyState } from "@ui/ui/EmptyState";
 import { Eye, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { getTrustedCA } from "../../api/endpoints";
 import { useCreateTrustedCA, useDeleteTrustedCA, useTrustedCAs } from "../../api/hooks";

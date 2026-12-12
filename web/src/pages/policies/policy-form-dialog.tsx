@@ -1,17 +1,10 @@
-import {
-  ApiErrorView,
-  Button,
-  cn,
-  Dialog,
-  Field,
-  FormFooter,
-  FormSection,
-  Input,
-  RemoveButton,
-  Select,
-  Switch,
-  Textarea,
-} from "@ui";
+import { cn } from "@ui/lib/cn";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { FormFooter, FormSection, RemoveButton } from "@ui/ui/Form";
+import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { Lock, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAgents, useCreatePolicy, useMcps, useUpdatePolicy } from "../../api/hooks";

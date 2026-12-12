@@ -1,5 +1,5 @@
 import { Navigate, Outlet } from "@tanstack/react-router";
-import { LoadingSpinner } from "@ui";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { useMe } from "../../api/hooks";
 import { GatewayAppLayout } from "./gateway-app-layout";
 

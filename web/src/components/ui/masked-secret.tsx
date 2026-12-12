@@ -1,4 +1,4 @@
-import { Badge } from "@ui";
+import { Badge } from "@ui/ui/Badge";
 
 /** Metadata-only view of a write-only secret; the value is never rendered. */
 export function MaskedSecret({

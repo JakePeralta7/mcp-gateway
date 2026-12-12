@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Button, Field, Input } from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Field, Input } from "@ui/ui/FormField";
 import { useState } from "react";
 import { useLogin, useOIDCConfig } from "../../api/hooks";
 import { AuthLayout } from "../../components/layout/auth-layout";

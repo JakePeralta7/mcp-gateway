@@ -1,5 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
-import { cn } from "@ui";
+import { cn } from "@ui/lib/cn";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { DocsLink } from "../../docs/link";

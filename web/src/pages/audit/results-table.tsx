@@ -1,14 +1,9 @@
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardFooter,
-  CardHeader,
-  EmptyState,
-  Input,
-  Loading,
-} from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardFooter, CardHeader } from "@ui/ui/Card";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { Input } from "@ui/ui/FormField";
+import { Loading } from "@ui/ui/LoadingSpinner";
 import { ChevronDown, ChevronRight, ChevronUp, Download, Inbox, SearchX } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import type { AuditEntry } from "../../api/types";

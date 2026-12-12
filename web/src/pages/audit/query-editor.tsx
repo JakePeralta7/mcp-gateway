@@ -1,22 +1,14 @@
 import type { Monaco, OnMount } from "@monaco-editor/react";
 import Editor from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ApiErrorView,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  ConfirmDialog,
-  CopyButton,
-  Dialog,
-  Field,
-  Input,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { CopyButton } from "@ui/ui/CopyButton";
+import { Dialog } from "@ui/ui/Dialog";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Field, Input } from "@ui/ui/FormField";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui/ui/Menu";
 import {
   Calendar,
   Clock,

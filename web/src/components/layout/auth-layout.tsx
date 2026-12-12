@@ -1,4 +1,4 @@
-import { Card, CardBody } from "@ui";
+import { Card, CardBody } from "@ui/ui/Card";
 import { type ReactNode, useEffect } from "react";
 import { Icon } from "../ui/icon";
 import { ToastViewport } from "../ui/toast";

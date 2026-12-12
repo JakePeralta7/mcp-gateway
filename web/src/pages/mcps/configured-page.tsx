@@ -1,17 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import {
-  ApiErrorView,
-  Badge,
-  Button,
-  type Column,
-  DataTable,
-  Dialog,
-  EmptyState,
-  Input,
-  Select,
-  StatusBadge,
-  Switch,
-} from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Input, Select } from "@ui/ui/FormField";
+import { StatusBadge } from "@ui/ui/StatusBadge";
+import { Switch } from "@ui/ui/Switch";
 import {
   Activity,
   ChevronDown,

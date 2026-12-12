@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from "@tanstack/react-router";
-import { ErrorState, LoadingSpinner } from "@ui";
+import { ErrorState } from "@ui/ui/ErrorState";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { useBootstrapStatus, useMe } from "../../api/hooks";
 import { formatApiError } from "../../lib/utils";
 import { UiRouterBridge } from "./ui-router-bridge";

@@ -1,15 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import {
-  ApiErrorView,
-  Card,
-  CardBody,
-  CardHeader,
-  EmptyState,
-  Loading,
-  PageLayout,
-  StatCard,
-  StatusBadge,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Loading } from "@ui/ui/LoadingSpinner";
+import { StatCard } from "@ui/ui/StatCard";
+import { StatusBadge } from "@ui/ui/StatusBadge";
 import { useAgents, useAudit, useCacheStats, useMcps, usePolicies } from "../../api/hooks";
 import type { AuditEntry, McpOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";

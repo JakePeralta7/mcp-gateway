@@ -1,14 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import {
-  ApiErrorView,
-  Button,
-  ConflictPanel,
-  Field,
-  Input,
-  LoadingSpinner,
-  RevisionBadge,
-} from "@ui";
+import { Button } from "@ui/ui/Button";
+import { ApiErrorView, ConflictPanel } from "@ui/ui/ErrorState";
+import { Field, Input } from "@ui/ui/FormField";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
+import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { useEffect, useState } from "react";
 import {
   QUERY_KEYS,

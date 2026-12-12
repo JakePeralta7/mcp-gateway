@@ -1,4 +1,4 @@
-import { graphColor } from "@ui";
+import { graphColor } from "@ui/lib/graphTokens";
 import { useMemo } from "react";
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { AuditEntry } from "../../api/types";

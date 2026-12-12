@@ -1,5 +1,5 @@
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
-import { LoadingSpinner } from "@ui";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { ShieldAlert } from "lucide-react";
 import { useMe } from "../../api/hooks";
 

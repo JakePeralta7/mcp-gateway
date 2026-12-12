@@ -1,4 +1,4 @@
-import { cn } from "@ui";
+import { cn } from "@ui/lib/cn";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import {
   type BrandIconName,

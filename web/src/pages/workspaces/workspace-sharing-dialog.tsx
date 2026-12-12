@@ -1,18 +1,11 @@
-import {
-  ApiErrorView,
-  Badge,
-  Button,
-  type Column,
-  DataTable,
-  Dialog,
-  EmptyState,
-  Field,
-  Select,
-  TabItem,
-  TabList,
-  TabPanel,
-  Tabs,
-} from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView } from "@ui/ui/ErrorState";
+import { Field, Select } from "@ui/ui/FormField";
+import { TabItem, TabList, TabPanel, Tabs } from "@ui/ui/Tabs";
 import { Trash2, Users, UsersRound } from "lucide-react";
 import { useState } from "react";
 import {

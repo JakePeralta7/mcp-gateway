@@ -1,4 +1,7 @@
-import { Button, Dialog, Field, Input, Switch } from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { Field, Input } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { useEffect, useState } from "react";
 import { useAuthRole, useCreateAgent, useUpdateAgent, useUsers } from "../../api/hooks";
 import type { AgentOut } from "../../api/types";

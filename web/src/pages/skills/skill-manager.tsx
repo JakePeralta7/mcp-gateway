@@ -1,24 +1,14 @@
-import {
-  ApiErrorView,
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  type Column,
-  ConfirmDialog,
-  ConflictPanel,
-  CopyButton,
-  DataTable,
-  Dialog,
-  EmptyState,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-  RevisionBadge,
-  StatusBadge,
-} from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { CopyButton } from "@ui/ui/CopyButton";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView, ConflictPanel } from "@ui/ui/ErrorState";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui/ui/Menu";
+import { RevisionBadge, StatusBadge } from "@ui/ui/StatusBadge";
 import { strToU8, zipSync } from "fflate";
 import {
   Braces,

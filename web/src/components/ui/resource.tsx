@@ -1,12 +1,7 @@
-import {
-  ApiErrorView,
-  Card,
-  CardBody,
-  CardHeader,
-  type Column,
-  ConfirmDialog,
-  DataTable,
-} from "@ui";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { type Column, DataTable } from "@ui/ui/DataTable";
+import { ApiErrorView } from "@ui/ui/ErrorState";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { errorDetail } from "../../lib/utils";

@@ -1,4 +1,7 @@
-import { ApiErrorView, Badge, Button, Card, CardBody, CardHeader } from "@ui";
+import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Database, Plus } from "lucide-react";
 import type { McpCatalogEntryOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";

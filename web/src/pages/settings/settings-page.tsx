@@ -1,20 +1,14 @@
 import { Navigate, Outlet, useParams } from "@tanstack/react-router";
-import {
-  ApiErrorView,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  ConfirmDialog,
-  ConflictPanel,
-  Dialog,
-  EmptyState,
-  Field,
-  Input,
-  LoadingSpinner,
-  PageLayout,
-  RevisionBadge,
-} from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import { Card, CardBody, CardHeader } from "@ui/ui/Card";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { Dialog } from "@ui/ui/Dialog";
+import { EmptyState } from "@ui/ui/EmptyState";
+import { ApiErrorView, ConflictPanel } from "@ui/ui/ErrorState";
+import { Field, Input } from "@ui/ui/FormField";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
+import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {

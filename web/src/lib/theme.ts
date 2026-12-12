@@ -1,6 +1,6 @@
-import { useIsDark as useSharedIsDark, useTheme as useSharedTheme } from "@ui";
+import { useIsDark as useSharedIsDark, useTheme as useSharedTheme } from "@ui/hooks/useTheme";
 
-export type { ThemePreference } from "@ui";
+export type { ThemePreference } from "@ui/theme-init";
 
 /** Gateway keeps its historical storage key while using the shared theme engine. */
 export const THEME_STORAGE_KEY = "mcp-gateway:theme";

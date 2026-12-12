@@ -1,5 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { AppLayout, LoadingSpinner, type NavFooterLink, type NavItem, type NavSubItem } from "@ui";
+import { AppLayout } from "@ui/layout/AppLayout";
+import type { NavFooterLink, NavItem, NavSubItem } from "@ui/layout/Nav";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
 import { type ReactNode, useCallback, useEffect } from "react";
 import { useConfig, useLogout, useMe } from "../../api/hooks";

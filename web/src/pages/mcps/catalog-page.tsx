@@ -1,4 +1,4 @@
-import { Button } from "@ui";
+import { Button } from "@ui/ui/Button";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useMcpCatalog, useWorkspaceRole } from "../../api/hooks";

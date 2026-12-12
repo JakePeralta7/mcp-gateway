@@ -1,16 +1,10 @@
-import {
-  Button,
-  Dialog,
-  Field,
-  FileDropZone,
-  FileTree,
-  FormSection,
-  formatFileSize,
-  Input,
-  Select,
-  Switch,
-  Textarea,
-} from "@ui";
+import { Button } from "@ui/ui/Button";
+import { Dialog } from "@ui/ui/Dialog";
+import { FileDropZone } from "@ui/ui/FileDropZone";
+import { FileTree, formatFileSize } from "@ui/ui/FileTree";
+import { FormSection } from "@ui/ui/Form";
+import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
+import { Switch } from "@ui/ui/Switch";
 import { useRef, useState } from "react";
 import type { SkillCatalogEntryIn } from "../../api/skills";
 import type { WorkspaceOut } from "../../api/types";

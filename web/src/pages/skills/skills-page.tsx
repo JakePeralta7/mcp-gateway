@@ -1,4 +1,4 @@
-import { PageLayout } from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
 import { SkillManager } from "./skill-manager";
 
 export function SkillsPage() {

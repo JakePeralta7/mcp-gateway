@@ -1,4 +1,7 @@
-import { Button, type Column, EmptyState, PageLayout } from "@ui";
+import { PageLayout } from "@ui/layout/PageLayout";
+import { Button } from "@ui/ui/Button";
+import type { Column } from "@ui/ui/DataTable";
+import { EmptyState } from "@ui/ui/EmptyState";
 import { Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { useDeleteWorkspace, useMe, useWorkspacesForCurrentUser } from "../../api/hooks";
