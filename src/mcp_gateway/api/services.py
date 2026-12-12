@@ -183,7 +183,16 @@ async def load_mcps(db: AsyncSession, workspace_id: int) -> dict[int, str]:
     return {p.id: p.name for p in mcps}
 
 
-def catalog_entry_out(entry) -> McpCatalogEntryOut:
+def catalog_entry_out(entry, *, strip_headers: bool = False) -> McpCatalogEntryOut:
+    """Serialize a catalog entry for the MCP catalog views.
+
+    ``strip_headers`` is for member-facing views (the workspace catalog
+    route in ``user_resources.py``): a header value may be a literal
+    credential rather than an ``${ENV}`` template, so members must never
+    be echoed header values — the same strip-all pattern as the member
+    ``redact_all`` view in ``_redact``. The default keeps admin views
+    (and the admin catalog editor, a separate serializer) unchanged.
+    """
     return McpCatalogEntryOut(
         key=entry.key,
         name=entry.name,
@@ -198,7 +207,7 @@ def catalog_entry_out(entry) -> McpCatalogEntryOut:
         publish=entry.publish,
         network=entry.network,
         disable_network=entry.disable_network,
-        headers=dict(entry.headers),
+        headers={} if strip_headers else dict(entry.headers),
         tool_annotations=dict(entry.tool_annotations),
         env=[
             EnvVarOut(

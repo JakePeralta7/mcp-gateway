@@ -179,6 +179,60 @@ async def test_mcp_to_out_strips_literal_header_secret(
     assert "literal-header-secret" not in repr(member_out)
 
 
+def _literal_header_entry() -> McpCatalogEntry:
+    return McpCatalogEntry(
+        key="gt4-literal-headers",
+        name="GT4 literal headers",
+        description="",
+        image="test:latest",
+        env=(EnvVarSpec(name="TOK", secret=True),),
+        transport="http",
+        container_port=8045,
+        path="/mcp",
+        headers={"Authorization": "Bearer literal-header-secret"},
+    )
+
+
+async def test_member_workspace_catalog_strips_literal_header_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GT4 fix round 1: the member workspace-catalog route strips header values.
+
+    ``api/services.catalog_entry_out`` is dual-use (admin mcps router and
+    the member-facing ``GET /api/workspaces/{id}/mcp-catalog``); the member
+    route must not echo a literal header credential to workspace members.
+    """
+    from mcp_gateway.api import user_resources
+
+    entry = _literal_header_entry()
+    monkeypatch.setattr(user_resources, "list_catalog", lambda: [entry])
+
+    out = await user_resources.list_workspace_mcp_catalog(1, membership=None)
+    assert len(out) == 1
+    assert out[0].key == entry.key
+    assert out[0].headers == {}
+    serialized = "".join(o.model_dump_json() for o in out)
+    assert "literal-header-secret" not in serialized
+
+
+def test_admin_catalog_serializers_still_return_headers() -> None:
+    """Admin paths unchanged: both admin serializers round-trip header values.
+
+    The admin catalog editor (``api/schemas/catalog.py``) keeps its
+    GET→PUT round-trip contract, and the admin mcps catalog view keeps
+    the default (non-stripping) ``api/services.catalog_entry_out``.
+    """
+    from mcp_gateway.api.schemas.catalog import catalog_entry_out as admin_editor_out
+    from mcp_gateway.api.services import catalog_entry_out as services_out
+
+    entry = _literal_header_entry()
+    expected = {"Authorization": "Bearer literal-header-secret"}
+    assert admin_editor_out(entry).headers == expected
+    assert services_out(entry).headers == expected
+    # Opt-in member stripping is the only difference.
+    assert services_out(entry, strip_headers=True).headers == {}
+
+
 # -- catalog --------------------------------------------------------------
 
 

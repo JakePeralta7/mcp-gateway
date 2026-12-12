@@ -39,7 +39,9 @@ async def list_workspace_mcp_catalog(
     membership=Depends(require_workspace_role("member")),
 ) -> list[McpCatalogEntryOut]:
     """Read the MCP catalog from within a workspace the caller belongs to."""
-    return [catalog_entry_out(entry) for entry in list_catalog()]
+    # Member view: strip header values (mirrors the redact_all MCP view
+    # below) — a header may carry a literal credential members must not see.
+    return [catalog_entry_out(entry, strip_headers=True) for entry in list_catalog()]
 
 
 @router.get("/{workspace_id}/mcps", response_model=list[McpOut])
