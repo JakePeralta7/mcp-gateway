@@ -259,12 +259,13 @@ class Settings(BaseSettings):
 
     # Comma-separated list of allowed Host headers for MCP endpoints.
     # Supports exact match and wildcard subdomain (e.g., *.example.com).
-    # Default allows localhost and 127.0.0.1. `testserver` is included for
-    # FastAPI TestClient compatibility.
+    # Default allows localhost, 127.0.0.1 and the IPv6 loopback ::1.
+    # `testserver` is included for FastAPI TestClient compatibility.
     allowed_hosts: list[str] = Field(
         default_factory=lambda: [
             "localhost",
             "127.0.0.1",
+            "::1",
             "localhost:8000",
             "127.0.0.1:8000",
             "testserver",

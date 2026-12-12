@@ -119,8 +119,8 @@ class JWTValidator:
         """Return the cached JWKS, fetching it when stale or when forced.
 
         A forced fetch (triggered by a token failing against the cached keys,
-        e.g. after the issuer rotated signing keys) is single-flight â€” all
-        concurrent callers share one fetch â€” and rate-limited to at most one
+        e.g. after the issuer rotated signing keys) is single-flight — all
+        concurrent callers share one fetch — and rate-limited to at most one
         refetch per ``_JWKS_REFETCH_MIN_INTERVAL`` window, so unknown-kid
         spray cannot amplify into discovery fetches. A rate-limited forced
         call returns the cached keys unchanged; the caller retries validation
@@ -168,7 +168,10 @@ class JWTValidator:
         except httpx.HTTPError as exc:
             raise InvalidTokenError(f"Failed to fetch JWKS from {jwks_uri}: {exc}") from exc
 
-        jwks_data = resp.json()
+        try:
+            jwks_data = resp.json()
+        except ValueError as exc:
+            raise InvalidTokenError(f"Invalid JWKS data: {exc}") from exc
         try:
             key_set = KeySet.import_key_set(jwks_data)
         except Exception as exc:

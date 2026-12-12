@@ -269,6 +269,10 @@ def _redact(
     header is stripped (same masked shape — keys absent from the dict, names
     reported in the redacted list), because a plain workspace member has no
     business reading launch-spec values an admin typed, declared secret or not.
+
+    Http headers are stripped in *every* view (not just member views): a
+    header value may be a literal credential rather than an ``${ENV}``
+    template, and no view may echo a literal header secret back out.
     """
     if redact_all:
         redacted_all = sorted(name for name, value in cfg.env.items() if value)
@@ -283,13 +287,15 @@ def _redact(
     secret_names = (entry.secret_env if entry is not None else frozenset()) | encrypted_env_names(
         stored
     )
-    if not secret_names:
-        return cfg, []
     redacted = sorted(name for name in secret_names if stored.get(name))
-    return (
-        cfg.model_copy(update={"env": {k: v for k, v in cfg.env.items() if k not in secret_names}}),
-        redacted,
-    )
+    update = {}
+    if secret_names:
+        update["env"] = {k: v for k, v in cfg.env.items() if k not in secret_names}
+    if cfg.http is not None and cfg.http.headers:
+        update["http"] = cfg.http.model_copy(update={"headers": {}})
+    if not update:
+        return cfg, []
+    return cfg.model_copy(update=update), redacted
 
 
 async def mcp_to_out(

@@ -42,12 +42,6 @@ RUN uv sync --frozen --no-dev
 
 COPY --from=frontend /build/web/dist ./web/dist
 
-ENV GATEWAY_HOST=0.0.0.0 \
-    GATEWAY_PORT=8000 \
-    GATEWAY_FRONTEND_MODE=dist \
-    GATEWAY_WEB_DIST_DIR=/app/web/dist \
-    GATEWAY_DATABASE_URL=postgresql+asyncpg://gateway:gateway@db:5432/gateway
-
 EXPOSE 8000
 
 CMD ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]

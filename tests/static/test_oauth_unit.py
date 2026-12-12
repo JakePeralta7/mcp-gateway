@@ -8,13 +8,14 @@ stub below serves both groups.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 import pytest
-from joserfc.jwk import KeySet, RSAKey
+from joserfc.jwk import KeySet, OctKey, RSAKey
 from joserfc.jwt import encode
 from starlette.requests import Request
 
@@ -199,11 +200,47 @@ class TestJwtValidatorDiscovery:
         finally:
             await validator.close()
 
+    async def test_malformed_jwks_json_is_invalid_token_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """GT4: a non-JSON JWKS body raises InvalidTokenError, not raw ValueError.
+
+        The OIDC callback catches only InvalidTokenError (mapping it to 502);
+        a raw ``json.JSONDecodeError`` escaping ``resp.json()`` would 500.
+        """
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=b"{not json")
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=_StaticDiscovery(issuer=self._ISSUER, jwks_uri=self._JWKS_URL),
+        )
+        try:
+            with pytest.raises(InvalidTokenError, match="JWKS"):
+                await validator.validate(_mint_jwt(iss=self._ISSUER))
+        finally:
+            await validator.close()
+
 
 def _public_jwk(key, kid: str) -> dict:
     public = key.as_dict(is_private=False)
     public.update({"kid": kid, "use": "sig", "alg": "RS256"})
     return public
+
+
+def _b64u_json(obj: dict) -> str:
+    raw = json.dumps(obj, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
 class TestJwtValidatorKeyRotation:
@@ -396,6 +433,96 @@ class TestJWTValidator:
         claims = self._validate(self._validator(), _mint_jwt(roles=["admin"]))
         assert claims["sub"] == "user-1"
         assert claims["realm_access"]["roles"] == ["admin"]
+
+    # -- GT4 alg-confusion regression pins -----------------------------------
+    # Reviewer probes (2026-12-13): valid RS256 accepted; alg=none, HS256
+    # confusion and tampered payloads all rejected. There is no explicit alg
+    # allowlist in the validator — rejection is joserfc's behaviour against
+    # the RSA KeySet, with signature failures going through the rate-limited
+    # JWKS refetch — so these tests pin that behaviour against regression.
+    # They use a mock-transport validator (discovered JWKS URI) so the
+    # refetch path stays offline and serves the same key.
+
+    _ALG_ISSUER = "https://idp.test"
+
+    @staticmethod
+    def _networked_validator(monkeypatch: pytest.MonkeyPatch):
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, json={"keys": [_public_jwk(_RSA_PRIVATE, "test-key")]}
+            )
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        return JWTValidator(
+            issuer_url="https://idp.test",
+            audience="mcp-gateway",
+            discovery=_StaticDiscovery(
+                issuer="https://idp.test",
+                jwks_uri="https://idp.test/.well-known/jwks.json",
+            ),
+        )
+
+    def _alg_claims(self) -> dict:
+        now = int(time.time())
+        return {
+            "sub": "user-1",
+            "iss": self._ALG_ISSUER,
+            "aud": "mcp-gateway",
+            "exp": now + 3600,
+            "iat": now,
+        }
+
+    def test_valid_rs256_token_is_accepted_via_jwks(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        claims = self._validate(
+            self._networked_validator(monkeypatch),
+            _mint_jwt(iss=self._ALG_ISSUER, kid="test-key"),
+        )
+        assert claims["sub"] == "user-1"
+
+    def test_alg_none_token_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = (
+            _b64u_json({"alg": "none", "typ": "JWT"})
+            + "."
+            + _b64u_json(self._alg_claims())
+            + "."
+        )
+        with pytest.raises(InvalidTokenError):
+            self._validate(self._networked_validator(monkeypatch), token)
+
+    def test_hs256_confusion_token_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        # Classic RS256->HS256 confusion: HMAC keyed with the RSA public JWK.
+        public_bytes = json.dumps(
+            _public_jwk(_RSA_PRIVATE, "test-key"), sort_keys=True, separators=(",", ":")
+        ).encode()
+        token = encode(
+            {"alg": "HS256", "typ": "JWT", "kid": "test-key"},
+            self._alg_claims(),
+            OctKey.import_key(public_bytes),
+        )
+        with pytest.raises(InvalidTokenError):
+            self._validate(self._networked_validator(monkeypatch), token)
+
+    def test_tampered_payload_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        valid = _mint_jwt(iss=self._ALG_ISSUER, kid="test-key")
+        header, _payload, signature = valid.split(".")
+        tampered_claims = {**self._alg_claims(), "sub": "attacker-admin"}
+        token = f"{header}.{_b64u_json(tampered_claims)}.{signature}"
+        with pytest.raises(InvalidTokenError):
+            self._validate(self._networked_validator(monkeypatch), token)
 
     @pytest.mark.parametrize("aud", [None, "some-other-service"])
     def test_audience_is_rejected(self, aud: str | None) -> None:

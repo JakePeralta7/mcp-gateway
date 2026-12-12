@@ -101,16 +101,24 @@ def _resolve_cfg(body: McpIn):
 
 
 def _snapshot(cfg) -> dict:
-    """Snapshot launch config with *no* env values copied into the row.
+    """Snapshot launch config with *no* env or header values copied into the row.
 
     The snapshot is only a fallback/display copy: it used to strip just the
     catalog-declared secrets, so a mislabeled or arbitrary user key still
-    persisted its plaintext value here. Now every value is masked (keys
-    kept, values ``""``) regardless of declaration. Launch paths take env
+    persisted its plaintext value here. Now every env value is masked (keys
+    kept, values ``""``) regardless of declaration, and every
+    ``http.headers`` value is masked the same way — a header may carry a
+    literal credential rather than an ``${ENV}`` template, and that literal
+    must not persist plaintext in the row either. Launch paths take env
     from the ``mcps.env`` column (decrypted, see ``mcps/env_secrets.py``),
     overlaying it on this snapshot when the catalog entry is gone.
     """
-    safe = cfg.model_copy(update={"env": {k: "" for k in cfg.env}})
+    update: dict[str, object] = {"env": {k: "" for k in cfg.env}}
+    if cfg.http is not None:
+        update["http"] = cfg.http.model_copy(
+            update={"headers": {k: "" for k in cfg.http.headers}}
+        )
+    safe = cfg.model_copy(update=update)
     return safe.model_dump()
 
 

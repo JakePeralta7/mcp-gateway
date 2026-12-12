@@ -44,13 +44,13 @@ import os
 import threading
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 try:  # POSIX only; Windows dev hosts have no fcntl (production is Linux).
-    import fcntl
+    import fcntl as _fcntl_module
 except ImportError:  # pragma: no cover - exercised on Windows dev machines
-    fcntl = None  # type: ignore[assignment]
+    _fcntl_module = None  # type: ignore[assignment]
 
 from mcp_gateway.metrics import (
     record_audit_spool_bad_line,
@@ -60,6 +60,12 @@ from mcp_gateway.metrics import (
 
 if TYPE_CHECKING:
     from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
+
+# Duck-type the POSIX-only module at this guard site: mypy's Windows typeshed
+# has no ``fcntl.flock``/``LOCK_*`` attributes, while a platform-specific
+# ``type: ignore`` would be unused (and rejected) on Linux. ``Any`` here is
+# scoped to this one import; every use is behind the ``fcntl is None`` guard.
+fcntl: Any = _fcntl_module
 
 logger = logging.getLogger(__name__)
 

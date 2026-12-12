@@ -93,6 +93,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "allowed_hosts": [
         "localhost",
         "127.0.0.1",
+        "::1",
         "localhost:8000",
         "127.0.0.1:8000",
         "testserver",

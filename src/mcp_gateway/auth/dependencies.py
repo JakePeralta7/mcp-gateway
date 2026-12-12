@@ -67,16 +67,6 @@ async def current_admin(
     return await verify_admin_session(db, raw)
 
 
-async def current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_session),
-) -> User | None:
-    raw = request.cookies.get(settings.session_cookie_name)
-    if not raw:
-        return None
-    return await verify_user_session(db, raw)
-
-
 async def current_user_or_admin(
     request: Request,
     db: AsyncSession = Depends(get_session),

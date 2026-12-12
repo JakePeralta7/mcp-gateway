@@ -11,6 +11,8 @@ import pytest
 from mcp_gateway.config import settings
 from mcp_gateway.mcps.catalog import (
     CATALOG,
+    EnvVarSpec,
+    McpCatalogEntry,
     entry_config,
     get_catalog,
     http_target,
@@ -81,6 +83,100 @@ def test_resolve_headers_interpolates() -> None:
 def test_resolve_headers_drops_header_with_missing_var() -> None:
     # A half-resolved header would send "Bearer None" upstream.
     assert resolve_headers({"Authorization": "Bearer ${TOK}"}, {}) == {}
+
+
+def test_snapshot_masks_literal_header_secret_and_env() -> None:
+    """GT4: the container_json snapshot masks http.headers values (keys kept).
+
+    A header may carry a literal credential instead of an ``${ENV}``
+    template; it must not persist plaintext in the snapshot row.
+    """
+    from mcp_gateway.api.mcps import _snapshot
+
+    cfg = ContainerConfig(
+        image="test:latest",
+        env={"TOK": "env-secret-value"},
+        http=HttpTarget(
+            container_port=8045,
+            path="/mcp",
+            headers={"Authorization": "Bearer literal-header-secret"},
+        ),
+    )
+    snapshot = _snapshot(cfg)
+    assert snapshot["env"] == {"TOK": ""}
+    assert snapshot["http"]["headers"] == {"Authorization": ""}
+    assert "literal-header-secret" not in repr(snapshot)
+    assert "env-secret-value" not in repr(snapshot)
+    # The live config handed to the snapshot is not mutated.
+    assert cfg.http is not None
+    assert cfg.http.headers["Authorization"] == "Bearer literal-header-secret"
+
+
+async def test_mcp_to_out_strips_literal_header_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GT4: mcp_to_out (admin view) strips http headers, not just member views."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from mcp_gateway.api.mcps import _snapshot
+    from mcp_gateway.api.services import mcp_to_out
+
+    entry = McpCatalogEntry(
+        key="gt4-literal-headers",
+        name="GT4 literal headers",
+        description="",
+        image="test:latest",
+        env=(EnvVarSpec(name="TOK", secret=True),),
+        transport="http",
+        container_port=8045,
+        path="/mcp",
+        headers={"Authorization": "Bearer literal-header-secret"},
+    )
+    monkeypatch.setitem(CATALOG, entry.key, entry)
+    cfg = entry_config(entry, {"TOK": "env-secret-value"})
+    assert cfg.http is not None
+    assert cfg.http.headers["Authorization"] == "Bearer literal-header-secret"
+
+    now = datetime.now(UTC)
+    mcp = SimpleNamespace(
+        id=99,
+        name="lit",
+        description=None,
+        transport="http",
+        container_json=_snapshot(cfg),
+        env={"TOK": "env-secret-value"},
+        catalog_key=entry.key,
+        workspace_id=1,
+        workspace=None,
+        persistent=False,
+        data_path=None,
+        enabled=False,
+        created_at=now,
+        updated_at=now,
+    )
+    # Snapshot row itself: header key kept, literal value gone.
+    assert mcp.container_json["http"]["headers"] == {"Authorization": ""}
+    assert "literal-header-secret" not in repr(mcp.container_json)
+
+    class _Manager:
+        def handle(self, _mcp_id: int) -> None:
+            return None
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(manager=_Manager()))
+    )
+    out = await mcp_to_out(mcp, request)
+    assert out.container.http is not None
+    assert out.container.http.headers == {}
+    assert "literal-header-secret" not in repr(out)
+    assert "env-secret-value" not in repr(out)
+    assert out.redacted_env == ["TOK"]
+
+    member_out = await mcp_to_out(mcp, request, redact_all=True)
+    assert member_out.container.http is not None
+    assert member_out.container.http.headers == {}
+    assert "literal-header-secret" not in repr(member_out)
 
 
 # -- catalog --------------------------------------------------------------

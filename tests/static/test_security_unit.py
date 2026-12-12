@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from mcp_gateway.auth.sessions import _PURGE_INTERVAL_SECONDS, _maybe_purge_expired
 from mcp_gateway.mcps.runtime import (
@@ -221,3 +223,101 @@ class TestSessionPurgeOnAccess:
                 assert mock_purge.call_count == 2
         finally:
             sessions_module._last_purge_monotonic = original
+
+
+class TestTransportHostParsing:
+    """GT4: bracket-aware Host parsing in TransportSecurityMiddleware.
+
+    ``[::1]:8000`` used to mangle to ``"["`` via ``host.split(":")[0]``, so
+    IPv6-loopback MCP clients were 403'd. The ``*.example.com`` bare-match
+    behaviour is deliberately left unchanged (brief) and pinned below.
+    """
+
+    @staticmethod
+    async def _dispatch_status(allowed_hosts: list[str], host: str) -> int:
+        from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+
+        async def _app(scope, receive, send) -> None:  # pragma: no cover - unused
+            return None
+
+        middleware = TransportSecurityMiddleware(
+            _app,
+            allowed_origins=["http://127.0.0.1:8000"],
+            allowed_hosts=allowed_hosts,
+        )
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/mcp/test",
+            "query_string": b"",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "headers": [(b"host", host.encode())],
+        }
+        request = Request(scope)
+
+        async def call_next(_request: Request) -> JSONResponse:
+            return JSONResponse({"ok": True})
+
+        response = await middleware.dispatch(request, call_next)
+        return response.status_code
+
+    @pytest.mark.parametrize(
+        ("host", "expected"),
+        [
+            ("[::1]:8000", "::1"),
+            ("[::1]", "::1"),
+            ("::1", "::1"),
+            ("localhost:8000", "localhost"),
+            ("localhost", "localhost"),
+            ("127.0.0.1:8000", "127.0.0.1"),
+            ("[::1", "[::1"),
+        ],
+    )
+    def test_host_without_port_table(self, host: str, expected: str) -> None:
+        from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+
+        assert TransportSecurityMiddleware._host_without_port(host) == expected
+
+    @pytest.mark.parametrize(
+        ("allowed_hosts", "host", "expected_status"),
+        [
+            (["::1"], "[::1]:8000", 200),
+            (["::1"], "[::1]", 200),
+            (["::1"], "::1", 200),
+            (["::1"], "[::1]:9000", 200),
+            (["[::1]:8000"], "[::1]:8000", 200),
+            (["[::1]:8000"], "[::1]:9000", 403),
+            (["[::1]"], "[::1]:9000", 200),
+            (["localhost"], "localhost:8000", 200),
+            (["localhost:8000"], "localhost:9000", 403),
+            # Without ::1 in the allowlist, IPv6 loopback stays rejected.
+            (["localhost", "127.0.0.1"], "[::1]:8000", 403),
+            (["*.example.com"], "api.example.com:8000", 200),
+            # Characterization pin: *.example.com also matches the bare
+            # domain. Left unchanged per GT4 brief (not touched by this fix).
+            (["*.example.com"], "example.com:8000", 200),
+            (["*.example.com"], "badexample.com:8000", 403),
+            # Malformed bracketed host fails closed.
+            (["::1"], "[::1", 403),
+        ],
+    )
+    async def test_host_dispatch_table(
+        self, allowed_hosts: list[str], host: str, expected_status: int
+    ) -> None:
+        assert await self._dispatch_status(allowed_hosts, host) == expected_status
+
+    async def test_ipv6_loopback_allowed_by_default_settings(self) -> None:
+        from mcp_gateway.config import Settings
+
+        allowed = Settings(_env_file=None).allowed_hosts
+        assert "::1" in allowed
+        assert await self._dispatch_status(allowed, "[::1]:8000") == 200
+
+    def test_allowed_hosts_defaults_include_ipv6_loopback(self) -> None:
+        from mcp_gateway.config import Settings
+        from mcp_gateway.config_registry import STATIC_DEFAULTS
+
+        settings = Settings(_env_file=None)
+        assert "::1" in settings.allowed_hosts
+        assert STATIC_DEFAULTS["allowed_hosts"] == settings.allowed_hosts
