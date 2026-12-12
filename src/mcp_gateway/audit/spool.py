@@ -42,6 +42,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -68,6 +69,19 @@ _POISON_MAX_ATTEMPTS = 5
 _CAP_TARGET_FRACTION = 0.5
 
 _CHECKPOINT_SUFFIX = ".checkpoint.json"
+
+
+def canonical_uuid(value: object) -> str | None:
+    """Canonical string form of *value* as a UUID, or None if it is not one.
+
+    Spool ids and ClickHouse ids must be compared in canonical form: a
+    non-canonical spelling (uppercase, braced) of an id already in
+    ClickHouse would otherwise miss the dedup set and be re-inserted.
+    """
+    try:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError):
+        return None
 
 
 def _open_private(path: Path, *, append: bool, binary: bool = False):
@@ -396,6 +410,16 @@ class SpoolRelay:
         unprocessed remainder back into the active spool. Returns True only
         if every buffered row was written, confirmed duplicate, or
         quarantined.
+
+        Ids are compared in canonical UUID form on both sides (spool rows
+        and the writer's dedup result), so a non-canonical spelling
+        (uppercase, braced) of an existing id still dedups. When the writer
+        provides a dedup hook, a row whose present id is not a valid UUID
+        at all is treated like a malformed line — counted and skipped —
+        because it can never land in ClickHouse's UUID ``id`` column;
+        writers without a dedup hook keep the old format-agnostic behaviour.
+        Rows with no id are unaffected (the writer's row upgrader assigns
+        a fresh UUID at insert time).
         """
         # A previous tick (or process) may have been interrupted mid-replay.
         # Recover on every tick, not just at construction, or those rows stay
@@ -425,6 +449,7 @@ class SpoolRelay:
                         break
                     # Parse the chunk, preserving line order. Malformed and
                     # non-object lines are skipped (counted) when reached.
+                    dedup_enabled = existing_fn is not None or has_id_fn is not None
                     items: list[tuple[dict | None, bytes, int]] = []
                     for raw, end in chunk:
                         if not raw.strip():
@@ -434,16 +459,33 @@ class SpoolRelay:
                             parsed = json.loads(raw)
                         except (ValueError, UnicodeDecodeError):
                             parsed = None
+                        if (
+                            isinstance(parsed, dict)
+                            and parsed.get("id")
+                            and dedup_enabled
+                            and canonical_uuid(parsed["id"]) is None
+                        ):
+                            # Present-but-invalid UUID id cannot be inserted
+                            # (see drain docstring): treat as a bad line.
+                            parsed = None
                         items.append((parsed if isinstance(parsed, dict) else None, raw, end))
-                    # One batched dedup query for the whole chunk.
+                    # One batched dedup query for the whole chunk, with ids
+                    # canonicalized so non-canonical spellings still match.
                     ids = [
-                        str(row["id"])
+                        canon
                         for row, _raw, _end in items
-                        if row is not None and row.get("id")
+                        if row is not None
+                        and row.get("id")
+                        and (canon := canonical_uuid(row["id"])) is not None
                     ]
                     try:
                         if existing_fn is not None:
-                            existing = set(await existing_fn(ids)) if ids else set()
+                            found = await existing_fn(ids) if ids else set()
+                            existing = {
+                                canon
+                                for found_id in found
+                                if (canon := canonical_uuid(found_id)) is not None
+                            }
                         elif has_id_fn is not None:
                             existing = {i for i in ids if await has_id_fn(i)}
                         else:
@@ -466,7 +508,14 @@ class SpoolRelay:
                             offset = end
                             since_checkpoint += 1
                             continue
-                        row_id = str(row["id"]) if row.get("id") else None
+                        raw_id = row.get("id")
+                        row_id = canonical_uuid(raw_id) if raw_id else None
+                        if raw_id and row_id is None:
+                            # Only reachable without a dedup hook (invalid
+                            # ids are filtered as bad lines above when one
+                            # exists): keep the raw string as identity for
+                            # within-drain seen_ids, as before.
+                            row_id = str(raw_id)
                         # A timed-out insert may have reached ClickHouse before
                         # the client gave up; skip such rows (and rows already
                         # handled earlier in this drain) instead of inserting

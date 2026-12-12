@@ -145,10 +145,15 @@ def test_checkpoint_poison_attempts_survive_recovery(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "spool.jsonl.dead").read_text())["id"] == "poison"
 
 
+_UUID_A = "11111111-1111-4111-8111-111111111111"
+_UUID_B = "22222222-2222-4222-8222-222222222222"
+_UUID_C = "33333333-3333-4333-8333-333333333333"
+
+
 def test_batched_dedup_one_query_per_chunk(tmp_path: Path) -> None:
     path = tmp_path / "spool.jsonl"
     relay = SpoolRelay(path)
-    for row_id in ("a", "b", "a", "c", "b"):
+    for row_id in (_UUID_A, _UUID_B, _UUID_A, _UUID_C, _UUID_B):
         relay.write({"id": row_id})
 
     calls: list[list[str]] = []
@@ -156,12 +161,33 @@ def test_batched_dedup_one_query_per_chunk(tmp_path: Path) -> None:
     class DedupWriter(_FakeWriter):
         async def _existing_ids(self, ids: list[str]) -> set[str]:
             calls.append(list(ids))
-            return {"b"}
+            return {_UUID_B}
 
     writer = DedupWriter()
     assert _run(relay.drain(writer)) is True  # type: ignore[arg-type]
     # One IN query for the whole (sub-chunk) drain, and rows already in
-    # ClickHouse ("b") plus same-drain repeats ("a") are inserted only once.
-    assert len(calls) == 1
-    assert writer.inserted == ["a", "c"]
+    # ClickHouse (B) plus same-drain repeats (A) are inserted only once.
+    assert calls == [[_UUID_A, _UUID_B, _UUID_A, _UUID_C, _UUID_B]]
+    assert writer.inserted == [_UUID_A, _UUID_C]
+    assert relay.size() == 0
+
+
+def test_invalid_uuid_id_is_bad_line_with_dedup_hook(tmp_path: Path) -> None:
+    # With a dedup hook, a present-but-invalid UUID id is counted like a
+    # malformed line and skipped (it can never insert into the UUID column);
+    # writers without a hook keep the old format-agnostic behaviour, as the
+    # other fake-writer tests above show (ids like "one"/"poison" drain fine).
+    path = tmp_path / "spool.jsonl"
+    relay = SpoolRelay(path)
+    relay.write({"id": "not-a-uuid"})
+    relay.write({"id": _UUID_A})
+
+    class DedupWriter(_FakeWriter):
+        async def _existing_ids(self, ids: list[str]) -> set[str]:
+            return set()
+
+    writer = DedupWriter()
+    assert _run(relay.drain(writer)) is True  # type: ignore[arg-type]
+    assert writer.inserted == [_UUID_A]
+    assert relay.malformed_lines_total == 1
     assert relay.size() == 0

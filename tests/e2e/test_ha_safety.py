@@ -297,6 +297,40 @@ async def test_spool_drain_batches_dedup_queries_real_clickhouse(
         await writer.close()
 
 
+async def test_spool_dedup_canonicalizes_noncanonical_uuid_real_clickhouse(
+    fresh_db, tmp_path: Path
+) -> None:
+    # Regression (Task 13 review F1): spool rows whose id is a non-canonical
+    # spelling (uppercase, braced) of an id already in ClickHouse must dedup
+    # via canonical comparison, not re-insert. A fresh row spooled uppercase
+    # must still insert exactly once.
+    writer = _clickhouse_writer(tmp_path / "spool.jsonl")
+    try:
+        await writer.init()
+        preexisting = _spooled_tool_call_row()
+        await writer._do_insert(preexisting)
+        braced = _spooled_tool_call_row()
+        await writer._do_insert(braced)
+        fresh = _spooled_tool_call_row()
+
+        dup_upper = dict(preexisting)
+        dup_upper["id"] = str(preexisting["id"]).upper()
+        dup_braced = dict(braced)
+        dup_braced["id"] = "{" + str(braced["id"]).upper() + "}"
+        fresh_upper = dict(fresh)
+        fresh_upper["id"] = str(fresh["id"]).upper()
+        for row in (dup_upper, dup_braced, fresh_upper):
+            assert writer._spool.write(row)
+
+        await writer.drain_spool()
+        assert writer._spool.size() == 0
+        assert _ch_count_for_id(str(preexisting["id"])) == 1
+        assert _ch_count_for_id(str(braced["id"])) == 1
+        assert _ch_count_for_id(str(fresh["id"])) == 1
+    finally:
+        await writer.close()
+
+
 async def test_spool_poison_row_quarantined_real_clickhouse(
     fresh_db, tmp_path: Path
 ) -> None:

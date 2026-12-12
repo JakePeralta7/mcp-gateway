@@ -38,7 +38,7 @@ import clickhouse_connect
 from clickhouse_connect.driver.asyncclient import AsyncClient
 
 from mcp_gateway.audit.schema import cap_details, normalize_event
-from mcp_gateway.audit.spool import SpoolRelay
+from mcp_gateway.audit.spool import SpoolRelay, canonical_uuid
 from mcp_gateway.metrics import record_audit_write, set_audit_spool_size
 
 logger = logging.getLogger(__name__)
@@ -534,10 +534,8 @@ class ClickHouseAuditWriter:
         """
         valid: list[str] = []
         for row_id in row_ids:
-            try:
-                valid.append(str(uuid.UUID(str(row_id))))
-            except (TypeError, ValueError):
-                continue
+            if (canon := canonical_uuid(row_id)) is not None:
+                valid.append(canon)
         if not valid:
             return set()
         if self._client is None:
@@ -550,7 +548,11 @@ class ClickHouseAuditWriter:
                 self._client.query(f"SELECT id FROM {_TABLE} WHERE id IN ({in_list})"),
                 timeout=_OP_TIMEOUT_SECONDS,
             )
-            found.update(str(row[0]) for row in result.result_rows if row)
+            found.update(
+                canon
+                for row in result.result_rows
+                if row and (canon := canonical_uuid(row[0])) is not None
+            )
         return found
 
     async def _has_id(self, row_id: str) -> bool:
@@ -561,9 +563,8 @@ class ClickHouseAuditWriter:
         Non-UUID ids from legacy spool files cannot be checked and are treated
         as absent.
         """
-        try:
-            canonical = str(uuid.UUID(str(row_id)))
-        except (TypeError, ValueError):
+        canonical = canonical_uuid(row_id)
+        if canonical is None:
             return False
         return canonical in await self._existing_ids([canonical])
 
