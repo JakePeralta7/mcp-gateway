@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import time
 from pathlib import Path
@@ -436,5 +437,122 @@ def test_close_spools_leftovers_after_flush_timeout(tmp_path: Path) -> None:
         # Leftover spooled by close; the awaiting caller unblocks normally.
         assert writer._spool.size() == 1
         await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(main())
+
+
+# -- flusher resilience (Task 15b fix round 1) ------------------------------------
+
+
+def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
+    fake = _FakeClient()
+    writer = _writer(tmp_path, fake)
+    orig_collect = writer._collect_batch
+    state = {"raised": False}
+
+    async def flaky_collect() -> list:
+        batch = await orig_collect()
+        if not state["raised"]:
+            state["raised"] = True
+            raise RuntimeError("collect boom")
+        return batch
+
+    writer._collect_batch = flaky_collect  # type: ignore[method-assign]
+
+    async def main() -> None:
+        # Collect took the row, then blew up: the loop handler spools it
+        # (no CH attempt) and resolves the caller instead of hanging.
+        await _insert(writer)
+        assert writer._spool.size() == 1
+        assert fake.insert_calls == 0
+        # Loop continues: the next insert is served normally into ClickHouse.
+        await _insert(writer)
+        assert len(fake.inserts) == 1
+        assert writer._spool.size() == 1
+
+    asyncio.run(main())
+
+
+def test_partial_batch_spool_failure_never_double_spools(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import mcp_gateway.audit.clickhouse as clickhouse_module
+
+    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    fake = _FakeClient()
+    fake.insert_error = TimeoutError("clickhouse hung")
+    writer = _writer(tmp_path, fake)
+    orig_spool_row = writer._spool_row
+    calls = {"n": 0}
+
+    def flaky_spool_row(row: dict, operation: str, started: float) -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("spool boom")
+        orig_spool_row(row, operation, started)
+
+    writer._spool_row = flaky_spool_row  # type: ignore[method-assign]
+
+    async def main() -> None:
+        await asyncio.gather(*[_insert(writer) for _ in range(3)])
+
+    asyncio.run(main())
+    # Batch attempt failed → per-row spool: row 2's spool blew up (counted
+    # failed, resolved), rows 1 and 3 spooled exactly once — no duplicates,
+    # and exactly one spool attempt per row (never a handler retry).
+    spool_ids = [
+        json.loads(line)["id"]
+        for line in Path(writer._spool._path).read_text().splitlines()
+        if line.strip()
+    ]
+    assert len(spool_ids) == 2
+    assert len(set(spool_ids)) == 2
+    assert calls["n"] == 3
+
+
+def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
+    fake = _FakeClient()
+    writer = _writer(tmp_path, fake)
+    writer._flush_timeout = 0.3
+
+    async def _boom() -> None:
+        raise RuntimeError("flusher died")
+
+    async def main() -> None:
+        writer._start_flusher()
+        assert writer._queue is not None and writer._idle_event is not None
+        row = ClickHouseAuditWriter._build_row(
+            actor_type="agent",
+            actor_id="7",
+            actor_name="dead-flusher-agent",
+            operation="tool_call",
+            status="ok",
+            reason=None,
+            details={"tool": "echo"},
+            workspace_id=None,
+            ip=None,
+            user_agent=None,
+        )
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        writer._pending += 1
+        writer._idle_event.clear()
+        writer._queue.put_nowait((row, "tool_call", time.monotonic(), future))
+        # Replace the live flusher with a dead task carrying a stored
+        # exception (the reviewer's close-cascade scenario).
+        real = writer._flusher_task
+        assert real is not None
+        real.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await real
+        boom = asyncio.create_task(_boom())
+        await asyncio.sleep(0.02)
+        assert boom.done()
+        writer._flusher_task = boom
+        # close() must not raise: the idle wait times out, the stored
+        # exception is caught, the leftover is spooled, client closes.
+        await writer.close()
+        assert future.done()
+        assert writer._spool.size() == 1
+        assert writer._client is None
 
     asyncio.run(main())

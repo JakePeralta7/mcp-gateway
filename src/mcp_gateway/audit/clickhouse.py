@@ -31,10 +31,13 @@ Fail-open design:
   queued rows (``_BATCH_MAX_ROWS`` / ``_BATCH_WINDOW_SECONDS``) into one
   multi-row ClickHouse insert, spooling per-row on failure. Durability
   before return is preserved exactly: when ``insert()`` returns, the row
-  is in ClickHouse or in the spool. Worst-case added latency vs. the old
-  single-row path is one batch window per batch-mate wave (≤50ms), inside
-  the same 5s ``wait_for`` bound; breaker-open and drift fast paths bypass
-  the queue entirely.
+  is in ClickHouse or in the spool. Latency bound: a sequential insert
+  returns after its collect window (≤50ms) plus the batch insert (bounded
+  by the same 5s ``wait_for``); a row queued behind an in-flight batch
+  waits at most that batch's duration longer. The flusher loop survives
+  any row/batch exception (spooling unresolved rows exactly once and
+  continuing), so the shielded await cannot hang on a dead flusher.
+  Breaker-open and drift fast paths bypass the queue entirely.
 
 Multi-replica HA:
 
@@ -838,6 +841,15 @@ class ClickHouseAuditWriter:
             self._queue = asyncio.Queue()
             self._idle_event = asyncio.Event()
             self._idle_event.set()
+        elif self._current_batch:
+            # Belt-and-suspenders (the loop survives row/batch errors): a
+            # previous flusher died owning these rows. Requeue them now —
+            # before whatever the caller is about to enqueue — so they are
+            # processed ahead of newer rows. Pending counts are unchanged.
+            orphans, self._current_batch = self._current_batch, []
+            for item in orphans:
+                if not item[3].done():
+                    self._queue.put_nowait(item)
         self._flusher_task = asyncio.create_task(self._flusher_loop())
 
     def _resolve_item(self, item: _QueueItem) -> None:
@@ -851,6 +863,25 @@ class ClickHouseAuditWriter:
             self._pending = 0
             if self._idle_event is not None:
                 self._idle_event.set()
+
+    def _spool_and_resolve(
+        self, item: _QueueItem, handled: set[int], idx: int
+    ) -> None:
+        """Spool one batch item exactly once, then resolve its future.
+
+        ``handled`` gains ``idx`` in a ``finally`` — even if spooling itself
+        raises unexpectedly (counted ``failed``, mirroring ``_spool_row``'s
+        own spool-write-failure accounting) — so the flusher loop's
+        error handler never re-spools an item this already attempted.
+        """
+        try:
+            self._spool_row(item[0], item[1], item[2])
+        except Exception:
+            logger.exception("clickhouse_audit_flusher_spool_failed")
+            record_audit_write("failed", time.perf_counter() - item[2])
+        finally:
+            handled.add(idx)
+            self._resolve_item(item)
 
     async def _collect_batch(self) -> list[_QueueItem]:
         """Take the first queued row, then gather more within the window."""
@@ -881,20 +912,25 @@ class ClickHouseAuditWriter:
                 break
         return batch
 
-    async def _process_batch(self, batch: list[_QueueItem]) -> None:
-        """Insert one collected batch, or spool it; always resolves futures."""
+    async def _process_batch(
+        self, batch: list[_QueueItem], handled: set[int]
+    ) -> None:
+        """Insert one collected batch, or spool it; always resolves futures.
+
+        ``handled`` collects batch indices already spooled/resolved here,
+        so the flusher loop's unexpected-error handler spools only the
+        remainder — never double-spooling an item processed before a raise.
+        """
         # Re-check fast-path gates at attempt time: state may have changed
         # while the batch was being collected.
         if self._drift_blocking:
-            for item in batch:
-                self._spool_row(item[0], item[1], item[2])
-                self._resolve_item(item)
+            for idx, item in enumerate(batch):
+                self._spool_and_resolve(item, handled, idx)
             return
         if self._breaker_open():
-            for item in batch:
+            for idx, item in enumerate(batch):
                 record_audit_breaker_spooled()
-                self._spool_row(item[0], item[1], item[2])
-                self._resolve_item(item)
+                self._spool_and_resolve(item, handled, idx)
             return
         # Half-open: this batch is the single probe (the flusher is the only
         # task that can be here, and the flag is set with no intervening
@@ -916,38 +952,48 @@ class ClickHouseAuditWriter:
             )
             if self._is_missing_database(exc):
                 await self._invalidate_client()
-            for item in batch:
-                self._spool_row(item[0], item[1], item[2])
-                self._resolve_item(item)
+            for idx, item in enumerate(batch):
+                self._spool_and_resolve(item, handled, idx)
         else:
-            for item in batch:
+            for idx, item in enumerate(batch):
                 record_audit_write("ok", time.perf_counter() - item[2])
+                handled.add(idx)
                 self._resolve_item(item)
         finally:
             if probing:
                 self._probe_in_flight = False
 
     async def _flusher_loop(self) -> None:
-        """Collect and process batches forever (until cancelled by close())."""
+        """Collect and process batches forever (until cancelled by close()).
+
+        Unkillable by row/batch errors: any ``Exception`` from collecting
+        or processing spools exactly the still-unresolved items of the
+        current batch (``_current_batch`` — published by ``_collect_batch``
+        the moment it takes its first row, so a collect failure after that
+        point is covered too), resolves their futures, and the loop
+        continues with the next collect. ``CancelledError`` still
+        propagates: shutdown owns the unresolved remainder via close()'s
+        leftover pass.
+        """
         while True:
-            batch = await self._collect_batch()
-            self._current_batch = batch
+            handled: set[int] = set()
             try:
-                await self._process_batch(batch)
+                batch = await self._collect_batch()
+                await self._process_batch(batch, handled)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # _process_batch handles insert failures itself; anything
-                # reaching here is unexpected. Spool the batch so no queued
-                # row (or awaiting caller) is stranded, then keep flushing.
                 logger.exception("clickhouse_audit_flusher_batch_failed")
-                for item in batch:
-                    self._spool_row(item[0], item[1], item[2])
-                    self._resolve_item(item)
+                for idx, item in enumerate(list(self._current_batch)):
+                    if idx in handled or item[3].done():
+                        continue
+                    self._spool_and_resolve(item, handled, idx)
             finally:
                 # Retain an unresolved batch when cancelled mid-process:
                 # close()'s leftover pass owns spooling those rows.
-                if all(item[3].done() for item in batch):
+                if self._current_batch and all(
+                    item[3].done() for item in self._current_batch
+                ):
                     self._current_batch = []
 
     async def _flush_pending(self) -> None:
@@ -979,6 +1025,11 @@ class ClickHouseAuditWriter:
                 await self._flusher_task
             except asyncio.CancelledError:
                 pass
+            except Exception:
+                # A flusher that died with a stored exception must not take
+                # close() down with it: the leftover pass below (and the
+                # client close after it) always runs.
+                logger.exception("clickhouse_audit_flusher_task_failed")
             self._flusher_task = None
         leftovers = list(self._current_batch)
         self._current_batch = []
@@ -990,7 +1041,11 @@ class ClickHouseAuditWriter:
         for item in leftovers:
             if item[3].done():
                 continue
-            self._spool_row(item[0], item[1], item[2])
+            try:
+                self._spool_row(item[0], item[1], item[2])
+            except Exception:
+                logger.exception("clickhouse_audit_shutdown_spool_failed")
+                record_audit_write("failed", time.perf_counter() - item[2])
             self._resolve_item(item)
 
     async def insert(
