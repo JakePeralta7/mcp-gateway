@@ -46,3 +46,24 @@ def annotation_value(annotations: ToolAnnotations | None, key: str) -> bool | No
     if annotations is None:
         return None
     return getattr(annotations, annotation_field_name(key), None)
+
+
+def false_to_true_flips(
+    annotations: ToolAnnotations | None, values: dict[str, bool]
+) -> list[str]:
+    """Catalog keys that would flip an explicit downstream ``False`` to ``True``.
+
+    Only an explicit ``False`` counts: an unset hint (``None``, or no
+    annotations at all) means the downstream MCP declared nothing, so a
+    catalog value filling it in is not an override of a stated position.
+    Flipping ``False`` to ``True`` is the dangerous direction (a tool the
+    MCP said is destructive/writable suddenly reads as safe), so callers
+    surface it loudly instead of applying it silently.
+    """
+    if annotations is None:
+        return []
+    return [
+        key
+        for key, value in values.items()
+        if value is True and annotation_value(annotations, key) is False
+    ]

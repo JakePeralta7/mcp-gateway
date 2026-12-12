@@ -8,11 +8,12 @@ order: 7
 
 ## MCP protocol era
 
-The installed SDK pins `mcp` 2.3.0 / `fastmcp` 4.2.4 and advertises
+The installed SDK pins `mcp` 2.3.0 / `fastmcp` 4.2.9 and advertises
 `LATEST_PROTOCOL_VERSION = 2026-07-28`. Introspection confirms the newer result
-shape is available (`InputRequiredResult` with `resultType`). The gateway uses
-the SDK's `ClientSession`/`StreamableHTTPSessionManager` for negotiation, so it
-does not hard-code or downgrade the protocol version.
+shape is available (`InputRequiredResult` with `resultType`). The gateway dials
+downstream MCPs with the SDK's `ClientSession` and serves agents through
+FastMCP's Streamable HTTP transport, so it does not hard-code or downgrade the
+protocol version.
 
 No session/discovery protocol rewrite was made as part of the lifecycle audit:
 the deployed SDK already negotiates the current revision, and unverified spec

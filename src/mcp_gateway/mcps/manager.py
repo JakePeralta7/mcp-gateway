@@ -12,9 +12,11 @@ calls to the owning MCP.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
+import re
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -65,7 +67,7 @@ from mcp_gateway.mcps.runtime import (
     get_runtime,
     runs_in_container,
 )
-from mcp_gateway.mcps.tool_annotations import apply_annotations
+from mcp_gateway.mcps.tool_annotations import apply_annotations, false_to_true_flips
 from mcp_gateway.metrics import (
     record_mcp_connection_event,
     set_mcp_status,
@@ -81,6 +83,45 @@ _PHASE_FAILURE_CODES = {
     "initialize": "initialize_failed",
     "list_tools": "list_tools_failed",
 }
+
+# Downstream tool-name charset per SEP-986 (mirrored by the SDK's
+# ``mcp.shared.tool_name_validation``): the installed ``mcp.types.Tool``
+# accepts any string, so the gateway must validate itself before a name
+# this untrusted is embedded in the ``{ws}__{mcp}__{tool}`` namespace.
+_DOWNSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+_MAX_NAMESPACED_TOOL_NAME_LEN = 128
+
+
+def _invalid_tool_name_reason(tool_name: str, ws_slug: str, slug: str) -> str | None:
+    """Why ``tool_name`` cannot be namespaced safely, or None when it can."""
+    if not _DOWNSTREAM_TOOL_NAME_RE.fullmatch(tool_name):
+        return (
+            f"downstream tool name {tool_name!r} is empty, over 128 chars, or "
+            "contains characters outside [A-Za-z0-9._-]"
+        )
+    namespaced_len = len(f"{ws_slug}__{slug}__{tool_name}")
+    if namespaced_len > _MAX_NAMESPACED_TOOL_NAME_LEN:
+        return (
+            f"namespaced tool name for {tool_name!r} is {namespaced_len} chars, "
+            f"over the {_MAX_NAMESPACED_TOOL_NAME_LEN}-char limit"
+        )
+    return None
+
+
+def _tool_definition_hash(tool: Tool) -> str:
+    """Hash the agent-visible definition of one tool (rug-pull tripwire)."""
+    payload = {
+        "name": tool.name,
+        "description": tool.description,
+        "inputSchema": tool.input_schema,
+        "annotations": (
+            tool.annotations.model_dump(by_alias=True, exclude_none=True)
+            if tool.annotations is not None
+            else None
+        ),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def diagnostic_for_exception(
@@ -469,6 +510,11 @@ class McpManager:
                 container_name=cname,
                 # An explicit reconnect of a renamed MCP still uses its data.
                 volume_name=previous.volume_name if previous is not None else volume,
+                # Carry the rug-pull baseline across the forced reconnect so
+                # a definition change landing exactly here still fires.
+                tool_definition_hashes=(
+                    previous.tool_definition_hashes if previous is not None else None
+                ),
             )
             self._handles[mcp.id] = handle
             await self._connect(handle)
@@ -683,19 +729,13 @@ class McpManager:
             conn = self._create_connection(m, cfg, handle.container_name, handle.ws_slug)
             async with conn.connect() as result:
                 handle.session = result.session
-                handle.tools = result.tools
 
                 entry = self._catalog_entry(m)
-                if entry and entry.tool_annotations:
-                    for tool in handle.tools:
-                        ann = entry.tool_annotations.get(
-                            tool.name, entry.tool_annotations.get("default")
-                        )
-                        if ann:
-                            if tool.annotations is None:
-                                tool.annotations = ToolAnnotations(**ann)  # type: ignore[arg-type]
-                            else:
-                                apply_annotations(tool.annotations, ann)
+                await self._finalize_connected_tools(
+                    handle,
+                    result.tools,
+                    entry.tool_annotations if entry else {},
+                )
 
                 handle.status = "connected"
                 handle.phase = "connected"
@@ -787,6 +827,189 @@ class McpManager:
                 handle.ws_slug,
                 handle.slug,
                 1 if handle.status == "connected" else (0 if handle.status == "stopped" else -1),
+            )
+
+    # -- connect-time tool finalisation -------------------------------------
+    #
+    # Everything downstream-declared passes through here exactly once per
+    # connect, before the tools become visible: names that cannot be
+    # namespaced safely are dropped (per-tool, fail-closed), catalog
+    # annotation overrides are applied (with a loud tripwire when one flips
+    # an explicit downstream False to True), and the resulting definitions
+    # are hashed against the previous connect's hashes (rug-pull tripwire).
+    # Tripwire events ride the existing mcp_connection_events table (the
+    # admin-visible lifecycle feed) rather than the ClickHouse audit log:
+    # same operators see them. The operations are still registered in
+    # audit.schema DATASETS (manager-internal section, like connect/test)
+    # because the architecture audit checks treat every operation= call
+    # site as auditable regardless of sink.
+
+    async def _finalize_connected_tools(
+        self,
+        handle: McpHandle,
+        tools: list[Tool],
+        catalog_annotations: dict[str, dict[str, bool]],
+    ) -> None:
+        valid = self._filter_invalid_tool_names(
+            ws_slug=handle.ws_slug,
+            slug=handle.slug,
+            mcp_id=handle.mcp.id,
+            mcp_name=handle.mcp.name,
+            tools=tools,
+        )
+        flips = self._apply_catalog_annotations(handle, valid, catalog_annotations)
+        handle.tools = valid
+        await self._record_annotation_flips(handle, flips)
+        await self._detect_tool_definition_changes(handle)
+
+    def _filter_invalid_tool_names(
+        self,
+        *,
+        ws_slug: str,
+        slug: str,
+        mcp_id: int,
+        mcp_name: str,
+        tools: list[Tool],
+    ) -> list[Tool]:
+        """Drop tools whose names cannot be namespaced safely (fail-closed per tool)."""
+        valid: list[Tool] = []
+        for tool in tools:
+            reason = _invalid_tool_name_reason(tool.name, ws_slug, slug)
+            if reason is not None:
+                logger.warning(
+                    "invalid_tool_name_skipped",
+                    extra={
+                        "mcp_id": mcp_id,
+                        "mcp_name": mcp_name,
+                        "tool_name": tool.name,
+                        "reason": reason,
+                    },
+                )
+                continue
+            valid.append(tool)
+        return valid
+
+    def _apply_catalog_annotations(
+        self,
+        handle: McpHandle,
+        tools: list[Tool],
+        catalog_annotations: dict[str, dict[str, bool]],
+    ) -> list[tuple[str, str]]:
+        """Overlay catalog annotations; return (tool, key) False->True flips."""
+        flips: list[tuple[str, str]] = []
+        if not catalog_annotations:
+            return flips
+        for tool in tools:
+            ann = catalog_annotations.get(tool.name, catalog_annotations.get("default"))
+            if not ann:
+                continue
+            if tool.annotations is None:
+                tool.annotations = ToolAnnotations(**ann)  # type: ignore[arg-type]
+            else:
+                for key in false_to_true_flips(tool.annotations, ann):
+                    flips.append((tool.name, key))
+                    logger.warning(
+                        "catalog_annotation_override_flip",
+                        extra={
+                            "mcp_id": handle.mcp.id,
+                            "mcp_name": handle.mcp.name,
+                            "tool_name": tool.name,
+                            "annotation": key,
+                        },
+                    )
+                apply_annotations(tool.annotations, ann)
+        return flips
+
+    async def _record_annotation_flips(
+        self, handle: McpHandle, flips: list[tuple[str, str]]
+    ) -> None:
+        if not flips:
+            return
+        detail = ", ".join(f"{tool_name}: {key}" for tool_name, key in flips[:20])
+        if len(flips) > 20:
+            detail += f" (+{len(flips) - 20} more)"
+        await self._record_security_event(
+            handle,
+            operation="annotation_override",
+            code="catalog_annotation_flip",
+            message=(
+                "Catalog tool_annotations flipped explicit downstream False "
+                f"to True at connect: {detail}"
+            ),
+        )
+
+    async def _detect_tool_definition_changes(self, handle: McpHandle) -> None:
+        """Compare this connect's tool hashes against the previous connect's.
+
+        The previous hashes live on the handle (in-memory, per-process), so
+        a definition change landing on reconnect — the classic rug-pull —
+        fires exactly one admin-visible event; the first connect after a
+        restart only establishes the baseline.
+        """
+        current = {tool.name: _tool_definition_hash(tool) for tool in handle.tools}
+        previous = handle.tool_definition_hashes
+        handle.tool_definition_hashes = current
+        if previous is None:
+            return
+        added = sorted(set(current) - set(previous))
+        removed = sorted(set(previous) - set(current))
+        changed = sorted(
+            name
+            for name in current
+            if name in previous and current[name] != previous[name]
+        )
+        if not (added or removed or changed):
+            return
+
+        def _fmt(names: list[str]) -> str:
+            shown = ", ".join(names[:20])
+            if len(names) > 20:
+                shown += f" (+{len(names) - 20} more)"
+            return shown or "-"
+
+        logger.warning(
+            "mcp_tool_definitions_changed",
+            extra={
+                "mcp_id": handle.mcp.id,
+                "mcp_name": handle.mcp.name,
+                "added_tools": added,
+                "removed_tools": removed,
+                "changed_tools": changed,
+            },
+        )
+        await self._record_security_event(
+            handle,
+            operation="tool_definitions_changed",
+            code="tool_definitions_changed",
+            message=(
+                "Tool definitions changed since previous connect: "
+                f"added=[{_fmt(added)}] removed=[{_fmt(removed)}] "
+                f"changed=[{_fmt(changed)}]"
+            ),
+        )
+
+    async def _record_security_event(
+        self, handle: McpHandle, *, operation: str, code: str, message: str
+    ) -> None:
+        """Record a tripwire event; never let the write fail the connect."""
+        diagnostic = McpDiagnostic(
+            code=code, message=message, phase="list_tools", status="error"
+        )
+        try:
+            await self._record_event(
+                mcp_id=handle.mcp.id,
+                operation=operation,
+                diagnostic=diagnostic,
+                started_at=handle.started_at,
+                finished_at=handle.finished_at,
+                tool_count=len(handle.tools),
+            )
+        except Exception:  # noqa: BLE001 - tripwire must not break connectivity
+            logger.warning(
+                "failed to record %s event for mcp %s",
+                operation,
+                handle.mcp.name,
+                exc_info=True,
             )
 
     async def _watch_connection(self, handle: McpHandle, session: ClientSession) -> None:
@@ -988,7 +1211,15 @@ class McpManager:
         try:
             conn = self._create_connection(mcp, cfg, name, ws_slug)
             async with conn.connect() as result:
-                tools = result.tools
+                # Same namespacing safety gate as a live connect: a tool that
+                # would be skipped live must not preview as available here.
+                tools = self._filter_invalid_tool_names(
+                    ws_slug=ws_slug,
+                    slug=mcp_slug(mcp.name),
+                    mcp_id=mcp_id,
+                    mcp_name=mcp.name,
+                    tools=result.tools,
+                )
                 diagnostic = replace(
                     result.diagnostic, message="MCP test connected successfully."
                 )

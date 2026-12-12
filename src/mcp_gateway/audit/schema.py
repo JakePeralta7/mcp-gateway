@@ -140,6 +140,12 @@ DATASETS: dict[str, EventSpec] = {
     "connect": EventSpec("mcp_operation", "operations", "connect", "mcp"),
     "test": EventSpec("mcp_operation", "operations", "test", "mcp"),
     "preflight": EventSpec("mcp_operation", "operations", "preflight", "mcp"),
+    "tool_definitions_changed": EventSpec(
+        "mcp_operation", "operations", "definitions_changed", "mcp"
+    ),
+    "annotation_override": EventSpec(
+        "mcp_operation", "operations", "annotation_override", "mcp"
+    ),
     # Human-in-the-loop approvals
     "tool_approval_requested": EventSpec("approval_decision", "approval", "request", "approval"),
     "tool_approval_approved": EventSpec("approval_decision", "approval", "approve", "approval"),
@@ -225,6 +231,12 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "connect": SummarySpec(kind="raw"),
     "test": SummarySpec(kind="raw"),
     "preflight": SummarySpec(kind="raw"),
+    "tool_definitions_changed": SummarySpec(
+        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
+    ),
+    "annotation_override": SummarySpec(
+        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
+    ),
     "mcp_preflight": SummarySpec(
         kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
     ),
@@ -318,7 +330,9 @@ _NAME_KEYS = {
 }
 
 _ACTION_VERBS = {
+    "annotation_override": "annotation overridden",
     "approve": "approved",
+    "definitions_changed": "tool definitions changed",
     "add_member": "member added",
     "bootstrap": "bootstrap complete",
     "call": "called",

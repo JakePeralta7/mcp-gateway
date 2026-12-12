@@ -84,7 +84,7 @@ In `oauth2` mode the gateway rejects the configuration unless
 | `tool_search_min_tools` | `0` | Min tools to engage search (0 = always) |
 | `tool_search_always_visible` | `""` | Comma-separated pinned tool names |
 | `tool_search_result_format` | `json` | `json` or `markdown` |
-| `tool_cache_ttl_seconds` | `3600` | Tool-call result cache TTL (0 disables); only tools annotated `readOnlyHint`/`idempotentHint` are cached |
+| `tool_cache_ttl_seconds` | `3600` | Tool-call result cache TTL (0 disables); only tools annotated `readOnlyHint` are cached (`idempotentHint` alone does not enable caching) |
 | `tool_cache_max_entries` | `10000` | Tool-call result cache size bound |
 
 ## Settings → MCP servers

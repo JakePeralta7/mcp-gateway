@@ -21,11 +21,8 @@ from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from sqlalchemy import select, update
-from starlette.applications import Starlette
 from starlette.responses import JSONResponse
-from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from mcp_gateway.auth.jwt_validator import JWTValidator
@@ -275,52 +272,3 @@ class AgentAuthMiddleware:
             await self.app(scope, receive, send)
         finally:
             current_principal.reset(principal_token)
-
-
-class StreamableMCPApp:
-    """Thin ASGI app over the SDK session manager (avoids FastMCP coupling).
-
-    Registered as a class-based Starlette route endpoint: Starlette calls it
-    directly with (scope, receive, send), so the session manager sends the
-    actual HTTP response and nothing double-sends.
-    """
-
-    def __init__(self) -> None:
-        self.session_manager: StreamableHTTPSessionManager | None = None
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if self.session_manager is None:
-            raise RuntimeError("session manager not initialized")
-        await self.session_manager.handle_request(scope, receive, send)
-
-
-def build_mcp_http_app(
-    server: Any,
-    db_factory: Any,
-    *,
-    jwt_validator: JWTValidator | None = None,
-    prm_url: str | None = None,
-    public_base_url: str | None = None,
-    owner_hint: Callable[[int, str | None], Awaitable[str | None]] | None = None,
-) -> Starlette:
-    mcp_app = StreamableMCPApp()
-
-    inner = Starlette(
-        routes=[
-            Route(
-                "/{path:path}",
-                endpoint=mcp_app,
-                methods=["GET", "POST", "DELETE", "PATCH", "OPTIONS"],
-            )
-        ]
-    )
-    inner.add_middleware(
-        AgentAuthMiddleware,
-        db_factory=db_factory,
-        jwt_validator=jwt_validator,
-        prm_url=prm_url,
-        public_base_url=public_base_url,
-        owner_hint=owner_hint,
-    )
-    inner.state.mcp_app = mcp_app
-    return inner

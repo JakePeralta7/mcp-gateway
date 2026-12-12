@@ -26,6 +26,15 @@ The namespace comes from:
 This prevents collisions when multiple workspaces or MCPs expose tools with the
 same name.
 
+Downstream tool names are validated at connect (charset `[A-Za-z0-9._-]`,
+1–128 chars, and the namespaced name must fit 128 chars). A tool whose name
+cannot be namespaced safely is skipped — logged and absent from `tools/list`
+— while the MCP's other tools are unaffected. On every (re)connect the
+gateway also hashes each tool's definition (name, description, input schema,
+annotations) against the previous connect; a change records a
+`tool_definitions_changed` connection event so a silent upstream definition
+swap ("rug-pull") is visible in the MCP's event feed.
+
 ## Exposure modes
 
 | Mode | `tools/list` returns | Use case |
@@ -58,9 +67,10 @@ pinned `>=4.2.4,<5`.
 
 ## Tool cache
 
-Results for tools carrying `readOnlyHint` or `idempotentHint` are cached
-(TTL, bounded). The gateway serves deep copies so cached objects can't be
-mutated by callers.
+Results for tools carrying `readOnlyHint` are cached (TTL, bounded).
+`idempotentHint` alone never enables caching: idempotent means safe to
+retry, not read-only (an idempotent DELETE is still destructive). The
+gateway serves deep copies so cached objects can't be mutated by callers.
 
 | Setting | Default |
 |---------|---------|
@@ -69,7 +79,7 @@ mutated by callers.
 
 Set TTL to `0` to disable caching.
 
-Only tools annotated `readOnlyHint` or `idempotentHint` are cached (see
+Only tools annotated `readOnlyHint` are cached (see
 [annotations](#tool-annotations-in-catalog)).
 
 ### Cache control
@@ -94,8 +104,11 @@ on the entry via `PUT /api/admin/mcp-catalog/{key}`:
 }
 ```
 
-Shipped presets use the same shape in YAML. If an MCP server emits its own
-annotations, they take precedence over catalog defaults.
+Shipped presets use the same shape in YAML. Catalog values overlay the
+annotations the MCP server emits. If an overlay flips an explicit downstream
+`false` to `true` (e.g. a tool declared writable suddenly reads read-only),
+the gateway logs a warning and records an `annotation_override` connection
+event instead of flipping silently.
 
 ## See also
 

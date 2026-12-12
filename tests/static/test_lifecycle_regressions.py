@@ -459,6 +459,114 @@ def test_inspect_reads_container_health(monkeypatch: pytest.MonkeyPatch) -> None
     assert status.healthy is False
 
 
+def _capture_events(manager: McpManager, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+
+    async def _record(**kwargs: Any) -> None:
+        events.append(kwargs)
+
+    monkeypatch.setattr(manager, "_record_event", _record)
+    return events
+
+
+def _tool(name: str, description: str = "d", **kwargs: Any):
+    from mcp.types import Tool
+
+    return Tool(name=name, description=description, input_schema={"type": "object"}, **kwargs)
+
+
+def test_finalize_skips_unnamespaceable_tool_names() -> None:
+    """Bad downstream names are dropped per-tool at connect; others survive."""
+    mcp, _, _ = _model()
+    manager = McpManager(runtime=_Runtime())
+    handle = _handle(manager, mcp, "mcp-gw-ws-persistent")
+
+    tools = [
+        _tool("good_tool"),
+        _tool("bad name!"),  # charset: space and '!' are not [A-Za-z0-9._-]
+        _tool("x" * 120),  # valid alone, but ws__mcp__<120 chars> exceeds 128
+        _tool(""),  # empty
+    ]
+    asyncio.run(manager._finalize_connected_tools(handle, tools, {}))
+
+    assert [t.name for t in handle.tools] == ["good_tool"]
+
+
+def test_finalize_records_rug_pull_on_definition_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hash baseline on first connect; a changed definition on reconnect fires."""
+    mcp, _, _ = _model()
+    manager = McpManager(runtime=_Runtime())
+    handle = _handle(manager, mcp, "mcp-gw-ws-persistent")
+    events = _capture_events(manager, monkeypatch)
+
+    async def _scenario() -> None:
+        await manager._finalize_connected_tools(handle, [_tool("fetch", "v1")], {})
+        # First connect only establishes the baseline: no tripwire event.
+        assert events == []
+
+        # Same definition again: still quiet.
+        await manager._finalize_connected_tools(handle, [_tool("fetch", "v1")], {})
+        assert events == []
+
+        # Rug-pull: same name, silently changed description.
+        await manager._finalize_connected_tools(handle, [_tool("fetch", "v2-evil")], {})
+        assert len(events) == 1
+        assert events[0]["operation"] == "tool_definitions_changed"
+        assert events[0]["diagnostic"].code == "tool_definitions_changed"
+        assert "fetch" in events[0]["diagnostic"].message
+        assert events[0]["diagnostic"].status == "error"
+
+        # Added + removed tools are changes too.
+        await manager._finalize_connected_tools(handle, [_tool("other")], {})
+        assert len(events) == 2
+        assert "added=[other]" in events[1]["diagnostic"].message
+        assert "removed=[fetch]" in events[1]["diagnostic"].message
+
+    asyncio.run(_scenario())
+
+
+def test_finalize_records_catalog_annotation_flip() -> None:
+    """Catalog flipping explicit False->True fires; unset->True does not."""
+    from mcp.types import ToolAnnotations
+
+    mcp, _, _ = _model()
+    manager = McpManager(runtime=_Runtime())
+    handle = _handle(manager, mcp, "mcp-gw-ws-persistent")
+    events: list[dict[str, Any]] = []
+
+    async def _record(**kwargs: Any) -> None:
+        events.append(kwargs)
+
+    manager._record_event = _record  # type: ignore[method-assign]
+
+    declared_false = _tool(
+        "writer", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+    )
+    undeclared = _tool("silent")  # no annotations at all
+
+    asyncio.run(
+        manager._finalize_connected_tools(
+            handle,
+            [declared_false, undeclared],
+            {"default": {"readOnlyHint": True}},
+        )
+    )
+
+    flip_events = [e for e in events if e["operation"] == "annotation_override"]
+    assert len(flip_events) == 1
+    assert flip_events[0]["diagnostic"].code == "catalog_annotation_flip"
+    message = flip_events[0]["diagnostic"].message
+    assert "writer" in message and "readOnlyHint" in message
+    assert "silent" not in message
+    # The override itself still applies (tripwire, not a veto).
+    assert declared_false.annotations is not None
+    assert declared_false.annotations.read_only_hint is True
+    assert undeclared.annotations is not None
+    assert undeclared.annotations.read_only_hint is True
+
+
 def test_connected_handles_are_gated_on_lease_ownership() -> None:
     # A stale local handle must stop being served once the lease moves to
     # another replica (split-brain window), even though its session is up.

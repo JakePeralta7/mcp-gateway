@@ -85,7 +85,7 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   without services.
 - Agents see namespaced tool names `{ws_slug}__{mcp_slug}__{tool_name}`; names from `mcp_slug()` in
   `mcps/handle.py`: container `mcp-gw-{ws}-{mcp}`, data volume `-data` suffix.
-- Tool cache only caches tools carrying `readOnlyHint`/`idempotentHint`.
+- Tool cache only caches tools carrying `readOnlyHint` (`idempotentHint` alone never enables caching).
 - Tool **search** mode (`tool_exposure_mode=search` in Settings, or per-agent `Agent.tool_exposure_mode`)
   advertises only the synthetic `gateway__search_tools`/`gateway__call_tool` meta-tools; real
   namespaced tools stay callable and are discovered on demand (`proxy/tool_search.py`). Ranking reuses

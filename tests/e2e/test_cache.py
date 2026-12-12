@@ -2,8 +2,8 @@
 
 The fetch catalog declares a default ``readOnlyHint: true``, so its tools are
 cacheable (the everything MCP declares no hints and is never cached — that
-gate is covered service-free by
-``test_cacheable_only_readonly_or_idempotent_annotations``). Fetching
+gate is covered service-free by ``test_cacheable_only_readonly_hint``;
+idempotentHint-only tools are likewise never cached). Fetching
 example.com needs container internet egress, acceptable in this lane.
 """
 

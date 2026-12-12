@@ -38,7 +38,7 @@ on an orphan router or a missing sentinel.
 
 - **Gatekeeper** — resolves the agent and its grants, filters `tools/list`,
   enforces `tools/call`, and serves cached results for tools annotated
-  read-only/idempotent.
+  `readOnlyHint`.
 - **Manager** — owns desired state per MCP: image, env, mounts, network, and
   transport. It reconciles on config/catalog changes, reconnects with backoff,
   and a heartbeat watchdog detects crashed servers. In a multi-replica

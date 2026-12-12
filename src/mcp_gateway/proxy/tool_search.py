@@ -13,7 +13,8 @@ FastMCP's search primitives (``_search`` / ``_BM25Index`` /
 ``_extract_searchable_text`` / ``serialize_tools_for_output_*``) so the gateway
 stays behaviourally consistent with FastMCP servers. This couples us to
 FastMCP internals; ``pyproject.toml`` pins ``fastmcp>=4.2.4,<5`` and
-``tests/e2e/test_tool_search.py`` guards the private API.
+``tests/static/test_tool_search.py`` guards the private API (the search-mode
+endpoint behaviour is covered by ``tests/e2e/test_mcp_endpoint.py``).
 """
 
 from __future__ import annotations
@@ -84,12 +85,21 @@ def synthetic_tools() -> list[types.Tool]:
 
 
 def _to_fastmcp(tool: types.Tool) -> FastMCPTool:
-    # Only the searchable fields matter here; the original types.Tool is kept
-    # for serialization so annotations/outputSchema are not lost.
+    # Carry the full definition across so search ranking and rendering see
+    # the same tool agents would get from tools/list. FastMCP's serializer
+    # emits title/icons/execution/outputSchema/annotations/_meta from these
+    # fields (verified against fastmcp 4.2.x ``to_mcp_tool``); without them
+    # the rendered definitions silently drop annotations and outputSchema.
     return FastMCPTool(
         name=tool.name,
+        title=tool.title,
         description=tool.description,
         parameters=tool.input_schema,
+        output_schema=tool.output_schema,
+        annotations=tool.annotations,
+        icons=tool.icons,
+        execution=tool.execution,
+        meta=dict(tool.meta) if tool.meta else None,
     )
 
 
@@ -131,7 +141,14 @@ class ToolSearcher:
             return serialize_tools_for_output_markdown(fast)
         payload = serialize_tools_for_output_json(fast)
         for item in payload:
-            # FastMCP attaches {"fastmcp": {"tags": []}}; drop it to keep the
-            # result lean (it carries no meaning for the calling agent).
+            # FastMCP attaches {"fastmcp": {"tags": []}} under "_meta"; strip
+            # only that injected key so the tool's own _meta survives, and
+            # drop the _meta entry entirely when nothing of the tool's own
+            # remains (keeps the result lean).
+            meta = item.get("_meta")
+            if isinstance(meta, dict):
+                meta.pop("fastmcp", None)
+                if not meta:
+                    item.pop("_meta", None)
             item.pop("meta", None)
         return json.dumps(payload, indent=2)

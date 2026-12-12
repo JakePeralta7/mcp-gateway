@@ -39,7 +39,7 @@ Admins manage workspaces, MCPs, roles, agents, and audit logs through a web UI
   - explicit reconnect endpoint (`POST /api/admin/mcps/{id}/reconnect`),
   - automatic reconnect when config changes,
   - a heartbeat watchdog that detects crashed servers and retries with backoff.
-- **Tool cache** — read-only/idempotent tool results are cached (TTL, bounded),
+- **Tool cache** — read-only (`readOnlyHint`) tool results are cached (TTL, bounded),
   returning deep copies so cached objects can't be mutated by callers.
 - **Audit** — every admin action and tool call is recorded to ClickHouse
   (`/api/admin/audit`). Storage is fail-open: if ClickHouse is down, rows are

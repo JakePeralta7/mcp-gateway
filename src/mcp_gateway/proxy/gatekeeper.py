@@ -2,8 +2,9 @@
 
 Every ``tools/call`` from an agent passes through the gatekeeper, which enforces
 the tool-existence and RBAC gate, checks the response cache, and invokes the
-downstream MCP. Caching only applies to tools that declare a read-only or
-idempotent hint in their MCP annotations, so stateful tools are never cached.
+downstream MCP. Caching only applies to tools annotated ``readOnlyHint``
+(``idempotentHint`` alone never enables caching: idempotent does not imply
+read-only), so stateful tools are never cached.
 """
 
 from __future__ import annotations
@@ -193,16 +194,20 @@ class Gatekeeper:
                 continue
             for tool in handle.tools:
                 if grant.allows(handle.mcp.id, tool.name):
-                    tools.append(
-                        types.Tool(
-                            name=_gateway_tool_name(handle.ws_slug, handle.slug, tool.name),
-                            description=tool.description,
-                            input_schema=tool.input_schema,
-                            output_schema=tool.output_schema,
-                            annotations=tool.annotations,
-                        )
-                    )
+                    tools.append(self._namespaced_tool(handle.ws_slug, handle.slug, tool))
         return agent, tools
+
+    @staticmethod
+    def _namespaced_tool(ws_slug: str, slug: str, tool: types.Tool) -> types.Tool:
+        """Copy ``tool`` under its namespaced name, preserving every other field.
+
+        ``model_copy`` keeps title/icons/execution/meta/annotations exactly as
+        the downstream MCP declared them; reconstructing a ``types.Tool``
+        field-by-field silently dropped everything not listed.
+        """
+        return tool.model_copy(
+            update={"name": _gateway_tool_name(ws_slug, slug, tool.name)}
+        )
 
     def _agent_tool_calls_per_minute(self) -> int:
         """Effective per-agent quota, preferring the hot-reloaded DB value.
@@ -854,10 +859,9 @@ class Gatekeeper:
 
     @staticmethod
     def _cacheable(tool: types.Tool) -> bool:
-        annotations = tool.annotations
-        if annotations is None:
-            return False
-        return bool(
-            annotation_value(annotations, "readOnlyHint")
-            or annotation_value(annotations, "idempotentHint")
-        )
+        # Only readOnlyHint=True enables caching. idempotentHint must NOT:
+        # idempotent means "safe to retry", not "read-only" — an idempotent
+        # DELETE is still destructive, and idempotentHint=true alongside
+        # destructiveHint=true is a real upstream combination. Spec-true
+        # and simpler than guarding the idempotent path.
+        return annotation_value(tool.annotations, "readOnlyHint") is True

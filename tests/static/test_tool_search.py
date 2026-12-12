@@ -155,15 +155,34 @@ def test_fastmcp_server_surface_contract() -> None:
         assert inspect.iscoroutinefunction(transform._search)
 
 
-def test_cacheable_only_readonly_or_idempotent_annotations() -> None:
-    """SDK 2 uses snake_case fields; catalog/wire keys stay camelCase.
+def _annotated_tool(name: str, **hints: bool | None) -> types.Tool:
+    return types.Tool(
+        name=name,
+        description=name,
+        input_schema={"type": "object"},
+        annotations=types.ToolAnnotations(**hints),  # type: ignore[arg-type]
+    )
 
-    This is the positive _cacheable case behind the gateway tool cache: a
-    tool is cacheable only when readOnlyHint or idempotentHint is set.
+
+def test_cacheable_only_readonly_hint() -> None:
+    """Cacheable iff readOnlyHint is True — idempotentHint alone never caches.
+
+    SDK 2 uses snake_case fields; catalog/wire keys stay camelCase (the
+    apply_annotations round-trip below guards that mapping).
     """
+    # No annotations at all.
     bare = types.Tool(name="bare", description="No annotations", input_schema={"type": "object"})
     assert Gatekeeper._cacheable(bare) is False
 
+    # The one positive case.
+    assert Gatekeeper._cacheable(_annotated_tool("fetch", readOnlyHint=True)) is True
+
+    # idempotentHint-only: idempotent != read-only (an idempotent DELETE is
+    # still destructive), so this must NOT be cached.
+    assert Gatekeeper._cacheable(_annotated_tool("delete", idempotentHint=True)) is False
+
+    # readOnlyHint explicitly False with idempotentHint True (post-flip state
+    # exercised through apply_annotations below).
     annotations = types.ToolAnnotations(readOnlyHint=True, idempotentHint=False)
     apply_annotations(annotations, {"readOnlyHint": False, "idempotentHint": True})
 
@@ -172,19 +191,101 @@ def test_cacheable_only_readonly_or_idempotent_annotations() -> None:
     assert annotation_value(annotations, "readOnlyHint") is False
     assert annotation_value(annotations, "idempotentHint") is True
 
-    tool = types.Tool(
+    flipped = types.Tool(
         name="fetch",
         description="Read-only fetch",
         input_schema={"type": "object"},
         annotations=annotations,
     )
-    # idempotentHint=True after the flip makes it cacheable.
-    assert Gatekeeper._cacheable(tool) is True
+    assert Gatekeeper._cacheable(flipped) is False
 
-    neither = types.Tool(
-        name="mutate",
-        description="Neither hint set",
-        input_schema={"type": "object"},
-        annotations=types.ToolAnnotations(readOnlyHint=False, idempotentHint=False),
+    # Neither hint.
+    assert (
+        Gatekeeper._cacheable(
+            _annotated_tool("mutate", readOnlyHint=False, idempotentHint=False)
+        )
+        is False
     )
-    assert Gatekeeper._cacheable(neither) is False
+
+    # Destructive edge: destructiveHint=True never enables caching on its
+    # own, and readOnlyHint=False keeps it uncacheable even when idempotent.
+    assert (
+        Gatekeeper._cacheable(
+            _annotated_tool("destroy", destructiveHint=True, idempotentHint=True)
+        )
+        is False
+    )
+    # Contradictory annotations (readOnly + destructive): the readOnly-only
+    # ruling caches on readOnlyHint alone; document that choice here so a
+    # future policy change has to update this case deliberately.
+    assert (
+        Gatekeeper._cacheable(
+            _annotated_tool("contradictory", readOnlyHint=True, destructiveHint=True)
+        )
+        is True
+    )
+
+
+def test_namespaced_tool_preserves_full_definition() -> None:
+    """_visible_tools copies via model_copy: nothing downstream declared is lost."""
+    original = types.Tool(
+        name="fetch_url",
+        title="Fetch a URL",
+        description="Fetch",
+        input_schema={"type": "object"},
+        output_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+        icons=[types.Icon(src="https://example.invalid/icon.png", mimeType="image/png")],
+        execution=types.ToolExecution(taskSupport="optional"),
+        annotations=types.ToolAnnotations(readOnlyHint=True),
+        meta={"vendor": "acme"},
+    )
+
+    namespaced = Gatekeeper._namespaced_tool("prod", "fetch", original)
+
+    assert namespaced.name == "prod__fetch__fetch_url"
+    assert namespaced.title == "Fetch a URL"
+    assert namespaced.icons == original.icons
+    assert namespaced.execution == original.execution
+    assert namespaced.meta == {"vendor": "acme"}
+    assert namespaced.output_schema == original.output_schema
+    assert namespaced.annotations is not None
+    assert namespaced.annotations.read_only_hint is True
+    # model_copy must not mutate the downstream original held by the manager.
+    assert original.name == "fetch_url"
+
+
+def test_render_preserves_annotations_output_schema_and_title() -> None:
+    """Search render carries the full definition, not a name/description shell."""
+    tool = types.Tool(
+        name="prod__fetch__fetch_url",
+        title="Fetch a URL",
+        description="Fetch a URL and return markdown",
+        input_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        },
+        output_schema={"type": "object", "properties": {"markdown": {"type": "string"}}},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False),
+        icons=[types.Icon(src="https://example.invalid/icon.png")],
+        meta={"vendor": "acme"},
+    )
+
+    searcher = ToolSearcher(result_format="json")
+    payload = json.loads(searcher.render([tool]))
+    [entry] = payload
+    assert entry["title"] == "Fetch a URL"
+    assert entry["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
+    assert entry["outputSchema"] == {
+        "type": "object",
+        "properties": {"markdown": {"type": "string"}},
+    }
+    assert entry["icons"][0]["src"] == "https://example.invalid/icon.png"
+    # The tool's own _meta survives; FastMCP's injected tags do not.
+    assert entry["_meta"] == {"vendor": "acme"}
+    # Rendering must not mutate the source tool's meta.
+    assert tool.meta == {"vendor": "acme"}
+
+    markdown = ToolSearcher(result_format="markdown").render([tool])
+    assert "Returns" in markdown
+    assert "markdown" in markdown

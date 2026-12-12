@@ -43,6 +43,11 @@ class McpHandle:
     phase: str = "registered"
     session: ClientSession | None = None
     tools: list[Tool] = field(default_factory=list)
+    # Per-tool definition hashes from the last connect (rug-pull tripwire).
+    # In-memory and per-process only: resets on restart, so the first connect
+    # after a restart establishes a fresh baseline without firing. None =
+    # never snapshotted; {} = snapshotted an empty tool list.
+    tool_definition_hashes: dict[str, str] | None = None
     error: str | None = None
     diagnostic_code: str | None = None
     diagnostic_message: str | None = None
