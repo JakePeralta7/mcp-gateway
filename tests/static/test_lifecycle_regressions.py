@@ -97,7 +97,9 @@ def _patch_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(HttpMcpConnection, "_wait_for_endpoint", _ready)
-    monkeypatch.setattr(HttpMcpConnection, "_http_client", lambda self, cfg: _fake_client(cfg))
+    monkeypatch.setattr(
+        HttpMcpConnection, "_http_client", lambda self, cfg, endpoint: _fake_client(cfg)
+    )
     monkeypatch.setattr("mcp_gateway.mcps.connection.streamable_http_client", _fake_streams)
 
 

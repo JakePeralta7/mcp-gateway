@@ -344,7 +344,9 @@ async def test_modern_http_connect_list_call(monkeypatch: pytest.MonkeyPatch) ->
     async def _ready(self: HttpMcpConnection, endpoint: str) -> None:
         return None
 
-    def _client(self: HttpMcpConnection, cfg: ContainerConfig) -> httpx.AsyncClient:
+    def _client(
+        self: HttpMcpConnection, cfg: ContainerConfig, endpoint: str = ""
+    ) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             transport=httpx.ASGITransport(app=fake), base_url="http://127.0.0.1:49153"
         )

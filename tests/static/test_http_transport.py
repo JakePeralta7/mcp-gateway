@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import httpx
 import pytest
 
 from mcp_gateway.config import settings
@@ -14,6 +15,11 @@ from mcp_gateway.mcps.catalog import (
     get_catalog,
     http_target,
     merge_env,
+)
+from mcp_gateway.mcps.connection import (
+    _MAX_REDIRECTS,
+    HttpMcpConnection,
+    _ScreenedRedirectTransport,
 )
 from mcp_gateway.mcps.diagnostics import (
     interpolate,
@@ -29,6 +35,7 @@ from mcp_gateway.mcps.runtime import (
     HttpTarget,
     env_file_paths,
 )
+from mcp_gateway.security.http_response_limit import CappedAsyncTransport
 
 # -- env refs -------------------------------------------------------------
 
@@ -343,3 +350,195 @@ def test_http_target_validation() -> None:
         HttpTarget(container_port=0)
     with pytest.raises(ValueError):
         HttpTarget(container_port=70000)
+
+
+# -- screened redirects ---------------------------------------------------
+#
+# The gateway process must never blindly follow redirects from an HTTP MCP
+# server: only 307/308 hops that stay on the resolved endpoint origin
+# (container name:port, or published 127.0.0.1:port) may be followed, at
+# most _MAX_REDIRECTS times, and credential headers never leave that origin.
+
+_NETWORK_ENDPOINT = "http://mcp-gw-ws-poz:8045/mcp"
+_PUBLISHED_ENDPOINT = "http://127.0.0.1:49153/mcp"
+_CREDENTIALS = {"Authorization": "Bearer s3cret"}
+
+
+def _screened_client(handler, endpoint: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=_ScreenedRedirectTransport(httpx.MockTransport(handler), endpoint),
+        follow_redirects=False,
+    )
+
+
+def _recording_handler(seen: list[dict], responder):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(
+            {
+                "method": request.method,
+                "url": str(request.url),
+                "body": await request.aread(),
+                "authorization": request.headers.get("authorization"),
+            }
+        )
+        return responder(request, len(seen))
+
+    return handler
+
+
+@pytest.mark.parametrize("status", [302, 307], ids=["302", "307"])
+async def test_redirect_to_cloud_metadata_not_followed(status: int) -> None:
+    seen: list[dict] = []
+
+    def responder(request: httpx.Request, count: int) -> httpx.Response:
+        return httpx.Response(
+            status, headers={"Location": "http://169.254.169.254/latest/meta-data/"}
+        )
+
+    handler = _recording_handler(seen, responder)
+    async with _screened_client(handler, _NETWORK_ENDPOINT) as client:
+        response = await client.post(
+            _NETWORK_ENDPOINT, json={"method": "ping"}, headers=_CREDENTIALS
+        )
+
+    assert response.status_code == status  # returned unfollowed, as httpx does
+    assert len(seen) == 1  # no second request ever reached the metadata address
+    assert seen[0]["authorization"] == "Bearer s3cret"  # sent only to the endpoint
+
+
+@pytest.mark.parametrize("status", [302, 307], ids=["302", "307"])
+async def test_redirect_to_other_loopback_port_not_followed(status: int) -> None:
+    seen: list[dict] = []
+
+    def responder(request: httpx.Request, count: int) -> httpx.Response:
+        return httpx.Response(status, headers={"Location": "http://127.0.0.1:9999/admin"})
+
+    handler = _recording_handler(seen, responder)
+    async with _screened_client(handler, _PUBLISHED_ENDPOINT) as client:
+        response = await client.post(
+            _PUBLISHED_ENDPOINT, json={"method": "ping"}, headers=_CREDENTIALS
+        )
+
+    assert response.status_code == status
+    assert len(seen) == 1  # a different published port is a different origin
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "location", "status", "expected_url"),
+    [
+        pytest.param(
+            _NETWORK_ENDPOINT,
+            "http://mcp-gw-ws-poz:8045/mcp/",
+            307,
+            "http://mcp-gw-ws-poz:8045/mcp/",
+            id="network-307",
+        ),
+        pytest.param(
+            _NETWORK_ENDPOINT,
+            "/mcp/",
+            308,
+            "http://mcp-gw-ws-poz:8045/mcp/",
+            id="network-relative-308",
+        ),
+        pytest.param(
+            _PUBLISHED_ENDPOINT,
+            "http://127.0.0.1:49153/other",
+            307,
+            "http://127.0.0.1:49153/other",
+            id="published-307",
+        ),
+    ],
+)
+async def test_same_origin_redirect_is_followed(
+    endpoint: str, location: str, status: int, expected_url: str
+) -> None:
+    seen: list[dict] = []
+
+    def responder(request: httpx.Request, count: int) -> httpx.Response:
+        if count == 1:
+            return httpx.Response(status, headers={"Location": location})
+        return httpx.Response(200, json={"ok": True})
+
+    handler = _recording_handler(seen, responder)
+    async with _screened_client(handler, endpoint) as client:
+        response = await client.post(
+            endpoint, json={"method": "ping", "id": 1}, headers=_CREDENTIALS
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert len(seen) == 2
+    # 307/308 preserve method and body; same-origin hops keep credentials.
+    assert [entry["method"] for entry in seen] == ["POST", "POST"]
+    assert seen[0]["body"] == seen[1]["body"] != b""
+    assert seen[1]["authorization"] == "Bearer s3cret"
+    assert seen[1]["url"] == expected_url
+
+
+async def test_redirect_loop_terminates_at_bound() -> None:
+    seen: list[dict] = []
+
+    def responder(request: httpx.Request, count: int) -> httpx.Response:
+        return httpx.Response(307, headers={"Location": _NETWORK_ENDPOINT})
+
+    handler = _recording_handler(seen, responder)
+    async with _screened_client(handler, _NETWORK_ENDPOINT) as client:
+        with pytest.raises(httpx.TooManyRedirects):
+            await client.get(_NETWORK_ENDPOINT)
+
+    assert len(seen) == _MAX_REDIRECTS + 1  # initial request + bounded follows
+
+
+async def test_redirect_with_userinfo_not_followed() -> None:
+    seen: list[dict] = []
+
+    def responder(request: httpx.Request, count: int) -> httpx.Response:
+        return httpx.Response(
+            307, headers={"Location": "http://user:pass@mcp-gw-ws-poz:8045/mcp/"}
+        )
+
+    handler = _recording_handler(seen, responder)
+    async with _screened_client(handler, _NETWORK_ENDPOINT) as client:
+        response = await client.get(_NETWORK_ENDPOINT)
+
+    assert response.status_code == 307
+    assert len(seen) == 1
+
+
+async def test_request_outside_endpoint_origin_refused() -> None:
+    seen: list[dict] = []
+    handler = _recording_handler(seen, lambda request, count: httpx.Response(200))
+    async with _screened_client(handler, _NETWORK_ENDPOINT) as client:
+        with pytest.raises(httpx.RequestError):
+            await client.get("http://169.254.169.254/latest/meta-data/")
+
+    assert seen == []  # refused before the inner transport was ever called
+
+
+async def test_non_redirect_response_passes_through() -> None:
+    seen: list[dict] = []
+    handler = _recording_handler(
+        seen, lambda request, count: httpx.Response(404, json={"error": "nope"})
+    )
+    async with _screened_client(handler, _NETWORK_ENDPOINT) as client:
+        response = await client.post(_NETWORK_ENDPOINT, json={"method": "ping"})
+
+    assert response.status_code == 404
+    assert response.json() == {"error": "nope"}
+    assert len(seen) == 1
+
+
+def test_http_client_screens_redirects_and_caps_bodies() -> None:
+    conn = HttpMcpConnection(
+        DockerContainerRuntime(), _http_config(), "mcp-gw-ws-poz", in_container=False
+    )
+    client = conn._http_client(_http_config(), _NETWORK_ENDPOINT)
+    try:
+        assert client.follow_redirects is False  # never blind-follow at client level
+        transport = client._transport  # noqa: SLF001 - wiring assertion on our own client
+        assert isinstance(transport, _ScreenedRedirectTransport)
+        assert transport._allowed_origin == ("http", "mcp-gw-ws-poz", 8045)  # noqa: SLF001
+        assert isinstance(transport._inner, CappedAsyncTransport)  # noqa: SLF001
+        assert isinstance(transport._inner._inner, httpx.AsyncHTTPTransport)  # noqa: SLF001
+    finally:
+        asyncio.run(client.aclose())

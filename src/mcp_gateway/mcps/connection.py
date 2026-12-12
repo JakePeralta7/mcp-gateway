@@ -104,6 +104,113 @@ async def resolve_http_endpoint(
     return f"http://127.0.0.1:{port}{http.path}"
 
 
+# Redirect policy for the HTTP MCP client, mirroring proxy/webhook.py: only
+# method- and body-preserving 307/308 responses are followed, at most
+# _MAX_REDIRECTS hops, and every hop is re-screened before it is sent.
+_MAX_REDIRECTS = 3
+_REDIRECT_STATUSES = frozenset({307, 308})
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int]:
+    """The (scheme, host, effective port) a redirect hop must stay on."""
+    scheme = url.scheme.lower()
+    port = url.port or (443 if scheme == "https" else 80)
+    return scheme, (url.host or "").lower(), port
+
+
+class _ScreenedRedirectTransport(httpx.AsyncBaseTransport):
+    """Follow 307/308 redirects only within the resolved MCP endpoint's origin.
+
+    A compromised http-transport MCP image must not be able to redirect the
+    gateway process to arbitrary reachable URLs (cloud metadata, other
+    host-loopback published ports) with catalog credential headers attached.
+    So instead of httpx's blind ``follow_redirects``, every hop is screened
+    against the endpoint origin ``resolve_http_endpoint`` produced (container
+    name:port on the gateway network, or the published 127.0.0.1:port): a hop
+    to any other origin, or one carrying userinfo, is not followed — the
+    redirect response is returned as-is, exactly as httpx behaves with
+    ``follow_redirects=False`` — and exceeding the hop bound raises
+    ``httpx.TooManyRedirects``. Because hops never leave the endpoint origin,
+    credential (e.g. ``Authorization``) headers can never cross origins;
+    same-origin hops keep them, which a legitimate trailing-slash redirect
+    from the same server may need.
+
+    No DNS pinning, unlike ``proxy/webhook.py``: the endpoint host is a
+    gateway-chosen Docker container name or the literal ``127.0.0.1``, never
+    an attacker-controlled hostname, and screened hops introduce no new host,
+    so there is no checked-vs-dialed resolution gap for pinning to close.
+    """
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, endpoint: str) -> None:
+        self._inner = inner
+        self._allowed_origin = _origin(httpx.URL(endpoint))
+        self._max_redirects = _MAX_REDIRECTS
+
+    def _screened_target(self, current: httpx.Request, location: str) -> httpx.URL | None:
+        try:
+            target = current.url.join(location)
+        except httpx.InvalidURL:
+            return None
+        if target.userinfo or _origin(target) != self._allowed_origin:
+            return None
+        return target
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if _origin(request.url) != self._allowed_origin:
+            raise httpx.RequestError(
+                "refusing MCP request outside the resolved endpoint origin",
+                request=request,
+            )
+        current = request
+        followed = 0
+        while True:
+            response = await self._inner.handle_async_request(current)
+            location = response.headers.get("location")
+            if response.status_code not in _REDIRECT_STATUSES or not location:
+                return response
+            target = self._screened_target(current, location)
+            if target is None:
+                logger.warning(
+                    "Refusing MCP redirect hop outside endpoint origin: %s -> %s",
+                    _origin(current.url),
+                    self._target_origin(current, location),
+                )
+                return response
+            if followed >= self._max_redirects:
+                await response.aclose()
+                raise httpx.TooManyRedirects(
+                    "Exceeded maximum allowed redirects.", request=current
+                )
+            # Close (without reading) the redirect body: following must not
+            # let a hostile server make the gateway consume it.
+            await response.aclose()
+            followed += 1
+            # 307/308 preserve method and body; the hop is same-origin, so
+            # headers (including credentials) and extensions carry over.
+            current = httpx.Request(
+                method=current.method,
+                url=target,
+                headers=httpx.Headers(current.headers),
+                stream=current.stream,
+                extensions=dict(current.extensions),
+            )
+
+    @staticmethod
+    def _target_origin(current: httpx.Request, location: str) -> tuple[str, str, int] | None:
+        """Origin-only description of a refused Location, for logging.
+
+        Origins carry no userinfo, path, query, or fragment, so nothing
+        secret-bearing from a hostile Location header reaches the logs.
+        """
+        try:
+            return _origin(current.url.join(location))
+        except httpx.InvalidURL:
+            return None
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 @dataclass
 class ConnectionResult:
     """Result of a successful MCP connection."""
@@ -360,7 +467,7 @@ class HttpMcpConnection(McpConnection):
                 stack.push_async_callback(self.runtime.cleanup_env_files, paths)
                 endpoint = await self._resolve_endpoint(cfg)
                 await self._wait_for_endpoint(endpoint)
-            client = await stack.enter_async_context(self._http_client(cfg))
+            client = await stack.enter_async_context(self._http_client(cfg, endpoint))
             streams = await stack.enter_async_context(
                 streamable_http_client(endpoint, http_client=client)  # type: ignore[arg-type]
             )
@@ -375,7 +482,7 @@ class HttpMcpConnection(McpConnection):
             in_container=self.in_container,
         )
 
-    def _http_client(self, cfg: ContainerConfig) -> httpx.AsyncClient:
+    def _http_client(self, cfg: ContainerConfig, endpoint: str) -> httpx.AsyncClient:
         http = cfg.http
         headers = resolve_headers(http.headers if http else None, resolve_env(cfg.env))
         verify: str | bool = True
@@ -384,14 +491,20 @@ class HttpMcpConnection(McpConnection):
         # The transport caps *decoded* response bytes: an MCP HTTP server
         # (or a MITM) cannot memory-bomb the gateway with a compressed
         # payload that expands without bound. See security/http_response_limit.
+        # Redirects are never followed blindly at client level: the screened
+        # transport (outermost, so every hop's response is capped too)
+        # follows only 307/308 hops that stay on the resolved endpoint's
+        # origin, at most _MAX_REDIRECTS times. See _ScreenedRedirectTransport.
         return httpx.AsyncClient(
-            follow_redirects=True,
+            follow_redirects=False,
             timeout=httpx.Timeout(
                 settings.mcp_http_request_timeout_seconds,
                 read=settings.mcp_http_sse_read_timeout_seconds,
             ),
             headers=headers or None,
-            transport=CappedAsyncTransport(httpx.AsyncHTTPTransport(verify=verify)),
+            transport=_ScreenedRedirectTransport(
+                CappedAsyncTransport(httpx.AsyncHTTPTransport(verify=verify)), endpoint
+            ),
         )
 
     async def _wait_for_endpoint(self, endpoint: str) -> None:
