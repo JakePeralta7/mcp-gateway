@@ -9,9 +9,48 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from mcp_gateway.db import session as db_session
-from mcp_gateway.db.models import Mcp
-from mcp_gateway.mcps.catalog_store import catalog_store
+from mcp_gateway.db.models import CatalogState, Mcp, McpCatalogEntry
+from mcp_gateway.db.revisioned import STATE_ID
+from mcp_gateway.mcps.catalog import get_catalog
+from mcp_gateway.mcps.catalog_store import CatalogStore, catalog_store
 from tests.e2e.conftest import bootstrap_and_login, create_mcp, get_workspace
+
+
+class _BumpAfterRowsSession:
+    """Session proxy committing a concurrent bump after the rows SELECT.
+
+    Deterministically reproduces a writer committing between a reload's row
+    read and its revision read: the first SELECT of ``entity`` rows executed
+    through this proxy runs ``bump`` (on a separate real session) before the
+    caller consumes the already-fetched rows.
+    """
+
+    def __init__(self, session, entity, bump) -> None:
+        self._session = session
+        self._entity = entity
+        self._bump = bump
+
+    async def __aenter__(self):
+        await self._session.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._session.__aexit__(*exc)
+
+    async def execute(self, statement, *args, **kwargs):
+        result = await self._session.execute(statement, *args, **kwargs)
+        descriptions = getattr(statement, "column_descriptions", None) or []
+        if (
+            self._bump is not None
+            and descriptions
+            and descriptions[0].get("entity") is self._entity
+        ):
+            bump, self._bump = self._bump, None
+            await bump()
+        return result
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
 
 
 def _entry(key: str = "test-catalog") -> dict:
@@ -256,3 +295,54 @@ async def test_concurrent_catalog_writes_only_one_wins(client: TestClient) -> No
     results = await asyncio.gather(_attempt("concurrent-a"), _attempt("concurrent-b"))
     assert sum(isinstance(result, CatalogRevisionConflict) for result in results) == 1
     assert catalog_store.revision == revision + 1
+
+
+async def test_catalog_reload_retries_when_bumped_mid_read(client: TestClient) -> None:
+    """A commit between the row read and the revision read must not tag stale rows.
+
+    The hooked session commits a rename + revision bump from a second session
+    after the reload's rows SELECT has executed but before it reads the
+    revision. The reload must notice the revision moved, retry, and finish
+    with the NEW rows at the NEW revision - never the old rows labelled with
+    the new revision (which both NOTIFY and polls would then ignore forever).
+    """
+    bootstrap_and_login(client)
+    assert db_session.session_factory is not None
+    real_factory = db_session.session_factory
+    observer = CatalogStore()
+    await observer.start(real_factory)
+    baseline = observer.revision
+    key = "everything"
+    bumped_name = "Bumped During Reload"
+    seeded = get_catalog(key)
+    assert seeded is not None and seeded.name != bumped_name
+    bumped = False
+
+    async def bump_once() -> None:
+        nonlocal bumped
+        if bumped:
+            return
+        bumped = True
+        async with real_factory() as db:
+            async with db.begin():
+                row = (
+                    await db.execute(
+                        select(McpCatalogEntry).where(McpCatalogEntry.key == key)
+                    )
+                ).scalar_one()
+                row.name = bumped_name
+                row.revision = baseline + 1
+                row.updated_by = "race-test"
+                state = await db.get(CatalogState, STATE_ID)
+                assert state is not None
+                state.revision = baseline + 1
+
+    def hooked_factory():
+        return _BumpAfterRowsSession(real_factory(), McpCatalogEntry, bump_once)
+
+    await observer.reload(hooked_factory)
+    assert bumped
+    assert observer.revision == baseline + 1
+    entry = get_catalog(key)
+    assert entry is not None
+    assert entry.name == bumped_name

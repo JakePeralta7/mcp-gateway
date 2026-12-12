@@ -7,6 +7,7 @@ so other replicas reload their in-memory catalog snapshot.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from collections import defaultdict
@@ -125,6 +126,11 @@ class SkillCatalogStore:
         self._loaded = False
         self._by_token: dict[str, HostedCatalog] = {}
         self._by_id: dict[int, HostedSkill] = {}
+        # Serialises concurrent reloads so a slow reader cannot overwrite a
+        # newer snapshot applied by another NOTIFY/writer. The lock is bound to
+        # its event loop; tests (and asyncio.run preloads) use several loops.
+        self._reload_lock: asyncio.Lock | None = None
+        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def revision(self) -> int:
@@ -162,6 +168,16 @@ class SkillCatalogStore:
             items = [item for item in items if item.enabled]
         return items
 
+    def _lock_for_current_loop(self) -> asyncio.Lock:
+        """Return a reload lock bound to the currently running event loop."""
+        loop = asyncio.get_running_loop()
+        if self._reload_lock_loop is not loop:
+            self._reload_lock_loop = loop
+            self._reload_lock = asyncio.Lock()
+        lock = self._reload_lock
+        assert lock is not None
+        return lock
+
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = factory
         await self._ensure_state(factory)
@@ -172,77 +188,109 @@ class SkillCatalogStore:
         if factory is None:
             raise RuntimeError("SkillCatalogStore has no session factory")
 
-        by_id: dict[int, HostedSkill] = {}
-        async with factory() as db:
-            rows = (
-                await db.execute(
-                    select(SkillCatalogEntryRow).where(SkillCatalogEntryRow.deleted.is_(False))
+        async with self._lock_for_current_loop():
+            by_id: dict[int, HostedSkill] = {}
+            # A revision is only meaningful when it describes the rows we just
+            # read. Re-read it after the rows so a concurrent commit cannot
+            # tag an older snapshot with the new revision; NOTIFY handlers can
+            # then rely on ``revision`` to decide whether to skip a reload.
+            for _attempt in range(3):
+                by_id = {}
+                async with factory() as db:
+                    revision_before = (
+                        await db.execute(
+                            select(SkillCatalogState.revision).where(
+                                SkillCatalogState.id == STATE_ID
+                            )
+                        )
+                    ).scalar_one_or_none() or 0
+                    rows = (
+                        await db.execute(
+                            select(SkillCatalogEntryRow).where(
+                                SkillCatalogEntryRow.deleted.is_(False)
+                            )
+                        )
+                    ).scalars().all()
+                    file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
+                    files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
+                    for file_row in file_rows:
+                        files_by_entry[file_row.entry_id].append(
+                            {"path": file_row.path, "content": file_row.content}
+                        )
+                    for row in rows:
+                        payload = {
+                            "workspace_id": row.workspace_id,
+                            "is_global": row.is_global,
+                            "name": row.name,
+                            "description": row.description,
+                            "manifest": row.manifest,
+                            "enabled": row.enabled,
+                            "files": sorted(
+                                files_by_entry.get(row.id, []), key=lambda item: item["path"]
+                            ),
+                        }
+                        try:
+                            validated = validate_and_build(payload)
+                        except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                            logger.warning(
+                                "Ignoring invalid skill catalog row %s", row.id, exc_info=True
+                            )
+                            continue
+                        entry = entry_from_validated(
+                            validated,
+                            token=row.catalog_token,
+                            id=row.id,
+                            revision=row.revision,
+                            updated_at=row.updated_at.isoformat() if row.updated_at else None,
+                            updated_by=row.updated_by,
+                        )
+                        by_id[entry.id] = entry
+                    revision_after = (
+                        await db.execute(
+                            select(SkillCatalogState.revision).where(
+                                SkillCatalogState.id == STATE_ID
+                            )
+                        )
+                    ).scalar_one_or_none() or 0
+
+                if revision_before == revision_after:
+                    break
+                logger.debug(
+                    "Skill catalog changed during reload (%d -> %d); retrying",
+                    revision_before,
+                    revision_after,
                 )
-            ).scalars().all()
-            file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
-            files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
-            for file_row in file_rows:
-                files_by_entry[file_row.entry_id].append(
-                    {"path": file_row.path, "content": file_row.content}
+            else:
+                raise SkillCatalogError("skill catalog changed repeatedly while reloading")
+            revision = revision_after
+
+            grouped: dict[int | None, list[HostedSkill]] = defaultdict(list)
+            for entry in by_id.values():
+                scope_id = None if entry.is_global else entry.workspace_id
+                grouped[scope_id].append(entry)
+            by_token: dict[str, HostedCatalog] = {}
+            for workspace_id, items in grouped.items():
+                items.sort(key=lambda item: item.id)
+                owner = items[0]
+                visible = _visible_skills(by_id.values(), workspace_id)
+                catalog = HostedCatalog(
+                    token=owner.catalog_token,
+                    workspace_id=workspace_id,
+                    entry_id=owner.id,
+                    skill_count=len(visible),
+                    enabled_skill_count=sum(1 for item in visible if item.enabled),
                 )
-            for row in rows:
-                payload = {
-                    "workspace_id": row.workspace_id,
-                    "is_global": row.is_global,
-                    "name": row.name,
-                    "description": row.description,
-                    "manifest": row.manifest,
-                    "enabled": row.enabled,
-                    "files": sorted(
-                        files_by_entry.get(row.id, []), key=lambda item: item["path"]
-                    ),
-                }
-                try:
-                    validated = validate_and_build(payload)
-                except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                if catalog.token in by_token:
                     logger.warning(
-                        "Ignoring invalid skill catalog row %s", row.id, exc_info=True
+                        "Multiple skill catalog scopes share token suffix %s",
+                        catalog.token[-4:],
                     )
-                    continue
-                entry = entry_from_validated(
-                    validated,
-                    token=row.catalog_token,
-                    id=row.id,
-                    revision=row.revision,
-                    updated_at=row.updated_at.isoformat() if row.updated_at else None,
-                    updated_by=row.updated_by,
-                )
-                by_id[entry.id] = entry
-            state = await db.get(SkillCatalogState, STATE_ID)
-            revision = state.revision if state else 0
+                by_token[catalog.token] = catalog
 
-        grouped: dict[int | None, list[HostedSkill]] = defaultdict(list)
-        for entry in by_id.values():
-            scope_id = None if entry.is_global else entry.workspace_id
-            grouped[scope_id].append(entry)
-        by_token: dict[str, HostedCatalog] = {}
-        for workspace_id, items in grouped.items():
-            items.sort(key=lambda item: item.id)
-            owner = items[0]
-            visible = _visible_skills(by_id.values(), workspace_id)
-            catalog = HostedCatalog(
-                token=owner.catalog_token,
-                workspace_id=workspace_id,
-                entry_id=owner.id,
-                skill_count=len(visible),
-                enabled_skill_count=sum(1 for item in visible if item.enabled),
-            )
-            if catalog.token in by_token:
-                logger.warning(
-                    "Multiple skill catalog scopes share token suffix %s",
-                    catalog.token[-4:],
-                )
-            by_token[catalog.token] = catalog
-
-        self._by_token = by_token
-        self._by_id = by_id
-        self._revision = revision
-        self._loaded = True
+            self._by_token = by_token
+            self._by_id = by_id
+            self._revision = revision
+            self._loaded = True
 
     async def create(
         self,
@@ -544,11 +592,29 @@ async def _new_token(db: AsyncSession) -> str:
 async def reload_on_skill_catalog_notification(
     store: SkillCatalogStore, revision: int
 ) -> None:
-    """Reload the skill snapshot when a newer NOTIFY arrives."""
+    """Reload the skill snapshot when a NOTIFY arrives with a newer revision."""
     if revision <= store.revision:
         return
-    await store.reload()
-    logger.info("Reloaded skill catalog at revision %d", store.revision)
+    await asyncio.sleep(0)  # yield to the event loop before touching the DB
+    for _attempt in range(3):
+        try:
+            await store.reload()
+        except SkillCatalogError:
+            logger.exception(
+                "Ignoring invalid skill catalog notification at revision %d", revision
+            )
+            return
+        # A reload that started before this notification committed may finish
+        # with an older snapshot. Never treat that as proof we saw ``revision``.
+        if store.revision >= revision:
+            logger.info("Reloaded skill catalog at revision %d", store.revision)
+            return
+    logger.warning(
+        "Skill catalog notification at revision %d not visible after %d reloads (now %d)",
+        revision,
+        3,
+        store.revision,
+    )
 
 
 skill_catalog_store = SkillCatalogStore()

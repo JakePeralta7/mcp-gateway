@@ -51,6 +51,11 @@ class ResourceNotifier:
         self._callbacks: list[Callable[[int], Awaitable[None]]] = []
         self._listen_task: asyncio.Task[None] | None = None
         self._poll_task: asyncio.Task[None] | None = None
+        # Per-callback dispatch coalescing: at most one in-flight dispatch
+        # task per callback. Revisions arriving while it runs are folded
+        # into a single pending (latest) revision for one follow-up run.
+        self._dispatch_tasks: dict[Callable[[int], Awaitable[None]], asyncio.Task[None]] = {}
+        self._pending_revisions: dict[Callable[[int], Awaitable[None]], int] = {}
 
     def subscribe(self, callback: Callable[[int], Awaitable[None]]) -> None:
         if callback not in self._callbacks:
@@ -59,6 +64,7 @@ class ResourceNotifier:
     def unsubscribe(self, callback: Callable[[int], Awaitable[None]]) -> None:
         if callback in self._callbacks:
             self._callbacks.remove(callback)
+        self._pending_revisions.pop(callback, None)
 
     async def start(self, engine: Any) -> None:
         if self._started:
@@ -85,6 +91,17 @@ class ResourceNotifier:
                 await task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutting down
                 pass
+        dispatch_tasks = [
+            task
+            for task in self._dispatch_tasks.values()
+            if task is not asyncio.current_task()
+        ]
+        for task in dispatch_tasks:
+            task.cancel()
+        if dispatch_tasks:
+            await asyncio.gather(*dispatch_tasks, return_exceptions=True)
+        self._dispatch_tasks.clear()
+        self._pending_revisions.clear()
         self._listen_task = None
         self._poll_task = None
         if self._raw_driver is not None:
@@ -181,14 +198,47 @@ class ResourceNotifier:
             running = None
         for callback in list(self._callbacks):
             if loop.is_running() and running is loop:
-                asyncio.create_task(self._dispatch(callback, revision))
+                self._enqueue_dispatch(callback, revision)
             else:
-                loop.call_soon_threadsafe(self._create_dispatch_task, callback, revision)
+                loop.call_soon_threadsafe(self._enqueue_dispatch, callback, revision)
 
-    def _create_dispatch_task(
+    def _enqueue_dispatch(
         self, callback: Callable[[int], Awaitable[None]], revision: int
     ) -> None:
-        asyncio.create_task(self._dispatch(callback, revision))
+        """Start a dispatch for ``callback`` or fold ``revision`` into the pending one.
+
+        Only ever called on the event-loop thread (directly, or via
+        ``call_soon_threadsafe`` from the driver thread), so the
+        in-flight/pending bookkeeping needs no locking.
+        """
+        task = self._dispatch_tasks.get(callback)
+        if task is not None and not task.done():
+            pending = self._pending_revisions.get(callback)
+            if pending is None or revision > pending:
+                self._pending_revisions[callback] = revision
+            return
+        self._dispatch_tasks[callback] = asyncio.create_task(
+            self._run_dispatch(callback, revision)
+        )
+
+    async def _run_dispatch(
+        self, callback: Callable[[int], Awaitable[None]], revision: int
+    ) -> None:
+        try:
+            while True:
+                try:
+                    await callback(revision)
+                except Exception:  # noqa: BLE001
+                    logger.exception("%s change callback failed", self._label)
+                # No await between popping the pending revision and the
+                # follow-up decision, so no enqueue can slip in between.
+                pending = self._pending_revisions.pop(callback, None)
+                if pending is None or callback not in self._callbacks:
+                    return
+                revision = pending
+        finally:
+            if self._dispatch_tasks.get(callback) is asyncio.current_task():
+                del self._dispatch_tasks[callback]
 
     def _on_notification(
         self, _connection: Any, _pid: int, _channel: str, payload: str
@@ -199,13 +249,6 @@ class ResourceNotifier:
             logger.warning("Ignoring malformed %s notification: %r", self._label, payload)
             return
         self._dispatch_revision(revision)
-
-    async def _dispatch(self, callback: Callable[[int], Awaitable[None]], revision: int) -> None:
-        try:
-            await callback(revision)
-        except Exception:  # noqa: BLE001
-            logger.exception("%s change callback failed", self._label)
-
 
 # Instance identity comes from the revisioned-resource registry. The store
 # modules still own validation and snapshot reloads; only LISTEN/poll identity is

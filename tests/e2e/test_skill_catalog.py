@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from mcp_gateway.config_notifier import ResourceNotifier
 from mcp_gateway.db import session as db_session
-from mcp_gateway.db.revisioned import SKILL_CATALOG_RESOURCE
+from mcp_gateway.db.models import SkillCatalogEntry, SkillCatalogState
+from mcp_gateway.db.revisioned import SKILL_CATALOG_RESOURCE, STATE_ID
 from mcp_gateway.skills.catalog_store import (
     SkillCatalogRevisionConflict,
     SkillCatalogStore,
@@ -20,6 +21,43 @@ from mcp_gateway.skills.catalog_store import (
     skill_catalog_store,
 )
 from tests.e2e.conftest import bootstrap_and_login, create_workspace, get_workspace
+
+
+class _BumpAfterRowsSession:
+    """Session proxy committing a concurrent bump after the rows SELECT.
+
+    Deterministically reproduces a writer committing between a reload's row
+    read and its revision read: the first SELECT of ``entity`` rows executed
+    through this proxy runs ``bump`` (on a separate real session) before the
+    caller consumes the already-fetched rows.
+    """
+
+    def __init__(self, session, entity, bump) -> None:
+        self._session = session
+        self._entity = entity
+        self._bump = bump
+
+    async def __aenter__(self):
+        await self._session.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._session.__aexit__(*exc)
+
+    async def execute(self, statement, *args, **kwargs):
+        result = await self._session.execute(statement, *args, **kwargs)
+        descriptions = getattr(statement, "column_descriptions", None) or []
+        if (
+            self._bump is not None
+            and descriptions
+            and descriptions[0].get("entity") is self._entity
+        ):
+            bump, self._bump = self._bump, None
+            await bump()
+        return result
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
 
 
 def _manifest(name: str = "git-release", description: str = "Prepare and verify a release.") -> str:
@@ -747,3 +785,53 @@ def test_skill_catalog_audits_all_operations_without_token(client: TestClient) -
     ).json()["items"]
     assert index_summary
     assert "index" in index_summary[0]["summary"].lower()
+
+
+async def test_skill_catalog_reload_retries_when_bumped_mid_read(client: TestClient) -> None:
+    """A commit between the row read and the revision read must not tag stale rows.
+
+    The hooked session commits a description change + revision bump from a
+    second session after the reload's rows SELECT has executed but before it
+    reads the revision. The reload must notice the revision moved, retry, and
+    finish with the NEW rows at the NEW revision - never the old rows labelled
+    with the new revision (which both NOTIFY and polls would then ignore).
+    """
+    bootstrap_and_login(client)
+    assert db_session.session_factory is not None
+    real_factory = db_session.session_factory
+    created = _create(client)
+    entry_id = created["id"]
+    observer = SkillCatalogStore()
+    await observer.start(real_factory)
+    baseline = observer.revision
+    bumped_description = "Bumped during reload."
+    loaded = observer.get_by_id(entry_id)
+    assert loaded is not None and loaded.description != bumped_description
+    bumped = False
+
+    async def bump_once() -> None:
+        nonlocal bumped
+        if bumped:
+            return
+        bumped = True
+        async with real_factory() as db:
+            async with db.begin():
+                row = await db.get(SkillCatalogEntry, entry_id)
+                assert row is not None
+                row.description = bumped_description
+                row.manifest = _manifest(name=row.name, description=bumped_description)
+                row.revision = baseline + 1
+                row.updated_by = "race-test"
+                state = await db.get(SkillCatalogState, STATE_ID)
+                assert state is not None
+                state.revision = baseline + 1
+
+    def hooked_factory():
+        return _BumpAfterRowsSession(real_factory(), SkillCatalogEntry, bump_once)
+
+    await observer.reload(hooked_factory)
+    assert bumped
+    assert observer.revision == baseline + 1
+    entry = observer.get_by_id(entry_id)
+    assert entry is not None
+    assert entry.description == bumped_description

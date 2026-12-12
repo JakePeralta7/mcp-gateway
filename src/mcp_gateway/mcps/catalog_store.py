@@ -9,6 +9,7 @@ reload their snapshot.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import replace
@@ -189,6 +190,11 @@ class CatalogStore:
         self._factory: async_sessionmaker[AsyncSession] | None = None
         self._revision = 0
         self._loaded = False
+        # Serialises concurrent reloads so a slow reader cannot overwrite a
+        # newer snapshot applied by another NOTIFY/writer. The lock is bound to
+        # its event loop; tests (and asyncio.run preloads) use several loops.
+        self._reload_lock: asyncio.Lock | None = None
+        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def revision(self) -> int:
@@ -197,6 +203,16 @@ class CatalogStore:
     @property
     def loaded(self) -> bool:
         return self._loaded
+
+    def _lock_for_current_loop(self) -> asyncio.Lock:
+        """Return a reload lock bound to the currently running event loop."""
+        loop = asyncio.get_running_loop()
+        if self._reload_lock_loop is not loop:
+            self._reload_lock_loop = loop
+            self._reload_lock = asyncio.Lock()
+        lock = self._reload_lock
+        assert lock is not None
+        return lock
 
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = factory
@@ -207,23 +223,52 @@ class CatalogStore:
         factory = factory or self._factory
         if factory is None:
             raise RuntimeError("CatalogStore has no session factory")
-        entries: dict[str, McpCatalogEntry] = {}
-        async with factory() as db:
-            rows = (
-                await db.execute(
-                    select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
+        async with self._lock_for_current_loop():
+            entries: dict[str, McpCatalogEntry] = {}
+            # A revision is only meaningful when it describes the rows we just
+            # read. Re-read it after the rows so a concurrent commit cannot
+            # tag an older snapshot with the new revision; NOTIFY handlers can
+            # then rely on ``revision`` to decide whether to skip a reload.
+            for _attempt in range(3):
+                entries = {}
+                async with factory() as db:
+                    revision_before = (
+                        await db.execute(
+                            select(CatalogState.revision).where(CatalogState.id == STATE_ID)
+                        )
+                    ).scalar_one_or_none() or 0
+                    rows = (
+                        await db.execute(
+                            select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
+                        )
+                    ).scalars().all()
+                    for row in rows:
+                        try:
+                            entries[row.key] = entry_from_row(row)
+                        except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                            logger.warning(
+                                "Ignoring invalid catalog row %s", row.key, exc_info=True
+                            )
+                    revision_after = (
+                        await db.execute(
+                            select(CatalogState.revision).where(CatalogState.id == STATE_ID)
+                        )
+                    ).scalar_one_or_none() or 0
+
+                if revision_before == revision_after:
+                    break
+                logger.debug(
+                    "MCP catalog changed during reload (%d -> %d); retrying",
+                    revision_before,
+                    revision_after,
                 )
-            ).scalars().all()
-            for row in rows:
-                try:
-                    entries[row.key] = entry_from_row(row)
-                except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                    logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
-            state = await db.get(CatalogState, STATE_ID)
-            revision = state.revision if state else 0
-        replace_catalog(entries)
-        self._revision = revision
-        self._loaded = True
+            else:
+                raise CatalogError("catalog changed repeatedly while reloading")
+            revision = revision_after
+
+            replace_catalog(entries)
+            self._revision = revision
+            self._loaded = True
 
     async def _seed_if_empty(self, factory: async_sessionmaker[AsyncSession]) -> None:
         """Insert shipped presets that have never existed in this database."""
@@ -401,11 +446,27 @@ async def _row_by_key(db: AsyncSession, key: str) -> CatalogEntryRow | None:
 
 
 async def reload_on_catalog_notification(store: CatalogStore, revision: int) -> None:
-    """Reload the catalog snapshot when a newer NOTIFY arrives."""
+    """Reload the catalog snapshot when a NOTIFY arrives with a newer revision."""
     if revision <= store.revision:
         return
-    await store.reload()
-    logger.info("Reloaded MCP catalog at revision %d", store.revision)
+    await asyncio.sleep(0)  # yield to the event loop before touching the DB
+    for _attempt in range(3):
+        try:
+            await store.reload()
+        except CatalogError:
+            logger.exception("Ignoring invalid catalog notification at revision %d", revision)
+            return
+        # A reload that started before this notification committed may finish
+        # with an older snapshot. Never treat that as proof we saw ``revision``.
+        if store.revision >= revision:
+            logger.info("Reloaded MCP catalog at revision %d", store.revision)
+            return
+    logger.warning(
+        "Catalog notification at revision %d not visible after %d reloads (now %d)",
+        revision,
+        3,
+        store.revision,
+    )
 
 
 catalog_store = CatalogStore()
