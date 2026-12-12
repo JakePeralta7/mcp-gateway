@@ -8,7 +8,7 @@ import { useInstanceUrl } from "./context";
 import "../styles/highlight.css";
 import { DocsLink } from "./link";
 
-function resolveHref(href: string, baseSlug: string): string {
+export function resolveHref(href: string, baseSlug: string): string {
   if (href.startsWith("http://") || href.startsWith("https://")) {
     return href;
   }
