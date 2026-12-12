@@ -22,8 +22,19 @@ Fail-open design:
   type mismatches are a loud error state (``clickhouse_audit_schema_drift``
   log + ``gateway_audit_schema_drift_issues`` gauge): reads keep working,
   writes spool without attempting an insert that ClickHouse would reject,
-  until an operator fixes the column type. Types are never auto-modified —
-  narrowing a column could destroy data.
+  until an operator fixes the column type **and restarts the gateway**
+  (drift is rechecked only when the schema is ensured at startup/recovery).
+  Types are never auto-modified — narrowing a column could destroy data.
+* Request-path inserts coalesce: ``insert()`` enqueues its row and awaits
+  its own batch's outcome (shielded from caller cancellation, so a
+  cancelled caller never strands the row). A background flusher groups
+  queued rows (``_BATCH_MAX_ROWS`` / ``_BATCH_WINDOW_SECONDS``) into one
+  multi-row ClickHouse insert, spooling per-row on failure. Durability
+  before return is preserved exactly: when ``insert()`` returns, the row
+  is in ClickHouse or in the spool. Worst-case added latency vs. the old
+  single-row path is one batch window per batch-mate wave (≤50ms), inside
+  the same 5s ``wait_for`` bound; breaker-open and drift fast paths bypass
+  the queue entirely.
 
 Multi-replica HA:
 
@@ -86,6 +97,20 @@ _BREAKER_WINDOW_SECONDS = 30
 # socket is abandoned and garbage-collected rather than awaited.
 _CLOSE_TIMEOUT_SECONDS = 2
 
+# Coalescing-insert batching: the flusher waits at most this long for more
+# rows after the first queued row, and never sends more than this many rows
+# per ClickHouse insert. 50ms keeps the added request-path latency
+# negligible while collapsing concurrent audit bursts (the common case:
+# many handlers finishing at once) into single-digit inserts.
+_BATCH_WINDOW_SECONDS = 0.05
+_BATCH_MAX_ROWS = 250
+
+# Overall bound for draining the coalescing queue during writer close:
+# queued batches flush normally until this deadline, then any remainder
+# (queued or in-flight) is spooled so shutdown stays bounded and no row or
+# awaiting caller is stranded.
+_FLUSH_TIMEOUT_SECONDS = 5
+
 # Column name -> DDL fragment. The same mapping drives CREATE (fresh installs)
 # and ALTER ... ADD COLUMN (upgrades), so the two can never drift.
 _COLUMN_DDL: dict[str, str] = {
@@ -117,6 +142,10 @@ _COLUMN_DDL: dict[str, str] = {
 }
 
 _COLUMNS = list(_COLUMN_DDL)
+
+# One coalescing-queue entry: (built row, operation, insert() entry time,
+# future resolved once the row is in ClickHouse or spooled).
+_QueueItem = tuple[dict, str, float, "asyncio.Future[None]"]
 
 # Human-readable description per column, surfaced by the audit query editor.
 _COLUMN_DESCRIPTIONS: dict[str, str] = {
@@ -279,6 +308,19 @@ class ClickHouseAuditWriter:
         self._close_timeout = float(_CLOSE_TIMEOUT_SECONDS)
         self._last_ch_failure_at: float | None = None
         self._probe_in_flight = False
+        # Coalescing-insert queue (created lazily by ``_start_flusher`` in
+        # async context so the queue/event bind to the running loop).
+        # Items are (row, operation, started_at, future); ``started_at`` is
+        # the insert() entry timestamp for per-row outcome metrics.
+        self._queue: asyncio.Queue[tuple[dict, str, float, asyncio.Future[None]]] | None = (
+            None
+        )
+        self._flusher_task: asyncio.Task[None] | None = None
+        self._idle_event: asyncio.Event | None = None
+        self._pending = 0
+        self._current_batch: list[tuple[dict, str, float, asyncio.Future[None]]] = []
+        self._closed = False
+        self._flush_timeout = float(_FLUSH_TIMEOUT_SECONDS)
 
     async def init(self) -> None:
         """Connect to ClickHouse and create the audit_logs table if absent.
@@ -290,6 +332,9 @@ class ClickHouseAuditWriter:
             await self._ensure_ready()
         except Exception:
             logger.exception("clickhouse_audit_degraded")
+        # The flusher must run even when degraded (it spools batches while
+        # the relay works on recovery); also started lazily on first insert.
+        self._start_flusher()
 
     async def _ensure_ready(self) -> None:
         """(Re)create the client and ensure the table exists. Raises on failure."""
@@ -360,7 +405,8 @@ class ClickHouseAuditWriter:
                             "audit_logs differs from the expected schema; type "
                             "mismatches spool writes (no auto-MODIFY — narrowing "
                             "could destroy data) until fixed with ALTER TABLE "
-                            "audit_logs MODIFY COLUMN"
+                            "audit_logs MODIFY COLUMN and the gateway is restarted "
+                            "(drift is rechecked only at schema ensure)"
                         ),
                     },
                 )
@@ -506,6 +552,7 @@ class ClickHouseAuditWriter:
         """Start the background per-replica spool replay task."""
         if self._relay_task is None or self._relay_task.done():
             self._relay_task = asyncio.create_task(self._relay_loop())
+        self._start_flusher()
 
     async def stop_relay_task(self) -> None:
         """Stop the background spool replay task."""
@@ -519,7 +566,12 @@ class ClickHouseAuditWriter:
 
     async def close(self) -> None:
         await self.stop_relay_task()
+        # Stop accepting coalesced inserts (they spool directly from here),
+        # drain what is already queued with a bounded overall timeout, then
+        # spool any remainder before the client goes away.
+        self._closed = True
         self._schema_ready = False
+        await self._flush_pending()
         client, self._client = self._client, None
         await self._close_client(client)
 
@@ -723,18 +775,35 @@ class ClickHouseAuditWriter:
             record_audit_write("failed", elapsed)
 
     async def _do_insert(self, row: dict) -> None:
-        """Raw insert to ClickHouse (raises on failure), bounded by wait_for.
+        """Raw single-row insert (raises on failure), bounded by wait_for.
+
+        Kept for the spool relay's per-row replay path; the request path
+        goes through the coalescing flusher's ``_do_insert_batch``.
+        """
+        await self._do_insert_batch([row])
+
+    async def _do_insert_batch(self, rows: list[dict]) -> None:
+        """Raw multi-row insert to ClickHouse (raises on failure), bounded.
 
         Stamps the circuit breaker on failure and clears it on success.
         Callers that must not hammer a dead store gate on ``_breaker_open``
-        (the request path in ``insert``) or on their own cadence (the spool
-        relay, once per tick).
+        (the request path in ``insert``/the flusher) or on their own cadence
+        (the spool relay, once per tick).
         """
+        if not rows:
+            return
         if self._client is None:
             raise RuntimeError("ClickHouse client not initialised")
         # ``row.get`` keeps spool files written before a schema change replayable.
-        row = self._upgrade_spool_row(row, arguments_mode=self._arguments_mode)
-        data = [[row.get(column) for column in _COLUMNS]]
+        data = [
+            [
+                self._upgrade_spool_row(row, arguments_mode=self._arguments_mode).get(
+                    column
+                )
+                for column in _COLUMNS
+            ]
+            for row in rows
+        ]
         try:
             await asyncio.wait_for(
                 self._client.insert(_TABLE, data, column_names=_COLUMNS),
@@ -748,6 +817,181 @@ class ClickHouseAuditWriter:
             self._stamp_ch_failure()
             raise
         self._note_ch_success()
+
+    # -- coalescing flusher ---------------------------------------------------
+    #
+    # ``insert()`` enqueues (row, operation, started, future) and awaits the
+    # future shielded, so its durable-before-return contract is unchanged:
+    # the future resolves only after the batch containing the row has been
+    # inserted into ClickHouse or every row in it has been spooled. The
+    # flusher is the only task that sets ``_probe_in_flight`` (around a
+    # half-open batch attempt); concurrent inserts see ``_breaker_open()``
+    # and spool via the fast path, exactly as before.
+
+    def _start_flusher(self) -> None:
+        """Start the coalescing flusher task if not already running."""
+        if self._closed:
+            return
+        if self._flusher_task is not None and not self._flusher_task.done():
+            return
+        if self._queue is None:
+            self._queue = asyncio.Queue()
+            self._idle_event = asyncio.Event()
+            self._idle_event.set()
+        self._flusher_task = asyncio.create_task(self._flusher_loop())
+
+    def _resolve_item(self, item: _QueueItem) -> None:
+        """Resolve one queued row's future and release its pending slot."""
+        future = item[3]
+        if future.done():
+            return
+        future.set_result(None)
+        self._pending -= 1
+        if self._pending <= 0:
+            self._pending = 0
+            if self._idle_event is not None:
+                self._idle_event.set()
+
+    async def _collect_batch(self) -> list[_QueueItem]:
+        """Take the first queued row, then gather more within the window."""
+        assert self._queue is not None
+        batch: list[_QueueItem] = [await self._queue.get()]
+        # Publish immediately: if close() cancels the flusher mid-collect,
+        # its leftover pass must see (and spool) the already-taken rows.
+        self._current_batch = batch
+        if self._drift_blocking or self._breaker_open():
+            # Fast paths spool at process time; don't hold rows for the window.
+            while len(batch) < _BATCH_MAX_ROWS:
+                try:
+                    batch.append(self._queue.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+            return batch
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _BATCH_WINDOW_SECONDS
+        while len(batch) < _BATCH_MAX_ROWS:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                batch.append(
+                    await asyncio.wait_for(self._queue.get(), timeout=remaining)
+                )
+            except TimeoutError:
+                break
+        return batch
+
+    async def _process_batch(self, batch: list[_QueueItem]) -> None:
+        """Insert one collected batch, or spool it; always resolves futures."""
+        # Re-check fast-path gates at attempt time: state may have changed
+        # while the batch was being collected.
+        if self._drift_blocking:
+            for item in batch:
+                self._spool_row(item[0], item[1], item[2])
+                self._resolve_item(item)
+            return
+        if self._breaker_open():
+            for item in batch:
+                record_audit_breaker_spooled()
+                self._spool_row(item[0], item[1], item[2])
+                self._resolve_item(item)
+            return
+        # Half-open: this batch is the single probe (the flusher is the only
+        # task that can be here, and the flag is set with no intervening
+        # await, so concurrent inserts keep fast-failing to the spool).
+        probing = self._last_ch_failure_at is not None
+        if probing:
+            self._probe_in_flight = True
+        try:
+            await self._do_insert_batch([row for row, _op, _started, _f in batch])
+        except asyncio.CancelledError:
+            # Shutdown cancels the flusher mid-batch; close() spools
+            # ``_current_batch`` leftovers, so futures stay unresolved here.
+            raise
+        except Exception as exc:
+            logger.warning(
+                "clickhouse_audit_insert_failed",
+                extra={"rows": len(batch)},
+                exc_info=True,
+            )
+            if self._is_missing_database(exc):
+                await self._invalidate_client()
+            for item in batch:
+                self._spool_row(item[0], item[1], item[2])
+                self._resolve_item(item)
+        else:
+            for item in batch:
+                record_audit_write("ok", time.perf_counter() - item[2])
+                self._resolve_item(item)
+        finally:
+            if probing:
+                self._probe_in_flight = False
+
+    async def _flusher_loop(self) -> None:
+        """Collect and process batches forever (until cancelled by close())."""
+        while True:
+            batch = await self._collect_batch()
+            self._current_batch = batch
+            try:
+                await self._process_batch(batch)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # _process_batch handles insert failures itself; anything
+                # reaching here is unexpected. Spool the batch so no queued
+                # row (or awaiting caller) is stranded, then keep flushing.
+                logger.exception("clickhouse_audit_flusher_batch_failed")
+                for item in batch:
+                    self._spool_row(item[0], item[1], item[2])
+                    self._resolve_item(item)
+            finally:
+                # Retain an unresolved batch when cancelled mid-process:
+                # close()'s leftover pass owns spooling those rows.
+                if all(item[3].done() for item in batch):
+                    self._current_batch = []
+
+    async def _flush_pending(self) -> None:
+        """Bounded shutdown drain of the coalescing queue.
+
+        Lets the flusher finish queued batches within ``_flush_timeout``
+        overall; on timeout the flusher is cancelled and every leftover
+        (queued rows plus the in-flight batch) is spooled here, resolving
+        their futures so no ``insert()`` caller hangs and no row is lost.
+        """
+        if self._queue is None or self._idle_event is None:
+            return
+        try:
+            await asyncio.wait_for(
+                self._idle_event.wait(), timeout=self._flush_timeout
+            )
+        except TimeoutError:
+            logger.warning(
+                "clickhouse_audit_shutdown_flush_timeout",
+                extra={"pending": self._pending},
+            )
+        if self._flusher_task is not None:
+            # Let a just-created flusher task run its first step (it was
+            # queued via call_soon before this sleep(0) wake-up) so the
+            # cancel lands at a suspension point, not on an unstarted task.
+            await asyncio.sleep(0)
+            self._flusher_task.cancel()
+            try:
+                await self._flusher_task
+            except asyncio.CancelledError:
+                pass
+            self._flusher_task = None
+        leftovers = list(self._current_batch)
+        self._current_batch = []
+        while True:
+            try:
+                leftovers.append(self._queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        for item in leftovers:
+            if item[3].done():
+                continue
+            self._spool_row(item[0], item[1], item[2])
+            self._resolve_item(item)
 
     async def insert(
         self,
@@ -774,6 +1018,14 @@ class ClickHouseAuditWriter:
         type drift blocks writes (see ``_ensure_schema``) or (b) the circuit
         breaker is open inside its window — in both cases the row is durable
         in the spool and replays once the store is healthy/corrected.
+
+        Otherwise the row is enqueued to the coalescing flusher and this
+        call awaits its batch's outcome (shielded): when ``insert()``
+        returns normally the row is in ClickHouse or spooled, exactly as
+        with the previous single-row path. The future never carries an
+        exception — spooling counts as handled, per the long-standing
+        fail-open contract — so the only way out via exception is caller
+        cancellation, which still leaves the row owned by the flusher.
         """
         started = time.perf_counter()
         try:
@@ -813,27 +1065,22 @@ class ClickHouseAuditWriter:
             )
             self._spool_row(row, operation, started)
             return
-        # Half-open: the window expired but no success has proven the store
-        # alive yet — this caller is the single probe (no await between the
-        # breaker check above and setting the flag, so only one caller wins).
-        probing = self._last_ch_failure_at is not None
-        if probing:
-            self._probe_in_flight = True
-        try:
-            await self._do_insert(row)
-            record_audit_write("ok", time.perf_counter() - started)
-        except Exception as exc:
-            logger.warning(
-                "clickhouse_audit_insert_failed",
-                extra={"operation": operation},
-                exc_info=True,
-            )
-            if self._is_missing_database(exc):
-                await self._invalidate_client()
+        if self._closed:
+            # Writer is shutting down (queue already flushed/closed): spool
+            # directly, mirroring the degraded no-client path.
             self._spool_row(row, operation, started)
-        finally:
-            if probing:
-                self._probe_in_flight = False
+            return
+        # Coalesce: enqueue and await this row's batch outcome. No await
+        # between the checks above and the enqueue, so close() cannot
+        # interleave a flush between the gate checks and put_nowait.
+        self._start_flusher()
+        assert self._queue is not None
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._pending += 1
+        if self._idle_event is not None:
+            self._idle_event.clear()
+        self._queue.put_nowait((row, operation, started, future))
+        await asyncio.shield(future)
 
     async def drain_spool(self) -> None:
         """Relay tick: recover the writer if degraded, then drain the spool.

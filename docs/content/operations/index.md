@@ -66,7 +66,9 @@ columns are added automatically. A column whose type differs is never
 auto-modified (narrowing could destroy data): the writer logs
 `clickhouse_audit_schema_drift`, sets `gateway_audit_schema_drift_issues`,
 keeps serving reads, and spools writes until an operator fixes the type with
-`ALTER TABLE audit_logs MODIFY COLUMN ...`.
+`ALTER TABLE audit_logs MODIFY COLUMN ...` **and restarts the gateway** —
+drift is rechecked only when the schema is ensured at startup, so the
+latched state does not clear on its own.
 
 By default there is no TTL: audit rows are retained forever. Set
 `audit_retention_days` (> 0) to apply a ClickHouse TTL at startup; returning it

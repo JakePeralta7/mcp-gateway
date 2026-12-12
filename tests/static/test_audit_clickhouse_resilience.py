@@ -315,3 +315,126 @@ def test_close_is_bounded_when_client_hangs(tmp_path: Path) -> None:
     asyncio.run(writer.close())
     assert time.monotonic() - started < 5
     assert writer._client is None
+
+
+# -- coalescing insert (Task 15b) -------------------------------------------------
+
+
+async def _wait_until(predicate, timeout: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not met within timeout")
+
+
+def test_concurrent_inserts_coalesce_into_one_batch(tmp_path: Path, monkeypatch) -> None:
+    import mcp_gateway.audit.clickhouse as clickhouse_module
+
+    # Widen the window so the proof is scheduling-independent.
+    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    fake = _FakeClient()
+    writer = _writer(tmp_path, fake)
+
+    async def main() -> None:
+        await asyncio.gather(*[_insert(writer) for _ in range(100)])
+
+    asyncio.run(main())
+    assert fake.insert_calls == 1
+    assert len(fake.inserts[0][1]) == 100
+    assert writer._spool.size() == 0
+
+
+def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
+    import mcp_gateway.audit.clickhouse as clickhouse_module
+
+    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    fake = _FakeClient()
+    writer = _writer(tmp_path, fake)
+
+    async def main() -> None:
+        await asyncio.gather(*[_insert(writer) for _ in range(300)])
+
+    asyncio.run(main())
+    assert fake.insert_calls == 2  # ceil(300 / 250)
+    assert sum(len(data) for _table, data, _kw in fake.inserts) == 300
+    assert writer._spool.size() == 0
+
+
+def test_batch_failure_spools_all_rows(tmp_path: Path, monkeypatch) -> None:
+    import mcp_gateway.audit.clickhouse as clickhouse_module
+
+    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    fake = _FakeClient()
+    fake.insert_error = TimeoutError("clickhouse hung")
+    writer = _writer(tmp_path, fake)
+
+    async def main() -> None:
+        # Every awaiter returns normally (fail-open): spooling counts handled.
+        await asyncio.gather(*[_insert(writer) for _ in range(10)])
+
+    asyncio.run(main())
+    assert fake.insert_calls == 1
+    assert writer._spool.size() == 10
+
+
+def test_cancellation_does_not_strand_row(tmp_path: Path) -> None:
+    fake = _FakeClient()
+    fake.insert_gate = asyncio.Event()  # batch attempt blocks at the gate
+    writer = _writer(tmp_path, fake)
+
+    async def main() -> None:
+        task = asyncio.create_task(_insert(writer))
+        await _wait_until(lambda: fake.insert_calls == 1)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        # The caller is gone, but the flusher still owns the row: release
+        # the gate and it lands in ClickHouse, not stranded in the queue.
+        assert fake.insert_gate is not None
+        fake.insert_gate.set()
+        await _wait_until(lambda: len(fake.inserts) == 1)
+        assert len(fake.inserts[0][1]) == 1
+        assert writer._spool.size() == 0
+
+    asyncio.run(main())
+
+
+def test_close_flushes_pending_rows(tmp_path: Path) -> None:
+    fake = _FakeClient()
+    fake.insert_gate = asyncio.Event()
+    writer = _writer(tmp_path, fake)
+
+    async def main() -> None:
+        task = asyncio.create_task(_insert(writer))
+        await _wait_until(lambda: fake.insert_calls == 1)
+        close_task = asyncio.create_task(writer.close())
+        await asyncio.sleep(0.05)  # close is now draining the pending batch
+        assert fake.insert_gate is not None
+        fake.insert_gate.set()
+        await close_task
+        await task  # resolved by the flushed batch, not left hanging
+        assert len(fake.inserts) == 1
+        assert writer._spool.size() == 0
+
+    asyncio.run(main())
+
+
+def test_close_spools_leftovers_after_flush_timeout(tmp_path: Path) -> None:
+    fake = _FakeClient()
+    fake.insert_gate = asyncio.Event()  # never released: insert hangs
+    writer = _writer(tmp_path, fake)
+    writer._flush_timeout = 0.3
+
+    async def main() -> None:
+        task = asyncio.create_task(_insert(writer))
+        await _wait_until(lambda: fake.insert_calls == 1)
+        started = time.monotonic()
+        await writer.close()
+        assert time.monotonic() - started < 5
+        # Leftover spooled by close; the awaiting caller unblocks normally.
+        assert writer._spool.size() == 1
+        await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(main())
