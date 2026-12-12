@@ -240,8 +240,10 @@ def test_shipped_data_paths_are_absolute() -> None:
         {"host": "relative/path", "container": "/data"},
         {"host": "/host/path", "container": "relative"},
         {"host": "/host,x", "container": "/data"},
+        {"host": "/host\tpath", "container": "/data"},
+        {"host": "/host\npath", "container": "/data"},
         {"host": "/host/path", "container": "/data,x"},
-        {"host": "/host path", "container": "/data"},
+        {"host": "/host/path", "container": "/data with space"},
     ],
 )
 def test_container_mount_rejects_bad_paths(kwargs: dict[str, str]) -> None:
@@ -257,6 +259,15 @@ def test_container_mount_accepts_absolute_paths() -> None:
     # absolute too (the gateway may drive a Windows Docker daemon).
     win = ContainerMount(host=r"C:\certs\ca.pem", container="/etc/ca.pem")
     assert win.host == r"C:\certs\ca.pem"
+    # Spaces are allowed in host paths: argv is exec'd as a list and only a
+    # comma can inject into the --mount spec. Real Windows profiles contain
+    # spaces (e.g. the CA bundle under %TEMP%).
+    spaced = ContainerMount(host="/host path/with space/ca.pem", container="/data")
+    assert spaced.host == "/host path/with space/ca.pem"
+    win_spaced = ContainerMount(
+        host=r"C:\Users\First Last\ca-bundle.pem", container="/etc/ca.pem"
+    )
+    assert win_spaced.host == r"C:\Users\First Last\ca-bundle.pem"
 
 
 @pytest.mark.parametrize(

@@ -86,6 +86,11 @@ def _has_forbidden_chars(v: str) -> bool:
     return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v)
 
 
+def _has_control_chars(v: str) -> bool:
+    # Tab/newline/etc. are control chars (ord < 0x20); a plain space is not.
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v)
+
+
 def _validate_registry(component: str, label: str) -> None:
     host, sep, port = component.partition(":")
     if sep and (not port.isdigit() or not 1 <= int(port) <= 65535):
@@ -167,11 +172,18 @@ def validate_absolute_path(value: str, *, label: str) -> str:
 def validate_host_path(value: str, *, label: str) -> str:
     """Like :func:`validate_absolute_path`, but a bind-mount source may also be
     a Windows drive path (``C:\\...``) when the daemon lives on a Windows host.
+
+    Spaces are allowed here (unlike container targets / ``data_path``): the
+    CLI is exec'd as an argv list, so a space cannot inject anything, and only
+    a comma can inject fields into the ``--mount`` spec. Legitimate host paths
+    frequently contain spaces (e.g. ``C:\\Users\\First Last\\...`` under a
+    Windows profile). Commas and control characters (tab, newline, ...) are
+    still rejected.
     """
     v = value.strip()
-    if not (v.startswith("/") or _WINDOWS_DRIVE_RE.match(v)) or "," in v or _has_forbidden_chars(v):
+    if not (v.startswith("/") or _WINDOWS_DRIVE_RE.match(v)) or "," in v or _has_control_chars(v):
         raise ValueError(
-            f"{label} must be an absolute path without commas, whitespace or "
+            f"{label} must be an absolute path without commas or "
             f"control characters: {value!r}"
         )
     return v
