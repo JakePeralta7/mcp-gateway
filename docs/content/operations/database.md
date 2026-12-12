@@ -61,8 +61,17 @@ Or use `pg_dump`/`pg_restore` with custom format for large databases.
 # clickhouse-backup (https://github.com/AlexAkulov/clickhouse-backup)
 ```
 
-Audit rows are retained forever (no TTL). Plan storage accordingly. They include
-the **complete tool-call arguments**, so treat ClickHouse as a sensitive store.
+Audit rows are retained forever by default (`audit_retention_days=0`). Setting
+`audit_retention_days` to a positive number applies a ClickHouse table TTL
+(`ts + INTERVAL n DAY`) at schema ensure on startup, so old monthly partitions
+expire automatically; setting it back to `0` does **not** remove an existing
+TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually. By default rows include
+the **complete tool-call arguments** (`audit_arguments_mode=full`); set it to
+`keys_hash` to store only argument keys plus their hash instead. Either way,
+treat ClickHouse as a sensitive store. Decided HITL approvals likewise purge
+their stored arguments after `approval_retention_days` (default off), and the
+audit spool directory/files are created owner-only (`0700`/`0600`) where the
+platform supports mode bits.
 
 ### Least-privilege ClickHouse roles
 

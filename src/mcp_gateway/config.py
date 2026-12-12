@@ -139,6 +139,18 @@ class Settings(BaseSettings):
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.
     audit_spool_dir: str = "/var/lib/mcp-gateway/spool"
+    # Audit retention: 0 = retain forever (current behaviour). When > 0 the
+    # writer applies a ClickHouse TTL at schema ensure (startup / relay
+    # recovery); returning to 0 does not remove an existing TTL automatically.
+    audit_retention_days: int = 0
+    # "full" stores complete tool-call argument values in audit rows;
+    # "keys_hash" stores only argument keys plus their hash.
+    audit_arguments_mode: str = "full"  # full | keys_hash
+    # Days after a decided (non-pending) approval before its stored arguments
+    # are purged to {}; 0 = keep arguments indefinitely.
+    approval_retention_days: int = 0
+    # Days to retain mcp_connection_events rows; 0 = forever.
+    connection_event_retention_days: int = 0
 
     session_cookie_name: str = "mcp_admin_session"
     # M6: Session cookie secure flag. Should be True in production (behind HTTPS).

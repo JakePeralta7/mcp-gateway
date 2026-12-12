@@ -48,7 +48,11 @@ If ClickHouse is unavailable:
 3. The app still boots (compose uses `service_started`, not
    `service_healthy`), and the audit viewer returns `503`.
 
-There is no TTL: audit rows are retained forever.
+By default there is no TTL: audit rows are retained forever. Set
+`audit_retention_days` (> 0) to apply a ClickHouse TTL at startup; returning it
+to `0` does not remove an existing TTL (run `ALTER TABLE audit_logs REMOVE TTL`
+manually). `audit_arguments_mode=keys_hash` additionally reduces tool-call
+arguments in audit rows to keys + hash only.
 
 ## Documentation
 

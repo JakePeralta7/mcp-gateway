@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Mount
 
 from mcp_gateway import __version__
@@ -32,6 +33,7 @@ from mcp_gateway.config import bootstrap, settings
 from mcp_gateway.config_notifier import notifiers as resource_notifiers
 from mcp_gateway.config_store import ConfigStore, reload_on_notification
 from mcp_gateway.db.models import TrustedCA
+from mcp_gateway.db.retention import run_retention_sweep
 from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 from mcp_gateway.mcps.ca_bundle import set_gateway_ca_bundle, write_ca_bundle
 from mcp_gateway.mcps.catalog_store import catalog_store, reload_on_catalog_notification
@@ -213,6 +215,43 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             except Exception:
                 logger.exception("Periodic session purge failed")
 
+    async def _run_retention_sweep(db: AsyncSession) -> None:
+        # Retention knobs are hot-reloadable (restart_required=False): read the
+        # effective DB value each sweep so a Settings change applies without a
+        # restart, falling back to the preloaded settings snapshot.
+        try:
+            store = ConfigStore.instance()
+        except RuntimeError:
+            store = None
+
+        def _days(key: str, fallback: int) -> int:
+            value = store.get_effective(key, fallback) if store is not None else fallback
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return fallback
+            return int(value)
+
+        await run_retention_sweep(
+            db,
+            approval_retention_days=_days(
+                "approval_retention_days", settings.approval_retention_days
+            ),
+            connection_event_retention_days=_days(
+                "connection_event_retention_days", settings.connection_event_retention_days
+            ),
+        )
+
+    async def _retention_loop() -> None:
+        # Same cadence/shape as the session purge loop. The sweeps are bulk
+        # UPDATE/DELETEs, so concurrent runs on other replicas are harmless.
+        while True:
+            await asyncio.sleep(900)
+            assert session_factory is not None
+            try:
+                async with session_factory() as db:
+                    await _run_retention_sweep(db)
+            except Exception:
+                logger.exception("Periodic retention purge failed")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await init_db()
@@ -273,12 +312,15 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             spool_path=Path(spool_dir) / f"mcp_gateway_audit_spool-{REPLICA_ID}.jsonl",
             user=settings.clickhouse_user,
             password=settings.clickhouse_password,
+            retention_days=settings.audit_retention_days,
+            arguments_mode=settings.audit_arguments_mode,
         )
         await ch_writer.init()
         set_writer(ch_writer)
 
         async with session_factory() as db:
             await purge_expired_sessions(db)
+            await _run_retention_sweep(db)
             # Load trusted CAs once: they feed both the gateway's own OIDC TLS
             # context and the CA bundle mounted into MCP containers.
             cas = (await db.execute(select(TrustedCA))).scalars().all()
@@ -295,6 +337,8 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
 
         purge_task = asyncio.create_task(_session_purge_loop())
         logger.info("purge_task created")
+        retention_task = asyncio.create_task(_retention_loop())
+        logger.info("retention_task created")
         ch_writer.start_relay_task()
         logger.info("ch_writer.start_relay_task() completed")
         app.state.mcp_starlette_app = mcp_starlette_app
@@ -307,9 +351,12 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             logger.info("mcp_starlette_app lifespan exited")
         finally:
             purge_task.cancel()
+            retention_task.cancel()
             await ch_writer.stop_relay_task()
             with contextlib.suppress(asyncio.CancelledError):
                 await purge_task
+            with contextlib.suppress(asyncio.CancelledError):
+                await retention_task
             if jwt_validator is not None:
                 await jwt_validator.close()
             if oidc_discovery is not None:

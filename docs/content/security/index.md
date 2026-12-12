@@ -44,8 +44,11 @@ remain raw ASGI so the MCP stream is untouched.
 `GET /metrics` is deliberately unauthenticated so Prometheus can scrape it.
 Expose it only on an internal network or behind your reverse proxy's ACL; it
 carries counts and timings, never tool arguments or credentials. The admin
-audit log is different: it deliberately stores full tool arguments, so restrict
-`/api/admin/audit*` to trusted operators and secure the ClickHouse store.
+audit log is different: by default (`audit_arguments_mode=full`) it deliberately
+stores full tool arguments, so restrict `/api/admin/audit*` to trusted operators
+and secure the ClickHouse store — or set `audit_arguments_mode=keys_hash` to
+store only argument keys plus their hash, and `audit_retention_days` to expire
+rows with a ClickHouse TTL.
 
 ## MCP containers
 

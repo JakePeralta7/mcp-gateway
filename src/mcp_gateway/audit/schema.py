@@ -513,25 +513,58 @@ def _flatten_diagnostic(det: dict[str, Any]) -> None:
         det.setdefault("diagnostic_message", diag["message"])
 
 
-def _canonical_details(operation: str, det: dict[str, Any]) -> None:
+def _arguments_hash(arguments: Any) -> str | None:
+    """Canonical SHA-256 of arguments; mirrors ``proxy.audit.hash_args``.
+
+    Kept here (not imported) so the audit normalizer never fails on a
+    non-serializable value: unhashable payloads simply get no hash.
+    """
+    try:
+        return hashlib.sha256(
+            json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str).encode()
+        ).hexdigest()
+    except (TypeError, ValueError):
+        return None
+
+
+def _canonical_details(
+    operation: str, det: dict[str, Any], *, arguments_mode: str = "full"
+) -> None:
     """Rewrite legacy ``details`` keys into their canonical dataset names."""
     # One spelling for the tool name.
     if "tool_name" in det:
         det.setdefault("tool", det.pop("tool_name"))
 
-    # Arguments: if full arguments were explicitly enabled (arguments key present),
-    # keep them; otherwise only keep keys + hash.
+    # Arguments: in "full" mode (default) a dict ``arguments`` payload is kept
+    # verbatim — gateway_server deliberately logs complete tool-call arguments.
+    # In "keys_hash" mode tool_call rows keep only the argument KEYS plus a
+    # hash of the values (an existing ``args_hash`` wins), so neither values
+    # nor the full details reach ClickHouse or the spool.
+    keys_hash = arguments_mode == "keys_hash" and operation.startswith("tool_call")
     full_args = det.pop("arguments", None)
     if full_args is not None:
-        # User explicitly enabled full argument logging
-        if isinstance(full_args, dict):
+        if keys_hash:
+            if isinstance(full_args, dict):
+                det.setdefault("arg_keys", sorted(str(k) for k in full_args))
+                if "args_hash" not in det:
+                    args_hash = _arguments_hash(full_args)
+                    if args_hash is not None:
+                        det["args_hash"] = args_hash
+            else:
+                det.setdefault("arg_keys", [])
+        elif isinstance(full_args, dict):
             det["arguments"] = full_args
     else:
-        # Default behavior: never keep values, only the names + hash.
+        # Legacy ``args`` payloads never keep values: only keys (+ hash in
+        # keys_hash mode when the caller did not supply one).
         raw_args = det.pop("args", None)
         if raw_args is not None and "arg_keys" not in det:
             if isinstance(raw_args, dict):
                 det["arg_keys"] = sorted(str(k) for k in raw_args)
+                if keys_hash and "args_hash" not in det:
+                    args_hash = _arguments_hash(raw_args)
+                    if args_hash is not None:
+                        det["args_hash"] = args_hash
             else:
                 det["arg_keys"] = []
 
@@ -688,16 +721,19 @@ def normalize_event(
     actor_type: str,
     actor_id: str | None,
     actor_name: str | None = None,
+    arguments_mode: str = "full",
 ) -> dict[str, Any]:
     """Split a raw audit call into envelope columns + canonical ``data``.
 
-    Also sanitizes the payload: arguments become ``arg_keys``, legacy keys are
-    renamed, and ``mcp_id`` / ``workspace_id`` / ``username`` / ``tool`` are
-    removed from the JSON tail because they become first-class columns.
+    ``arguments_mode="keys_hash"`` reduces tool_call ``arguments`` to
+    ``arg_keys`` + ``args_hash`` (see ``_canonical_details``); the default
+    ``"full"`` keeps complete argument values. Legacy keys are renamed, and
+    ``mcp_id`` / ``workspace_id`` / ``username`` / ``tool`` are removed from
+    the JSON tail because they become first-class columns.
     """
     det: dict[str, Any] = dict(details or {})
     spec = spec_for(operation)
-    _canonical_details(operation, det)
+    _canonical_details(operation, det, arguments_mode=arguments_mode)
 
     # Values promoted into columns, captured before they leave the payload.
     mcp_id = det.get("mcp_id")

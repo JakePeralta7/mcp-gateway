@@ -119,6 +119,21 @@ _COLUMN_DESCRIPTIONS: dict[str, str] = {
 }
 
 
+def _ttl_ddl(retention_days: int) -> str | None:
+    """ALTER-TABLE statement for audit retention, or None when retention is off.
+
+    ``retention_days <= 0`` means "retain forever" (the historic behaviour):
+    no TTL is applied. Re-applying the same TTL is idempotent in ClickHouse,
+    so schema-ensure can run this on every startup/recovery. Returning the
+    knob to 0 deliberately does NOT remove an existing TTL — see
+    ``_ensure_schema``.
+    """
+    days = int(retention_days)
+    if days <= 0:
+        return None
+    return f"ALTER TABLE {_TABLE} MODIFY TTL ts + INTERVAL {days} DAY"
+
+
 def _column_type(ddl: str) -> str:
     """Strip a DDL default expression, leaving the ClickHouse type."""
     return re.sub(r"\s+DEFAULT\s+.*$", "", ddl, flags=re.IGNORECASE)
@@ -195,11 +210,15 @@ class ClickHouseAuditWriter:
         spool_path: Path,
         user: str = "",
         password: str = "",
+        retention_days: int = 0,
+        arguments_mode: str = "full",
     ) -> None:
         self._url = url
         self._database = database
         self._user = user
         self._password = password
+        self._retention_days = int(retention_days)
+        self._arguments_mode = arguments_mode
         self._spool = SpoolRelay(spool_path)
         self._client: AsyncClient | None = None
         self._schema_ready = False
@@ -259,6 +278,32 @@ class ClickHouseAuditWriter:
         try:
             await asyncio.wait_for(self._client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
             await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
+            ttl_ddl = _ttl_ddl(self._retention_days)
+            if ttl_ddl is not None:
+                await asyncio.wait_for(
+                    self._client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS
+                )
+                logger.info(
+                    "clickhouse_audit_ttl_applied",
+                    extra={"retention_days": self._retention_days},
+                )
+            elif await self._table_has_ttl():
+                # Retention off but a TTL is already on the table (an operator
+                # previously enabled retention, then returned the knob to 0):
+                # never remove it implicitly — ClickHouse keeps expiring rows
+                # until a human runs ALTER TABLE audit_logs REMOVE TTL. Warn
+                # loudly instead of silently diverging from the configured
+                # knob, but only when a TTL actually exists.
+                logger.warning(
+                    "clickhouse_audit_ttl_not_applied",
+                    extra={
+                        "hint": (
+                            "audit_retention_days=0 leaves the existing table TTL "
+                            "in place; run ALTER TABLE audit_logs REMOVE TTL "
+                            "manually to retain rows forever"
+                        )
+                    },
+                )
         except Exception as exc:
             self._schema_ready = False
             if self._is_missing_database(exc):
@@ -272,6 +317,21 @@ class ClickHouseAuditWriter:
         logger.info(
             "clickhouse_audit_table_ready", extra={"url": _url_without_credentials(self._url)}
         )
+
+    async def _table_has_ttl(self) -> bool:
+        """Best-effort: True when SHOW CREATE TABLE contains a TTL clause."""
+        if self._client is None:
+            return False
+        try:
+            result = await asyncio.wait_for(
+                self._client.query(f"SHOW CREATE TABLE {_TABLE}"),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.debug("clickhouse_audit_ttl_check_failed", exc_info=True)
+            return False
+        statement = " ".join(str(row[0]) for row in result.result_rows if row)
+        return "TTL " in statement
 
     @staticmethod
     def _is_missing_database(exc: Exception) -> bool:
@@ -361,7 +421,11 @@ class ClickHouseAuditWriter:
         user_agent: str | None,
         trace_id: str | None = None,
         mcp_session_id: str | None = None,
+        arguments_mode: str = "full",
     ) -> dict:
+        # The reduction happens here, at row-build time, so the ClickHouse row,
+        # the spool copy on failure, and any in-process consumer all see the
+        # same (possibly reduced) details payload.
         event = normalize_event(
             operation=operation,
             status=status,
@@ -371,6 +435,7 @@ class ClickHouseAuditWriter:
             actor_type=actor_type,
             actor_id=actor_id,
             actor_name=actor_name,
+            arguments_mode=arguments_mode,
         )
         payload = cap_details(json.dumps(event["data"], default=str))
         return {
@@ -402,7 +467,7 @@ class ClickHouseAuditWriter:
         }
 
     @staticmethod
-    def _upgrade_spool_row(row: dict) -> dict:
+    def _upgrade_spool_row(row: dict, *, arguments_mode: str = "full") -> dict:
         """Fill envelope columns on a row spooled before the schema change.
 
         Spool files outlive deployments, so a replay can carry the old shape
@@ -442,6 +507,7 @@ class ClickHouseAuditWriter:
             actor_type=out["actor_type"],
             actor_id=out.get("actor_id"),
             actor_name=out.get("actor_name"),
+            arguments_mode=arguments_mode,
         )
         for key in ("dataset", "category", "action", "severity", "object_type"):
             out[key] = event[key]
@@ -480,7 +546,7 @@ class ClickHouseAuditWriter:
         if self._client is None:
             raise RuntimeError("ClickHouse client not initialised")
         # ``row.get`` keeps spool files written before a schema change replayable.
-        row = self._upgrade_spool_row(row)
+        row = self._upgrade_spool_row(row, arguments_mode=self._arguments_mode)
         data = [[row.get(column) for column in _COLUMNS]]
         await asyncio.wait_for(
             self._client.insert(_TABLE, data, column_names=_COLUMNS),
@@ -524,6 +590,7 @@ class ClickHouseAuditWriter:
                 user_agent=user_agent,
                 trace_id=trace_id,
                 mcp_session_id=mcp_session_id,
+                arguments_mode=self._arguments_mode,
             )
             await self._do_insert(row)
             record_audit_write("ok", time.perf_counter() - started)

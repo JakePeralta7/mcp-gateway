@@ -24,12 +24,39 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _open_private(path: Path, *, append: bool):
+    """Open a spool file owner-only (0600) where the platform supports modes.
+
+    ``os.open`` applies the mode at creation; the best-effort chmod also
+    tightens a pre-existing spool file left over from an older deployment.
+    On Windows the mode bits are largely ignored and this degrades to a
+    plain open.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        logger.debug("audit_spool_file_chmod_failed", exc_info=True)
+    return os.fdopen(fd, "a" if append else "w", encoding="utf-8")
+
+
 class SpoolRelay:
     """Writes failed audit inserts to a JSONL file; replays them in the background."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        parent_existed = self._path.parent.exists()
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        if not parent_existed:
+            # Spool rows can carry full tool arguments, so a spool directory
+            # we create is private (0700). An existing directory (e.g. a
+            # mounted volume, or the shared OS temp dir fallback in main) is
+            # left alone — tightening it could break co-tenants.
+            try:
+                os.chmod(self._path.parent, 0o700)
+            except OSError:
+                logger.debug("audit_spool_dir_chmod_failed", exc_info=True)
         self._lock = threading.Lock()
         self.recover_inflight()
 
@@ -48,7 +75,7 @@ class SpoolRelay:
     def _append_rows(self, rows: list[dict]) -> None:
         if not rows:
             return
-        with self._path.open("a", encoding="utf-8") as fh:
+        with _open_private(self._path, append=True) as fh:
             for row in rows:
                 fh.write(json.dumps(row, default=str) + "\n")
             fh.flush()
@@ -83,7 +110,7 @@ class SpoolRelay:
     @staticmethod
     def _write_rows(path: Path, rows: list[dict]) -> None:
         tmp = path.with_name(path.name + ".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
+        with _open_private(tmp, append=False) as fh:
             for row in rows:
                 fh.write(json.dumps(row, default=str) + "\n")
             fh.flush()

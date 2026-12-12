@@ -102,6 +102,10 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "clickhouse_user": "",
     "clickhouse_password": "",
     "audit_spool_dir": "/var/lib/mcp-gateway/spool",
+    "audit_retention_days": 0,
+    "audit_arguments_mode": "full",
+    "approval_retention_days": 0,
+    "connection_event_retention_days": 0,
     "environment": "development",
     "otel_exporter_otlp_endpoint": "",
     "otel_exporter_otlp_protocol": "grpc",
@@ -758,6 +762,41 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "string",
         "audit",
         "Directory for fail-open audit spool files (empty uses the OS temp dir).",
+    ),
+    "audit_retention_days": _spec(
+        "audit_retention_days",
+        "int",
+        "monitoring-audit",
+        "Days to retain ClickHouse audit rows (0 = forever). Applied as a table "
+        "TTL at schema ensure on startup; returning to 0 does not remove an "
+        "existing TTL (manual ALTER TABLE audit_logs REMOVE TTL required).",
+        minimum=0,
+    ),
+    "audit_arguments_mode": _spec(
+        "audit_arguments_mode",
+        "enum",
+        "monitoring-audit",
+        "What tool_call audit rows store for arguments: full values, or only "
+        "argument keys plus their hash (keys_hash).",
+        choices=("full", "keys_hash"),
+    ),
+    "approval_retention_days": _spec(
+        "approval_retention_days",
+        "int",
+        "security-approvals",
+        "Days after a decided approval before its stored arguments are purged "
+        "(0 = keep arguments indefinitely; pending approvals are never purged).",
+        minimum=0,
+        restart_required=False,
+    ),
+    "connection_event_retention_days": _spec(
+        "connection_event_retention_days",
+        "int",
+        "mcp-servers",
+        "Days to retain MCP connection events (0 = forever). Older rows are "
+        "deleted by the periodic retention sweep.",
+        minimum=0,
+        restart_required=False,
     ),
     "environment": _spec(
         "environment",

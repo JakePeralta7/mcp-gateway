@@ -157,10 +157,12 @@ are rejected; the statement is always wrapped as
 `SELECT * FROM (<validated query>) LIMIT 1000`. Keywords inside string literals
 are data and remain valid. An unavailable audit store returns a typed `503`.
 
-Audit rows retain the **complete tool-call arguments** in `details.arguments`.
+Audit rows retain the **complete tool-call arguments** in `details.arguments`
+by default (`audit_arguments_mode=full`).
 They may contain secrets or personal data: restrict audit access to administrators,
-use least-privilege ClickHouse roles, and apply your own retention policy outside
-the gateway (see [Operations → Databases](operations/database.md)).
+use least-privilege ClickHouse roles, set `audit_arguments_mode=keys_hash` to
+store only argument keys + hash, and/or `audit_retention_days` to expire rows
+with a ClickHouse TTL (see [Operations → Databases](operations/database.md)).
 
 ## Cache and configuration
 

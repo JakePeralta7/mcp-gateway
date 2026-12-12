@@ -31,7 +31,14 @@ _current_audit_context: ContextVar[AuditContext | None] = ContextVar(
 
 
 def hash_args(arguments: dict | None) -> str | None:
-    """Canonical hash of call arguments so secrets never reach the log."""
+    """Canonical SHA-256 of call arguments, for correlation and cache keys.
+
+    The hash alone does not keep secrets out of the audit log: in the default
+    ``audit_arguments_mode="full"`` the complete arguments are ALSO stored in
+    ClickHouse/spool. Only ``"keys_hash"`` mode drops the values and keeps
+    just the argument keys plus this hash (see ``audit.schema``). Never log
+    raw arguments expecting this hash to redact them.
+    """
     if arguments is None:
         return None
     return hashlib.sha256(
