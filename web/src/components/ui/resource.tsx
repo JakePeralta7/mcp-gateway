@@ -1,10 +1,15 @@
+import {
+  ApiErrorView,
+  Card,
+  CardBody,
+  CardHeader,
+  type Column,
+  ConfirmDialog,
+  DataTable,
+} from "@ui";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { errorDetail } from "../../lib/utils";
-import { Card, CardBody, CardHeader } from "@ui";
-import { ConfirmDialog } from "@ui";
-import { ApiErrorView } from "@ui";
-import { DataTable, type Column } from "@ui";
 import { useToast } from "./toast";
 
 /** Runs an async action with consistent success/error toasts and a pending flag. */

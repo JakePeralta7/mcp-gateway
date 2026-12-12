@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { cn } from "@ui";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import {
-  MCP_FALLBACK_ICON,
-  mcpIconUrl,
-  uiIconUrl,
   type BrandIconName,
+  MCP_FALLBACK_ICON,
   type McpIconName,
+  mcpIconUrl,
   type UiIconName,
+  uiIconUrl,
 } from "../../lib/icons";
 import { useIsDark } from "../../lib/theme";
-import { cn } from "@ui";
 
 interface IconBaseProps {
   /** Size in pixels (default: 24) */
@@ -182,7 +182,7 @@ function InlineIcon({
   return (
     <span
       role={ariaLabel ? "img" : undefined}
-      aria-label={ariaLabel}
+      {...(ariaLabel ? { "aria-label": ariaLabel } : null)}
       aria-hidden={ariaLabel ? undefined : true}
       className={cn(
         "inline-flex shrink-0 items-center justify-center align-[-0.125em] [&>svg]:block [&>svg]:h-full [&>svg]:w-full",

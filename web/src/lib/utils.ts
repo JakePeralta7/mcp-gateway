@@ -1,8 +1,8 @@
-import { cn, formatApiError as formatSharedApiError, type FormattedApiError } from "@ui";
+import { cn, type FormattedApiError, formatApiError as formatSharedApiError } from "@ui";
 import { ApiError } from "../api/client";
 
-export { cn };
 export type { FormattedApiError };
+export { cn };
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "-";
@@ -52,7 +52,8 @@ export function errorDetail(err: unknown): string {
   return String(err);
 }
 
-const TECHNICAL_DETAIL = /network_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
+const TECHNICAL_DETAIL =
+  /network_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
 
 /** Map API failures to an actionable primary message plus optional detail. */
 export function formatApiError(err: unknown): FormattedApiError {
@@ -82,7 +83,9 @@ export function parseCommand(s: string): string[] {
   const out: string[] = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(s))) {
+  while (true) {
+    m = re.exec(s);
+    if (!m) break;
     out.push(m[1] ?? m[2] ?? m[3]);
   }
   return out;
@@ -90,10 +93,8 @@ export function parseCommand(s: string): string[] {
 
 export function joinCommand(args: string[]): string {
   return args
-    .map(a =>
-      a.includes(" ") || a.includes('"') || a.includes("'")
-        ? `"${a.replace(/"/g, '\\"')}"`
-        : a,
+    .map((a) =>
+      a.includes(" ") || a.includes('"') || a.includes("'") ? `"${a.replace(/"/g, '\\"')}"` : a,
     )
     .join(" ");
 }
@@ -114,7 +115,8 @@ export function formatRelative(epochSeconds: number | null | undefined, now = Da
   const min = Math.round(sec / 60);
   if (min < 60) return past ? `${min} min ago` : `in ${min} min`;
   const hr = Math.round(min / 60);
-  if (hr < 24) return past ? `${hr} hour${hr === 1 ? "" : "s"} ago` : `in ${hr} hour${hr === 1 ? "" : "s"}`;
+  if (hr < 24)
+    return past ? `${hr} hour${hr === 1 ? "" : "s"} ago` : `in ${hr} hour${hr === 1 ? "" : "s"}`;
   const day = Math.round(hr / 24);
   if (day === 1) return past ? "yesterday" : "tomorrow";
   if (day < 7) return past ? `${day} days ago` : `in ${day} days`;
@@ -151,7 +153,10 @@ export const AUDIT_ACTIONS: { code: string; label: string }[] = [
   { code: "cache_flushed", label: "Cache flushed" },
 ];
 
-export const AUDIT_STATUS_LABELS: Record<string, { label: string; tone: "success" | "danger" | "warning" | "neutral" }> = {
+export const AUDIT_STATUS_LABELS: Record<
+  string,
+  { label: string; tone: "success" | "danger" | "warning" | "neutral" }
+> = {
   ok: { label: "ok", tone: "success" },
   denied: { label: "denied", tone: "danger" },
   error: { label: "error", tone: "danger" },

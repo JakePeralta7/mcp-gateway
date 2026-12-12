@@ -21,12 +21,7 @@ export function DocsLink({
     );
   }
   return (
-    <Link
-      to="/docs/$"
-      params={{ _splat: slug }}
-      className={className}
-      onClick={onClick}
-    >
+    <Link to="/docs/$" params={{ _splat: slug }} className={className} onClick={onClick}>
       {children}
     </Link>
   );

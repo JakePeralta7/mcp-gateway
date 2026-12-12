@@ -1,24 +1,24 @@
-import { useRef, useState } from "react";
 import {
   Button,
   Dialog,
   Field,
   FileDropZone,
   FileTree,
-  formatFileSize,
   FormSection,
+  formatFileSize,
   Input,
   Select,
   Switch,
   Textarea,
 } from "@ui";
-import type { WorkspaceOut } from "../../api/types";
+import { useRef, useState } from "react";
 import type { SkillCatalogEntryIn } from "../../api/skills";
+import type { WorkspaceOut } from "../../api/types";
 import {
   readSkillFolder,
   readSkillZip,
-  skillBodyFromBundle,
   type SkillBundle,
+  skillBodyFromBundle,
 } from "./skill-bundle";
 
 const SKILL_FILE = "SKILL.md";
@@ -137,8 +137,8 @@ export function SkillImportDialog({
   const totalBytes = treeFiles.reduce((sum, file) => sum + (file.size ?? 0), 0);
   const preview =
     selectedPath === SKILL_FILE
-      ? bundle?.manifest ?? ""
-      : bundle?.files.find((file) => file.path === selectedPath)?.content ?? "";
+      ? (bundle?.manifest ?? "")
+      : (bundle?.files.find((file) => file.path === selectedPath)?.content ?? "");
 
   return (
     <Dialog
@@ -271,7 +271,7 @@ export function SkillImportDialog({
                 />
               </Field>
               <div className="grid gap-2 md:grid-cols-2">
-                <label className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
                   Enabled
                   <Switch
                     aria-label="Enabled"
@@ -279,8 +279,8 @@ export function SkillImportDialog({
                     disabled={pending}
                     onCheckedChange={setEnabled}
                   />
-                </label>
-                <label className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
                   Global
                   <Switch
                     aria-label="Global"
@@ -288,11 +288,11 @@ export function SkillImportDialog({
                     disabled={pending}
                     onCheckedChange={setIsGlobal}
                   />
-                </label>
+                </div>
               </div>
               <p className="text-xs text-fg-faint">
-                Global skills appear in the global catalog and every workspace catalog;
-                the owner workspace still controls access.
+                Global skills appear in the global catalog and every workspace catalog; the owner
+                workspace still controls access.
               </p>
             </FormSection>
 
@@ -313,7 +313,10 @@ export function SkillImportDialog({
                     if (file.path === SKILL_FILE) return;
                     setBundle((current) =>
                       current
-                        ? { ...current, files: current.files.filter((item) => item.path !== file.path) }
+                        ? {
+                            ...current,
+                            files: current.files.filter((item) => item.path !== file.path),
+                          }
                         : current,
                     );
                     if (selectedPath === file.path) setSelectedPath(SKILL_FILE);

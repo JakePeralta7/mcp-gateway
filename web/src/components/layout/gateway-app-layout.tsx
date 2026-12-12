@@ -1,31 +1,13 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import {
-  AppLayout,
-  LoadingSpinner,
-  type NavFooterLink,
-  type NavItem,
-  type NavSubItem,
-} from "@ui";
-import {
-  BookOpen,
-  LayoutDashboard,
-  Moon,
-  Settings,
-  Sun,
-  UserRound,
-  Users,
-} from "lucide-react";
-import { useCallback, useEffect, type ReactNode } from "react";
-import type { ConfigListOut } from "../../api/types";
+import { AppLayout, LoadingSpinner, type NavFooterLink, type NavItem, type NavSubItem } from "@ui";
+import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
+import { type ReactNode, useCallback, useEffect } from "react";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
+import type { ConfigListOut } from "../../api/types";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
-import {
-  REPOSITORY_ICON_DARK_URL,
-  REPOSITORY_ICON_URL,
-  type UiIconName,
-} from "../../lib/icons";
-import { visibleNavDefs, type NavIcon } from "../../lib/routes";
+import { REPOSITORY_ICON_DARK_URL, REPOSITORY_ICON_URL, type UiIconName } from "../../lib/icons";
 import { pageTitleFor } from "../../lib/page-title";
+import { type NavIcon, visibleNavDefs } from "../../lib/routes";
 import { formatSectionLabel, settingsSectionPath } from "../../lib/settings-sections";
 import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
@@ -159,6 +141,7 @@ function Header() {
       </div>
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={toggleTheme}
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
           title={dark ? "Switch to light theme" : "Switch to dark theme"}

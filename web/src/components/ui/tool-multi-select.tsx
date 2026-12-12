@@ -1,7 +1,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { ChevronDown } from "lucide-react";
-import { useId, type ReactNode } from "react";
 import { CheckboxField } from "@ui";
+import { ChevronDown } from "lucide-react";
+import { type ReactNode, useId } from "react";
 
 export interface ToolMultiSelectProps {
   tools: string[];
@@ -27,7 +27,10 @@ export function ToolMultiSelect({
     if (allTools) {
       onChange([tool], false);
     } else if (value.includes(tool)) {
-      onChange(value.filter((t) => t !== tool), false);
+      onChange(
+        value.filter((t) => t !== tool),
+        false,
+      );
     } else {
       onChange([...value, tool], false);
     }
@@ -82,10 +85,7 @@ export function ToolMultiSelect({
           {tools.length > 0 ? (
             <div className="max-h-56 overflow-y-auto border-t border-border-default pt-1">
               {tools.map((tool) => (
-                <div
-                  key={tool}
-                  className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted"
-                >
+                <div key={tool} className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted">
                   <CheckboxField
                     id={`${checkboxId}-${tool}`}
                     label={tool}
@@ -96,9 +96,7 @@ export function ToolMultiSelect({
               ))}
             </div>
           ) : (
-            <p className="px-2.5 pb-2 pt-1 text-xs text-fg-faint">
-              No tools exposed by this MCP.
-            </p>
+            <p className="px-2.5 pb-2 pt-1 text-xs text-fg-faint">No tools exposed by this MCP.</p>
           )}
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>

@@ -2,7 +2,9 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useWorkspace } from "../contexts/workspace-context";
 import * as api from "./endpoints";
 import { QUERY_KEYS } from "./query-keys";
+
 export { QUERY_KEYS } from "./query-keys";
+
 import type {
   AgentIn,
   AuditFilter,
@@ -136,8 +138,7 @@ export function useCreateWorkspace() {
 export function useUpdateWorkspace() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: WorkspaceIn }) =>
-      api.updateWorkspace(id, body),
+    mutationFn: ({ id, body }: { id: number; body: WorkspaceIn }) => api.updateWorkspace(id, body),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.workspaces });
     },
@@ -158,9 +159,7 @@ export function useMcps(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: isAdmin
-      ? QUERY_KEYS.adminMcps(workspaceId)
-      : QUERY_KEYS.mcps(workspaceId),
+    queryKey: isAdmin ? QUERY_KEYS.adminMcps(workspaceId) : QUERY_KEYS.mcps(workspaceId),
     queryFn: () => (isAdmin ? api.listMcps(workspaceId) : api.listUserMcps(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -174,9 +173,8 @@ export function useMcpCatalog() {
   return useQuery({
     // Keep this key distinct from QUERY_KEYS.adminCatalog ("mcp/catalog/admin"),
     // which stores CatalogListOut; this query stores McpCatalogEntry[].
-    queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : workspace?.id ?? 0),
-    queryFn: () =>
-      isAdmin ? api.listMcpCatalog() : api.listUserMcpCatalog(workspace?.id ?? 0),
+    queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : (workspace?.id ?? 0)),
+    queryFn: () => (isAdmin ? api.listMcpCatalog() : api.listUserMcpCatalog(workspace?.id ?? 0)),
     enabled: isAdmin || (workspace != null && me.data != null),
   });
 }
@@ -228,13 +226,8 @@ export function useUpdateCatalogEntry() {
 export function useDeleteCatalogEntry() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      key,
-      expectedRevision,
-    }: {
-      key: string;
-      expectedRevision: number;
-    }) => api.deleteCatalogEntry(key, expectedRevision),
+    mutationFn: ({ key, expectedRevision }: { key: string; expectedRevision: number }) =>
+      api.deleteCatalogEntry(key, expectedRevision),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
       client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
@@ -265,9 +258,7 @@ export function usePolicies(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: isAdmin
-      ? QUERY_KEYS.adminPolicies(workspaceId)
-      : QUERY_KEYS.policies(workspaceId),
+    queryKey: isAdmin ? QUERY_KEYS.adminPolicies(workspaceId) : QUERY_KEYS.policies(workspaceId),
     queryFn: () => (isAdmin ? api.listPolicies(workspaceId) : api.listUserPolicies(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -278,9 +269,7 @@ export function useAgents(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
-    queryKey: isAdmin
-      ? QUERY_KEYS.adminAgents(workspaceId)
-      : QUERY_KEYS.agents(workspaceId),
+    queryKey: isAdmin ? QUERY_KEYS.adminAgents(workspaceId) : QUERY_KEYS.agents(workspaceId),
     queryFn: () => (isAdmin ? api.listAgents(workspaceId) : api.listUserAgents(workspaceId)),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
@@ -337,9 +326,7 @@ export function useCacheStats(workspaceId: number | undefined) {
       ? QUERY_KEYS.adminCache(workspaceId as number)
       : QUERY_KEYS.cache(workspaceId as number),
     queryFn: () =>
-      isAdmin
-        ? api.cacheStats(workspaceId as number)
-        : api.userCacheStats(workspaceId as number),
+      isAdmin ? api.cacheStats(workspaceId as number) : api.userCacheStats(workspaceId as number),
     enabled: workspaceId != null && workspaceId > 0 && me.data != null,
     retry: false,
   });
@@ -610,8 +597,7 @@ export function useSettings() {
 export function useUpdateSetting() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ key, body }: { key: string; body: SettingIn }) =>
-      api.updateSetting(key, body),
+    mutationFn: ({ key, body }: { key: string; body: SettingIn }) => api.updateSetting(key, body),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.settings });
     },
@@ -660,13 +646,8 @@ export function useSetConfigSecret() {
 export function useClearConfigSecret() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      key,
-      expectedRevision,
-    }: {
-      key: string;
-      expectedRevision: number;
-    }) => api.clearConfigSecret(key, expectedRevision),
+    mutationFn: ({ key, expectedRevision }: { key: string; expectedRevision: number }) =>
+      api.clearConfigSecret(key, expectedRevision),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.config });
     },
@@ -682,7 +663,6 @@ export function useReloadConfig() {
     },
   });
 }
-
 
 // --- User management ---
 
@@ -722,7 +702,6 @@ export function useDeleteUser() {
     },
   });
 }
-
 
 // --- Groups ---
 
@@ -773,9 +752,7 @@ export function useDeleteGroup() {
 
 export function useGroupMembers(groupId: number | null) {
   return useQuery({
-    queryKey: groupId == null
-      ? QUERY_KEYS.groupMembersNone
-      : QUERY_KEYS.groupMembers(groupId),
+    queryKey: groupId == null ? QUERY_KEYS.groupMembersNone : QUERY_KEYS.groupMembers(groupId),
     queryFn: () => api.listGroupMembers(groupId as number),
     enabled: groupId != null,
   });
@@ -821,7 +798,6 @@ export function useRemoveGroupMember() {
   });
 }
 
-
 // --- User-facing workspace membership ---
 
 export function useMyWorkspaces() {
@@ -834,9 +810,7 @@ export function useMyWorkspaces() {
 export function useInvitableUsers(workspaceId: number | null) {
   return useQuery({
     queryKey:
-        workspaceId == null
-          ? QUERY_KEYS.invitableUsersNone
-          : QUERY_KEYS.invitableUsers(workspaceId),
+      workspaceId == null ? QUERY_KEYS.invitableUsersNone : QUERY_KEYS.invitableUsers(workspaceId),
     queryFn: () => api.listInvitableUsers(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -845,9 +819,9 @@ export function useInvitableUsers(workspaceId: number | null) {
 export function useInvitableGroups(workspaceId: number | null) {
   return useQuery({
     queryKey:
-        workspaceId == null
-          ? QUERY_KEYS.invitableGroupsNone
-          : QUERY_KEYS.invitableGroups(workspaceId),
+      workspaceId == null
+        ? QUERY_KEYS.invitableGroupsNone
+        : QUERY_KEYS.invitableGroups(workspaceId),
     queryFn: () => api.listInvitableGroups(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -856,9 +830,9 @@ export function useInvitableGroups(workspaceId: number | null) {
 export function useWorkspaceMembers(workspaceId: number | null) {
   return useQuery({
     queryKey:
-        workspaceId == null
-          ? QUERY_KEYS.workspaceMembersNone
-          : QUERY_KEYS.workspaceMembers(workspaceId),
+      workspaceId == null
+        ? QUERY_KEYS.workspaceMembersNone
+        : QUERY_KEYS.workspaceMembers(workspaceId),
     queryFn: () => api.listWorkspaceMembers(workspaceId as number),
     enabled: workspaceId != null,
   });
@@ -912,9 +886,9 @@ export function useRemoveWorkspaceMember() {
 export function useWorkspaceGroups(workspaceId: number | null) {
   return useQuery({
     queryKey:
-        workspaceId == null
-          ? QUERY_KEYS.workspaceGroupsNone
-          : QUERY_KEYS.workspaceGroups(workspaceId),
+      workspaceId == null
+        ? QUERY_KEYS.workspaceGroupsNone
+        : QUERY_KEYS.workspaceGroups(workspaceId),
     queryFn: () => api.listWorkspaceGroups(workspaceId as number),
     enabled: workspaceId != null,
   });

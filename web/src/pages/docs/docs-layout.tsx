@@ -1,8 +1,8 @@
 import { Outlet } from "@tanstack/react-router";
 import { useMe } from "../../api/hooks";
 import { GatewayAppLayout } from "../../components/layout/gateway-app-layout";
-import { PublicDocsShell } from "./public-shell";
 import { InstanceUrlProvider } from "../../docs/context";
+import { PublicDocsShell } from "./public-shell";
 
 /**
  * Docs shell: embedded in the admin UI when signed in, standalone (and public)

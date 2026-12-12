@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronDown, Layers } from "lucide-react";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui";
+import { Check, ChevronDown, Layers } from "lucide-react";
 import { useWorkspace } from "../../contexts/workspace-context";
 
 /** Workspace switcher shown only on workspace-scoped pages. */
@@ -13,7 +13,10 @@ export function WorkspaceSelector() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <button className="focus-ring flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-fg hover:bg-bg-muted">
+        <button
+          type="button"
+          className="focus-ring flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-fg hover:bg-bg-muted"
+        >
           <Layers className="h-4 w-4 text-fg-muted" />
           <span className="max-w-52 truncate">{workspace.name}</span>
           <ChevronDown className="h-3.5 w-3.5 text-fg-subtle" />

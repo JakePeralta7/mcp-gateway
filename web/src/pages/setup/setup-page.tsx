@@ -1,5 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
+import {
+  ApiErrorView,
+  Button,
+  ConflictPanel,
+  Field,
+  Input,
+  LoadingSpinner,
+  RevisionBadge,
+} from "@ui";
 import { useEffect, useState } from "react";
 import {
   QUERY_KEYS,
@@ -13,13 +22,8 @@ import {
   useUpdateConfig,
 } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
-import { AuthLayout } from "../../components/layout/auth-layout";
 import { ConfigField, validateConfigValue } from "../../components/config/config-field";
-import { Button } from "@ui";
-import { ConflictPanel, ApiErrorView } from "@ui";
-import { Field, Input } from "@ui";
-import { LoadingSpinner } from "@ui";
-import { RevisionBadge } from "@ui";
+import { AuthLayout } from "../../components/layout/auth-layout";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
@@ -65,7 +69,11 @@ export function SetupPage() {
   if (status.isError) {
     return (
       <AuthLayout title="Set up mcp-gateway" subtitle="Checking setup status">
-        <ApiErrorView error={status.error} title="Could not check setup status" onRetry={() => void status.refetch()} />
+        <ApiErrorView
+          error={status.error}
+          title="Could not check setup status"
+          onRetry={() => void status.refetch()}
+        />
       </AuthLayout>
     );
   }
@@ -94,7 +102,9 @@ export function SetupPage() {
   };
 
   if (step === 0) {
-    return <AdminStep onCreated={goToConfig} onAlreadyBootstrapped={() => void resumeAfterBootstrap()} />;
+    return (
+      <AdminStep onCreated={goToConfig} onAlreadyBootstrapped={() => void resumeAfterBootstrap()} />
+    );
   }
 
   if (step === 1) {
@@ -114,7 +124,15 @@ export function SetupPage() {
     return <SetupComplete />;
   }
 
-  return <FinishStep revision={revision} onReview={(next) => { setRevision(next); setReviewStep(1); }} />;
+  return (
+    <FinishStep
+      revision={revision}
+      onReview={(next) => {
+        setRevision(next);
+        setReviewStep(1);
+      }}
+    />
+  );
 }
 
 function SetupComplete() {
@@ -180,10 +198,7 @@ function AdminStep({
   };
 
   return (
-    <AuthLayout
-      title="Set up mcp-gateway"
-      subtitle="Step 1 of 3 – Create the first admin account"
-    >
+    <AuthLayout title="Set up mcp-gateway" subtitle="Step 1 of 3 – Create the first admin account">
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <Field label="Username" htmlFor="setup-username">
           <Input
@@ -213,7 +228,11 @@ function AdminStep({
             autoComplete="new-password"
           />
         </Field>
-        {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
+        {error ? (
+          <p className="text-xs text-danger-700" role="alert">
+            {error}
+          </p>
+        ) : null}
         <Button type="submit" loading={bootstrap.isPending} className="mt-1">
           Create admin account
         </Button>
@@ -298,20 +317,24 @@ function ConfigStep({
     try {
       const changes: Record<string, unknown> = {};
       for (const entry of visibleNonSecrets) changes[entry.key] = draft[entry.key];
-      let nextRevision = (await update.mutateAsync({
-        changes,
-        expected_revision: currentRevision,
-      })).revision;
+      let nextRevision = (
+        await update.mutateAsync({
+          changes,
+          expected_revision: currentRevision,
+        })
+      ).revision;
       applied.push("configuration values");
 
       for (const entry of visibleSecrets) {
         const value = secretDraft[entry.key] ?? "";
         if (!value) continue;
-        nextRevision = (await setSecret.mutateAsync({
-          key: entry.key,
-          value,
-          expectedRevision: nextRevision,
-        })).revision;
+        nextRevision = (
+          await setSecret.mutateAsync({
+            key: entry.key,
+            value,
+            expectedRevision: nextRevision,
+          })
+        ).revision;
         applied.push(`secret ${entry.key}`);
       }
       onSaved(nextRevision);
@@ -333,13 +356,17 @@ function ConfigStep({
       {config.isLoading ? (
         <LoadingSpinner />
       ) : config.isError ? (
-        <ApiErrorView error={config.error} title="Could not load configuration" onRetry={() => void config.refetch()} />
+        <ApiErrorView
+          error={config.error}
+          title="Could not load configuration"
+          onRetry={() => void config.refetch()}
+        />
       ) : (
         <div className="flex max-h-120 flex-col gap-3 overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-fg-muted">
-              Choose how agents authenticate and where audit logs are written. You can change
-              every value later in Settings.
+              Choose how agents authenticate and where audit logs are written. You can change every
+              value later in Settings.
             </p>
             <RevisionBadge revision={revision ?? config.data?.revision} />
           </div>
@@ -376,7 +403,11 @@ function ConfigStep({
               />
             </Field>
           ))}
-          {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
+          {error ? (
+            <p className="text-xs text-danger-700" role="alert">
+              {error}
+            </p>
+          ) : null}
           <Button onClick={save} loading={update.isPending || setSecret.isPending}>
             Save and continue
           </Button>
@@ -419,17 +450,18 @@ function FinishStep({
   };
 
   return (
-    <AuthLayout
-      title="Ready to go"
-      subtitle="Step 3 of 3 – Finish first-run setup"
-    >
+    <AuthLayout title="Ready to go" subtitle="Step 3 of 3 – Finish first-run setup">
       <div className="flex flex-col gap-4">
         <p className="text-sm text-fg-muted">
-          Configuration is stored in Postgres. Changes that need a process restart are marked
-          in Settings; everything else applies immediately across replicas.
+          Configuration is stored in Postgres. Changes that need a process restart are marked in
+          Settings; everything else applies immediately across replicas.
         </p>
         <RevisionBadge revision={revision} />
-        {error ? <p className="text-xs text-danger-700" role="alert">{error}</p> : null}
+        {error ? (
+          <p className="text-xs text-danger-700" role="alert">
+            {error}
+          </p>
+        ) : null}
         <Button onClick={finish} loading={complete.isPending}>
           Finish setup
         </Button>

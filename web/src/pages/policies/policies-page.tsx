@@ -1,17 +1,25 @@
+import {
+  ApiErrorView,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  type Column,
+  DataTable,
+  EmptyState,
+  Loading,
+  PageLayout,
+  StatCard,
+} from "@ui";
 import { Plus, ShieldCheck } from "lucide-react";
-import { Icon } from "../../components/ui/icon";
 import { useState } from "react";
 import { useDeletePolicy, usePolicies, useWorkspaceRole } from "../../api/hooks";
 import type { AllowedIPOut, PolicyOut } from "../../api/types";
-import { Button } from "@ui";
-import { Card, CardBody, CardHeader } from "@ui";
-import { EmptyState, Loading } from "@ui";
-import { ApiErrorView } from "@ui";
+import { Icon } from "../../components/ui/icon";
 import { DeleteDialog } from "../../components/ui/resource";
-import { StatCard } from "@ui";
-import { countLabel, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { Badge, DataTable, PageLayout, type Column } from "@ui";
+import { countLabel, truncate } from "../../lib/utils";
 import { PolicyFormDialog } from "./policy-form-dialog";
 
 const ipColumns: Column<AllowedIPOut>[] = [
@@ -47,7 +55,9 @@ export function PoliciesPage() {
 
   // Calculate security overview stats
   const activePolicies = policyList.length;
-  const ipRestrictedCount = policyList.filter((p) => p.allowed_ips && p.allowed_ips.length > 0).length;
+  const ipRestrictedCount = policyList.filter(
+    (p) => p.allowed_ips && p.allowed_ips.length > 0,
+  ).length;
   const hitlToolsCount = policyList.reduce((count, p) => {
     return count + p.permissions.filter((perm) => perm.requires_hitl).length;
   }, 0);
@@ -67,8 +77,8 @@ export function PoliciesPage() {
       }
     >
       <div className="flex flex-col gap-6">
-          {/* Security Overview */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Security Overview */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Active Policies"
             value={activePolicies}
@@ -106,7 +116,9 @@ export function PoliciesPage() {
           <div className="w-full shrink-0 lg:w-80">
             <Card>
               <CardHeader
-                description={policies.isError ? "—" : countLabel(policyList.length, "policy", "policies")}
+                description={
+                  policies.isError ? "—" : countLabel(policyList.length, "policy", "policies")
+                }
               />
               <CardBody className="p-0">
                 <div className="max-h-150 overflow-y-auto">
@@ -139,7 +151,9 @@ export function PoliciesPage() {
                           type="button"
                           onClick={() => setSelected(policy)}
                           className={`w-full px-4 py-3 text-left transition-colors hover:bg-bg-muted ${
-                            selected?.id === policy.id ? "bg-accent-50 border-l-2 border-accent-600" : ""
+                            selected?.id === policy.id
+                              ? "bg-accent-50 border-l-2 border-accent-600"
+                              : ""
                           }`}
                         >
                           <div className="flex items-center justify-between">
@@ -154,7 +168,9 @@ export function PoliciesPage() {
                             </div>
                           </div>
                           <p className="mt-1 text-xs text-fg-muted">
-                            {policy.description ? truncate(policy.description, 40) : "No description"}
+                            {policy.description
+                              ? truncate(policy.description, 40)
+                              : "No description"}
                           </p>
                         </button>
                       ))}
@@ -209,13 +225,18 @@ export function PoliciesPage() {
                               {} as Record<string, typeof selected.permissions>,
                             ),
                           ).map(([mcpName, perms]) => (
-                            <div key={mcpName} className="rounded-md border border-border-default bg-bg-muted p-3">
+                            <div
+                              key={mcpName}
+                              className="rounded-md border border-border-default bg-bg-muted p-3"
+                            >
                               <p className="mb-2 font-medium text-fg">{mcpName}</p>
                               <div className="space-y-1">
                                 {perms.map((perm) => (
                                   <div key={perm.id} className="flex items-center gap-2 text-sm">
                                     <span className="text-fg-muted">
-                                      {perm.tool_name ? truncate(perm.tool_name, 30) : "* (all tools)"}
+                                      {perm.tool_name
+                                        ? truncate(perm.tool_name, 30)
+                                        : "* (all tools)"}
                                     </span>
                                     {perm.requires_hitl && (
                                       <Badge variant="danger" className="flex items-center gap-1">
@@ -236,7 +257,9 @@ export function PoliciesPage() {
                     <div>
                       <h3 className="mb-3 text-sm font-medium text-fg">IP Restrictions</h3>
                       {!selected.allowed_ips || selected.allowed_ips.length === 0 ? (
-                        <p className="text-sm text-fg-muted">No IP restrictions (allows all IPs).</p>
+                        <p className="text-sm text-fg-muted">
+                          No IP restrictions (allows all IPs).
+                        </p>
                       ) : (
                         <div className="rounded-md border border-border-default">
                           <DataTable
@@ -279,7 +302,9 @@ export function PoliciesPage() {
                       <div>
                         <h3 className="mb-3 text-sm font-medium text-fg">HITL Webhook</h3>
                         <div className="rounded-md border border-border-default bg-bg-muted p-3">
-                          <p className="font-mono text-sm text-fg-muted">{selected.hitl_webhook_url}</p>
+                          <p className="font-mono text-sm text-fg-muted">
+                            {selected.hitl_webhook_url}
+                          </p>
                         </div>
                       </div>
                     )}
@@ -300,11 +325,7 @@ export function PoliciesPage() {
           </div>
         </div>
 
-        <PolicyFormDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          onSaved={() => {}}
-        />
+        <PolicyFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={() => {}} />
 
         {editing ? (
           <PolicyFormDialog

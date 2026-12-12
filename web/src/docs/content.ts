@@ -7,7 +7,7 @@
  * landing page at `/docs/section`. Frontmatter owns the title, section, and
  * order; the body is stripped before rendering and search indexing.
  */
-import { parseDocsFrontmatter, type DocsFrontmatter } from "./frontmatter";
+import { type DocsFrontmatter, parseDocsFrontmatter } from "./frontmatter";
 
 const modules = import.meta.glob("../../../docs/content/**/*.md", {
   eager: true,

@@ -1,3 +1,18 @@
+import {
+  ApiErrorView,
+  Badge,
+  Button,
+  type Column,
+  DataTable,
+  Dialog,
+  EmptyState,
+  Field,
+  Select,
+  TabItem,
+  TabList,
+  TabPanel,
+  Tabs,
+} from "@ui";
 import { Trash2, Users, UsersRound } from "lucide-react";
 import { useState } from "react";
 import {
@@ -13,13 +28,6 @@ import {
   useWorkspaceRole,
 } from "../../api/hooks";
 import type { WorkspaceMemberOut, WorkspaceOut } from "../../api/types";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { EmptyState } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Select } from "@ui";
-import { DataTable, TabItem, TabList, TabPanel, Tabs, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 
@@ -100,7 +108,9 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
       id: "role",
       header: "Role",
       cell: (m) => (
-        <Badge variant={m.role === "owner" ? "success" : m.role === "admin" ? "warning" : "neutral"}>
+        <Badge
+          variant={m.role === "owner" ? "success" : m.role === "admin" ? "warning" : "neutral"}
+        >
           {m.role}
         </Badge>
       ),
@@ -147,7 +157,10 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
                 title="Remove member"
                 onClick={async () => {
                   try {
-                    await removeMember.mutateAsync({ workspaceId: workspace.id, userId: m.user_id });
+                    await removeMember.mutateAsync({
+                      workspaceId: workspace.id,
+                      userId: m.user_id,
+                    });
                     toast("success", "Member removed");
                   } catch (err) {
                     toast("error", "Failed to remove member", errorDetail(err));

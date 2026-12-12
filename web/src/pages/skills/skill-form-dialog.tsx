@@ -1,20 +1,20 @@
-import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
 import {
   Button,
   Dialog,
   Field,
   FileTree,
-  formatFileSize,
   FormSection,
+  formatFileSize,
   Input,
   RemoveButton,
   Select,
   Switch,
   Textarea,
 } from "@ui";
-import type { WorkspaceOut } from "../../api/types";
+import { Plus } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { SkillCatalogEntryIn, SkillCatalogEntryOut } from "../../api/skills";
+import type { WorkspaceOut } from "../../api/types";
 import { formatApiError } from "../../lib/utils";
 
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -224,7 +224,7 @@ export function SkillFormDialog({
             />
           </Field>
           <div className="grid gap-2 md:grid-cols-2">
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
               Enabled
               <Switch
                 aria-label="Enabled"
@@ -232,8 +232,8 @@ export function SkillFormDialog({
                 disabled={pending}
                 onCheckedChange={(checked) => set("enabled", checked)}
               />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2 text-sm">
               Global
               <Switch
                 aria-label="Global"
@@ -241,13 +241,13 @@ export function SkillFormDialog({
                 disabled={pending || entry !== null}
                 onCheckedChange={(checked) => set("is_global", checked)}
               />
-            </label>
+            </div>
           </div>
           <p className="text-xs text-fg-faint">
-            Global skills appear in the global catalog and every workspace catalog; the
-            owner workspace still controls access. Disabled skills stop serving
-            index.json and files until you enable them again. Owner and Global are fixed
-            after creation; delete and recreate a skill to move it.
+            Global skills appear in the global catalog and every workspace catalog; the owner
+            workspace still controls access. Disabled skills stop serving index.json and files until
+            you enable them again. Owner and Global are fixed after creation; delete and recreate a
+            skill to move it.
           </p>
         </FormSection>
 
@@ -304,9 +304,7 @@ export function SkillFormDialog({
                       size: new TextEncoder().encode(file.content).byteLength,
                     })),
                   ]}
-                  selectedPath={
-                    selectedIndex >= 0 ? draft.files[selectedIndex]?.path : SKILL_FILE
-                  }
+                  selectedPath={selectedIndex >= 0 ? draft.files[selectedIndex]?.path : SKILL_FILE}
                   onSelect={(file) =>
                     setSelectedIndex(
                       file.path === SKILL_FILE
@@ -317,7 +315,10 @@ export function SkillFormDialog({
                   onRemove={(file) => {
                     const index = draft.files.findIndex((item) => item.path === file.path);
                     if (index < 0) return;
-                    set("files", draft.files.filter((_, i) => i !== index));
+                    set(
+                      "files",
+                      draft.files.filter((_, i) => i !== index),
+                    );
                     setSelectedIndex(-1);
                   }}
                   className="max-h-72 overflow-y-auto rounded-lg border border-border-default p-2"
@@ -364,7 +365,10 @@ export function SkillFormDialog({
                       title={`Remove ${draft.files[selectedIndex].path || `file ${selectedIndex + 1}`}`}
                       disabled={pending}
                       onClick={() => {
-                        set("files", draft.files.filter((_, i) => i !== selectedIndex));
+                        set(
+                          "files",
+                          draft.files.filter((_, i) => i !== selectedIndex),
+                        );
                         setSelectedIndex(-1);
                       }}
                     />

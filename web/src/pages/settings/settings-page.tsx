@@ -1,6 +1,22 @@
 import { Navigate, Outlet, useParams } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import {
+  ApiErrorView,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  ConfirmDialog,
+  ConflictPanel,
+  Dialog,
+  EmptyState,
+  Field,
+  Input,
+  LoadingSpinner,
+  PageLayout,
+  RevisionBadge,
+} from "@ui";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   useClearConfigSecret,
   useConfig,
@@ -9,15 +25,11 @@ import {
   useUpdateConfig,
 } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
-import { ConfigField, SecretConfigRow, validateConfigValue } from "../../components/config/config-field";
-import { Button, LoadingSpinner } from "@ui";
-import { Card, CardBody, CardHeader } from "@ui";
-import { ConfirmDialog, Dialog } from "@ui";
-import { EmptyState } from "@ui";
-import { ApiErrorView, ConflictPanel } from "@ui";
-import { Field, Input } from "@ui";
-import { PageLayout } from "@ui";
-import { RevisionBadge } from "@ui";
+import {
+  ConfigField,
+  SecretConfigRow,
+  validateConfigValue,
+} from "../../components/config/config-field";
 import { useToast } from "../../components/ui/toast";
 import { canonicalSection, formatSectionLabel } from "../../lib/settings-sections";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
@@ -177,7 +189,9 @@ export function SettingsPage() {
         return;
       }
       const formatted = formatApiError(err);
-      setSaveError(formatted.detail ? `${formatted.message} ${formatted.detail}` : formatted.message);
+      setSaveError(
+        formatted.detail ? `${formatted.message} ${formatted.detail}` : formatted.message,
+      );
     }
   };
 
@@ -207,11 +221,11 @@ export function SettingsPage() {
       }
     >
       <div className="flex flex-col gap-6">
-          <Card>
-            <CardHeader
-              title={
-                active ? formatSectionLabel(active, config.data?.section_labels) : "Configuration"
-              }
+        <Card>
+          <CardHeader
+            title={
+              active ? formatSectionLabel(active, config.data?.section_labels) : "Configuration"
+            }
             description='Changes marked "restart required" apply on next app start; others hot-reload across replicas.'
             actions={<RevisionBadge revision={revision} />}
           />
@@ -228,7 +242,10 @@ export function SettingsPage() {
             ) : (
               <div className="flex flex-col gap-4">
                 {values.length === 0 && secrets.length === 0 ? (
-                  <EmptyState icon={<SettingsIcon className="h-8 w-8" />} title="No settings in this section" />
+                  <EmptyState
+                    icon={<SettingsIcon className="h-8 w-8" />}
+                    title="No settings in this section"
+                  />
                 ) : null}
 
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -269,7 +286,11 @@ export function SettingsPage() {
                 ) : null}
 
                 <div className="flex items-center gap-2">
-                  <Button onClick={save} loading={update.isPending} disabled={sectionDirty.length === 0}>
+                  <Button
+                    onClick={save}
+                    loading={update.isPending}
+                    disabled={sectionDirty.length === 0}
+                  >
                     Save section
                   </Button>
                   <Button variant="secondary" onClick={discard} disabled={dirty.size === 0}>

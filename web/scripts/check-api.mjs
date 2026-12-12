@@ -8,7 +8,7 @@
  * endpoint wrapper resolves to a real operation, and that all cache keys come
  * from the single `QUERY_KEYS` factory.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,12 +44,15 @@ function generatedOperations(schema) {
 
 const expectedOperations = generatedOperations(openapi);
 if (JSON.stringify(generated.operations ?? []) !== JSON.stringify(expectedOperations)) {
-  errors.push("generated/operations.json does not match openapi.json; rerun scripts/export_openapi.py");
+  errors.push(
+    "generated/operations.json does not match openapi.json; rerun scripts/export_openapi.py",
+  );
 }
 const operations = Array.isArray(generated.operations) ? generated.operations : [];
 const operationIds = new Set();
 for (const operation of operations) {
-  if (!operation.id) errors.push(`generated operation has no id: ${operation.method} ${operation.path}`);
+  if (!operation.id)
+    errors.push(`generated operation has no id: ${operation.method} ${operation.path}`);
   if (operationIds.has(operation.id)) errors.push(`duplicate operation id ${operation.id}`);
   operationIds.add(operation.id);
 }
@@ -57,7 +60,7 @@ for (const operation of operations) {
 // --- Query keys: one factory owns every literal. ---
 const keyBlock = queryKeySource.match(/export const QUERY_KEYS = \{([\s\S]*?)\n\} as const;/);
 const declaredKeys = new Set(
-  keyBlock ? [...keyBlock[1].matchAll(/^  (\w+):/gm)].map((match) => match[1]) : [],
+  keyBlock ? [...keyBlock[1].matchAll(/^ {2}(\w+):/gm)].map((match) => match[1]) : [],
 );
 if (!keyBlock) errors.push("query-keys.ts: QUERY_KEYS declaration not found");
 

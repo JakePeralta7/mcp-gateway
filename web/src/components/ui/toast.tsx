@@ -1,5 +1,13 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, CircleAlert, X } from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 type ToastKind = "success" | "error";
 
@@ -72,6 +80,7 @@ export function ToastViewport() {
             ) : null}
           </div>
           <button
+            type="button"
             onClick={() => dismiss(t.id)}
             className="focus-ring shrink-0 rounded p-0.5 text-fg-subtle hover:bg-bg-muted hover:text-fg"
             aria-label="Dismiss"

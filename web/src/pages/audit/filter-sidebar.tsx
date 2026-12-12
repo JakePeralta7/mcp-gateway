@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import { Button, Skeleton } from "@ui";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { useMemo, useState } from "react";
 import type { AuditEntry } from "../../api/types";
 
 // Display metadata for each discoverable field.
@@ -55,7 +55,8 @@ const FIELD_META: Record<string, { label: string; prettyValue?: Record<string, s
     },
   },
   action: {
-    label: "Action",    prettyValue: {
+    label: "Action",
+    prettyValue: {
       call: "Call",
       deny: "Deny",
       unavailable: "Unavailable",
@@ -336,9 +337,7 @@ export function FieldDiscovery({
   return (
     <div className="flex w-full flex-col overflow-hidden rounded-lg border border-border-default bg-bg-surface lg:w-64 lg:shrink-0">
       <div className="flex items-center justify-between border-b border-border-default px-3 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-          Fields
-        </span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">Fields</span>
         <Button
           size="sm"
           variant="ghost"
@@ -363,12 +362,7 @@ export function FieldDiscovery({
           </p>
         ) : (
           FIELD_ORDER.map((field) => (
-            <FieldSection
-              key={field}
-              field={field}
-              values={fields[field]}
-              onSelect={onSelect}
-            />
+            <FieldSection key={field} field={field} values={fields[field]} onSelect={onSelect} />
           ))
         )}
       </div>

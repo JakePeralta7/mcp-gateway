@@ -21,26 +21,26 @@ import type {
   GroupMemberIn,
   GroupMemberOut,
   GroupOut,
-  InvitableUserOut,
-  ShareGroupIn,
   HealthOut,
-  McpIn,
+  InvitableUserOut,
+  McpCatalogEntryOut,
   McpConnectionEventOut,
+  McpIn,
   McpOut,
   McpPreflightResult,
   McpReconnectResult,
   McpTestResult,
-  McpCatalogEntryOut,
-  PullImageResult,
   PolicyIn,
   PolicyOut,
+  PullImageResult,
   SessionUserOut,
   SettingIn,
   SettingOut,
   SetupStatusOut,
+  ShareGroupIn,
+  TrustedCADetailOut,
   TrustedCAIn,
   TrustedCAOut,
-  TrustedCADetailOut,
   UserDetailOut,
   UserOut,
   UserUpdateIn,
@@ -273,7 +273,9 @@ export async function executeAuditQuery(query: string): Promise<AuditQueryRespon
   });
 }
 
-export async function getAuditColumns(): Promise<{ columns: Array<{ name: string; type: string; description: string }> }> {
+export async function getAuditColumns(): Promise<{
+  columns: Array<{ name: string; type: string; description: string }>;
+}> {
   return apiFetch("/api/admin/audit/columns");
 }
 
@@ -327,7 +329,6 @@ export async function listUserWorkspaces(id: number): Promise<UserWorkspaceMembe
   return apiFetch(`/api/admin/users/${id}/workspaces`);
 }
 
-
 // --- Groups ---
 
 export async function listGroups(): Promise<GroupOut[]> {
@@ -357,7 +358,10 @@ export async function listGroupMembers(groupId: number): Promise<GroupMemberOut[
   return apiFetch(`/api/admin/groups/${groupId}/members`);
 }
 
-export async function addGroupMember(groupId: number, body: GroupMemberIn): Promise<GroupMemberOut> {
+export async function addGroupMember(
+  groupId: number,
+  body: GroupMemberIn,
+): Promise<GroupMemberOut> {
   return apiFetch(`/api/admin/groups/${groupId}/members`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -378,7 +382,6 @@ export async function updateGroupMember(
 export async function removeGroupMember(groupId: number, userId: number): Promise<void> {
   return apiFetch(`/api/admin/groups/${groupId}/members/${userId}`, { method: "DELETE" });
 }
-
 
 // --- User-facing workspace membership ---
 

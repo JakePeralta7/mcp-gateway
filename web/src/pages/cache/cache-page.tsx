@@ -1,10 +1,10 @@
+import { Button, Card, CardBody, CardHeader, ConfirmDialog, PageLayout, StatCard } from "@ui";
 import { Activity, Zap } from "lucide-react";
 import { useState } from "react";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";
-import { Button, Card, CardBody, CardHeader, ConfirmDialog, PageLayout, StatCard } from "@ui";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { errorDetail } from "../../lib/utils";
 
 export function CachePage() {
   const { workspace } = useWorkspace();

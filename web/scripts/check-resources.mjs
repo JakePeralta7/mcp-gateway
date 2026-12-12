@@ -6,7 +6,7 @@
  * `src/resources.json` with a reason. New pages should use
  * `components/ui/resource-manager.tsx` instead of copying the legacy pattern.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,7 +38,9 @@ for (const [relative, source] of legacyPages) {
   if (source.includes("ResourceManagerPage")) continue;
   const entry = allowlist[relative];
   if (typeof entry !== "string" || entry.trim().length < 10) {
-    errors.push(`${relative} uses the legacy CRUD pattern without a descriptor or allowlist reason`);
+    errors.push(
+      `${relative} uses the legacy CRUD pattern without a descriptor or allowlist reason`,
+    );
   }
 }
 for (const [relative, reason] of Object.entries(allowlist)) {

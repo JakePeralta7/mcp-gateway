@@ -1,22 +1,20 @@
+import {
+  ApiErrorView,
+  Badge,
+  Button,
+  type Column,
+  Dialog,
+  EmptyState,
+  Field,
+  Input,
+  PageLayout,
+  Switch,
+} from "@ui";
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
-import {
-  useDeleteUser,
-  useUpdateUser,
-  useUser,
-  useUsers,
-} from "../../api/hooks";
+import { useDeleteUser, useUpdateUser, useUser, useUsers } from "../../api/hooks";
 import type { UserOut } from "../../api/types";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Input } from "@ui";
-import { EmptyState } from "@ui";
-import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { Switch } from "@ui";
-import { type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
@@ -71,12 +69,7 @@ export function UsersPage() {
           <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(u)}>
             <Pencil className="h-4 w-4" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            title="Delete"
-            onClick={() => setDeleting(u)}
-          >
+          <Button variant="ghost" size="icon" title="Delete" onClick={() => setDeleting(u)}>
             <Trash2 className="h-4 w-4 text-danger-500" />
           </Button>
         </div>
@@ -87,7 +80,7 @@ export function UsersPage() {
   return (
     <PageLayout title="Users" subtitle="Manage OIDC-authenticated users and their access">
       <div className="flex flex-col gap-6">
-          <ResourceCard
+        <ResourceCard
           caption="Users"
           countLabel={
             users.isError

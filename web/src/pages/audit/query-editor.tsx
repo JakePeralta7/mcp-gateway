@@ -1,7 +1,22 @@
-import { useMemo, useRef, useState } from "react";
-import Editor from "@monaco-editor/react";
 import type { Monaco, OnMount } from "@monaco-editor/react";
+import Editor from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  ApiErrorView,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  Field,
+  Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "@ui";
 import {
   Calendar,
   Clock,
@@ -14,19 +29,13 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { CopyButton } from "@ui";
-import { Card, CardBody, CardHeader } from "@ui";
-import { Button } from "@ui";
-import { ConfirmDialog, Dialog } from "@ui";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Input } from "@ui";
-import { useToast } from "../../components/ui/toast";
+import { useMemo, useRef, useState } from "react";
 import { getAuditColumns } from "../../api/endpoints";
 import { QUERY_KEYS } from "../../api/query-keys";
+import { useToast } from "../../components/ui/toast";
 import { useIsDark } from "../../lib/theme";
-import { useSavedQueries, isDefaultSavedQuery } from "./saved-queries";
-import { TIME_RANGES, applyTimeBounds, stripLimitOffset, type TimeRangeValue } from "./audit-range";
+import { applyTimeBounds, stripLimitOffset, TIME_RANGES, type TimeRangeValue } from "./audit-range";
+import { isDefaultSavedQuery, useSavedQueries } from "./saved-queries";
 
 export function QueryEditor({
   query,
@@ -81,7 +90,12 @@ export function QueryEditor({
   const formatDateTimeLocal = (iso: string): string => {
     try {
       const d = new Date(iso);
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     } catch {
       return iso;
     }
@@ -500,7 +514,9 @@ export function QueryEditor({
             autoFocus
             value={renaming?.name ?? ""}
             onChange={(event) =>
-              setRenaming((current) => (current ? { ...current, name: event.target.value } : current))
+              setRenaming((current) =>
+                current ? { ...current, name: event.target.value } : current,
+              )
             }
           />
         </Field>
@@ -514,17 +530,17 @@ export function QueryEditor({
         description="Select a preset or define a custom range."
         maxWidth="max-w-md"
         footer={
-          <>
-            <Button variant="secondary" onClick={handleCustomCancel}>
-              Cancel
-            </Button>
-          </>
+          <Button variant="secondary" onClick={handleCustomCancel}>
+            Cancel
+          </Button>
         }
       >
         <div className="space-y-4">
           {/* Presets section */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted mb-2">Quick ranges</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted mb-2">
+              Quick ranges
+            </p>
             <div className="grid grid-cols-2 gap-2">
               {TIME_RANGES.filter((r) => r.value !== "custom").map((range) => (
                 <Button

@@ -1,3 +1,14 @@
+import {
+  Button,
+  type Column,
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  EmptyState,
+  PageLayout,
+  StatusBadge,
+  Switch,
+} from "@ui";
 import { Bot, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -10,16 +21,10 @@ import {
   useWorkspaceRole,
 } from "../../api/hooks";
 import type { AgentOut } from "../../api/types";
-import { Button } from "@ui";
-import { ConfirmDialog, Dialog } from "@ui";
-import { EmptyState } from "@ui";
-import { CopyButton, PageLayout } from "@ui";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { StatusBadge, Switch } from "@ui";
-import { type Column } from "@ui";
-import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
 import { AgentFormDialog } from "./agent-form-dialog";
 
 export function AgentsPage() {
@@ -133,7 +138,11 @@ export function AgentsPage() {
       header: "Auth",
       cell: (a) => (
         <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
-          {a.auth_type === "oidc" ? <ShieldCheck className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
+          {a.auth_type === "oidc" ? (
+            <ShieldCheck className="h-3.5 w-3.5" />
+          ) : (
+            <KeyRound className="h-3.5 w-3.5" />
+          )}
           {a.auth_type === "oidc" ? "OIDC" : "API Key"}
         </span>
       ),
@@ -204,7 +213,7 @@ export function AgentsPage() {
       }
     >
       <div className="flex flex-col gap-6">
-          <ResourceCard
+        <ResourceCard
           caption="Agents"
           countLabel={agents.isError ? "—" : countLabel(agents.data?.length ?? 0, "agent")}
           columns={columns}

@@ -1,6 +1,6 @@
 import { createLink, useLocation, useNavigate } from "@tanstack/react-router";
-import { UiRouterProvider, type RouterAdapter, type RouterLinkComponent } from "@ui";
-import { useMemo, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { type RouterAdapter, type RouterLinkComponent, UiRouterProvider } from "@ui";
+import { type AnchorHTMLAttributes, type ReactNode, useMemo } from "react";
 
 function AnchorLink({ href, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (

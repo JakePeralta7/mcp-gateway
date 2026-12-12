@@ -1,15 +1,7 @@
-import { useMemo } from "react";
-import {
-  Bar,
-  BarChart,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import type { AuditEntry } from "../../api/types";
 import { graphColor } from "@ui";
+import { useMemo } from "react";
+import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { AuditEntry } from "../../api/types";
 import { useIsDark } from "../../lib/theme";
 
 interface TimelineBucket {

@@ -12,7 +12,11 @@ export function MaskedSecret({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <code className="text-xs tracking-widest text-fg-subtle" aria-label="Secret value hidden">
+      <code
+        role="img"
+        className="text-xs tracking-widest text-fg-subtle"
+        aria-label="Secret value hidden"
+      >
         {configured ? "••••••••" : "—"}
       </code>
       <Badge variant={configured ? "success" : "warning"}>

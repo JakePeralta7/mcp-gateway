@@ -1,5 +1,18 @@
 import { Link } from "@tanstack/react-router";
 import {
+  ApiErrorView,
+  Badge,
+  Button,
+  type Column,
+  DataTable,
+  Dialog,
+  EmptyState,
+  Input,
+  Select,
+  StatusBadge,
+  Switch,
+} from "@ui";
+import {
   Activity,
   ChevronDown,
   ChevronUp,
@@ -28,9 +41,6 @@ import {
   useUpdateMcp,
 } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,15 +49,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
-import { EmptyState } from "@ui";
-import { ApiErrorView } from "@ui";
 import { Icon } from "../../components/ui/icon";
-import { Input, Select } from "@ui";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { StatusBadge } from "@ui";
-import { Switch } from "@ui";
-import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { getMcpIcon } from "../../lib/mcp-icons";
@@ -112,12 +116,13 @@ function attentionRank(mcp: McpOut): number {
   return 2;
 }
 
-function healthSummary(
-  mcp: McpOut,
-): { text: string; tone: "danger" | "warn" | "muted" } | null {
+function healthSummary(mcp: McpOut): { text: string; tone: "danger" | "warn" | "muted" } | null {
   const msg = mcp.diagnostic?.message || mcp.error || null;
   if (needsAttention(mcp)) {
-    return { text: msg ?? "Needs attention. Open details for diagnostics and logs.", tone: "danger" };
+    return {
+      text: msg ?? "Needs attention. Open details for diagnostics and logs.",
+      tone: "danger",
+    };
   }
   if (isRetrying(mcp)) {
     if (mcp.next_retry_at) {
@@ -217,14 +222,15 @@ export function ConfiguredPage() {
         case "name":
           return a.name.localeCompare(b.name);
         case "status":
-          return effectiveStatus(a).localeCompare(effectiveStatus(b)) || a.name.localeCompare(b.name);
+          return (
+            effectiveStatus(a).localeCompare(effectiveStatus(b)) || a.name.localeCompare(b.name)
+          );
         case "tools":
           return (b.tool_count ?? 0) - (a.tool_count ?? 0) || a.name.localeCompare(b.name);
         case "last_seen":
           return (b.last_seen ?? 0) - (a.last_seen ?? 0) || a.name.localeCompare(b.name);
         case "enabled":
           return Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name);
-        case "attention":
         default:
           return attentionRank(a) - attentionRank(b) || a.name.localeCompare(b.name);
       }
@@ -261,7 +267,11 @@ export function ConfiguredPage() {
 
   const onToggleEnabled = (mcp: McpOut, enabled: boolean) => {
     if (!canManageMcps) return;
-    if (!enabled && mcp.enabled && (isConnected(mcp) || (mcp.tool_count ?? 0) > 0 || isRetrying(mcp))) {
+    if (
+      !enabled &&
+      mcp.enabled &&
+      (isConnected(mcp) || (mcp.tool_count ?? 0) > 0 || isRetrying(mcp))
+    ) {
       setDisableTarget(mcp);
       return;
     }
@@ -324,7 +334,12 @@ export function ConfiguredPage() {
     setBusyFlag(mcp.id, "pull", true);
     try {
       const res = await pullMcpImage.mutateAsync(mcp.id);
-      noteLastOp(mcp.id, { kind: "pull", ok: true, at: Date.now(), summary: `Image pulled: ${res.image}` });
+      noteLastOp(mcp.id, {
+        kind: "pull",
+        ok: true,
+        at: Date.now(),
+        summary: `Image pulled: ${res.image}`,
+      });
       toast("success", `${mcp.name}: image pulled`, res.image);
     } catch (err) {
       toast("error", "Pull failed", errorDetail(err));
@@ -454,7 +469,11 @@ export function ConfiguredPage() {
                 View container logs
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem destructive onSelect={() => setDeleting(p)} disabled={isBusy(p.id, "delete")}>
+              <DropdownMenuItem
+                destructive
+                onSelect={() => setDeleting(p)}
+                disabled={isBusy(p.id, "delete")}
+              >
                 <Trash2 className="h-4 w-4" />
                 Delete MCP
               </DropdownMenuItem>
@@ -480,7 +499,12 @@ export function ConfiguredPage() {
             : null);
         return (
           <div className="flex min-w-0 max-w-112 items-start gap-2.5">
-            <Icon name={getMcpIcon(p.catalog_key ?? p.name)} category="mcp" size={20} className="mt-0.5 shrink-0" />
+            <Icon
+              name={getMcpIcon(p.catalog_key ?? p.name)}
+              category="mcp"
+              size={20}
+              className="mt-0.5 shrink-0"
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <p className="font-medium text-fg">{p.name}</p>
@@ -561,10 +585,14 @@ export function ConfiguredPage() {
         <div className="flex flex-col">
           <span className="text-fg-muted">{formatEpochSec(p.last_seen)}</span>
           {p.next_retry_at && p.enabled && isRetrying(p) ? (
-            <span className="text-xs text-warning-700">Retry {formatRelative(p.next_retry_at)}</span>
+            <span className="text-xs text-warning-700">
+              Retry {formatRelative(p.next_retry_at)}
+            </span>
           ) : null}
           {p.last_attempt_at ? (
-            <span className="text-[11px] text-fg-faint">Last attempt {formatRelative(p.last_attempt_at)}</span>
+            <span className="text-[11px] text-fg-faint">
+              Last attempt {formatRelative(p.last_attempt_at)}
+            </span>
           ) : null}
         </div>
       ),
@@ -598,7 +626,8 @@ export function ConfiguredPage() {
     </Button>
   );
 
-  const hasActiveFilters = Boolean(query.trim()) || healthFilter !== "all" || enabledFilter !== "all";
+  const hasActiveFilters =
+    Boolean(query.trim()) || healthFilter !== "all" || enabledFilter !== "all";
   const emptyState = (
     <EmptyState
       icon={<Icon name="server" category="ui" size={32} />}
@@ -646,8 +675,8 @@ export function ConfiguredPage() {
     <div className="flex flex-col gap-4">
       {!canManageMcps ? (
         <div className="rounded-md border border-border-default bg-bg-muted/40 px-4 py-3 text-sm text-fg-muted">
-          You have read-only access to configured MCPs in this workspace. Creating, editing, diagnostics, and
-          lifecycle actions are available to superadmins.
+          You have read-only access to configured MCPs in this workspace. Creating, editing,
+          diagnostics, and lifecycle actions are available to superadmins.
         </div>
       ) : null}
 
@@ -726,10 +755,7 @@ export function ConfiguredPage() {
               </Select>
             </div>
             <div className="col-span-2 md:col-span-1">
-              <label
-                className="mb-1 block text-xs font-medium text-fg-muted"
-                htmlFor="mcp-sort"
-              >
+              <label className="mb-1 block text-xs font-medium text-fg-muted" htmlFor="mcp-sort">
                 Sort
               </label>
               <Select
@@ -923,16 +949,23 @@ export function ConfiguredPage() {
           }
         >
           <p className="text-sm text-fg-muted">
-            This MCP is currently {isConnected(disableTarget) ? "connected" : isRetrying(disableTarget) ? "connecting/retrying" : "active"}
+            This MCP is currently{" "}
+            {isConnected(disableTarget)
+              ? "connected"
+              : isRetrying(disableTarget)
+                ? "connecting/retrying"
+                : "active"}
             {(disableTarget.tool_count ?? 0) > 0
               ? ` and exposes ${countLabel(disableTarget.tool_count ?? 0, "tool")}`
-              : ""}. Agents may
-            lose access to its tools immediately.
+              : ""}
+            . Agents may lose access to its tools immediately.
           </p>
         </Dialog>
       ) : null}
 
-      {canManageMcps && logsFor ? <LogsDialog mcp={logsFor} onClose={() => setLogsFor(null)} /> : null}
+      {canManageMcps && logsFor ? (
+        <LogsDialog mcp={logsFor} onClose={() => setLogsFor(null)} />
+      ) : null}
     </div>
   );
 }
@@ -1067,17 +1100,25 @@ function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) 
       </div>
 
       <div className="rounded border border-border-default bg-bg-muted/40 px-3 py-3">
-        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Container & runtime</p>
+        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">
+          Container & runtime
+        </p>
         <div className="space-y-1">
           <code className="block break-all font-mono text-xs text-fg-muted">
             {mcp.container.image}:{mcp.container.tag ?? "latest"}
             {mcp.container.command?.length ? ` ${mcp.container.command.join(" ")}` : ""}
           </code>
-          {endpoint ? <code className="block break-all font-mono text-xs text-fg-muted">{endpoint}</code> : null}
+          {endpoint ? (
+            <code className="block break-all font-mono text-xs text-fg-muted">{endpoint}</code>
+          ) : null}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <Badge variant={mcp.enabled ? "success" : "neutral"}>{mcp.enabled ? "enabled" : "disabled"}</Badge>
-          <Badge variant={mcp.persistent ? "warning" : "neutral"}>{mcp.persistent ? "persistent" : "ephemeral"}</Badge>
+          <Badge variant={mcp.enabled ? "success" : "neutral"}>
+            {mcp.enabled ? "enabled" : "disabled"}
+          </Badge>
+          <Badge variant={mcp.persistent ? "warning" : "neutral"}>
+            {mcp.persistent ? "persistent" : "ephemeral"}
+          </Badge>
           <Badge variant="neutral">{mcp.transport}</Badge>
           {mcp.catalog_key ? <Badge variant="neutral">catalog: {mcp.catalog_key}</Badge> : null}
           <Badge variant="neutral">network: {mcp.container.network ?? "default"}</Badge>
@@ -1102,7 +1143,9 @@ function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) 
 
       {mcp.diagnostic?.message || mcp.error ? (
         <div className="rounded border border-border-default px-3 py-2 text-sm">
-          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Latest diagnostic</p>
+          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">
+            Latest diagnostic
+          </p>
           <p className="text-fg">{mcp.diagnostic?.message || mcp.error}</p>
           {mcp.diagnostic?.code ? (
             <p className="mt-1 font-mono text-xs text-fg-muted">Code: {mcp.diagnostic.code}</p>
@@ -1111,7 +1154,9 @@ function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) 
       ) : null}
 
       <div>
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">Recent connection events</p>
+        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">
+          Recent connection events
+        </p>
         <EventsTable
           events={events.data ?? []}
           loading={events.isLoading}
@@ -1152,7 +1197,11 @@ const eventColumns: Column<McpConnectionEventOut>[] = [
     header: "Code",
     cell: (event) => <span className="font-mono text-xs text-fg-muted">{event.code}</span>,
   },
-  { id: "message", header: "Message", cell: (event) => <span className="text-fg-muted">{event.message}</span> },
+  {
+    id: "message",
+    header: "Message",
+    cell: (event) => <span className="text-fg-muted">{event.message}</span>,
+  },
 ];
 
 function EventsTable({

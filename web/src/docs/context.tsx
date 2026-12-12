@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
 interface InstanceUrlContextValue {
   baseUrl: string;
@@ -20,9 +20,5 @@ export function InstanceUrlProvider({ children }: { children: ReactNode }) {
     setBaseUrl(window.location.origin);
   }, []);
 
-  return (
-    <InstanceUrlContext.Provider value={{ baseUrl }}>
-      {children}
-    </InstanceUrlContext.Provider>
-  );
+  return <InstanceUrlContext.Provider value={{ baseUrl }}>{children}</InstanceUrlContext.Provider>;
 }

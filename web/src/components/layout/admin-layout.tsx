@@ -1,7 +1,7 @@
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
+import { LoadingSpinner } from "@ui";
 import { ShieldAlert } from "lucide-react";
 import { useMe } from "../../api/hooks";
-import { LoadingSpinner } from "@ui";
 
 /**
  * Route guard for superadmin-only pages. The API already rejects non-admins;

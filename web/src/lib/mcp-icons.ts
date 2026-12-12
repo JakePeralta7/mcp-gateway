@@ -1,5 +1,5 @@
-import iconAliases from "./mcp-icons.json";
 import { MCP_FALLBACK_ICON, type McpIconName } from "./icons";
+import iconAliases from "./mcp-icons.json";
 
 /**
  * Catalog keys are mapped explicitly in `mcp-icons.json`; `check:icons:coverage`

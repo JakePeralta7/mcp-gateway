@@ -1,14 +1,11 @@
+import { Button, type Column, EmptyState, PageLayout } from "@ui";
 import { Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { useDeleteWorkspace, useMe, useWorkspacesForCurrentUser } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
-import { Button } from "@ui";
-import { EmptyState } from "@ui";
-import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { type Column } from "@ui";
-import { countLabel, formatDateTime } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { countLabel, formatDateTime } from "../../lib/utils";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { WorkspaceSharingDialog } from "./workspace-sharing-dialog";
 
@@ -49,9 +46,7 @@ export function WorkspacesPage() {
       id: "slug",
       header: "Slug",
       cell: (w) => (
-        <code className="rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">
-          {w.slug}
-        </code>
+        <code className="rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">{w.slug}</code>
       ),
     },
     {
@@ -71,12 +66,7 @@ export function WorkspacesPage() {
       cell: (w) => (
         <div className="flex items-center justify-end gap-1">
           {canManageAccess(w.id) ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              title="Manage access"
-              onClick={() => setSharing(w)}
-            >
+            <Button variant="ghost" size="icon" title="Manage access" onClick={() => setSharing(w)}>
               <Users className="h-4 w-4" />
             </Button>
           ) : null}
@@ -109,9 +99,11 @@ export function WorkspacesPage() {
       }
     >
       <div className="flex flex-col gap-6">
-          <ResourceCard
+        <ResourceCard
           caption="Workspaces"
-          countLabel={workspaces.isError ? "—" : countLabel(workspaces.data?.length ?? 0, "workspace")}
+          countLabel={
+            workspaces.isError ? "—" : countLabel(workspaces.data?.length ?? 0, "workspace")
+          }
           columns={columns}
           data={workspaces.data ?? []}
           keyExtractor={(w) => w.id}

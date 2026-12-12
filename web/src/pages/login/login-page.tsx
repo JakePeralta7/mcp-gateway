@@ -1,11 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
+import { Button, Field, Input } from "@ui";
 import { useState } from "react";
 import { useLogin, useOIDCConfig } from "../../api/hooks";
-import { errorDetail } from "../../lib/utils";
-import { useToast } from "../../components/ui/toast";
-import { Button } from "@ui";
-import { Field, Input } from "@ui";
 import { AuthLayout } from "../../components/layout/auth-layout";
+import { useToast } from "../../components/ui/toast";
+import { errorDetail } from "../../lib/utils";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -69,7 +68,11 @@ export function LoginPage() {
                 autoComplete="current-password"
               />
             </Field>
-            {error ? <p role="alert" className="text-xs text-danger-700">{error}</p> : null}
+            {error ? (
+              <p role="alert" className="text-xs text-danger-700">
+                {error}
+              </p>
+            ) : null}
             <Button type="submit" loading={login.isPending} className="mt-1">
               Sign in
             </Button>
@@ -96,7 +99,11 @@ export function LoginPage() {
               autoComplete="current-password"
             />
           </Field>
-          {error ? <p role="alert" className="text-xs text-danger-700">{error}</p> : null}
+          {error ? (
+            <p role="alert" className="text-xs text-danger-700">
+              {error}
+            </p>
+          ) : null}
           <Button type="submit" loading={login.isPending} className="mt-1">
             Sign in
           </Button>

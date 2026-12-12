@@ -9,6 +9,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
     "check:api": "node scripts/check-api.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:icons": "node scripts/check-icons.mjs",
@@ -38,6 +40,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^26.6.6",

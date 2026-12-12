@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export interface SavedQuery {
   id: string;
@@ -46,13 +46,15 @@ const DEFAULT_QUERIES: SavedQuery[] = [
   {
     id: "slow_tools",
     name: "Slow Tool Calls",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND duration_ms >= 5000 ORDER BY duration_ms DESC",
+    query:
+      "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND duration_ms >= 5000 ORDER BY duration_ms DESC",
     createdAt: 0,
   },
   {
     id: "denied_calls",
     name: "Denied Tool Calls",
-    query: "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND action IN ('deny', 'unavailable') ORDER BY ts DESC",
+    query:
+      "SELECT * FROM audit_logs WHERE dataset = 'tool_activity' AND action IN ('deny', 'unavailable') ORDER BY ts DESC",
     createdAt: 0,
   },
   {
@@ -64,7 +66,8 @@ const DEFAULT_QUERIES: SavedQuery[] = [
   {
     id: "config_changes",
     name: "Config Changes",
-    query: "SELECT * FROM audit_logs WHERE dataset IN ('agent_change', 'policy_change', 'workspace_change', 'mcp_change', 'configuration_change') ORDER BY ts DESC",
+    query:
+      "SELECT * FROM audit_logs WHERE dataset IN ('agent_change', 'policy_change', 'workspace_change', 'mcp_change', 'configuration_change') ORDER BY ts DESC",
     createdAt: 0,
   },
   {

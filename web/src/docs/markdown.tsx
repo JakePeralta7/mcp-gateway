@@ -58,12 +58,20 @@ const components: Components = {
       );
     }
     if (resolvedHref.startsWith("#")) {
-      return <a href={resolvedHref} {...props}>{children}</a>;
+      return (
+        <a href={resolvedHref} {...props}>
+          {children}
+        </a>
+      );
     }
     // Internal docs link - filter out anchor onClick which has wrong signature for DocsLink
     const { onClick, ...restProps } = props;
     const slug = resolvedHref.replace(/^\/docs\//, "").replace(/\/$/, "");
-    return <DocsLink slug={slug === "index" ? "" : slug} {...restProps}>{children}</DocsLink>;
+    return (
+      <DocsLink slug={slug === "index" ? "" : slug} {...restProps}>
+        {children}
+      </DocsLink>
+    );
   },
 };
 

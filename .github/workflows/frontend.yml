@@ -35,6 +35,7 @@ jobs:
           npm ci
           npm test
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm build
       - run: pnpm check:api
       - run: pnpm check:docs

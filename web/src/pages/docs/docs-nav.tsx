@@ -1,9 +1,15 @@
 import { useLocation } from "@tanstack/react-router";
-import { useState } from "react";
 import { cn } from "@ui";
-import { DocsLink } from "../../docs/link";
-import { DOCS_HOME, DOCS_NAV, DOCS_SECTIONS, type DocsNavItem, type DocsNavSection } from "../../docs/nav";
 import { ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { DocsLink } from "../../docs/link";
+import {
+  DOCS_HOME,
+  DOCS_NAV,
+  DOCS_SECTIONS,
+  type DocsNavItem,
+  type DocsNavSection,
+} from "../../docs/nav";
 
 function useActiveSlug(): string {
   const { pathname } = useLocation();
@@ -84,12 +90,14 @@ export function DocsNav({
   onNavigate?: () => void;
 }) {
   const activeSlug = useActiveSlug();
-  const [openSections, setOpenSections] = useState<Set<string>>(new Set(
-    // Open sections that contain the active page
-    DOCS_SECTIONS
-      .filter((s) => s.items.some((item) => item.slug === activeSlug))
-      .map((s) => s.title)
-  ));
+  const [openSections, setOpenSections] = useState<Set<string>>(
+    new Set(
+      // Open sections that contain the active page
+      DOCS_SECTIONS.filter((s) => s.items.some((item) => item.slug === activeSlug)).map(
+        (s) => s.title,
+      ),
+    ),
+  );
 
   const toggleSection = (title: string) => {
     setOpenSections((prev) => {
@@ -102,10 +110,7 @@ export function DocsNav({
 
   if (horizontal) {
     return (
-      <nav
-        aria-label="Documentation"
-        className={cn("flex gap-1 overflow-x-auto pb-1", className)}
-      >
+      <nav aria-label="Documentation" className={cn("flex gap-1 overflow-x-auto pb-1", className)}>
         {DOCS_NAV.map((item) => (
           <NavLink
             key={item.slug || "index"}
@@ -134,7 +139,11 @@ export function DocsNav({
         const isOpen = openSections.has(section.title);
         return (
           <div key={section.title} className="space-y-1">
-            <SectionHeader section={section} isOpen={isOpen} onToggle={() => toggleSection(section.title)} />
+            <SectionHeader
+              section={section}
+              isOpen={isOpen}
+              onToggle={() => toggleSection(section.title)}
+            />
             {isOpen && (
               <div className="space-y-0.5 pl-2 border-l border-border-default/50">
                 {section.items.map((item) => (

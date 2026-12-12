@@ -5,30 +5,26 @@ import {
   lazyRouteComponent,
   Navigate,
 } from "@tanstack/react-router";
-import { RootGate } from "./components/layout/root-gate";
-import { ProtectedLayout } from "./components/layout/protected-layout";
 import { AdminLayout } from "./components/layout/admin-layout";
-import { SetupPage } from "./pages/setup/setup-page";
-import { LoginPage } from "./pages/login/login-page";
-import { DashboardPage } from "./pages/dashboard/dashboard-page";
-import { ConfiguredPage } from "./pages/mcps/configured-page";
-import { CatalogPage } from "./pages/mcps/catalog-page";
-import { McpsLayout } from "./pages/mcps/mcps-layout";
+import { ProtectedLayout } from "./components/layout/protected-layout";
+import { RootGate } from "./components/layout/root-gate";
 import { AgentsPage } from "./pages/agents/agents-page";
-import { PoliciesPage } from "./pages/policies/policies-page";
 import { AuditPage } from "./pages/audit/audit-page";
 import { CachePage } from "./pages/cache/cache-page";
-import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
-import { UsersPage } from "./pages/users/users-page";
-import { GroupsPage } from "./pages/groups/groups-page";
-import { SkillsPage } from "./pages/skills/skills-page";
-import {
-  SettingsIndexRoute,
-  SettingsLayout,
-  SettingsPage,
-} from "./pages/settings/settings-page";
-import { TrustedCAsPage } from "./pages/settings/trusted-cas-page";
+import { DashboardPage } from "./pages/dashboard/dashboard-page";
 import { DocsLayout } from "./pages/docs/docs-layout";
+import { GroupsPage } from "./pages/groups/groups-page";
+import { LoginPage } from "./pages/login/login-page";
+import { CatalogPage } from "./pages/mcps/catalog-page";
+import { ConfiguredPage } from "./pages/mcps/configured-page";
+import { McpsLayout } from "./pages/mcps/mcps-layout";
+import { PoliciesPage } from "./pages/policies/policies-page";
+import { SettingsIndexRoute, SettingsLayout, SettingsPage } from "./pages/settings/settings-page";
+import { TrustedCAsPage } from "./pages/settings/trusted-cas-page";
+import { SetupPage } from "./pages/setup/setup-page";
+import { SkillsPage } from "./pages/skills/skills-page";
+import { UsersPage } from "./pages/users/users-page";
+import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
 
 const rootRoute = createRootRoute({
   component: RootGate,
@@ -164,10 +160,7 @@ const settingsSectionRoute = createRoute({
 // Docs are lazy-loaded so the Markdown renderer and page content stay out of
 // the initial bundle; the route is public but swaps to the app shell when
 // the visitor has a session.
-const DocsPage = lazyRouteComponent(
-  () => import("./pages/docs/docs-page"),
-  "DocsPageRoute",
-);
+const DocsPage = lazyRouteComponent(() => import("./pages/docs/docs-page"), "DocsPageRoute");
 
 const docsLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -193,11 +186,7 @@ const routeTree = rootRoute.addChildren([
   docsLayoutRoute.addChildren([docsIndexRoute, docsPageRoute]),
   protectedLayoutRoute.addChildren([
     indexRoute,
-    mcpsLayoutRoute.addChildren([
-      mcpsIndexRoute,
-      mcpsCatalogRoute,
-      mcpsConfiguredRoute,
-    ]),
+    mcpsLayoutRoute.addChildren([mcpsIndexRoute, mcpsCatalogRoute, mcpsConfiguredRoute]),
     agentsRoute,
     policiesRoute,
     auditRoute,
@@ -207,11 +196,7 @@ const routeTree = rootRoute.addChildren([
       skillsRoute,
       usersRoute,
       groupsRoute,
-      settingsLayoutRoute.addChildren([
-        settingsIndexRoute,
-        settingsCARoute,
-        settingsSectionRoute,
-      ]),
+      settingsLayoutRoute.addChildren([settingsIndexRoute, settingsCARoute, settingsSectionRoute]),
     ]),
   ]),
 ]);

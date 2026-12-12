@@ -1,8 +1,8 @@
+import { Button } from "@ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useMcpCatalog, useWorkspaceRole } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { Button } from "@ui";
 import { CatalogBrowser } from "./catalog-browser";
 import { McpFormDialog } from "./mcp-form-dialog";
 

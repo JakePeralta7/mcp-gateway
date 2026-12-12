@@ -1,12 +1,10 @@
+import { Button, Dialog, Field, Input, Textarea } from "@ui";
 import { useEffect, useState } from "react";
 import { useCreateWorkspace, useUpdateWorkspace } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { Field, Input, Textarea } from "@ui";
 import { useToast } from "../../components/ui/toast";
-import { errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { errorDetail } from "../../lib/utils";
 
 export function WorkspaceFormDialog({
   open,
@@ -84,7 +82,9 @@ export function WorkspaceFormDialog({
 
         <Field
           label="Name"
-          hint={isEdit ? "Slug cannot be changed after creation." : "A slug is generated automatically."}
+          hint={
+            isEdit ? "Slug cannot be changed after creation." : "A slug is generated automatically."
+          }
         >
           <Input
             value={name}

@@ -23,7 +23,10 @@ function unquote(value: string): string {
       (value.startsWith("'") && value.endsWith("'")))
   ) {
     const quote = value[0];
-    return value.slice(1, -1).split("\\" + quote).join(quote);
+    return value
+      .slice(1, -1)
+      .split("\\" + quote)
+      .join(quote);
   }
   return value;
 }

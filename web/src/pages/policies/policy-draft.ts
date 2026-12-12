@@ -124,7 +124,7 @@ export function toPolicyInput(draft: PolicyDraft, workspaceId: number): PolicyIn
         // A wildcard HITL grant cannot be exempted per tool (the check is a
         // union), so named rows are only meaningful when it is off.
         for (const tool of p.requiresHitl ? [] : p.toolNames) {
-          if (Object.prototype.hasOwnProperty.call(p.hitlOverrides, tool)) {
+          if (Object.hasOwn(p.hitlOverrides, tool)) {
             rows.push({
               mcp_id: p.mcpId,
               tool_name: tool,

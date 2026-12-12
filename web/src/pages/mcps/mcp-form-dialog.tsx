@@ -1,15 +1,11 @@
-import { useEffect, useState } from "react";
+import { ApiErrorView, Button, Dialog, Field, Input, Select, Switch, Textarea } from "@ui";
 import { Eye, EyeOff } from "lucide-react";
-import type { McpIn, McpOut } from "../../api/types";
-import { errorDetail } from "../../lib/utils";
-import { useToast } from "../../components/ui/toast";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Input, Select, Textarea } from "@ui";
-import { Switch } from "@ui";
+import { useEffect, useState } from "react";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";
+import type { McpIn, McpOut } from "../../api/types";
+import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { errorDetail } from "../../lib/utils";
 
 function without(set: ReadonlySet<string>, key: string): Set<string> {
   const next = new Set(set);
@@ -51,7 +47,7 @@ export function McpFormDialog({
 
   const catalogEntries = Array.isArray(catalog.data)
     ? catalog.data
-    : (catalog.data as { entries?: typeof catalog.data } | undefined)?.entries ?? [];
+    : ((catalog.data as { entries?: typeof catalog.data } | undefined)?.entries ?? []);
   const preset = catalogEntries.find((item) => item.key === catalogKey);
   const redactedEnv = new Set(mcp?.redacted_env ?? []);
 
@@ -108,8 +104,7 @@ export function McpFormDialog({
         const hasValue = Boolean(envValues[v.name]?.trim());
         // A stored secret is not in envValues (the API never returns it), so it
         // still satisfies "required" until the admin marks it for clearing.
-        const storedSecret =
-          Boolean(v.secret) && redactedEnv.has(v.name) && !clearSet.has(v.name);
+        const storedSecret = Boolean(v.secret) && redactedEnv.has(v.name) && !clearSet.has(v.name);
         if (v.required && !hasValue && !storedSecret) {
           setError(`${v.name} is required.`);
           return;
@@ -223,7 +218,9 @@ export function McpFormDialog({
                 {mcp?.persistent ? "persistent" : "ephemeral"}
               </span>
             </div>
-            <p className="text-xs text-fg-faint">The catalog entry cannot be changed after creation.</p>
+            <p className="text-xs text-fg-faint">
+              The catalog entry cannot be changed after creation.
+            </p>
           </div>
         )}
 
@@ -233,7 +230,9 @@ export function McpFormDialog({
             <p className="mt-0.5">{preset.description}</p>
             <code className="mt-1 block font-mono text-fg-faint">{preset.image}</code>
             <p className="mt-1 font-mono text-fg-faint">
-              {preset.transport === "http" ? `${preset.transport} · port ${preset.container_port ?? "?"}${preset.path ? ` · ${preset.path}` : ""}` : preset.transport}
+              {preset.transport === "http"
+                ? `${preset.transport} · port ${preset.container_port ?? "?"}${preset.path ? ` · ${preset.path}` : ""}`
+                : preset.transport}
             </p>
           </div>
         ) : null}
@@ -336,7 +335,11 @@ export function McpFormDialog({
                             )
                           }
                         >
-                          {isRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          {isRevealed ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
                         </Button>
                         {clearControl}
                       </div>
@@ -348,10 +351,10 @@ export function McpFormDialog({
           </div>
         ) : null}
 
-        <label className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-fg">Enabled</span>
           <Switch aria-label="Enabled" checked={enabled} onCheckedChange={setEnabled} />
-        </label>
+        </div>
       </form>
     </Dialog>
   );

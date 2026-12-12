@@ -1,5 +1,5 @@
-import manifest from "./routes.json";
 import type { UiIconName } from "./icons";
+import manifest from "./routes.json";
 
 export interface RouteSpec {
   /** Variable name used for the route in `src/router.tsx`. */
@@ -45,9 +45,7 @@ export function visibleNavDefs(isAdmin: boolean): NavDef[] {
   const visible = (def: NavDef): NavDef | null => {
     if (def.adminOnly && !isAdmin) return null;
     const children = def.children?.map(visible).filter((child): child is NavDef => child !== null);
-    return children && children.length !== (def.children?.length ?? 0)
-      ? { ...def, children }
-      : def;
+    return children && children.length !== (def.children?.length ?? 0) ? { ...def, children } : def;
   };
   return NAV_DEFS.map(visible).filter((def): def is NavDef => def !== null);
 }

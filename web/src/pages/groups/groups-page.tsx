@@ -1,3 +1,16 @@
+import {
+  ApiErrorView,
+  Badge,
+  Button,
+  type Column,
+  DataTable,
+  Dialog,
+  EmptyState,
+  Field,
+  Input,
+  PageLayout,
+  Select,
+} from "@ui";
 import { Plus, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
 import {
@@ -11,15 +24,7 @@ import {
   useUsers,
 } from "../../api/hooks";
 import type { GroupOut, UserOut } from "../../api/types";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { EmptyState } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Input, Select } from "@ui";
-import { PageLayout } from "@ui";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { DataTable, type Column } from "@ui";
 import { useToast } from "../../components/ui/toast";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
@@ -40,7 +45,11 @@ export function GroupsPage() {
   const [newDescription, setNewDescription] = useState("");
 
   const columns: Column<GroupOut>[] = [
-    { id: "name", header: "Name", cell: (g) => <span className="font-medium text-fg">{g.name}</span> },
+    {
+      id: "name",
+      header: "Name",
+      cell: (g) => <span className="font-medium text-fg">{g.name}</span>,
+    },
     {
       id: "slug",
       header: "Slug",
@@ -87,7 +96,7 @@ export function GroupsPage() {
       }
     >
       <div className="flex flex-col gap-6">
-          <ResourceCard
+        <ResourceCard
           caption="Groups"
           countLabel={groups.isError ? "—" : countLabel(groups.data?.length ?? 0, "group")}
           columns={columns}
@@ -268,7 +277,9 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
             {
               id: "role",
               header: "Role",
-              cell: (m) => <Badge variant={m.role === "owner" ? "success" : "neutral"}>{m.role}</Badge>,
+              cell: (m) => (
+                <Badge variant={m.role === "owner" ? "success" : "neutral"}>{m.role}</Badge>
+              ),
             },
             {
               id: "actions",

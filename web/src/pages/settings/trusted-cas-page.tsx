@@ -1,8 +1,8 @@
+import { Button, type Column, EmptyState } from "@ui";
 import { Eye, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { useCreateTrustedCA, useDeleteTrustedCA, useTrustedCAs } from "../../api/hooks";
 import { getTrustedCA } from "../../api/endpoints";
-import type { TrustedCAIn, TrustedCAOut, TrustedCADetailOut } from "../../api/types";
-import { Button, EmptyState, type Column } from "@ui";
+import { useCreateTrustedCA, useDeleteTrustedCA, useTrustedCAs } from "../../api/hooks";
+import type { TrustedCADetailOut, TrustedCAIn, TrustedCAOut } from "../../api/types";
 import { ResourceManagerPage } from "../../components/ui/resource-manager";
 
 const caColumns: Column<TrustedCAOut>[] = [
@@ -41,7 +41,10 @@ export function TrustedCAsPage() {
           caption: "Trusted CA certificates",
           errorTitle: "Could not load trusted CAs",
           emptyState: (
-            <EmptyState icon={<ShieldCheck className="h-8 w-8" />} title="No trusted CAs configured" />
+            <EmptyState
+              icon={<ShieldCheck className="h-8 w-8" />}
+              title="No trusted CAs configured"
+            />
           ),
           actions: (row, { view, remove }) => (
             <div className="flex items-center gap-1">
@@ -97,8 +100,7 @@ export function TrustedCAsPage() {
               title: "Invalid file",
               detail: "File does not appear to be a PEM certificate",
             },
-            deriveName: (file, values) =>
-              values.name || file.name.replace(/\.(pem|crt|cer)$/i, ""),
+            deriveName: (file, values) => values.name || file.name.replace(/\.(pem|crt|cer)$/i, ""),
           },
           toInput: (values) => ({ name: values.name ?? "", content: values.content ?? "" }),
         },

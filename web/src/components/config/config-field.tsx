@@ -1,8 +1,6 @@
-import { Badge } from "@ui";
-import { Field, Input, Select } from "@ui";
-import { MaskedSecret } from "../ui/masked-secret";
-import { Switch } from "@ui";
+import { Badge, Field, Input, Select, Switch } from "@ui";
 import type { ConfigEntryOut } from "../../api/types";
+import { MaskedSecret } from "../ui/masked-secret";
 
 export function displayValue(value: unknown): string {
   if (value == null) return "";
@@ -36,13 +34,7 @@ interface ConfigFieldProps {
 }
 
 /** Typed editor for a single non-secret config entry. */
-export function ConfigField({
-  entry,
-  value,
-  onChange,
-  error,
-  compact = false,
-}: ConfigFieldProps) {
+export function ConfigField({ entry, value, onChange, error, compact = false }: ConfigFieldProps) {
   const id = `config-${entry.key}`;
   const hint = compact ? undefined : entry.description;
   const restartBadge = entry.restart_required ? (
@@ -84,11 +76,7 @@ export function ConfigField({
         hint={hint}
         error={error}
       >
-        <Select
-          id={id}
-          value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        >
+        <Select id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
           {(entry.choices ?? []).map((choice) => (
             <option key={choice} value={choice}>
               {choice}

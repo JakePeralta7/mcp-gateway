@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { listMyWorkspaces, listWorkspaces } from "../api/endpoints";
-import type { WorkspaceOut } from "../api/types";
 import { useMe } from "../api/hooks";
 import { QUERY_KEYS } from "../api/query-keys";
+import type { WorkspaceOut } from "../api/types";
 
 const STORAGE_KEY = "mcp-gateway:workspace";
 

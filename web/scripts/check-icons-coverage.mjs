@@ -6,7 +6,7 @@
  * reverse (every file is registered, allowed as a shared-only icon, or an
  * explicit theme variant) and that every shipped catalog key has an alias.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 

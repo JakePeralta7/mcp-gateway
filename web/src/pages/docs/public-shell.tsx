@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { BookOpen, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../components/ui/icon";
-import { useTheme, useIsDark } from "../../lib/theme";
+import { useIsDark, useTheme } from "../../lib/theme";
 
 /** Minimal chrome for anonymous visitors reading the public docs. */
 export function PublicDocsShell({ children }: { children: ReactNode }) {
@@ -25,6 +25,7 @@ export function PublicDocsShell({ children }: { children: ReactNode }) {
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={toggleTheme}
             className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
             title={dark ? "Switch to light theme" : "Switch to dark theme"}

@@ -1,18 +1,32 @@
+import {
+  ApiErrorView,
+  Button,
+  cn,
+  Dialog,
+  Field,
+  FormFooter,
+  FormSection,
+  Input,
+  RemoveButton,
+  Select,
+  Switch,
+  Textarea,
+} from "@ui";
 import { Lock, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAgents, useCreatePolicy, useMcps, useUpdatePolicy } from "../../api/hooks";
 import type { McpOut, PolicyOut } from "../../api/types";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { ApiErrorView } from "@ui";
-import { Field, Input, Select, Textarea } from "@ui";
-import { FormFooter, FormSection, RemoveButton } from "@ui";
-import { Switch } from "@ui";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
-import { cn } from "@ui";
-import { errorDetail } from "../../lib/utils";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { type IPDraft, type PermissionDraft, type PolicyDraft, toDraft, toPolicyInput, validateDraft } from "./policy-draft";
+import { errorDetail } from "../../lib/utils";
+import {
+  type IPDraft,
+  type PermissionDraft,
+  type PolicyDraft,
+  toDraft,
+  toPolicyInput,
+  validateDraft,
+} from "./policy-draft";
 
 const FORM_ID = "policy-form";
 
@@ -126,7 +140,11 @@ export function PolicyFormDialog({
                 disabled={saving}
               />
             </Field>
-            <Field label="Description" htmlFor="policy-description" hint="Describe the purpose of this policy.">
+            <Field
+              label="Description"
+              htmlFor="policy-description"
+              hint="Describe the purpose of this policy."
+            >
               <Textarea
                 id="policy-description"
                 value={draft.description}
@@ -165,7 +183,9 @@ export function PolicyFormDialog({
                   });
                 }
               }}
-              disabled={saving || !mcps.data?.length || draft.perms.length >= (mcps.data?.length ?? 0)}
+              disabled={
+                saving || !mcps.data?.length || draft.perms.length >= (mcps.data?.length ?? 0)
+              }
             >
               <Plus className="h-4 w-4" />
               Add MCP
@@ -193,15 +213,22 @@ export function PolicyFormDialog({
                   draft.perms.map((p) => p.mcpId).filter((id) => id !== perm.mcpId),
                 );
                 return (
-                  <div key={index} className="rounded-md border border-border-default bg-bg-muted p-4">
+                  <div
+                    key={index}
+                    className="rounded-md border border-border-default bg-bg-muted p-4"
+                  >
                     <div className="mb-3 flex items-end gap-2">
-                      <Field label={index === 0 ? "MCP" : ""} htmlFor={`policy-mcp-${index}`} className="flex-1">
+                      <Field
+                        label={index === 0 ? "MCP" : ""}
+                        htmlFor={`policy-mcp-${index}`}
+                        className="flex-1"
+                      >
                         <Select
                           id={`policy-mcp-${index}`}
                           value={perm.mcpId.toString()}
                           onChange={(e) =>
                             patchPerm(index, {
-                              mcpId: parseInt(e.target.value),
+                              mcpId: parseInt(e.target.value, 10),
                               toolNames: [],
                               allTools: false,
                               requiresHitl: false,
@@ -219,9 +246,7 @@ export function PolicyFormDialog({
                         </Select>
                       </Field>
                       <RemoveButton
-                        onClick={() =>
-                          patch({ perms: draft.perms.filter((_, i) => i !== index) })
-                        }
+                        onClick={() => patch({ perms: draft.perms.filter((_, i) => i !== index) })}
                         disabled={saving}
                       />
                     </div>
@@ -232,7 +257,9 @@ export function PolicyFormDialog({
                           tools={toolsFor(perm.mcpId)}
                           value={perm.toolNames}
                           allTools={perm.allTools}
-                          onChange={(toolNames, allTools) => patchPerm(index, { toolNames, allTools })}
+                          onChange={(toolNames, allTools) =>
+                            patchPerm(index, { toolNames, allTools })
+                          }
                           disabled={saving || !mcpById(perm.mcpId)}
                         />
                       </Field>
@@ -250,8 +277,8 @@ export function PolicyFormDialog({
                       </div>
                       {perm.allTools && perm.requiresHitl ? (
                         <p className="text-xs text-fg-muted">
-                          With all tools selected, every tool requires approval; per-tool
-                          exemptions are not supported.
+                          With all tools selected, every tool requires approval; per-tool exemptions
+                          are not supported.
                         </p>
                       ) : null}
                       {!perm.allTools && perm.toolNames.length > 0 ? (
@@ -262,7 +289,7 @@ export function PolicyFormDialog({
                           {perm.toolNames.map((tool) => {
                             const checked = perm.hitlOverrides[tool] ?? perm.requiresHitl;
                             return (
-                              <label
+                              <div
                                 key={tool}
                                 className="flex items-center justify-between gap-2 rounded px-1 py-1 text-sm text-fg"
                               >
@@ -277,7 +304,7 @@ export function PolicyFormDialog({
                                   }
                                   disabled={saving}
                                 />
-                              </label>
+                              </div>
                             );
                           })}
                         </div>
@@ -314,7 +341,11 @@ export function PolicyFormDialog({
               <div className="space-y-3">
                 {draft.allowedIps.map((ip, index) => (
                   <div key={index} className="flex items-end gap-2">
-                    <Field label={index === 0 ? "Label" : ""} htmlFor={`policy-ip-label-${index}`} className="flex-1">
+                    <Field
+                      label={index === 0 ? "Label" : ""}
+                      htmlFor={`policy-ip-label-${index}`}
+                      className="flex-1"
+                    >
                       <Input
                         id={`policy-ip-label-${index}`}
                         value={ip.label}
@@ -323,7 +354,11 @@ export function PolicyFormDialog({
                         disabled={saving}
                       />
                     </Field>
-                    <Field label={index === 0 ? "CIDR" : ""} htmlFor={`policy-ip-cidr-${index}`} className="flex-1">
+                    <Field
+                      label={index === 0 ? "CIDR" : ""}
+                      htmlFor={`policy-ip-cidr-${index}`}
+                      className="flex-1"
+                    >
                       <Input
                         id={`policy-ip-cidr-${index}`}
                         value={ip.cidr}

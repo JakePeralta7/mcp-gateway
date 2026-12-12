@@ -1,23 +1,18 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Card, CardBody, CardFooter, CardHeader } from "@ui";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { EmptyState, Input, Loading } from "@ui";
 import {
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Download,
-  Inbox,
-  SearchX,
-} from "lucide-react";
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardFooter,
+  CardHeader,
+  EmptyState,
+  Input,
+  Loading,
+} from "@ui";
+import { ChevronDown, ChevronRight, ChevronUp, Download, Inbox, SearchX } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { AuditEntry } from "../../api/types";
-import {
-  AUDIT_STATUS_LABELS,
-  formatDateTime,
-  formatRelative,
-  truncate,
-} from "../../lib/utils";
+import { AUDIT_STATUS_LABELS, formatDateTime, formatRelative, truncate } from "../../lib/utils";
 
 type SortKey = "ts" | "operation" | "status" | "actor_type";
 type SortDirection = "asc" | "desc";
@@ -80,8 +75,8 @@ export function ResultsTable({
     }
 
     result.sort((a, b) => {
-      let aValue: string | number = a[sortKey] ?? "";
-      let bValue: string | number = b[sortKey] ?? "";
+      const aValue: string | number = a[sortKey] ?? "";
+      const bValue: string | number = b[sortKey] ?? "";
       if (aValue < bValue) return sortDir === "asc" ? -1 : 1;
       if (aValue > bValue) return sortDir === "asc" ? 1 : -1;
       return 0;
@@ -390,17 +385,17 @@ function ExpandedRow({ entry, absoluteTime }: { entry: AuditEntry; absoluteTime:
     { label: "Operation", value: entry.operation, mono: true },
     { label: "Status", value: entry.status },
     { label: "Severity", value: entry.severity || "—" },
-    ...(entry.actor_name
-      ? [{ label: "Actor name", value: entry.actor_name }]
-      : []),
+    ...(entry.actor_name ? [{ label: "Actor name", value: entry.actor_name }] : []),
     ...(entry.actor_id ? [{ label: "Actor ID", value: entry.actor_id, mono: true }] : []),
     ...(entry.object_type
-      ? [{
-          label: "Object",
-          value: entry.object_name
-            ? `${entry.object_type}: ${entry.object_name}`
-            : entry.object_type,
-        }]
+      ? [
+          {
+            label: "Object",
+            value: entry.object_name
+              ? `${entry.object_type}: ${entry.object_name}`
+              : entry.object_type,
+          },
+        ]
       : []),
     ...(entry.mcp_name ? [{ label: "MCP", value: entry.mcp_name }] : []),
     ...(entry.tool ? [{ label: "Tool", value: entry.tool, mono: true }] : []),

@@ -21,7 +21,10 @@ function walk(dir) {
 
 function unquote(value) {
   if (value.length >= 2 && ['"', "'"].includes(value[0]) && value.endsWith(value[0])) {
-    return value.slice(1, -1).split("\\" + value[0]).join(value[0]);
+    return value
+      .slice(1, -1)
+      .split("\\" + value[0])
+      .join(value[0]);
   }
   return value;
 }
@@ -32,7 +35,9 @@ function slugOf(file) {
   return rel.endsWith("/index") ? rel.slice(0, -"/index".length) : rel;
 }
 
-const files = walk(docsRoot).filter((file) => file.endsWith(".md")).sort();
+const files = walk(docsRoot)
+  .filter((file) => file.endsWith(".md"))
+  .sort();
 const slugs = new Map();
 const orders = new Map();
 const pages = new Map();

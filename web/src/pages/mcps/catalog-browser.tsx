@@ -1,11 +1,8 @@
+import { ApiErrorView, Badge, Button, Card, CardBody, CardHeader } from "@ui";
 import { Database, Plus } from "lucide-react";
+import type { McpCatalogEntryOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";
 import { getMcpIcon } from "../../lib/mcp-icons";
-import type { McpCatalogEntryOut } from "../../api/types";
-import { Badge } from "@ui";
-import { Button } from "@ui";
-import { Card, CardBody, CardHeader } from "@ui";
-import { ApiErrorView } from "@ui";
 
 export function CatalogBrowser({
   entries,
@@ -24,9 +21,7 @@ export function CatalogBrowser({
     return (
       <Card>
         <CardHeader title="Available MCPs" />
-        <CardBody className="py-10 text-center text-sm text-fg-muted">
-          Loading catalog...
-        </CardBody>
+        <CardBody className="py-10 text-center text-sm text-fg-muted">Loading catalog...</CardBody>
       </Card>
     );
   }
@@ -68,7 +63,12 @@ export function CatalogBrowser({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5">
-                  <Icon name={getMcpIcon(entry.key)} category="mcp" size={24} className="shrink-0" />
+                  <Icon
+                    name={getMcpIcon(entry.key)}
+                    category="mcp"
+                    size={24}
+                    className="shrink-0"
+                  />
                   <div className="flex items-center gap-2">
                     <h3 className="font-medium text-fg">{entry.name}</h3>
                     {entry.persistent ? (

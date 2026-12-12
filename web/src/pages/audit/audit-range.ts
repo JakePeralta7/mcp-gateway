@@ -81,7 +81,10 @@ function splitWhere(sql: string): WhereParts {
   const cut = tailMatch && tailMatch.index > whereMatch.index ? tailMatch.index : core.length;
   const body = core.slice(bodyStart, cut).trim();
   const conditions = body
-    ? body.split(/\s+AND\s+/i).map((part) => part.trim()).filter(Boolean)
+    ? body
+        .split(/\s+AND\s+/i)
+        .map((part) => part.trim())
+        .filter(Boolean)
     : [];
 
   return {
@@ -172,9 +175,7 @@ export function normalizeQueryRows(rows: Record<string, unknown>[]): AuditEntry[
       }
     }
     const workspaceId =
-      row.workspace_id == null || row.workspace_id === ""
-        ? null
-        : Number(row.workspace_id);
+      row.workspace_id == null || row.workspace_id === "" ? null : Number(row.workspace_id);
 
     return {
       id: asString(row.id) || `row-${index}`,

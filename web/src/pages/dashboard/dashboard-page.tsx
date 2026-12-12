@@ -1,21 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { Icon } from "../../components/ui/icon";
 import {
-  useAgents,
-  useAudit,
-  useCacheStats,
-  useMcps,
-  usePolicies,
-} from "../../api/hooks";
+  ApiErrorView,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  Loading,
+  PageLayout,
+  StatCard,
+  StatusBadge,
+} from "@ui";
+import { useAgents, useAudit, useCacheStats, useMcps, usePolicies } from "../../api/hooks";
 import type { AuditEntry, McpOut } from "../../api/types";
-import { Card, CardBody, CardHeader } from "@ui";
-import { EmptyState, Loading } from "@ui";
-import { ApiErrorView } from "@ui";
-import { StatusBadge } from "@ui";
-import { StatCard } from "@ui";
-import { formatEpochSec } from "../../lib/utils";
+import { Icon } from "../../components/ui/icon";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { PageLayout } from "@ui";
+import { formatEpochSec } from "../../lib/utils";
 
 export function DashboardPage() {
   const { workspace } = useWorkspace();
@@ -23,10 +22,7 @@ export function DashboardPage() {
   const agents = useAgents(workspace?.id ?? 0);
   const policies = usePolicies(workspace?.id ?? 0);
   const cache = useCacheStats(workspace?.id);
-  const audit = useAudit(
-    { limit: 8, offset: 0, workspace_id: workspace?.id },
-    workspace != null,
-  );
+  const audit = useAudit({ limit: 8, offset: 0, workspace_id: workspace?.id }, workspace != null);
 
   const mcpRows: McpOut[] = mcps.data ?? [];
   const connected = mcpRows.filter((p: McpOut) => p.status === "connected").length;
@@ -38,7 +34,7 @@ export function DashboardPage() {
       subtitle={workspace ? `${workspace.name} overview` : "Gateway overview"}
     >
       <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <StatCard
             label="MCPs"
             value={`${connected}/${mcpRows.length}`}
@@ -155,16 +151,15 @@ export function DashboardPage() {
                     const tool = entry.tool;
                     const cached = details.cached === true;
                     return (
-                      <li key={entry.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                      <li
+                        key={entry.id}
+                        className="flex items-center justify-between gap-3 px-5 py-3"
+                      >
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-fg">
-                            {entry.summary}
-                          </p>
+                          <p className="truncate text-sm font-medium text-fg">{entry.summary}</p>
                           <p className="text-xs text-fg-muted">
                             {entry.operation}
-                            {tool ? (
-                              <span className="font-normal"> · {tool}</span>
-                            ) : null}
+                            {tool ? <span className="font-normal"> · {tool}</span> : null}
                             {cached ? " · cached" : ""}
                           </p>
                         </div>

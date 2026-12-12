@@ -1,14 +1,9 @@
+import { Button, Card, CardBody, PageLayout } from "@ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AuditEntry } from "../../api/types";
-import { PageLayout } from "@ui";
-import { Button } from "@ui";
-import { Card, CardBody } from "@ui";
 import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
+import type { AuditEntry } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { countLabel, errorDetail } from "../../lib/utils";
-import { QueryEditor } from "./query-editor";
-import { FieldDiscovery } from "./filter-sidebar";
-import { ResultsTable } from "./results-table";
 import {
   applyTimeBounds,
   buildBaseQuery,
@@ -16,9 +11,12 @@ import {
   rangeBounds,
   stripLimitOffset,
   TIME_RANGES,
-  toggleSqlCondition,
   type TimeRangeValue,
+  toggleSqlCondition,
 } from "./audit-range";
+import { FieldDiscovery } from "./filter-sidebar";
+import { QueryEditor } from "./query-editor";
+import { ResultsTable } from "./results-table";
 
 export function AuditPage() {
   const { workspace } = useWorkspace();
@@ -117,8 +115,8 @@ export function AuditPage() {
       maxWidth="xl"
     >
       <div className="flex flex-col gap-6">
-          {/* SQL editor on top */}
-          <QueryEditor
+        {/* SQL editor on top */}
+        <QueryEditor
           query={query}
           onQueryChange={setQuery}
           onExecute={runSql}
@@ -142,9 +140,7 @@ export function AuditPage() {
               items={sqlRows.slice(0, visibleCount)}
               total={sqlRows.length}
               hasNextPage={visibleCount < sqlRows.length}
-              onLoadMore={() =>
-                setVisibleCount((count) => Math.min(count + 100, sqlRows.length))
-              }
+              onLoadMore={() => setVisibleCount((count) => Math.min(count + 100, sqlRows.length))}
               isLoading={sqlMutation.isPending}
               error={sqlError}
               onRetry={runSql}

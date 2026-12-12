@@ -1,13 +1,10 @@
+import { Button, Dialog, Field, Input, Switch } from "@ui";
 import { useEffect, useState } from "react";
 import { useAuthRole, useCreateAgent, useUpdateAgent, useUsers } from "../../api/hooks";
 import type { AgentOut } from "../../api/types";
-import { errorDetail } from "../../lib/utils";
 import { useToast } from "../../components/ui/toast";
-import { Button } from "@ui";
-import { Dialog } from "@ui";
-import { Field, Input } from "@ui";
-import { Switch } from "@ui";
 import { useWorkspace } from "../../contexts/workspace-context";
+import { errorDetail } from "../../lib/utils";
 
 export function AgentFormDialog({
   open,
@@ -118,8 +115,11 @@ export function AgentFormDialog({
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-agent" />
         </Field>
         <div className="flex flex-col gap-2">
-          <label className="text-sm font-medium text-fg">Auth type</label>
+          <label htmlFor="agent-auth-type" className="text-sm font-medium text-fg">
+            Auth type
+          </label>
           <select
+            id="agent-auth-type"
             value={authType}
             onChange={(e) => setAuthType(e.target.value as "api_key" | "oidc")}
             className="rounded-md border border-border-default bg-bg-inset px-3 py-2 text-sm text-fg"
@@ -135,8 +135,11 @@ export function AgentFormDialog({
         </div>
         {authType === "oidc" && isAdmin ? (
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-fg">Owner</label>
+            <label htmlFor="agent-owner" className="text-sm font-medium text-fg">
+              Owner
+            </label>
             <select
+              id="agent-owner"
               value={ownerUserId}
               onChange={(e) => setOwnerUserId(e.target.value ? Number(e.target.value) : "")}
               className="rounded-md border border-border-default bg-bg-inset px-3 py-2 text-sm text-fg"
@@ -161,8 +164,11 @@ export function AgentFormDialog({
           </p>
         ) : null}
         <div className="flex flex-col gap-2">
-          <label className="text-sm font-medium text-fg">Tool exposure</label>
+          <label htmlFor="agent-tool-exposure" className="text-sm font-medium text-fg">
+            Tool exposure
+          </label>
           <select
+            id="agent-tool-exposure"
             value={toolExposure ?? ""}
             onChange={(e) =>
               setToolExposure(e.target.value === "" ? null : (e.target.value as "full" | "search"))
@@ -178,10 +184,10 @@ export function AgentFormDialog({
             demand. Recommended for larger tool sets.
           </p>
         </div>
-        <label className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-fg">Enabled</span>
-          <Switch checked={enabled} onCheckedChange={setEnabled} />
-        </label>
+          <Switch aria-label="Enabled" checked={enabled} onCheckedChange={setEnabled} />
+        </div>
         {error ? <p className="text-xs text-danger-700">{error}</p> : null}
       </form>
     </Dialog>

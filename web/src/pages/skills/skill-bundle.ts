@@ -39,7 +39,11 @@ function decode(manifest: string): { name: string; description: string } {
 }
 
 /** Keep the manifest's frontmatter in sync with the editable review fields. */
-export function rewriteSkillFrontmatter(manifest: string, name: string, description: string): string {
+export function rewriteSkillFrontmatter(
+  manifest: string,
+  name: string,
+  description: string,
+): string {
   const match = FRONTMATTER_PATTERN.exec(manifest);
   if (!match) return manifest;
   const lines = match[1].split(/\r?\n/);

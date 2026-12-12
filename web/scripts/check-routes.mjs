@@ -9,9 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const webRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const manifest = JSON.parse(
-  readFileSync(join(webRoot, "src", "lib", "routes.json"), "utf8"),
-);
+const manifest = JSON.parse(readFileSync(join(webRoot, "src", "lib", "routes.json"), "utf8"));
 const routerSource = readFileSync(join(webRoot, "src", "router.tsx"), "utf8");
 const layoutSource = readFileSync(
   join(webRoot, "src", "components", "layout", "gateway-app-layout.tsx"),
@@ -47,13 +45,19 @@ for (const [name, source] of declared) {
   }
   const expectedPath = spec.path;
   if (source.path !== expectedPath) {
-    errors.push(`routes.json: ${name} path ${JSON.stringify(spec.path)} != router ${JSON.stringify(source.path)}`);
+    errors.push(
+      `routes.json: ${name} path ${JSON.stringify(spec.path)} != router ${JSON.stringify(source.path)}`,
+    );
   }
   if (!source.root && source.id !== spec.id) {
-    errors.push(`routes.json: ${name} id ${JSON.stringify(spec.id)} != router ${JSON.stringify(source.id)}`);
+    errors.push(
+      `routes.json: ${name} id ${JSON.stringify(spec.id)} != router ${JSON.stringify(source.id)}`,
+    );
   }
   if (source.parent !== spec.parent && !source.root) {
-    errors.push(`routes.json: ${name} parent ${JSON.stringify(spec.parent)} != router ${JSON.stringify(source.parent)}`);
+    errors.push(
+      `routes.json: ${name} parent ${JSON.stringify(spec.parent)} != router ${JSON.stringify(source.parent)}`,
+    );
   }
 }
 for (const name of routes.keys()) {
@@ -108,14 +112,19 @@ for (const name of routes.keys()) {
 function checkNav(items) {
   for (const item of items ?? []) {
     if (!item.path || !item.label || !item.route) {
-      errors.push(`routes.json: nav entry ${JSON.stringify(item.label ?? item.path)} is incomplete`);
+      errors.push(
+        `routes.json: nav entry ${JSON.stringify(item.label ?? item.path)} is incomplete`,
+      );
     }
     if (!routes.has(item.route)) {
       errors.push(`routes.json: nav entry ${item.path} references unknown route ${item.route}`);
     }
-    if (item.path && !patterns.some((pattern) =>
-      typeof pattern === "string" ? pattern === item.path : pattern.test(item.path),
-    )) {
+    if (
+      item.path &&
+      !patterns.some((pattern) =>
+        typeof pattern === "string" ? pattern === item.path : pattern.test(item.path),
+      )
+    ) {
       errors.push(`routes.json: nav path ${item.path} has no matching route`);
     }
     if (item.dynamic && item.dynamic !== "settings-sections") {
@@ -129,7 +138,10 @@ checkNav(manifest.nav);
 if (!layoutSource.includes("visibleNavDefs")) {
   errors.push("gateway-app-layout.tsx: sidebar does not consume the route manifest");
 }
-if (!workspaceSource.includes("WORKSPACE_SCOPED_PATHS") || workspaceSource.includes("const WORKSPACE_SCOPED_PATHS =")) {
+if (
+  !workspaceSource.includes("WORKSPACE_SCOPED_PATHS") ||
+  workspaceSource.includes("const WORKSPACE_SCOPED_PATHS =")
+) {
   errors.push("workspace-routes.ts: workspace scope does not come from the route manifest");
 }
 

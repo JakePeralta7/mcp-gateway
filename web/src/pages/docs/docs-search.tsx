@@ -1,6 +1,6 @@
+import { cn, Input } from "@ui";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { cn, Input } from "@ui";
 import { DocsLink } from "../../docs/link";
 import { searchDocs } from "../../docs/search";
 

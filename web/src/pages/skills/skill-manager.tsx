@@ -1,15 +1,3 @@
-import { useState } from "react";
-import {
-  Braces,
-  ChevronDown,
-  Download,
-  KeyRound,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
-import { strToU8, zipSync } from "fflate";
 import {
   ApiErrorView,
   Badge,
@@ -17,6 +5,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  type Column,
   ConfirmDialog,
   ConflictPanel,
   CopyButton,
@@ -29,25 +18,36 @@ import {
   MenuTrigger,
   RevisionBadge,
   StatusBadge,
-  type Column,
 } from "@ui";
+import { strToU8, zipSync } from "fflate";
 import {
+  Braces,
+  ChevronDown,
+  Download,
+  KeyRound,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { useState } from "react";
+import { useWorkspaces } from "../../api/hooks";
+import {
+  type SkillCatalogEntryIn,
+  type SkillCatalogEntryOut,
+  type SkillCatalogMutationOut,
+  type SkillCatalogOut,
   useCreateSkillCatalogEntry,
   useDeleteSkillCatalogEntry,
   useReloadSkillCatalog,
   useRotateSkillCatalogToken,
   useSkillCatalog,
   useUpdateSkillCatalogEntry,
-  type SkillCatalogEntryIn,
-  type SkillCatalogEntryOut,
-  type SkillCatalogMutationOut,
-  type SkillCatalogOut,
 } from "../../api/skills";
-import { useWorkspaces } from "../../api/hooks";
-import { useWorkspace } from "../../contexts/workspace-context";
-import { useToast } from "../../components/ui/toast";
-import { errorDetail, isConflict, isNotFound, truncateMiddle } from "../../lib/utils";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
+import { useToast } from "../../components/ui/toast";
+import { useWorkspace } from "../../contexts/workspace-context";
+import { errorDetail, isConflict, isNotFound, truncateMiddle } from "../../lib/utils";
 import { SkillFormDialog } from "./skill-form-dialog";
 import { SkillImportDialog } from "./skill-import-dialog";
 
@@ -66,7 +66,6 @@ function downloadSkillZip(entry: SkillCatalogEntryOut): void {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
-
 
 interface SetupDialogState {
   label: string;
@@ -138,7 +137,11 @@ export function SkillManager() {
         await refreshCatalog();
         setEditing(null);
         setConflictNotice(null);
-        setSetupDialog({ label: catalogLabel(scope, workspaceNames), entry: null, revealed: result });
+        setSetupDialog({
+          label: catalogLabel(scope, workspaceNames),
+          entry: null,
+          revealed: result,
+        });
         toast("success", "Skill created", "Copy the catalog URL before leaving this page.");
       } else if (editing && typeof editing !== "string") {
         await update.mutateAsync({ id: editing.id, body, expectedRevision: revision });
@@ -420,7 +423,8 @@ export function SkillManager() {
                           </div>
                           <Badge variant="neutral">{item.skill_count} skills</Badge>
                         </div>
-                        <code className="mt-3 block truncate rounded-lg border border-border-default bg-bg-inset px-3 py-2 text-xs text-fg-muted"
+                        <code
+                          className="mt-3 block truncate rounded-lg border border-border-default bg-bg-inset px-3 py-2 text-xs text-fg-muted"
                           title={item.catalog_url_masked}
                         >
                           {item.catalog_url_masked}
@@ -440,11 +444,7 @@ export function SkillManager() {
                             <Braces className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                             Setup instructions
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setRotating(item)}
-                          >
+                          <Button size="sm" variant="secondary" onClick={() => setRotating(item)}>
                             <KeyRound className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                             Rotate token
                           </Button>
@@ -581,8 +581,8 @@ function OpenCodeSetupDialog({
           <li className="pl-1">
             <p className="font-medium text-fg">Copy the catalog URL</p>
             <p className="mt-1">
-              This URL includes the opaque path token. It is shown in full on create,
-              import, and catalog token rotation.
+              This URL includes the opaque path token. It is shown in full on create, import, and
+              catalog token rotation.
             </p>
             <div className="mt-2 flex items-center gap-2 rounded-lg border border-border-default bg-bg-inset px-3 py-2">
               <code className="min-w-0 flex-1 break-all font-mono text-xs text-fg">{url}</code>
@@ -602,39 +602,36 @@ function OpenCodeSetupDialog({
             <p className="mt-1">
               Use the project file at <code>.opencode/opencode.json</code> or{" "}
               <code>.opencode/opencode.jsonc</code>, or the global file at{" "}
-              <code>~/.config/opencode/opencode.json</code> /{" "}
-              <code>opencode.jsonc</code>.
+              <code>~/.config/opencode/opencode.json</code> / <code>opencode.jsonc</code>.
             </p>
           </li>
           <li className="pl-1">
             <p className="font-medium text-fg">Add the skills entry</p>
             <p className="mt-1">
-              Add this URL once. Keep the trailing slash. Adding or editing skills
-              later needs no config change; OpenCode combines <code>skills</code>{" "}
-              arrays from every config file it discovers.
+              Add this URL once. Keep the trailing slash. Adding or editing skills later needs no
+              config change; OpenCode combines <code>skills</code> arrays from every config file it
+              discovers.
             </p>
             <div className="mt-2 flex items-start gap-2 rounded-lg border border-border-default bg-bg-inset px-3 py-2">
               <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-fg">
                 {snippet}
               </pre>
-              {isRevealed ? (
-                <CopyButton value={snippet} label="OpenCode config snippet" />
-              ) : null}
+              {isRevealed ? <CopyButton value={snippet} label="OpenCode config snippet" /> : null}
             </div>
           </li>
           <li className="pl-1">
             <p className="font-medium text-fg">Restart or reload OpenCode</p>
             <p className="mt-1">
-              The next discovery fetches <code>index.json</code>, which lists every
-              enabled skill in the {label}. Content changes are detected from the
-              version, so no URL change is needed for edits.
+              The next discovery fetches <code>index.json</code>, which lists every enabled skill in
+              the {label}. Content changes are detected from the version, so no URL change is needed
+              for edits.
             </p>
           </li>
           <li className="pl-1">
             <p className="font-medium text-fg">Protect the URL</p>
             <p className="mt-1">
-              Treat the URL as a credential and use HTTPS. Rotate the catalog token
-              if it is exposed.
+              Treat the URL as a credential and use HTTPS. Rotate the catalog token if it is
+              exposed.
             </p>
           </li>
         </ol>

@@ -4,18 +4,48 @@
     { "name": "setupRoute", "parent": "rootRoute", "path": "/setup" },
     { "name": "loginRoute", "parent": "rootRoute", "path": "/login" },
     { "name": "protectedLayoutRoute", "parent": "rootRoute", "id": "protected" },
-    { "name": "indexRoute", "parent": "protectedLayoutRoute", "path": "/", "workspaceScoped": true },
-    { "name": "mcpsLayoutRoute", "parent": "protectedLayoutRoute", "path": "/mcps", "workspaceScoped": true },
+    {
+      "name": "indexRoute",
+      "parent": "protectedLayoutRoute",
+      "path": "/",
+      "workspaceScoped": true
+    },
+    {
+      "name": "mcpsLayoutRoute",
+      "parent": "protectedLayoutRoute",
+      "path": "/mcps",
+      "workspaceScoped": true
+    },
     { "name": "mcpsIndexRoute", "parent": "mcpsLayoutRoute", "path": "/" },
     { "name": "mcpsCatalogRoute", "parent": "mcpsLayoutRoute", "path": "/catalog" },
     { "name": "mcpsConfiguredRoute", "parent": "mcpsLayoutRoute", "path": "/configured" },
-    { "name": "agentsRoute", "parent": "protectedLayoutRoute", "path": "/agents", "workspaceScoped": true },
-    { "name": "policiesRoute", "parent": "protectedLayoutRoute", "path": "/policies", "workspaceScoped": true },
+    {
+      "name": "agentsRoute",
+      "parent": "protectedLayoutRoute",
+      "path": "/agents",
+      "workspaceScoped": true
+    },
+    {
+      "name": "policiesRoute",
+      "parent": "protectedLayoutRoute",
+      "path": "/policies",
+      "workspaceScoped": true
+    },
     { "name": "auditRoute", "parent": "protectedLayoutRoute", "path": "/audit" },
-    { "name": "cacheRoute", "parent": "protectedLayoutRoute", "path": "/cache", "workspaceScoped": true },
+    {
+      "name": "cacheRoute",
+      "parent": "protectedLayoutRoute",
+      "path": "/cache",
+      "workspaceScoped": true
+    },
     { "name": "workspacesRoute", "parent": "protectedLayoutRoute", "path": "/workspaces" },
     { "name": "adminLayoutRoute", "parent": "protectedLayoutRoute", "id": "admin" },
-    { "name": "skillsRoute", "parent": "adminLayoutRoute", "path": "/skills", "workspaceScoped": true },
+    {
+      "name": "skillsRoute",
+      "parent": "adminLayoutRoute",
+      "path": "/skills",
+      "workspaceScoped": true
+    },
     { "name": "usersRoute", "parent": "adminLayoutRoute", "path": "/users" },
     { "name": "groupsRoute", "parent": "adminLayoutRoute", "path": "/groups" },
     { "name": "settingsLayoutRoute", "parent": "adminLayoutRoute", "path": "/settings" },
