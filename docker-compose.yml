@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: gateway
       POSTGRES_DB: gateway
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -23,7 +23,7 @@ services:
       CLICKHOUSE_DB: gateway
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
-      - "8123:8123"
+      - "127.0.0.1:8123:8123"
     volumes:
       - chdata:/var/lib/clickhouse
     healthcheck:
@@ -40,7 +40,7 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
-      - "16686:16686"
+      - "127.0.0.1:16686:16686"
     networks:
       - mcp-gateway-net
     restart: unless-stopped
