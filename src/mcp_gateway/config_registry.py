@@ -377,7 +377,10 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "session_cookie_name", "string", "authentication", "Name of the admin session cookie."
     ),
     "session_cookie_secure": _spec(
-        "session_cookie_secure", "bool", "authentication", "Require HTTPS for the session cookie."
+        "session_cookie_secure",
+        "bool",
+        "authentication",
+        "Require HTTPS for the session cookie. Must be true when public_base_url uses HTTPS.",
     ),
     "session_ttl_hours": _spec(
         "session_ttl_hours",

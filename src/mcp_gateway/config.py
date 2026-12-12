@@ -39,6 +39,22 @@ def validate_config_snapshot(values: Mapping[str, Any]) -> None:
             return normalized[key]
         return CONFIG_SPECS[key].default
 
+    # An HTTPS public base URL with a non-Secure admin session cookie would
+    # send the session credential over plaintext-eligible requests: refuse
+    # the combination instead of merely warning. HTTP deployments (local
+    # development) keep the insecure-cookie default valid.
+    public_base_url = value("public_base_url")
+    if (
+        isinstance(public_base_url, str)
+        and public_base_url.lower().startswith("https://")
+        and not value("session_cookie_secure")
+    ):
+        raise ValueError(
+            "public_base_url uses HTTPS but session_cookie_secure is false: "
+            "the admin session cookie would not carry the Secure flag. "
+            "Set session_cookie_secure=true, or use an http:// public_base_url"
+        )
+
     if value("agent_auth_mode") == "oauth2":
         if not value("oidc_issuer_url"):
             raise ValueError("agent_auth_mode=oauth2 requires oidc_issuer_url to be set")

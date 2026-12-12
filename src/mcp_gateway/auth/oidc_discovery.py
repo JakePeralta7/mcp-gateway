@@ -70,10 +70,15 @@ class OidcDiscovery:
             self._http = httpx.AsyncClient(timeout=10.0, verify=verify)
         return self._http
 
-    async def get(self) -> OidcDiscoveryDoc:
-        """Return cached discovery data, fetching it on the first call."""
+    async def get(self, *, force: bool = False) -> OidcDiscoveryDoc:
+        """Return cached discovery data, fetching it on the first call.
+
+        ``force`` bypasses the cache (used by the JWT validator when a token
+        fails against the cached JWKS, in case the provider rotated both its
+        signing keys and the ``jwks_uri`` that serves them).
+        """
         now = time.monotonic()
-        if self._doc is not None and now - self._fetched_at < self.cache_ttl:
+        if not force and self._doc is not None and now - self._fetched_at < self.cache_ttl:
             return self._doc
 
         url = f"{self.issuer_url}/.well-known/openid-configuration"

@@ -32,6 +32,7 @@ from mcp_gateway.auth.oidc_proxy import (
 # ---------------------------------------------------------------------------
 
 _RSA_PRIVATE = RSAKey.generate_key(2048)
+_RSA_PRIVATE_ROTATED = RSAKey.generate_key(2048)
 
 _FACADE_ISSUER = "https://idp.example.com"
 
@@ -73,12 +74,15 @@ def _mint_jwt(
     roles: list[str] | None = None,
     extra: dict | None = None,
     omit: tuple[str, ...] = (),
+    kid: str | None = None,
+    key=None,
 ) -> str:
     """Build a signed JWT with Keycloak-style realm_access.
 
     ``aud=None`` drops the claim entirely; ``omit`` removes arbitrary claims
     (so fail-closed required-claim checks can be exercised); ``extra`` merges
-    over the defaults (e.g. a future ``iat``).
+    over the defaults (e.g. a future ``iat``); ``kid``/``key`` select the
+    signing key for rotation tests.
     """
     now = int(time.time())
     claims: dict = {
@@ -97,7 +101,10 @@ def _mint_jwt(
         claims.update(extra)
     for claim in omit:
         claims.pop(claim, None)
-    return encode({"alg": "RS256", "typ": "JWT"}, claims, _RSA_PRIVATE)
+    header: dict = {"alg": "RS256", "typ": "JWT"}
+    if kid is not None:
+        header["kid"] = kid
+    return encode(header, claims, key if key is not None else _RSA_PRIVATE)
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +198,174 @@ class TestJwtValidatorDiscovery:
                 await validator.validate(_mint_jwt(iss=self._ISSUER))
         finally:
             await validator.close()
+
+
+def _public_jwk(key, kid: str) -> dict:
+    public = key.as_dict(is_private=False)
+    public.update({"kid": kid, "use": "sig", "alg": "RS256"})
+    return public
+
+
+class TestJwtValidatorKeyRotation:
+    """Unknown-kid / bad-signature tokens trigger one rate-limited JWKS refetch."""
+
+    _ISSUER = "https://idp.test"
+    _JWKS_URL = f"{_ISSUER}/.well-known/jwks.json"
+
+    def _rotating_validator(self, monkeypatch: pytest.MonkeyPatch):
+        """Validator whose JWKS endpoint serves ``served['keys']`` (mutable)."""
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        served: dict[str, list[dict]] = {"keys": [_public_jwk(_RSA_PRIVATE, "key-old")]}
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            return httpx.Response(200, json=served)
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=_StaticDiscovery(issuer=self._ISSUER, jwks_uri=self._JWKS_URL),
+        )
+        return validator, served, calls
+
+    async def test_refetches_on_unknown_kid_after_rotation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        validator, served, calls = self._rotating_validator(monkeypatch)
+        try:
+            old_token = _mint_jwt(iss=self._ISSUER, kid="key-old")
+            assert (await validator.validate(old_token))["sub"] == "user-1"
+            assert calls == [self._JWKS_URL]
+
+            # Issuer rotates: the old key disappears, a new kid appears.
+            served["keys"] = [_public_jwk(_RSA_PRIVATE_ROTATED, "key-new")]
+            new_token = _mint_jwt(iss=self._ISSUER, kid="key-new", key=_RSA_PRIVATE_ROTATED)
+            assert (await validator.validate(new_token))["sub"] == "user-1"
+            assert calls == [self._JWKS_URL, self._JWKS_URL]
+        finally:
+            await validator.close()
+
+    async def test_refetches_on_signature_failure_after_rotation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        validator, served, calls = self._rotating_validator(monkeypatch)
+        try:
+            assert (
+                await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
+            )["sub"] == "user-1"
+            assert len(calls) == 1
+
+            # Same kid, new key material: signature fails against the cache.
+            served["keys"] = [_public_jwk(_RSA_PRIVATE_ROTATED, "key-old")]
+            rotated = _mint_jwt(iss=self._ISSUER, kid="key-old", key=_RSA_PRIVATE_ROTATED)
+            assert (await validator.validate(rotated))["sub"] == "user-1"
+            assert len(calls) == 2
+        finally:
+            await validator.close()
+
+    async def test_unknown_kid_spray_causes_at_most_one_refetch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        validator, _served, calls = self._rotating_validator(monkeypatch)
+        try:
+            await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
+            assert len(calls) == 1
+
+            for index in range(5):
+                sprayed = _mint_jwt(
+                    iss=self._ISSUER, kid=f"unknown-{index}", key=_RSA_PRIVATE_ROTATED
+                )
+                with pytest.raises(InvalidTokenError):
+                    await validator.validate(sprayed)
+            # Initial fetch + at most one rate-limited refetch in the window.
+            assert len(calls) == 2
+
+            # The cached keys still validate known-good tokens afterwards.
+            assert (
+                await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
+            )["sub"] == "user-1"
+            assert len(calls) == 2
+        finally:
+            await validator.close()
+
+    async def test_concurrent_unknown_kid_is_single_flight(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        validator, served, calls = self._rotating_validator(monkeypatch)
+        try:
+            await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
+            assert len(calls) == 1
+
+            served["keys"] = [_public_jwk(_RSA_PRIVATE_ROTATED, "key-new")]
+            new_token = _mint_jwt(iss=self._ISSUER, kid="key-new", key=_RSA_PRIVATE_ROTATED)
+            results = await asyncio.gather(
+                *(validator.validate(new_token) for _ in range(10))
+            )
+            assert [claims["sub"] for claims in results] == ["user-1"] * 10
+            # One shared refetch, not ten.
+            assert len(calls) == 2
+        finally:
+            await validator.close()
+
+    async def test_cache_control_max_age_shortens_effective_ttl(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"keys": [_public_jwk(_RSA_PRIVATE, "key-old")]},
+                headers={"Cache-Control": "public, max-age=120"},
+            )
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=_StaticDiscovery(issuer=self._ISSUER, jwks_uri=self._JWKS_URL),
+        )
+        try:
+            await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
+            assert validator._jwks_effective_ttl == 120
+        finally:
+            await validator.close()
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("max-age=3600", 3600),
+        ("public, max-age=60", 60),
+        ('max-age="300"', 300),
+        ("Max-Age=45", 45),
+        ("no-cache", None),
+        ("max-age=abc", None),
+        ("max-age=-5", 0),
+        ("", None),
+    ],
+)
+def test_cache_control_max_age_parsing(header: str, expected: int | None) -> None:
+    from mcp_gateway.auth.jwt_validator import _cache_control_max_age
+
+    assert _cache_control_max_age(httpx.Headers({"Cache-Control": header})) == expected
 
 
 class TestJWTValidator:

@@ -8,12 +8,13 @@ JWKS URI comes from the provider's discovery document. The gateway acts as the
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any
 
 import httpx
-from joserfc.errors import BadSignatureError
+from joserfc.errors import BadSignatureError, InvalidKeyIdError
 from joserfc.jwk import KeySet
 from joserfc.jwt import decode
 
@@ -24,6 +25,24 @@ logger = logging.getLogger(__name__)
 
 # Tolerated clock skew for exp/nbf/iat comparisons, in seconds.
 _CLAIM_LEEWAY = 60.0
+
+# Minimum interval between forced JWKS refetches triggered by a token that
+# fails against the cached keys (unknown kid or bad signature). Key rotation
+# recovers within seconds, but attacker tokens spraying unknown kids cannot
+# turn validation failures into discovery fetches more than once per window.
+_JWKS_REFETCH_MIN_INTERVAL = 30.0
+
+
+def _cache_control_max_age(headers: httpx.Headers) -> int | None:
+    """Return the ``Cache-Control: max-age`` directive, if present and valid."""
+    for directive in headers.get("cache-control", "").split(","):
+        name, separator, value = directive.partition("=")
+        if separator and name.strip().lower() == "max-age":
+            try:
+                return max(0, int(value.strip().strip('"')))
+            except ValueError:
+                return None
+    return None
 
 
 class InvalidTokenError(Exception):
@@ -66,6 +85,14 @@ class JWTValidator:
 
         self._jwks: KeySet | None = None
         self._jwks_fetched_at: float = 0.0
+        # Effective TTL for the cached JWKS: the configured TTL, shortened by
+        # a Cache-Control max-age when the issuer sends one (never extended).
+        self._jwks_effective_ttl = float(jwks_cache_ttl)
+        self._last_refetch_at: float | None = None
+        # Lazily bound to the running loop (see ConfigStore._lock_for_current_loop):
+        # validators are constructed synchronously but awaited on one loop.
+        self._fetch_lock: asyncio.Lock | None = None
+        self._fetch_lock_loop: asyncio.AbstractEventLoop | None = None
         self._http: httpx.AsyncClient | None = None
 
     async def _get_http(self) -> httpx.AsyncClient:
@@ -74,16 +101,64 @@ class JWTValidator:
             self._http = httpx.AsyncClient(timeout=10.0, verify=verify)
         return self._http
 
-    async def _fetch_jwks(self) -> KeySet:
-        """Fetch and cache the JWKS from the issuer."""
-        now = time.monotonic()
-        if self._jwks is not None and (now - self._jwks_fetched_at) < self.jwks_cache_ttl:
-            return self._jwks
+    def _get_fetch_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._fetch_lock is None or self._fetch_lock_loop is not loop:
+            self._fetch_lock = asyncio.Lock()
+            self._fetch_lock_loop = loop
+        return self._fetch_lock
 
+    def _fresh_cached_jwks(self) -> KeySet | None:
+        if self._jwks is not None and (
+            time.monotonic() - self._jwks_fetched_at
+        ) < self._jwks_effective_ttl:
+            return self._jwks
+        return None
+
+    async def _fetch_jwks(self, *, force: bool = False) -> KeySet:
+        """Return the cached JWKS, fetching it when stale or when forced.
+
+        A forced fetch (triggered by a token failing against the cached keys,
+        e.g. after the issuer rotated signing keys) is single-flight â€” all
+        concurrent callers share one fetch â€” and rate-limited to at most one
+        refetch per ``_JWKS_REFETCH_MIN_INTERVAL`` window, so unknown-kid
+        spray cannot amplify into discovery fetches. A rate-limited forced
+        call returns the cached keys unchanged; the caller retries validation
+        against them and fails closed if they still do not verify.
+        """
+        if not force:
+            cached = self._fresh_cached_jwks()
+            if cached is not None:
+                return cached
+        async with self._get_fetch_lock():
+            cached = self._fresh_cached_jwks()
+            if cached is not None and not force:
+                return cached
+            now = time.monotonic()
+            if (
+                force
+                and self._jwks is not None
+                and self._last_refetch_at is not None
+                and now - self._last_refetch_at < _JWKS_REFETCH_MIN_INTERVAL
+            ):
+                logger.debug("JWKS refetch rate-limited; keeping cached keys")
+                return self._jwks
+            if force:
+                # Stamp the attempt before fetching: a failing endpoint must
+                # not be retried on every rejected token either.
+                self._last_refetch_at = now
+            return await self._fetch_jwks_uncached(force=force)
+
+    async def _fetch_jwks_uncached(self, *, force: bool) -> KeySet:
+        """Fetch the JWKS from the issuer and replace the cached key set."""
         jwks_uri = self._jwks_uri
         if not jwks_uri:
             try:
-                jwks_uri = (await self._discovery.get()).jwks_uri
+                if force and isinstance(self._discovery, OidcDiscovery):
+                    doc = await self._discovery.get(force=True)
+                else:
+                    doc = await self._discovery.get()
+                jwks_uri = doc.jwks_uri
             except DiscoveryError as exc:
                 raise InvalidTokenError(f"Failed to load OIDC discovery: {exc}") from exc
         http = await self._get_http()
@@ -100,7 +175,13 @@ class JWTValidator:
             raise InvalidTokenError(f"Invalid JWKS data: {exc}") from exc
 
         self._jwks = key_set
-        self._jwks_fetched_at = now
+        self._jwks_fetched_at = time.monotonic()
+        max_age = _cache_control_max_age(resp.headers)
+        self._jwks_effective_ttl = (
+            float(self.jwks_cache_ttl)
+            if max_age is None
+            else min(float(self.jwks_cache_ttl), float(max_age))
+        )
         logger.debug("Fetched %d keys from JWKS endpoint", len(jwks_data.get("keys", [])))
         return key_set
 
@@ -121,8 +202,22 @@ class JWTValidator:
 
         try:
             decoded = decode(token, key_set)
-        except BadSignatureError as exc:
-            raise InvalidTokenError(f"JWT signature verification failed: {exc}") from exc
+        except (BadSignatureError, InvalidKeyIdError) as exc:
+            # The issuer may have rotated signing keys since the JWKS was
+            # cached: one rate-limited refetch, then retry verification once.
+            # A rate-limited refetch returns the cached keys unchanged, in
+            # which case there is nothing new to retry against.
+            refreshed = await self._fetch_jwks(force=True)
+            if refreshed is key_set:
+                raise InvalidTokenError(f"JWT signature verification failed: {exc}") from exc
+            try:
+                decoded = decode(token, refreshed)
+            except (BadSignatureError, InvalidKeyIdError) as retry_exc:
+                raise InvalidTokenError(
+                    f"JWT signature verification failed: {retry_exc}"
+                ) from retry_exc
+            except Exception as retry_exc:
+                raise InvalidTokenError(f"Malformed JWT: {retry_exc}") from retry_exc
         except Exception as exc:
             raise InvalidTokenError(f"Malformed JWT: {exc}") from exc
 

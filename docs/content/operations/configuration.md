@@ -44,7 +44,7 @@ see [Deployment-only keys](#deployment-only-keys-hidden-from-settings).
 | --- | --- | --- |
 | `agent_auth_mode` | `api_key` | `api_key` or `oauth2` |
 | `session_cookie_name` | `mcp_admin_session` | Admin session cookie name |
-| `session_cookie_secure` | `false` | Set `true` behind HTTPS |
+| `session_cookie_secure` | `false` | Must be `true` when `public_base_url` uses HTTPS (the combination is rejected otherwise) |
 | `session_ttl_hours` | `12` | Admin/user session lifetime |
 | `agent_key_prefix` | `mcpk_` | Prefix for generated agent API keys |
 
@@ -58,7 +58,7 @@ belongs to the AS facade, but it remains write-only.
 | `oidc_issuer_url` | *required* | Provider issuer URL |
 | `oidc_audience` | `mcp-gateway` | Expected token audience |
 | `oidc_role_claim` | `groups` | JWT claim for role mapping |
-| `oidc_jwks_cache_ttl` | `3600` | JWKS cache TTL (seconds) |
+| `oidc_jwks_cache_ttl` | `3600` | JWKS cache TTL (seconds); a `Cache-Control: max-age` from the issuer can only shorten it. A token failing against the cached keys (unknown `kid` or bad signature, e.g. after key rotation) triggers one refetch, rate-limited to at most one per 30 seconds |
 | `oidc_ssl_verify` | `true` | Verify provider TLS (set `false` for dev) |
 | `oidc_client_id` | *optional* | Enables the AS facade when set |
 | `oidc_client_secret` | *optional* | Provider client secret (write-only) |

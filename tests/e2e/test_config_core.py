@@ -212,7 +212,11 @@ def test_agent_mcp_url_uses_saved_public_base_url(client: TestClient) -> None:
     resp = client.put(
         "/api/admin/config",
         json={
-            "changes": {"public_base_url": "https://mcp.example.test/"},
+            "changes": {
+                "public_base_url": "https://mcp.example.test/",
+                # An https base URL with an insecure session cookie is rejected.
+                "session_cookie_secure": True,
+            },
             "expected_revision": revision,
         },
     )

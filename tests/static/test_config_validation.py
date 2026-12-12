@@ -138,6 +138,70 @@ def test_canonical_snapshot_validation_rejects_incomplete_oauth2(
             validate_config_snapshot(changes)
 
 
+@pytest.mark.parametrize(
+    ("changes", "valid"),
+    [
+        (
+            {
+                "public_base_url": "https://mcp.example.test",
+                "session_cookie_secure": False,
+            },
+            False,
+        ),
+        # Secure defaults to false, so an https base URL alone is rejected too.
+        ({"public_base_url": "https://mcp.example.test/"}, False),
+        (
+            {
+                "public_base_url": "https://mcp.example.test",
+                "session_cookie_secure": True,
+            },
+            True,
+        ),
+        # Local development over plain HTTP keeps the insecure default valid.
+        (
+            {
+                "public_base_url": "http://localhost:8000",
+                "session_cookie_secure": False,
+            },
+            True,
+        ),
+        ({"public_base_url": "", "session_cookie_secure": False}, True),
+        ({"session_cookie_secure": False}, True),
+    ],
+)
+def test_https_public_base_url_requires_secure_session_cookie(
+    changes: dict, valid: bool
+) -> None:
+    if valid:
+        validate_config_snapshot(changes)
+    else:
+        with pytest.raises(ValueError, match="session_cookie_secure"):
+            validate_config_snapshot(changes)
+
+
+def test_settings_enforce_secure_cookie_behind_https() -> None:
+    with pytest.raises(ValidationError, match="session_cookie_secure"):
+        Settings(
+            _env_file=None,
+            public_base_url="https://mcp.example.test",
+            session_cookie_secure=False,
+        )
+
+    https = Settings(
+        _env_file=None,
+        public_base_url="https://mcp.example.test",
+        session_cookie_secure=True,
+    )
+    assert https.session_cookie_secure is True
+
+    http = Settings(
+        _env_file=None,
+        public_base_url="http://localhost:8000",
+        session_cookie_secure=False,
+    )
+    assert http.session_cookie_secure is False
+
+
 def test_placeholder_master_key_is_rejected(tmp_path) -> None:
     path = tmp_path / "bootstrap.toml"
     path.write_text(

@@ -11,7 +11,9 @@ order: 13
 - The admin UI uses a signed session cookie (`session_cookie_name`).
 - Sessions expire after `session_ttl_hours` and are purged in the
   background.
-- Set `session_cookie_secure=true` when serving over HTTPS.
+- Set `session_cookie_secure=true` when serving over HTTPS. Configuration is
+  rejected outright when `public_base_url` uses `https://` while
+  `session_cookie_secure` is `false`.
 - The first login bootstraps the admin user; the bootstrap and login endpoints
   are rate-limited to 5 requests per 60 seconds per client.
 
