@@ -63,6 +63,12 @@ def encrypt_env_for_storage(
     Already-encrypted wrappers pass through untouched (preserve-on-omit
     merges carry them), non-secret values stay plaintext, and an empty
     secret stays ``""`` (an explicit clear, not a credential).
+
+    Our own writers only ever produce strings (API input is validated
+    ``dict[str, str]``) and exact ``{"__enc": str}`` wrappers, so any other
+    dict reaching here can only be malformed data written directly to the
+    DB. Fail closed on it, exactly as the decrypt path does, rather than
+    storing a shape no reader can interpret.
     """
     if not env:
         return {}
@@ -73,6 +79,11 @@ def encrypt_env_for_storage(
     key = _master_key() if needs_key else None
     stored: dict[str, Any] = {}
     for name, value in env.items():
+        if isinstance(value, dict) and not is_encrypted_env_value(value):
+            raise secret_crypto.SecretsError(
+                f"malformed encrypted env value for {name!r}: "
+                "expected a string or a single-key __enc wrapper"
+            )
         if key is not None and name in secret_names and isinstance(value, str) and value:
             stored[name] = {ENCRYPTED_ENV_KEY: secret_crypto.encrypt(value, key)}
         else:
@@ -86,7 +97,10 @@ def decrypt_env_from_storage(env: dict[str, Any] | None) -> dict[str, str]:
     Legacy plaintext strings pass through unchanged. Raises
     :class:`~mcp_gateway.secrets.SecretsError` if a wrapped value cannot be
     decrypted with the current master key, rather than silently handing
-    ciphertext to a container.
+    ciphertext to a container. Any other dict value (a near-shape wrapper
+    such as ``{"__enc": "x", "extra": 1}`` or ``{"__enc": 123}``) also
+    raises: detection is fail-closed, never a ``str(value)`` coercion of
+    malformed stored data into a container env.
     """
     if not env:
         return {}
@@ -99,6 +113,11 @@ def decrypt_env_from_storage(env: dict[str, Any] | None) -> dict[str, str]:
             values[name] = secret_crypto.decrypt(value[ENCRYPTED_ENV_KEY], key)
         elif isinstance(value, str):
             values[name] = value
+        elif isinstance(value, dict):
+            raise secret_crypto.SecretsError(
+                f"malformed encrypted env value for {name!r}: "
+                "expected a string or a single-key __enc wrapper"
+            )
         else:
             values[name] = str(value)
     return values

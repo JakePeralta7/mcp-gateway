@@ -15,8 +15,10 @@ from mcp_gateway.api.services import mcp_cfg
 from mcp_gateway.mcps.catalog import _load_entry_file, list_catalog
 from mcp_gateway.mcps.env_secrets import (
     decrypt_env_from_storage,
+    encrypt_env_for_storage,
     is_encrypted_env_value,
 )
+from mcp_gateway.secrets import SecretsError
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
 
 # A credential-looking name must be flagged. Kept deliberately blunt so a new
@@ -395,3 +397,40 @@ def test_legacy_plaintext_env_row_still_reads(client: TestClient) -> None:
     assert "legacy-plain-token" not in json.dumps(stored)
     assert is_encrypted_env_value(stored["FORGEJO_ACCESS_TOKEN"])
     assert _decrypted_env(mcp["id"])["FORGEJO_ACCESS_TOKEN"] == "legacy-plain-token"
+
+
+# -- malformed wrappers fail closed -------------------------------------------
+
+# Near-shape dicts that miss is_encrypted_env_value: extra keys, non-string
+# ciphertext, empty dict, wrong marker. Unreachable via the API (input is
+# validated dict[str, str]); only a direct DB write can plant these.
+MALFORMED_WRAPPERS = [
+    {"__enc": "x", "extra": 1},
+    {"__enc": 123},
+    {},
+    {"other": 1},
+]
+
+
+@pytest.mark.parametrize("value", MALFORMED_WRAPPERS)
+def test_malformed_env_wrapper_fails_closed_on_decrypt(value: Any) -> None:
+    with pytest.raises(SecretsError, match="malformed encrypted env value"):
+        decrypt_env_from_storage({"SOME_KEY": value})
+
+
+@pytest.mark.parametrize("value", MALFORMED_WRAPPERS)
+def test_malformed_env_wrapper_fails_closed_on_encrypt(value: Any) -> None:
+    with pytest.raises(SecretsError, match="malformed encrypted env value"):
+        encrypt_env_for_storage({"SOME_KEY": value}, frozenset())
+
+
+def test_exact_wrapper_and_legacy_plaintext_still_pass() -> None:
+    # Legacy plaintext strings pass through both paths untouched.
+    assert decrypt_env_from_storage({"PLAIN": "value"}) == {"PLAIN": "value"}
+    assert encrypt_env_for_storage({"PLAIN": "value"}, frozenset()) == {"PLAIN": "value"}
+    # An exact-shape wrapper is a legitimate stored value: the write path
+    # preserves it byte-for-byte (preserve-on-omit), without needing a key.
+    wrapper = {"__enc": "opaque-ciphertext"}
+    assert encrypt_env_for_storage({"SECRET": wrapper}, frozenset({"SECRET"})) == {
+        "SECRET": wrapper
+    }
