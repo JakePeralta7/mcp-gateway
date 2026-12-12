@@ -365,7 +365,8 @@ class Settings(BaseSettings):
     # previous SQLAlchemy defaults exactly (pool_size=5, max_overflow=10,
     # recycle disabled). LISTEN connections use dedicated NullPool engines in
     # the notifiers, so they never drain this pool. Restart-required: the
-    # engine is built once at import/preload time.
+    # engine is built at import and rebuilt by the app lifespan when the
+    # DB-loaded pool knobs differ.
     db_pool_size: int = 5
     db_max_overflow: int = 10
     # Seconds before a pooled connection is recycled (-1 = never, the

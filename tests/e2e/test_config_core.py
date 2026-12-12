@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -270,14 +268,11 @@ def test_concurrent_config_updates_only_one_wins(client: TestClient) -> None:
     assert store.revision == revision + 1
 
 
-async def test_config_preload_releases_loop_bound_connections(fresh_db) -> None:
-    """Import-time preload must not poison uvicorn's lifespan event loop."""
-    from mcp_gateway.db.session import engine, session_factory
-    from mcp_gateway.main import _preload_config
+def test_lifespan_owns_db_config_load(client: TestClient) -> None:
+    """The lifespan (not import/construction) loads the DB config snapshot.
 
-    assert engine is not None
-    assert session_factory is not None
-    await asyncio.to_thread(_preload_config)
-
-    async with session_factory() as db:
-        assert (await db.execute(text("SELECT 1"))).scalar_one() == 1
+    Replaces the import-time preload regression test: construction no longer
+    runs an ``asyncio.run`` preload, so the invariant is that entering the app
+    lifespan loads the store on the serving loop before requests are served.
+    """
+    assert ConfigStore.instance().loaded

@@ -358,6 +358,11 @@ class McpManager:
         await self.reconcile(mcps, owned_ids=owned_ids)
 
     async def start(self) -> None:
+        if self._started:
+            # Idempotent: a second start must not spawn a second tick task
+            # (the lifespan is the only caller today, but re-entry is cheap
+            # to guard and duplicate ticks would double lease renewal).
+            return
         await self.tick()
         await self._sweep_orphans()
         self._tick_task = asyncio.create_task(self._tick_loop())

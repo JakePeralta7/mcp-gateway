@@ -131,8 +131,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   spec. `ConfigStore` owns row-locked global revisions,
   encrypted secrets, desired vs effective snapshots, and
   `pg_notify('mcp_gateway_config', revision)` hot reload. Every mutation requires
-  `expected_revision`; a stale revision is `409`. `create_app()` preloads DB config before building
-  snapshots so restart-required values apply consistently.
+  `expected_revision`; a stale revision is `409`. Construction (`create_app`) never connects: the
+  app lifespan runs `init_db`, loads the DB config snapshot, and starts the catalog stores before
+  uvicorn accepts requests, so restart-required values are applied to `Settings` at startup.
 - Application composition and security policy are declarative: `composition.py` owns router
   inclusion/order with `MCP_FIRST` and `FRONTEND_LAST` sentinels, `catalog_registry.py` names the
   two catalog domains, `middleware/registry.py` owns middleware priorities/rate limits/metrics
@@ -209,7 +210,7 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   tombstones, so seeded entries stay deleted.
 - `mcps/catalog.py` holds the schema plus the in-process `CATALOG` snapshot; `mcps/catalog_store.py`
   owns validation, global revision/`409` conflicts, tombstones, and `pg_notify('mcp_gateway_catalog')`
-  hot reload. `create_app()` preloads the catalog before building components.
+  hot reload. The app lifespan starts the catalog stores (and preloads the catalog) before serving.
 - Rules: API keys are 2–100 lowercase letters/digits/hyphens/underscores and immutable; unknown fields
   rejected (`extra="forbid"`; read-only GET metadata accepted and ignored); a `secret` env var may not
   declare a `default`; `transport: http` requires `container_port`; env names must be unique.

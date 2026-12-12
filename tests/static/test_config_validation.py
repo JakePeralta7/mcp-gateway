@@ -46,9 +46,9 @@ def test_db_pool_defaults_match_sqlalchemy_queuepool_defaults() -> None:
 
 
 def test_pool_reconfigure_pending_tracks_settings_drift(monkeypatch: pytest.MonkeyPatch) -> None:
-    # create_app rebuilds the import-time engine after DB preload when the
-    # loaded pool knobs differ from the ones it was built with; explicit
-    # poolclass engines (tests) must never be pending.
+    # The app lifespan rebuilds the import-time engine after the DB config
+    # loads when the pool knobs differ; explicit poolclass engines (tests)
+    # must never be pending.
     from mcp_gateway.db import session as db_session_module
 
     original_engine = db_session_module.engine

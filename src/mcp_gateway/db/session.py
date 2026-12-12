@@ -15,9 +15,10 @@ from mcp_gateway.db.models import Workspace
 engine: AsyncEngine | None = None
 session_factory: async_sessionmaker[AsyncSession] | None = None
 # Pool sizing the current engine was built with ((size, overflow, recycle),
-# None when built with an explicit poolclass). create_app compares this
-# against the DB-loaded Settings after preload and rebuilds the engine when
-# they differ — the import-time engine can only see Settings defaults.
+# None when built with an explicit poolclass). The app lifespan compares this
+# against the DB-loaded Settings after the config snapshot loads and rebuilds
+# the engine when they differ: the import-time engine can only see Settings
+# defaults, and creating it does not open a connection.
 _engine_pool_values: tuple[int, int, int] | None = None
 
 
@@ -91,6 +92,10 @@ def make_listen_engine(source: object) -> AsyncEngine | None:
         return None
 
 
+# Build the process engine from the bootstrap DSN + Settings defaults. This is
+# a lazy SQLAlchemy engine: no connection is opened until first use, so
+# importing this module never touches the database. The app lifespan may
+# rebuild it once DB-loaded pool settings are known.
 configure_engine()
 
 

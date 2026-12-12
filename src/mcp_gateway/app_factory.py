@@ -64,43 +64,6 @@ async def start_catalog_stores(session_factory: Any) -> None:
         await store.start(session_factory)
 
 
-def preload_config() -> None:
-    """Load DB config before the app is built.
-
-    Startup-bound components (middleware, JWT validator, ProxySettings, runtime
-    selection) snapshot ``settings`` inside ``create_app``. Reading the
-    database here — rather than only in the lifespan — makes a restart apply
-    every ``restart_required`` change consistently across replicas.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        pass
-    else:
-        raise RuntimeError(
-            "create_app() must be called outside a running event loop so DB config can be "
-            "preloaded before startup-bound components are built"
-        )
-
-    async def _load() -> None:
-        from mcp_gateway.db.session import engine, init_db, session_factory
-
-        await init_db()
-        if session_factory is None:
-            raise RuntimeError("session_factory is not configured")
-        await ConfigStore.instance().start(session_factory)
-        await start_catalog_stores(session_factory)
-        # asyncio.run owns a temporary event loop. asyncpg pools bind their
-        # connections to it, so release them before uvicorn's lifespan loop
-        # reuses this engine; otherwise startup fails with "attached to a
-        # different loop".
-        if engine is None:
-            raise RuntimeError("engine is not configured")
-        await engine.dispose()
-
-    asyncio.run(_load())
-
-
 def build_resource_reloaders(
     *, config_store: Any, manager: McpManager | None = None
 ) -> dict[str, Callable[[int], Awaitable[None]]]:
@@ -234,7 +197,7 @@ async def _session_purge_loop(session_factory: Any) -> None:
 async def _run_retention_sweep(db: AsyncSession) -> None:
     # Retention knobs are hot-reloadable (restart_required=False): read the
     # effective DB value each sweep so a Settings change applies without a
-    # restart, falling back to the preloaded settings snapshot.
+    # restart, falling back to the startup settings snapshot.
     try:
         store = ConfigStore.instance()
     except RuntimeError:
@@ -353,20 +316,50 @@ def build_lifespan(
     engine: Any,
     init_db: Callable[[], Awaitable[None]],
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
-    """Build the gateway lifespan (startup/shutdown sequence lives here)."""
+    """Build the gateway lifespan (startup/shutdown sequence lives here).
+
+    Startup owns every database side effect: migration (``init_db``), the
+    config snapshot load (which applies DB values to the Settings singleton),
+    catalog store starts, and engine pool reconfiguration. Construction
+    (``create_app``) never connects, so importing the module is safe without a
+    reachable database; uvicorn does not accept requests until this startup
+    completes.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         assert_mcp_first_route(app)
         await init_db()
-        if session_factory is None:
+        # Locals (not the captured parameters) so pool reconfiguration below
+        # can rebind what the rest of the lifespan uses.
+        active_factory = session_factory
+        active_engine = engine
+        if active_factory is None:
             raise RuntimeError("session_factory is not configured")
 
         # Seed/load the DB-backed config snapshot. This must happen after the
         # migration so app_config/app_secrets/config_state exist.
         store = ConfigStore.instance()
-        await store.start(session_factory)
-        await start_catalog_stores(session_factory)
+        await store.start(active_factory)
+
+        # The engine was created at import from Settings defaults (only the
+        # bootstrap DSN is known then). Now that the DB snapshot is loaded,
+        # rebuild it when the pool knobs differ so they are not dead config.
+        # The rate-limit middleware keeps the construction-time factory:
+        # dispose() only closes checked-in connections, so it stays usable.
+        from mcp_gateway.db import session as db_session
+
+        if db_session.pool_reconfigure_pending():
+            previous_engine = db_session.engine
+            db_session.configure_engine()
+            if previous_engine is not None:
+                await previous_engine.dispose()
+            active_engine = db_session.engine
+            active_factory = db_session.session_factory
+            if active_factory is None:
+                raise RuntimeError("session_factory is not configured")
+
+        await start_catalog_stores(active_factory)
 
         resource_reloaders = build_resource_reloaders(
             config_store=store, manager=manager
@@ -384,19 +377,19 @@ def build_lifespan(
         }
 
         # Listen for cross-replica config/catalog changes and approval decisions (fail-open).
-        if engine is None:
+        if active_engine is None:
             raise RuntimeError("engine is not configured")
         for resource_notifier in resource_notifiers.values():
-            await resource_notifier.start(engine)
-        await notifier.start(engine)
-        await grant_notifier.start(engine)
+            await resource_notifier.start(active_engine)
+        await notifier.start(active_engine)
+        await grant_notifier.start(active_engine)
 
         # Initialise ClickHouse audit writer (fail-open: app starts even if CH is down).
         ch_writer = _init_audit_writer()
         await ch_writer.init()
         set_writer(ch_writer)
 
-        async with session_factory() as db:
+        async with active_factory() as db:
             await purge_expired_sessions(db)
             await _run_retention_sweep(db)
             # Load trusted CAs once: they feed both the gateway's own OIDC TLS
@@ -413,9 +406,9 @@ def build_lifespan(
         await manager.start()
         logger.info("manager.start() completed")
 
-        purge_task = asyncio.create_task(_session_purge_loop(session_factory))
+        purge_task = asyncio.create_task(_session_purge_loop(active_factory))
         logger.info("purge_task created")
-        retention_task = asyncio.create_task(_retention_loop(session_factory))
+        retention_task = asyncio.create_task(_retention_loop(active_factory))
         logger.info("retention_task created")
         ch_writer.start_relay_task()
         logger.info("ch_writer.start_relay_task() completed")

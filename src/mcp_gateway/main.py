@@ -20,7 +20,6 @@ from mcp_gateway.app_factory import (
     build_lifespan,
     build_mcp_starlette_app,
     make_owner_hint,
-    preload_config,
 )
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.oidc_discovery import OidcDiscovery
@@ -39,7 +38,9 @@ from mcp_gateway.telemetry import init_telemetry
 logger = logging.getLogger(__name__)
 
 # The bootstrap contract is the only out-of-band config input. Configure the
-# store once at import so API handlers always have a snapshot available.
+# store once at import so API handlers always have a snapshot available; this
+# is pure in-memory state (no database access). The database-backed snapshot is
+# loaded by the lifespan, which runs before uvicorn accepts requests.
 ConfigStore.configure(bootstrap.master_key)
 
 
@@ -50,23 +51,10 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         session_factory,
     )
 
-    # Load DB config before initialising telemetry: the OTLP exporter choice
-    # (none vs gRPC/HTTP) is decided at init time from the settings singleton.
-    preload_config()
-
-    # The import-time engine was built from Settings defaults, before the DB
-    # overlay existed. Rebuild it when the loaded pool knobs differ so a
-    # restart-required pool change actually applies; explicit-poolclass
-    # engines (tests) are left alone. Rebind the locals every component and
-    # the lifespan below capture.
-    from mcp_gateway.db import session as _db_session
-
-    if _db_session.pool_reconfigure_pending():
-        _db_session.configure_engine()
-        from mcp_gateway.db.session import engine, session_factory  # noqa: F401 - rebind
-
-    # Instrument FastAPI before its first instance is constructed. Doing this in
-    # the lifespan would miss framework auto-instrumentation entirely.
+    # No database access here: components are built from the in-process
+    # Settings snapshot so importing this module works without Postgres. The
+    # lifespan owns init_db + config/catalog loading and refreshes Settings
+    # before the server accepts requests.
     init_telemetry()
 
     if container_runtime is None:
