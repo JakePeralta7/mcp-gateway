@@ -18,7 +18,13 @@ from mcp_gateway.config import settings
 from mcp_gateway.mcps.catalog import CatalogEntryModel, load_catalog
 from mcp_gateway.mcps.catalog_store import CatalogError, validate_and_build
 from mcp_gateway.mcps.diagnostics import resolve_env
-from mcp_gateway.mcps.runtime import ContainerConfig, DockerContainerRuntime, HttpTarget
+from mcp_gateway.mcps.runtime import (
+    ContainerConfig,
+    ContainerMount,
+    ContainerVolume,
+    DockerContainerRuntime,
+    HttpTarget,
+)
 
 
 def _payload(**overrides: object) -> dict:
@@ -131,3 +137,144 @@ def test_docker_argv_cannot_leak_process_sentinel(
     assert "planted-in-process" not in argv
     assert "LEAK=${GW_SENTINEL_SECRET}" in argv
     assert "DERIVED=mine/x" in argv
+
+
+# -- image reference validation (argv injection) -----------------------------
+#
+# The image lands in `docker run` argv with no `--` separator, so a leading
+# dash would be parsed as a CLI flag. Both the runtime config and the catalog
+# model must reject anything that is not a well-formed image reference.
+
+_DIGEST64 = "0123456789abcdef" * 4
+_SHIPPED_IMAGES = sorted({e.image for e in load_catalog().values()})
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "--volume=/:/host",
+        "--privileged",
+        "-x",
+        "alpine latest",
+        "alpine:",
+        "ghcr.io/x/y@sha256:nothex",
+        "/absolute/path",
+        "UPPER/img",
+    ],
+)
+def test_image_rejected_by_runtime_config(image: str) -> None:
+    with pytest.raises(ValidationError, match="image"):
+        ContainerConfig(image=image)
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "--volume=/:/host",
+        "--privileged",
+        "-x",
+        "alpine latest",
+        "alpine:",
+        "ghcr.io/x/y@sha256:nothex",
+        "/absolute/path",
+        "UPPER/img",
+    ],
+)
+def test_image_rejected_by_catalog_model(image: str) -> None:
+    with pytest.raises(ValidationError, match="image"):
+        CatalogEntryModel.model_validate(_payload(image=image))
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        f"ghcr.io/x/y@sha256:{_DIGEST64}",
+        "localhost:5000/y:1",
+        "alpine",
+        "alpine:3.19",
+        "mcp/duckduckgo",
+        "example/test:latest",
+    ],
+)
+def test_image_accepted(image: str) -> None:
+    assert ContainerConfig(image=image).image == image
+    assert CatalogEntryModel.model_validate(_payload(image=image)).image == image
+
+
+@pytest.mark.parametrize("image", _SHIPPED_IMAGES)
+def test_every_shipped_catalog_image_is_valid(image: str) -> None:
+    # Ground truth: whatever the shipped YAML carries must stay valid.
+    assert ContainerConfig(image=image).image == image
+    assert CatalogEntryModel.model_validate(_payload(image=image)).image == image
+
+
+# -- data_path / mount / volume path validation ------------------------------
+#
+# These values are interpolated into `--mount type=...,source=...,target=...`,
+# so a comma would inject extra mount-spec fields. Paths must be absolute.
+
+
+@pytest.mark.parametrize(
+    "data_path",
+    ["/data,x", "relative/data", "data", "/data with space", "/data\tx", ""],
+)
+def test_catalog_rejects_bad_data_path(data_path: str) -> None:
+    with pytest.raises(ValidationError, match="data_path"):
+        CatalogEntryModel.model_validate(_payload(data_path=data_path))
+
+
+@pytest.mark.parametrize("data_path", [None, "/data", "/var/www/html/data"])
+def test_catalog_accepts_good_data_path(data_path: str | None) -> None:
+    assert CatalogEntryModel.model_validate(_payload(data_path=data_path)).data_path == data_path
+
+
+def test_shipped_data_paths_are_absolute() -> None:
+    for entry in load_catalog().values():
+        if entry.data_path is not None:
+            assert entry.data_path.startswith("/"), entry.key
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"host": "relative/path", "container": "/data"},
+        {"host": "/host/path", "container": "relative"},
+        {"host": "/host,x", "container": "/data"},
+        {"host": "/host/path", "container": "/data,x"},
+        {"host": "/host path", "container": "/data"},
+    ],
+)
+def test_container_mount_rejects_bad_paths(kwargs: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="mount"):
+        ContainerMount(**kwargs)
+
+
+def test_container_mount_accepts_absolute_paths() -> None:
+    mount = ContainerMount(host="/host/path", container="/data")
+    assert mount.host == "/host/path"
+    assert mount.container == "/data"
+    # Bind sources come from the host filesystem, so a Windows drive path is
+    # absolute too (the gateway may drive a Windows Docker daemon).
+    win = ContainerMount(host=r"C:\certs\ca.pem", container="/etc/ca.pem")
+    assert win.host == r"C:\certs\ca.pem"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"name": "vol,x", "container": "/data"},
+        {"name": "-leading-dash", "container": "/data"},
+        {"name": "vol name", "container": "/data"},
+        {"name": "good-name", "container": "relative"},
+        {"name": "good-name", "container": "/data,x"},
+    ],
+)
+def test_container_volume_rejects_bad_fields(kwargs: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="volume"):
+        ContainerVolume(**kwargs)
+
+
+def test_container_volume_accepts_named_volume() -> None:
+    vol = ContainerVolume(name="mcp-gw-ws-x-data", container="/data")
+    assert vol.name == "mcp-gw-ws-x-data"
+    assert vol.container == "/data"

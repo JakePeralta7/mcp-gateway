@@ -23,7 +23,11 @@ from .base import (
     PullPolicy,
     env_file_paths,
     runs_in_container,
+    validate_absolute_path,
     validate_env_vars,
+    validate_host_path,
+    validate_image_ref,
+    validate_volume_name,
 )
 from .docker import CliContainerRuntime, DockerContainerRuntime, RuntimeProfile
 from .factory import create_runtime, get_runtime
@@ -45,7 +49,11 @@ __all__ = [
     "ContainerStartFailed",
     "env_file_paths",
     "runs_in_container",
+    "validate_absolute_path",
     "validate_env_vars",
+    "validate_host_path",
+    "validate_image_ref",
+    "validate_volume_name",
     "CliContainerRuntime",
     "RuntimeProfile",
     "DockerContainerRuntime",

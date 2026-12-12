@@ -28,7 +28,12 @@ from pydantic import (
 )
 
 from mcp_gateway.config import settings
-from mcp_gateway.mcps.runtime import ContainerConfig, HttpTarget
+from mcp_gateway.mcps.runtime import (
+    ContainerConfig,
+    HttpTarget,
+    validate_absolute_path,
+    validate_image_ref,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +148,23 @@ class _EntryModel(BaseModel):
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str] = {}
+
+    @field_validator("image")
+    @classmethod
+    def _image_valid(cls, v: str) -> str:
+        # Mirror of ContainerConfig's check (shared helper): the image is
+        # appended to the container CLI argv with no `--` separator, so a
+        # leading-dash or otherwise malformed reference must never be stored.
+        return validate_image_ref(v)
+
+    @field_validator("data_path")
+    @classmethod
+    def _data_path_valid(cls, v: str | None) -> str | None:
+        # data_path becomes the target of `--mount type=volume,...` at launch;
+        # require an absolute path with no commas (mount-spec injection).
+        if v is None:
+            return None
+        return validate_absolute_path(v, label="data_path")
 
     @field_validator("network")
     @classmethod

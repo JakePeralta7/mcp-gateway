@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +60,135 @@ def validate_env_vars(env: dict[str, str]) -> None:
             raise ValueError(f"env key/value contains NUL byte for key {key}")
 
 
+# --- image reference & mount path validation -------------------------------
+#
+# ``ContainerConfig.image`` is appended to the ``docker/podman run`` argv with
+# no ``--`` separator, and mount/volume fields are interpolated into the
+# ``--mount type=...,source=...,target=...`` mini-language. Without validation
+# there, a catalog entry carrying e.g. ``image="--volume=/:/host"`` would be
+# parsed by the CLI as flags, and a comma in a path would inject extra mount
+# fields. These helpers are the single implementation shared by the runtime
+# models here and the catalog model (``CatalogEntryModel``), so every write
+# path (shipped YAML, admin API, catalog store, DB row reload, stored
+# launch-config snapshots) enforces the same rules.
+
+_IMAGE_COMPONENT_RE = re.compile(r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*")
+_IMAGE_TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_IMAGE_DIGEST_RE = re.compile(r"([A-Za-z0-9]+(?:[.+_+-][A-Za-z0-9]+)*):([0-9a-fA-F]+)")
+_REGISTRY_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
+_VOLUME_NAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+_WINDOWS_DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
+# Hex length per well-known digest algorithm; other algorithms need >= 32.
+_DIGEST_HEX_LENGTHS = {"sha256": 64, "sha512": 128}
+
+
+def _has_forbidden_chars(v: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v)
+
+
+def _validate_registry(component: str, label: str) -> None:
+    host, sep, port = component.partition(":")
+    if sep and (not port.isdigit() or not 1 <= int(port) <= 65535):
+        raise ValueError(f"{label} has an invalid registry port: {component!r}")
+    if any(not _REGISTRY_LABEL_RE.fullmatch(part) for part in host.split(".")):
+        raise ValueError(f"{label} has an invalid registry host: {component!r}")
+
+
+def validate_image_ref(value: str) -> str:
+    """Validate a container image reference: ``[registry/]name[:tag][@digest]``.
+
+    Rejects anything a ``docker run`` argv could misparse — above all a
+    leading ``-`` (flag injection) — plus whitespace/control characters and
+    anything outside the Docker reference grammar. Repository components are
+    lowercase per the distribution spec; the daemon rejects uppercase names
+    anyway, so refusing them here fails earlier with a clearer error.
+    """
+    label = "image reference"
+    v = value.strip()
+    if not v:
+        raise ValueError("image must be a non-empty container image reference")
+    if v.startswith("-"):
+        raise ValueError(f"{label} must not start with '-': {value!r}")
+    if _has_forbidden_chars(v):
+        raise ValueError(f"{label} must not contain whitespace or control characters: {value!r}")
+
+    name_part = v
+    if "@" in v:
+        name_part, _, digest = v.partition("@")
+        if "@" in digest:
+            raise ValueError(f"{label} has multiple '@' separators: {value!r}")
+        match = _IMAGE_DIGEST_RE.fullmatch(digest)
+        if match is None:
+            raise ValueError(f"{label} has an invalid digest: {value!r}")
+        algo, hex_digest = match.groups()
+        expected = _DIGEST_HEX_LENGTHS.get(algo.lower())
+        if expected is not None and len(hex_digest) != expected:
+            raise ValueError(f"{label} digest for {algo} must be {expected} hex chars: {value!r}")
+        if expected is None and len(hex_digest) < 32:
+            raise ValueError(f"{label} digest is too short: {value!r}")
+
+    # A tag is a colon after the last slash; a colon before it belongs to a
+    # registry port (``localhost:5000/y:1``).
+    colon = name_part.rfind(":")
+    if colon > name_part.rfind("/"):
+        tag = name_part[colon + 1 :]
+        name_part = name_part[:colon]
+        if _IMAGE_TAG_RE.fullmatch(tag) is None:
+            raise ValueError(f"{label} has an invalid tag: {value!r}")
+
+    components = name_part.split("/")
+    if any(not component for component in components):
+        raise ValueError(f"{label} has an empty path component: {value!r}")
+    first, rest = components[0], components[1:]
+    if rest and ("." in first or ":" in first or first == "localhost"):
+        _validate_registry(first, label)
+        path_components = rest
+    else:
+        path_components = components
+    if any(_IMAGE_COMPONENT_RE.fullmatch(c) is None for c in path_components):
+        raise ValueError(f"{label} has an invalid repository component: {value!r}")
+    return v
+
+
+def validate_absolute_path(value: str, *, label: str) -> str:
+    """Require an absolute POSIX path with no commas, whitespace, or controls.
+
+    Commas would inject fields into ``--mount type=...,source=...,target=...``.
+    """
+    v = value.strip()
+    if not v.startswith("/") or "," in v or _has_forbidden_chars(v):
+        raise ValueError(
+            f"{label} must be an absolute path without commas, whitespace or "
+            f"control characters: {value!r}"
+        )
+    return v
+
+
+def validate_host_path(value: str, *, label: str) -> str:
+    """Like :func:`validate_absolute_path`, but a bind-mount source may also be
+    a Windows drive path (``C:\\...``) when the daemon lives on a Windows host.
+    """
+    v = value.strip()
+    if not (v.startswith("/") or _WINDOWS_DRIVE_RE.match(v)) or "," in v or _has_forbidden_chars(v):
+        raise ValueError(
+            f"{label} must be an absolute path without commas, whitespace or "
+            f"control characters: {value!r}"
+        )
+    return v
+
+
+def validate_volume_name(value: str) -> str:
+    """Require a Docker named-volume name (no separators, commas, or dashes
+    in the leading position that a CLI could misparse)."""
+    v = value.strip()
+    if _VOLUME_NAME_RE.fullmatch(v) is None:
+        raise ValueError(
+            f"volume name must start with a letter or digit and contain only "
+            f"letters, digits, '.', '_' or '-': {value!r}"
+        )
+    return v
+
+
 PullPolicy = Literal["missing", "always", "never"]
 
 
@@ -92,13 +222,15 @@ class ContainerMount(BaseModel):
     container: str
     ro: bool = False
 
-    @field_validator("host", "container")
+    @field_validator("host")
     @classmethod
-    def _non_empty(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("mount paths must not be empty")
-        return v
+    def _host_valid(cls, v: str) -> str:
+        return validate_host_path(v, label="mount host path")
+
+    @field_validator("container")
+    @classmethod
+    def _container_valid(cls, v: str) -> str:
+        return validate_absolute_path(v, label="mount container path")
 
 
 class ContainerVolume(BaseModel):
@@ -108,13 +240,15 @@ class ContainerVolume(BaseModel):
     container: str
     ro: bool = False
 
-    @field_validator("name", "container")
+    @field_validator("name")
     @classmethod
-    def _non_empty(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("volume paths must not be empty")
-        return v
+    def _name_valid(cls, v: str) -> str:
+        return validate_volume_name(v)
+
+    @field_validator("container")
+    @classmethod
+    def _container_valid(cls, v: str) -> str:
+        return validate_absolute_path(v, label="volume container path")
 
 
 class HttpTarget(BaseModel):
@@ -164,10 +298,7 @@ class ContainerConfig(BaseModel):
     @field_validator("image")
     @classmethod
     def _image_valid(cls, v: str) -> str:
-        v = v.strip()
-        if not v or any(ch.isspace() for ch in v):
-            raise ValueError("image must be a non-empty container image reference")
-        return v
+        return validate_image_ref(v)
 
     @field_validator("network")
     @classmethod
