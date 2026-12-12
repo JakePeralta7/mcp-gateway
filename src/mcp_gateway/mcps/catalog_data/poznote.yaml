@@ -1,8 +1,10 @@
 key: poznote
 name: Poznote
 description: "Note management for a Poznote instance: search, read and write notes, tasks, folders, tags and reminders."
-# ContainerConfig.image_ref() tolerates a tag in the image.
-image: ghcr.io/timothepoznanski/poznote-mcp:latest
+# ContainerConfig.image_ref() tolerates a tag in the image. Digest-pinned:
+# high-privilege (note read/write with a service token) MCPs must not float
+# on :latest (supply-chain policy; digest fetched live at pin time).
+image: ghcr.io/timothepoznanski/poznote-mcp:latest@sha256:2205b17fc4cb6d723b4adaeded31e4b3bf5b7f65d67986944b0a9d69c2d99e41
 # The image's default CMD starts an HTTP MCP server; the gateway dials it over
 # Streamable HTTP instead of wiring up stdio pipes.
 transport: http

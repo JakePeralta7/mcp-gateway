@@ -47,6 +47,7 @@ from mcp_gateway.mcps.runtime import (
     runs_in_container,
 )
 from mcp_gateway.metrics import record_mcp_phase
+from mcp_gateway.security.http_response_limit import CappedAsyncTransport
 
 _BUILTIN_NETWORKS = ("none", "bridge", "host")
 _ADDRESS_MODES = ("auto", "network", "published")
@@ -335,6 +336,9 @@ class HttpMcpConnection(McpConnection):
         verify: str | bool = True
         if self.ca_bundle_path and Path(self.ca_bundle_path).is_file():
             verify = self.ca_bundle_path
+        # The transport caps *decoded* response bytes: an MCP HTTP server
+        # (or a MITM) cannot memory-bomb the gateway with a compressed
+        # payload that expands without bound. See security/http_response_limit.
         return httpx.AsyncClient(
             follow_redirects=True,
             timeout=httpx.Timeout(
@@ -342,7 +346,7 @@ class HttpMcpConnection(McpConnection):
                 read=settings.mcp_http_sse_read_timeout_seconds,
             ),
             headers=headers or None,
-            verify=verify,
+            transport=CappedAsyncTransport(httpx.AsyncHTTPTransport(verify=verify)),
         )
 
     async def _wait_for_endpoint(self, endpoint: str) -> None:

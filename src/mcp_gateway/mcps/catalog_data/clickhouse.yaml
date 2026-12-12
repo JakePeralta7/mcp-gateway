@@ -1,7 +1,9 @@
 key: clickhouse
 name: ClickHouse
 description: "ClickHouse SQL access with per-call database selection: list databases/tables, describe tables, and run arbitrary SQL."
-image: ghcr.io/jakeperalta7/clickhouse-mcp:latest
+# Digest-pinned: high-privilege (arbitrary SQL) MCPs must not float on
+# :latest (supply-chain policy; digest fetched live at pin time).
+image: ghcr.io/jakeperalta7/clickhouse-mcp:latest@sha256:4f4266cd441d03a9b2b1b531f1591044e4760ef0f8f83f5837be5be861b2fff5
 # Opts into the gateway network: CLICKHOUSE_HOST is an operator-configured
 # server (LAN, host-published, or remote), unreachable with none.
 network: mcp-gateway-net

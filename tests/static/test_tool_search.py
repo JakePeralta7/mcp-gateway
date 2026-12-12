@@ -129,6 +129,32 @@ def test_fastmcp_private_api_contract() -> None:
     assert isinstance(idx.query("d", 5), list)
 
 
+def test_fastmcp_server_surface_contract() -> None:
+    """Guard the FastMCP surface main.py/thumb_search rely on (see main.py:210).
+
+    - A FastMCP instance exposes a writable ``_mcp_server`` attribute (the
+      gateway swaps in its own low-level server).
+    - ``http_app()`` accepts ``stateless_http`` and ``transport`` kwargs.
+    - The search transforms' ``_search`` is a coroutine (awaited by
+      ``ToolSearcher.search``).
+    """
+
+    from fastmcp import FastMCP
+
+    server = FastMCP("contract-test")
+    assert hasattr(server, "_mcp_server")
+    sentinel = object()
+    server._mcp_server = sentinel  # type: ignore[assignment]
+    assert server._mcp_server is sentinel
+
+    params = inspect.signature(server.http_app).parameters
+    assert "stateless_http" in params
+    assert "transport" in params
+
+    for transform in (BM25SearchTransform(), RegexSearchTransform()):
+        assert inspect.iscoroutinefunction(transform._search)
+
+
 def test_cacheable_only_readonly_or_idempotent_annotations() -> None:
     """SDK 2 uses snake_case fields; catalog/wire keys stay camelCase.
 

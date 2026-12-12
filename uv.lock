@@ -791,19 +791,19 @@ wheels = [
 
 [[package]]
 name = "fastmcp"
-version = "4.2.4"
+version = "4.2.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastmcp-slim", extra = ["client", "server"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/af/1d/dde86c523e3242e7d143e75478dc1604046da57665cf615f58d197e529f2/fastmcp-4.2.4.tar.gz", hash = "sha256:9039b0eb7cde12353ae60396015e9bf8bedd278ed7b6196ee4a8eb4b63d84b06", size = 41568706, upload-time = "2026-11-21T05:29:57.495Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/79/c84a50b782f4a8ad680f5ae4a26fb0db7e846d111dde663b028b12d4f45e/fastmcp-4.2.9.tar.gz", hash = "sha256:9562b4c763a40ec08b9d38a05957062b5c33ec8616fb2935c3ba1650a4741774", size = 42140165, upload-time = "2026-12-12T00:19:33.37Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ab/ee/c3b56ee38fbdcfc82976e3cbeaf9b9f70ac3ab03375532447386e4bb9066/fastmcp-4.2.4-py3-none-any.whl", hash = "sha256:fddc1fe906ad0c202862469ecc5b8bf69dbc81a1ea8141112399c72449527cd4", size = 8248, upload-time = "2026-11-21T05:29:54.96Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/dc/115a27691b95f23fc5eafbc26cbd805570f14c50476480daa8d1d863cb98/fastmcp-4.2.9-py3-none-any.whl", hash = "sha256:97cf622fd6a874cabc6e12084ce27d2393f18be254441c00cb2029173e010592", size = 8268, upload-time = "2026-12-12T00:19:31.292Z" },
 ]
 
 [[package]]
 name = "fastmcp-slim"
-version = "4.2.4"
+version = "4.2.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mcp-types" },
@@ -814,24 +814,23 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/a6/bcea2e1e7ca3e60030e6f23170e5013feb9b6c6a9f541316b8596b4eeb8a/fastmcp_slim-4.2.4.tar.gz", hash = "sha256:2aa508dace0e5d9176fe116077cdbf22a18c62f97ddd1decf5625b9f4faf55df", size = 812850, upload-time = "2026-11-21T05:28:25.868Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/30/4d07af1314109bbfc6c40f18875bd88ec274d69e13c64f7bc2c854779320/fastmcp_slim-4.2.9.tar.gz", hash = "sha256:4f2ba0a526170c602d748171ba364256e471c4a28ca7b6935cb7cd5802a5c6ba", size = 853565, upload-time = "2026-12-12T00:17:42.605Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/09/d0/186f85d2ab0c22c9a565faebfefa9d9294afbb114eee31e98b44d21725ae/fastmcp_slim-4.2.4-py3-none-any.whl", hash = "sha256:d8c4ecad3b7ad6cb4c0a26c0d05c66af74033753d39601bee5290a10cf102a24", size = 1000669, upload-time = "2026-11-21T05:28:24.188Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/ac/e5e79387d41e5c5ff38219f49774f2e66df446edc7bbecdca31f4e9648ab/fastmcp_slim-4.2.9-py3-none-any.whl", hash = "sha256:7c81ff1d128a34d869b904d2533a892f002342f93ad86826f6b1c124c16fb5ac", size = 1045663, upload-time = "2026-12-12T00:17:41.195Z" },
 ]
 
 [package.optional-dependencies]
 client = [
-    { name = "authlib" },
     { name = "beartype", marker = "python_full_version >= '3.15'" },
     { name = "exceptiongroup" },
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 server = [
-    { name = "authlib" },
     { name = "beartype", marker = "python_full_version >= '3.15'" },
     { name = "certifi" },
     { name = "cyclopts" },
@@ -1428,6 +1427,7 @@ dependencies = [
     { name = "fastmcp" },
     { name = "httpx" },
     { name = "joserfc" },
+    { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
     { name = "opentelemetry-exporter-prometheus" },
@@ -1455,39 +1455,40 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", specifier = ">=3.14.5" },
-    { name = "alembic", specifier = ">=1.20.1" },
-    { name = "argon2-cffi", specifier = ">=25.1.0" },
-    { name = "asyncpg", specifier = ">=0.32.0" },
-    { name = "authlib", specifier = ">=1.9.10" },
-    { name = "clickhouse-connect", specifier = ">=1.13.0" },
-    { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "aiohttp", specifier = ">=3.14.5,<4" },
+    { name = "alembic", specifier = ">=1.20.1,<2" },
+    { name = "argon2-cffi", specifier = ">=25.1.0,<26" },
+    { name = "asyncpg", specifier = ">=0.32.0,<1" },
+    { name = "authlib", specifier = ">=1.9.10,<2" },
+    { name = "clickhouse-connect", specifier = ">=1.13.0,<2" },
+    { name = "fastapi", specifier = ">=0.165.0,<1" },
     { name = "fastmcp", specifier = ">=4.2.4,<5" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "joserfc", specifier = ">=1.8.0" },
-    { name = "opentelemetry-api", specifier = ">=1.45.2" },
-    { name = "opentelemetry-exporter-otlp", specifier = ">=1.45.2" },
-    { name = "opentelemetry-exporter-prometheus", specifier = ">=0.66b2" },
-    { name = "opentelemetry-instrumentation-asyncio", specifier = ">=0.66b2" },
-    { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.66b2" },
-    { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.66b2" },
-    { name = "opentelemetry-instrumentation-logging", specifier = ">=0.66b2" },
-    { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.66b2" },
-    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
-    { name = "prometheus-client", specifier = ">=0.26.0" },
-    { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
-    { name = "websockets", specifier = ">=17.4" },
+    { name = "httpx", specifier = ">=0.28.1,<1" },
+    { name = "joserfc", specifier = ">=1.8.0,<2" },
+    { name = "mcp", specifier = ">=2.3.0,<3" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2,<2" },
+    { name = "opentelemetry-exporter-otlp", specifier = ">=1.45.2,<2" },
+    { name = "opentelemetry-exporter-prometheus", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-instrumentation-asyncio", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-instrumentation-logging", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.66b2,<1" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2,<2" },
+    { name = "prometheus-client", specifier = ">=0.26.0,<1" },
+    { name = "pydantic-settings", specifier = ">=2.16.3,<3" },
+    { name = "pyyaml", specifier = ">=6.0.4,<7" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<3" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0,<1" },
+    { name = "websockets", specifier = ">=17.4,<18" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "mypy", specifier = ">=2.4" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "mypy", specifier = ">=2.4,<3" },
+    { name = "pytest", specifier = ">=9.2.0,<10" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0,<2" },
+    { name = "ruff", specifier = ">=0.17.6,<1" },
 ]
 
 [[package]]

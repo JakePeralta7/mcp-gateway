@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- Stage 1: build the admin frontend (web/dist) ----
-FROM node:26.13.0-slim AS frontend
+FROM node:26.13.0-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS frontend
 
 WORKDIR /build/web
 
@@ -17,7 +17,7 @@ COPY docs/content /build/docs/content
 RUN pnpm build
 
 # ---- Stage 2: runtime ----
-FROM python:3.15.2-slim AS runtime
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -27,8 +27,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
-COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /uvx /bin/
+# Docker CLI pinned to an explicit version + digest (was floating docker:cli).
+# Keep the CLI version in step with the supported daemon version.
+COPY --from=docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 /usr/local/bin/docker /usr/local/bin/docker
 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project

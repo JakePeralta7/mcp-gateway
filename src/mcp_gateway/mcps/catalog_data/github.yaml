@@ -2,8 +2,14 @@ key: github
 name: GitHub
 description: "GitHub API access: issues, PRs, repos, and more."
 # Docker's packaged GitHub server (archived upstream; the official standalone
-# image is ghcr.io/github/github-mcp-server). Kept as-is deliberately.
-image: mcp/github
+# image is ghcr.io/github/github-mcp-server). Digest-pinned supply-chain
+# freeze (2026-12). The ghcr replacement was evaluated live: it starts and
+# initializes fine (v2.3.0, 46 tools) but renames/removes 9 of the 26 tool
+# names (create_issue -> issue_write, get_pull_request* -> pull_request_read,
+# update_pull_request dropped), which would silently break name-keyed
+# RBAC/HITL policies. Keep mcp/github, digest-pinned, until that rename is
+# migrated deliberately.
+image: mcp/github:latest@sha256:89fd71b6f2dd098de0d7517c1899b7fe90590d3193e253991d61a800b041bfd4
 # Opts into the gateway network: the GitHub API (api.github.com) needs egress.
 network: mcp-gateway-net
 # No default readOnlyHint: this server mixes read-only tools (get_*, list_*,

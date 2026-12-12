@@ -4,40 +4,53 @@ version = "0.1.0"
 description = "Centralized proxy between AI agents and downstream MCP tools with RBAC, audit, and an admin UI."
 requires-python = ">=3.14"
 license = { text = "MIT" }
+# Direct dependencies carry <next-major caps so a surprise major release
+# cannot enter the lock silently; raising a cap is a deliberate change.
+# (For 0.x packages the cap is <1, the next major boundary.)
 dependencies = [
-    "fastapi>=0.165.0",
-    "uvicorn[standard]>=0.54.0",
+    "fastapi>=0.165.0,<1",
+    "uvicorn[standard]>=0.54.0,<1",
+    # fastmcp is capped <5 because the gateway relies on its private APIs
+    # (FastMCP._mcp_server swap in main.py, http_app kwargs, search-transform
+    # internals in proxy/tool_search.py), guarded by the contract tests in
+    # tests/static/test_tool_search.py. A 5.x bump must re-validate those.
     "fastmcp>=4.2.4,<5",
-    "sqlalchemy[asyncio]>=2.1.9",
-    "alembic>=1.20.1",
-    "asyncpg>=0.32.0",
-    "pydantic-settings>=2.16.3",
-    "argon2-cffi>=25.1.0",
-    "httpx>=0.28.1",
-    "websockets>=17.4",
-    "pyyaml>=6.0.4",
-    "authlib>=1.9.10",
-    "joserfc>=1.8.0",
-    "clickhouse-connect>=1.13.0",
-    "aiohttp>=3.14.5",
-    "prometheus-client>=0.26.0",
-    "opentelemetry-api>=1.45.2",
-    "opentelemetry-sdk>=1.45.2",
-    "opentelemetry-instrumentation-fastapi>=0.66b2",
-    "opentelemetry-instrumentation-sqlalchemy>=0.66b2",
-    "opentelemetry-instrumentation-httpx>=0.66b2",
-    "opentelemetry-instrumentation-asyncio>=0.66b2",
-    "opentelemetry-instrumentation-logging>=0.66b2",
-    "opentelemetry-exporter-otlp>=1.45.2",
-    "opentelemetry-exporter-prometheus>=0.66b2",
+    # Declared directly (not only transitively via fastmcp): gateway code
+    # imports mcp.types / mcp.client streams (proxy/tool_search.py,
+    # mcps/connection.py), so its range is the gateway's contract too.
+    "mcp>=2.3.0,<3",
+    "sqlalchemy[asyncio]>=2.1.9,<3",
+    "alembic>=1.20.1,<2",
+    "asyncpg>=0.32.0,<1",
+    "pydantic-settings>=2.16.3,<3",
+    "argon2-cffi>=25.1.0,<26",
+    "httpx>=0.28.1,<1",
+    "websockets>=17.4,<18",
+    "pyyaml>=6.0.4,<7",
+    "authlib>=1.9.10,<2",
+    "joserfc>=1.8.0,<2",
+    "clickhouse-connect>=1.13.0,<2",
+    "aiohttp>=3.14.5,<4",
+    "prometheus-client>=0.26.0,<1",
+    "opentelemetry-api>=1.45.2,<2",
+    "opentelemetry-sdk>=1.45.2,<2",
+    # OpenTelemetry instrumentation packages are 0.x and move with the 1.x
+    # api/sdk; Renovate groups them lockstep (see .github/renovate.json).
+    "opentelemetry-instrumentation-fastapi>=0.66b2,<1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b2,<1",
+    "opentelemetry-instrumentation-httpx>=0.66b2,<1",
+    "opentelemetry-instrumentation-asyncio>=0.66b2,<1",
+    "opentelemetry-instrumentation-logging>=0.66b2,<1",
+    "opentelemetry-exporter-otlp>=1.45.2,<2",
+    "opentelemetry-exporter-prometheus>=0.66b2,<1",
 ]
 
 [dependency-groups]
 dev = [
-    "mypy>=2.4",
-    "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.6",
+    "mypy>=2.4,<3",
+    "pytest>=9.2.0,<10",
+    "pytest-asyncio>=1.5.0,<2",
+    "ruff>=0.17.6,<1",
 ]
 
 [build-system]

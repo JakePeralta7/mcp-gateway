@@ -1,7 +1,9 @@
 key: forgejo
 name: Forgejo
 description: "Forgejo REST API access: repositories, issues, pull requests, files, commits, CI/CD workflows, and organizations."
-image: ghcr.io/jakeperalta7/forgejo-mcp:latest
+# Digest-pinned: high-privilege (forge admin/token) MCPs must not float on
+# :latest (supply-chain policy; digest fetched live at pin time).
+image: ghcr.io/jakeperalta7/forgejo-mcp:latest@sha256:ab618cdc068291173979071f418a541bb5f9522934c31fef822f1b44311d04da
 # Opts into the gateway network: calls go to the operator-configured
 # FORGEJO_URL instance, which may sit on the LAN or the internet.
 network: mcp-gateway-net

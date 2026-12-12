@@ -22,6 +22,7 @@ import httpx
 from httpcore._backends.auto import AutoBackend
 
 from mcp_gateway.config import settings
+from mcp_gateway.security.http_response_limit import CappedAsyncTransport
 from mcp_gateway.security.ssrf import check_webhook_url, resolve_webhook_host
 
 logger = logging.getLogger(__name__)
@@ -79,19 +80,27 @@ def _sign(body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
-async def _post_once(url: str, body: bytes, headers: dict[str, str]) -> httpx.Response:
-    """POST ``body`` to ``url``, dialling only a screened, pinned address."""
+async def _post_once(url: str, body: bytes, headers: dict[str, str]) -> tuple[int, httpx.Headers]:
+    """POST ``body`` to ``url``, dialling only a screened, pinned address.
+
+    Returns ``(status_code, headers)``. The response body is never read:
+    dispatch only needs the status and (for redirects) the Location header,
+    and not reading the body means a hostile endpoint cannot make the
+    gateway decompress anything at all. The capped transport is defence in
+    depth should a future caller start consuming the body.
+    """
     parts = urlsplit(url)
     host = parts.hostname or ""
     port = parts.port or (443 if parts.scheme == "https" else 80)
     pinned_ip = await resolve_webhook_host(host, port)
     if pinned_ip is None:
         raise WebhookSSRFError(f"host {host!r} failed SSRF screening")
-    transport = _PinnedAsyncTransport(pinned_ip)
+    transport = CappedAsyncTransport(_PinnedAsyncTransport(pinned_ip))
     async with httpx.AsyncClient(
         timeout=10.0, follow_redirects=False, transport=transport
     ) as client:
-        return await client.post(url, content=body, headers=headers)
+        async with client.stream("POST", url, content=body, headers=headers) as response:
+            return response.status_code, httpx.Headers(response.headers)
 
 
 async def send_approval_request(
@@ -136,10 +145,10 @@ async def send_approval_request(
             return False
 
         for _ in range(_MAX_REDIRECTS + 1):
-            response = await _post_once(url, body, headers)
-            if response.status_code not in _REDIRECT_STATUSES:
+            status_code, response_headers = await _post_once(url, body, headers)
+            if status_code not in _REDIRECT_STATUSES:
                 break
-            location = response.headers.get("location")
+            location = response_headers.get("location")
             if not location:
                 break
             url = urljoin(url, location)
@@ -151,10 +160,14 @@ async def send_approval_request(
             logger.error("Too many redirects for HITL webhook %s", webhook_url)
             return False
 
-        response.raise_for_status()
-        logger.info(
-            "HITL approval request sent to %s (status=%d)", url, response.status_code
-        )
+        if status_code >= 400:
+            logger.error(
+                "Failed to send HITL approval request to %s (status=%d)",
+                url,
+                status_code,
+            )
+            return False
+        logger.info("HITL approval request sent to %s (status=%d)", url, status_code)
         return True
     except WebhookSSRFError as exc:
         logger.error("Blocked HITL approval webhook to %s: %s", webhook_url, exc)

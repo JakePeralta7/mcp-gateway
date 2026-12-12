@@ -1,0 +1,51 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "description": "All other Python deps grouped in one PR (specific groups below win over this rule)",
+      "matchManagers": ["pip_requirements", "pip_setup", "pep621", "pipenv", "poetry"],
+      "groupName": "python dependencies"
+    },
+    {
+      "description": "FastMCP, its slim build and the mcp SDK move together; the gateway relies on FastMCP private APIs guarded by tests/static/test_tool_search.py",
+      "matchPackageNames": ["fastmcp", "fastmcp-slim", "mcp"],
+      "groupName": "fastmcp + mcp"
+    },
+    {
+      "description": "Do not propose fastmcp >= 5 until the private-API contract is deliberately re-validated",
+      "matchPackageNames": ["fastmcp", "fastmcp-slim"],
+      "allowedVersions": "<5"
+    },
+    {
+      "description": "OpenTelemetry api/sdk/instrumentation/exporters are versioned and released in lockstep",
+      "matchPackageNames": ["/^opentelemetry-/"],
+      "groupName": "opentelemetry"
+    },
+    {
+      "description": "SHA-pin GitHub Actions (pinDigests keeps the version comment in sync)",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
+    },
+    {
+      "description": "Digest-pin Compose services and Dockerfile base/COPY --from images",
+      "matchManagers": ["docker-compose", "dockerfile"],
+      "pinDigests": true
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Digest-pinned high-privilege catalog MCP images (docs/content/development/supply-chain.md)",
+      "fileMatch": [
+        "^src/mcp_gateway/mcps/catalog_data/(github|truenas|s3|clickhouse|forgejo|poznote)\\.yaml$"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker",
+      "matchStrings": [
+        "image:\\s+(?<depName>[a-zA-Z0-9./_-]+):(?<currentValue>[a-zA-Z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
+    }
+  ]
+}
