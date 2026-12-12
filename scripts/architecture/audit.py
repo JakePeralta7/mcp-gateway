@@ -21,6 +21,21 @@ def repo_root(root: Path) -> Path:
         return root.parent.parent
     return root
 
+
+def main_py_path(root: Path) -> Path:
+    """Return ``main.py`` for a checker root argument.
+
+    Checkers receive the source root (``src/mcp_gateway``), so ``main.py``
+    sits directly under ``root``. A repository-root argument also resolves
+    to ``src/mcp_gateway/main.py``. This replaces the erroneous
+    ``repo_root(root) / "main.py"`` form, which pointed at a nonexistent
+    ``<repo>/main.py`` and silently disabled the main.py checks.
+    """
+    nested = root / "src" / "mcp_gateway" / "main.py"
+    if nested.parent.is_dir():
+        return nested
+    return root / "main.py"
+
 _IDENTITY_DEPS = {"require_admin", "current_user_or_admin"}
 _AUDIT_ACTOR_KWARGS = {"actor_type", "actor_id", "actor_name"}
 # Every MCP request passes through AgentAuthMiddleware, which binds the agent.

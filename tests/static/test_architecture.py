@@ -6,12 +6,95 @@ from dataclasses import replace
 from pathlib import Path
 
 from scripts.architecture.api import check_api
-from scripts.architecture.audit import SOURCE_ROOT, check_audit
+from scripts.architecture.audit import SOURCE_ROOT, check_audit, main_py_path
 from scripts.architecture.auth import check_auth
 from scripts.architecture.catalogs import check_catalogs
 from scripts.architecture.composition import check_composition
 from scripts.architecture.config import check_config
+from scripts.architecture.middleware import check_middleware
 from scripts.architecture.resources import check_resources
+
+_VIOLATING_MAIN = """\
+from starlette.routing import Mount
+
+
+def create_app(app):
+    app.router.routes.insert(0, Mount("/mcp", app=object()))
+    app.include_router(object())
+    app.add_middleware(object)
+    include_features(app)
+"""
+
+_COMPLIANT_MAIN = """\
+from starlette.routing import Mount
+
+
+def create_app(app):
+    app.router.routes.insert(0, Mount("/mcp", app=object()))
+    apply_middlewares(app)
+    oauth_routes_enabled({})
+    as_facade_enabled({})
+    include_features(app)
+"""
+
+
+def _main_tree(tmp_path: Path, main_source: str = _VIOLATING_MAIN) -> Path:
+    """Build a minimal source tree whose ``main.py`` exercises the main.py gates.
+
+    The companion files are the ones composition/middleware/auth read
+    unconditionally; everything else is reported, not raised, on a temp tree.
+    """
+    (tmp_path / "middleware").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "middleware" / "metrics.py").write_text("", encoding="utf-8")
+    (tmp_path / "proxy").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "proxy" / "auth_strategies.py").write_text("", encoding="utf-8")
+    runtime_dir = tmp_path / "mcps" / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "factory.py").write_text("", encoding="utf-8")
+    (tmp_path / "main.py").write_text(main_source, encoding="utf-8")
+    return tmp_path
+
+
+def test_main_py_path_honors_source_and_repo_roots(tmp_path: Path) -> None:
+    repo_main = tmp_path / "src" / "mcp_gateway" / "main.py"
+    repo_main.parent.mkdir(parents=True)
+    repo_main.write_text("", encoding="utf-8")
+    assert main_py_path(tmp_path / "src" / "mcp_gateway") == repo_main
+    assert main_py_path(tmp_path) == repo_main
+
+    source_root = tmp_path / "direct"
+    source_root.mkdir()
+    direct_main = source_root / "main.py"
+    direct_main.write_text("", encoding="utf-8")
+    assert main_py_path(source_root) == direct_main
+
+
+def test_composition_check_rejects_direct_include_router_in_main(tmp_path: Path) -> None:
+    violations = check_composition(_main_tree(tmp_path))
+    assert any("main.py still includes routers directly" in v for v in violations)
+
+
+def test_middleware_check_rejects_direct_add_middleware_in_main(tmp_path: Path) -> None:
+    violations = check_middleware(_main_tree(tmp_path))
+    assert any("main.py still adds middleware directly" in v for v in violations)
+    assert any("does not apply middleware from the registry" in v for v in violations)
+
+
+def test_auth_check_rejects_main_without_registry_helpers(tmp_path: Path) -> None:
+    violations = check_auth(_main_tree(tmp_path))
+    assert any("main.py does not use oauth_routes_enabled()" in v for v in violations)
+    assert any("main.py does not use as_facade_enabled()" in v for v in violations)
+
+
+def test_main_checks_accept_compliant_main(tmp_path: Path) -> None:
+    root = _main_tree(tmp_path, _COMPLIANT_MAIN)
+    assert not any("includes routers directly" in v for v in check_composition(root))
+    middleware_violations = check_middleware(root)
+    assert not any("adds middleware directly" in v for v in middleware_violations)
+    assert not any("does not apply middleware" in v for v in middleware_violations)
+    auth_violations = check_auth(root)
+    assert not any("does not use oauth_routes_enabled" in v for v in auth_violations)
+    assert not any("does not use as_facade_enabled" in v for v in auth_violations)
 
 
 def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:

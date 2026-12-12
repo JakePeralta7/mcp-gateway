@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES, MIDDLEWARE_SPECS
-from scripts.architecture.audit import SOURCE_ROOT, repo_root
+from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 
 def _module_file(root: Path, class_path: str) -> tuple[Path, str]:
@@ -45,7 +45,7 @@ def check_middleware(root: Path | None = None) -> list[str]:
         if f'"{prefix}"' in metrics_source or f"'{prefix}'" in metrics_source:
             violations.append(f"metrics.py duplicates skip prefix {prefix!r}")
 
-    main_path = repo_root(root) / "main.py"
+    main_path = main_py_path(root)
     if main_path.exists():
         main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
         calls = [

@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 from mcp_gateway.composition import FRONTEND_LAST, MCP_FIRST, features
-from scripts.architecture.audit import SOURCE_ROOT, repo_root
+from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 
 def _module_name(path: Path, root: Path) -> str:
@@ -66,7 +66,7 @@ def check_composition(root: Path | None = None) -> list[str]:
     if frontend is not None and frontend.order != max(orders, default=0):
         violations.append("frontend_last feature must have the highest order")
 
-    main_path = repo_root(root) / "main.py"
+    main_path = main_py_path(root)
     if main_path.exists():
         main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
         calls = [

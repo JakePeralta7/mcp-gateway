@@ -336,16 +336,6 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     # Security middleware: order, rate limits, and exclusions come from the registry.
     apply_middlewares(app, max_request_size_bytes=settings.max_request_size_mb * 1024 * 1024)
 
-    # Debug endpoints
-    from fastapi import APIRouter
-    debug_router = APIRouter()
-
-    @debug_router.get("/debug/ping")
-    async def debug_ping():
-        return {"status": "ok"}
-
-    app.include_router(debug_router)
-
     # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
     # Using FastMCP's built-in http_app() with Streamable HTTP transport.
     # The app is mounted with auth middleware at /mcp/{agent_guid}.

@@ -7,11 +7,7 @@ from pathlib import Path
 
 from mcp_gateway.db import channels
 from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
-from scripts.architecture.audit import SOURCE_ROOT
-
-
-def _module_path(root: Path, module: str) -> Path:
-    return root / module
+from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 
 def check_resources(root: Path | None = None) -> list[str]:
@@ -63,7 +59,7 @@ def check_resources(root: Path | None = None) -> list[str]:
                     "revisioned-resource factory"
                 )
 
-    main_path = _module_path(root, "main.py")
+    main_path = main_py_path(root)
     reloaders: set[str] | None = None
     if main_path.exists():
         tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))

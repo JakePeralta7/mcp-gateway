@@ -715,6 +715,12 @@
       "tag": "user-workspaces"
     },
     {
+      "id": "debug_ping_debug_ping_get",
+      "method": "GET",
+      "path": "/debug/ping",
+      "tag": "health"
+    },
+    {
       "id": "healthz_healthz_get",
       "method": "GET",
       "path": "/healthz",

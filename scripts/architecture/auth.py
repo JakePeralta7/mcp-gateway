@@ -13,7 +13,7 @@ from mcp_gateway.auth.registry import (
 from mcp_gateway.config_registry import CONFIG_SPECS
 from mcp_gateway.db.enums import AuthType
 from mcp_gateway.mcps.runtime.registry import RUNTIME_ADAPTERS, RUNTIME_MODES
-from scripts.architecture.audit import SOURCE_ROOT, repo_root
+from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 
 def _module_path(root: Path, class_path: str) -> tuple[Path, str]:
@@ -76,7 +76,7 @@ def check_auth(root: Path | None = None) -> list[str]:
     if "strategy_class_path" not in used_names:
         violations.append("auth strategy factory does not use the auth registry")
 
-    main_path = repo_root(root) / "main.py"
+    main_path = main_py_path(root)
     if main_path.exists():
         main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
         calls = _call_names(main_tree)
