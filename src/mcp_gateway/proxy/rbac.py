@@ -167,7 +167,8 @@ class GrantCache:
         if self._lock_loop is not loop:
             self._lock_loop = loop
             self._lock = asyncio.Lock()
-        assert self._lock is not None
+        if self._lock is None:
+            raise RuntimeError("grant-cache lock is not initialized")
         return self._lock
 
     async def get(self, agent_id: int) -> Grant | None:
@@ -323,7 +324,7 @@ async def notify_grant_cache_invalidated(db: AsyncSession, agent_ids: Iterable[i
         )
         try:
             await db.rollback()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - rollback is best-effort after a failed refresh
             pass
 
 
@@ -382,7 +383,7 @@ class GrantCacheNotifier:
         if driver is not None:
             try:
                 await driver.remove_listener(GRANT_INVALIDATION_CHANNEL, self._on_notification)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - listener cleanup is best-effort on disconnect
                 pass
         await self._close_connection()
         if self._owns_engine and self._engine is not None:
@@ -399,7 +400,7 @@ class GrantCacheNotifier:
         if connection is not None:
             try:
                 await connection.close()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - connection close is best-effort on disconnect
                 pass
 
     def _apply(self, agent_ids: list[int] | None) -> None:

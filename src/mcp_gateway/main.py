@@ -95,6 +95,8 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         hitl_timeout_seconds=settings.hitl_timeout_seconds,
         agent_tool_calls_per_minute=settings.agent_tool_calls_per_minute,
     )
+    if session_factory is None:
+        raise RuntimeError("session_factory is not configured")
     gateway_server = build_gateway_server(
         manager, session_factory, cache=tool_cache, settings=proxy_settings
     )

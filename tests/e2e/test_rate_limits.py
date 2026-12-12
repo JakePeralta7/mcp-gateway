@@ -192,7 +192,7 @@ def test_grant_revocation_visible_to_second_cache_via_notify(fresh_db) -> None:
 
             # The notification must land well before the 30s TTL backstop.
             deadline = time.monotonic() + 10.0
-            while len(cache_b) > 0 and time.monotonic() < deadline:
+            while len(cache_b) > 0 and time.monotonic() < deadline:  # noqa: ASYNC110 - test poll
                 await asyncio.sleep(0.05)
             assert len(cache_b) == 0, "NOTIFY did not invalidate the second cache"
 

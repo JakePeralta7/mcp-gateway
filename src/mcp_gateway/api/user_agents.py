@@ -62,7 +62,8 @@ async def _require_workspace_admin(
     """Agent self-service requires workspace admin/owner (superadmins bypass)."""
     if auth.is_admin:
         return
-    assert auth.user is not None
+    if auth.user is None:
+        raise RuntimeError("authenticated user is required")
     membership = await get_workspace_membership(db, workspace_id, auth.user.id)
     if membership is None or not has_role(membership.role, "admin"):
         raise HTTPException(status_code=403, detail="insufficient_workspace_role")
@@ -155,7 +156,8 @@ async def create_my_agent(
         )
     )
     agent = (await db.execute(stmt)).scalar_one()
-    assert agent is not None
+    if agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     await record_audit(
         operation="agent_created",
@@ -220,7 +222,8 @@ async def update_my_agent(
     await invalidate_grant_cache(agent_id)
     await notify_grant_cache_invalidated(db, [agent_id])
     agent = await _load_agent_for_user(db, agent_id, auth.user.id)
-    assert agent is not None
+    if agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     await record_audit(
         operation="agent_updated",
@@ -294,7 +297,8 @@ async def rotate_my_agent_key(
     agent.key_prefix = key_prefix(raw_key)
     await db.commit()
     agent = await _load_agent_for_user(db, agent_id, auth.user.id)
-    assert agent is not None
+    if agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     await record_audit(
         operation="agent_key_rotated",

@@ -60,7 +60,9 @@ async def test_listener_reconnects_after_connection_drop(fresh_db) -> None:
 
         # The health ping detects the drop and the loop reconnects.
         async def _wait_reconnected() -> None:
-            while notifier._connection is None or notifier._connection is dropped:
+            while (  # noqa: ASYNC110 - polling reconnect state in a test
+                notifier._connection is None or notifier._connection is dropped
+            ):
                 await asyncio.sleep(0.1)
 
         await asyncio.wait_for(_wait_reconnected(), timeout=15)

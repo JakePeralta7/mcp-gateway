@@ -60,7 +60,8 @@ async def _proxy_http(request: Request, path: str) -> Response:
 
 async def _serve_static(request: Request, path: str) -> Response:
     dist = _dist_dir()
-    assert dist is not None
+    if dist is None:
+        raise RuntimeError("frontend dist directory is not available")
     target = (dist / path).resolve()
     if not target.is_relative_to(dist.resolve()):
         return Response("Not found", status_code=404)
@@ -140,7 +141,7 @@ async def ws_proxy(websocket: WebSocket, path: str) -> None:
                 sender.cancel()
                 try:
                     await sender
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001 - client disconnect mid-stream
                     pass
     except WebSocketDisconnect:
         pass

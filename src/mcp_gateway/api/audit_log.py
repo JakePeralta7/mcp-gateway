@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -19,6 +19,14 @@ router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
+
+
+class AuditListResult(TypedDict):
+    """Result of :func:`query_audit` (total count, page rows, status tallies)."""
+
+    total: int
+    items: list[dict[str, Any]]
+    status_counts: dict[str, int]
 
 
 async def query_audit(
@@ -37,7 +45,7 @@ async def query_audit(
     ts_to: int | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> dict:
+) -> AuditListResult:
     """Run a filtered audit query. Shared by the admin and user-scoped endpoints."""
     writer = get_writer()
     if writer is None:
@@ -179,8 +187,8 @@ async def list_audit(
     ts_to: int | None = Query(default=None, ge=0, le=4102444800),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-) -> dict:
-    return await query_audit(
+) -> dict[str, Any]:
+    result = await query_audit(
         workspace_id=workspace_id,
         actor_type=actor_type,
         actor_id=actor_id,
@@ -197,6 +205,7 @@ async def list_audit(
         limit=limit,
         offset=offset,
     )
+    return dict(result)
 
 
 # ---------------------------------------------------------------------------
@@ -350,13 +359,13 @@ def _validated_query(raw: str) -> str:
 
 
 @router.get("/columns")
-async def audit_columns() -> dict:
+async def audit_columns() -> dict[str, Any]:
     """Column metadata for the audit query editor."""
     return {"columns": column_metadata()}
 
 
 @router.post("/query")
-async def run_audit_query(body: AuditQueryRequest) -> dict:
+async def run_audit_query(body: AuditQueryRequest) -> dict[str, Any]:
     """Run a validated read-only query and return rows as dicts."""
     writer = get_writer()
     if writer is None:

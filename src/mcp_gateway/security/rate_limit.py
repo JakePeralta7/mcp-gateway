@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.db.models import RateLimitCounter
 
@@ -47,7 +48,7 @@ class RateLimitDecision:
 
 
 async def increment_fixed_window(
-    db_factory,
+    db_factory: async_sessionmaker[AsyncSession],
     *,
     scope: str,
     key: str,

@@ -8,6 +8,8 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Protocol
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.registry import (
     UnknownAuthStrategyError,
@@ -39,7 +41,11 @@ class ApiKeyStrategy:
 class OidcStrategy:
     """OIDC/JWT authentication validating against upstream IdP."""
 
-    def __init__(self, jwt_validator: JWTValidator | None, db_factory) -> None:
+    def __init__(
+        self,
+        jwt_validator: JWTValidator | None,
+        db_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
         self.validator = jwt_validator
         self.db_factory = db_factory
 
@@ -49,7 +55,7 @@ class OidcStrategy:
 
         try:
             claims = await self.validator.validate(token)
-        except Exception:
+        except Exception:  # noqa: BLE001 - any validation error means unauthenticated
             return False
 
         if agent.owner_user_id is None:
@@ -76,7 +82,11 @@ class OidcStrategy:
 class AuthStrategyFactory:
     """Factory for creating auth strategies based on agent auth_type."""
 
-    def __init__(self, jwt_validator: JWTValidator | None, db_factory) -> None:
+    def __init__(
+        self,
+        jwt_validator: JWTValidator | None,
+        db_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
         self.jwt_validator = jwt_validator
         self.db_factory = db_factory
         validate_auth_registry()

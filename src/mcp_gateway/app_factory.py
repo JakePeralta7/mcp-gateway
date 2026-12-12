@@ -86,14 +86,16 @@ def preload_config() -> None:
         from mcp_gateway.db.session import engine, init_db, session_factory
 
         await init_db()
-        assert session_factory is not None
+        if session_factory is None:
+            raise RuntimeError("session_factory is not configured")
         await ConfigStore.instance().start(session_factory)
         await start_catalog_stores(session_factory)
         # asyncio.run owns a temporary event loop. asyncpg pools bind their
         # connections to it, so release them before uvicorn's lifespan loop
         # reuses this engine; otherwise startup fails with "attached to a
         # different loop".
-        assert engine is not None
+        if engine is None:
+            raise RuntimeError("engine is not configured")
         await engine.dispose()
 
     asyncio.run(_load())
@@ -220,7 +222,8 @@ async def _session_purge_loop(session_factory: Any) -> None:
     # lazy purge (M3). Errors must not kill the loop.
     while True:
         await asyncio.sleep(900)
-        assert session_factory is not None
+        if session_factory is None:
+            raise RuntimeError("session_factory is not configured")
         try:
             async with session_factory() as db:
                 await purge_expired_sessions(db)
@@ -259,7 +262,8 @@ async def _retention_loop(session_factory: Any) -> None:
     # UPDATE/DELETEs, so concurrent runs on other replicas are harmless.
     while True:
         await asyncio.sleep(900)
-        assert session_factory is not None
+        if session_factory is None:
+            raise RuntimeError("session_factory is not configured")
         try:
             async with session_factory() as db:
                 await _run_retention_sweep(db)
@@ -330,11 +334,13 @@ def assert_mcp_first_route(app: FastAPI) -> None:
         ),
         None,
     )
-    assert mount_index is not None, "MCP transport mount (/mcp) is missing"
+    if mount_index is None:
+        raise RuntimeError("MCP transport mount (/mcp) is missing")
     preceding = [getattr(route, "path", None) for route in routes[:mount_index]]
-    assert all(path in framework_paths for path in preceding), (
-        f"MCP mount must precede every application route; preceded by {preceding!r}"
-    )
+    if not all(path in framework_paths for path in preceding):
+        raise RuntimeError(
+            f"MCP mount must precede every application route; preceded by {preceding!r}"
+        )
 
 
 def build_lifespan(
@@ -353,7 +359,8 @@ def build_lifespan(
     async def lifespan(app: FastAPI):
         assert_mcp_first_route(app)
         await init_db()
-        assert session_factory is not None
+        if session_factory is None:
+            raise RuntimeError("session_factory is not configured")
 
         # Seed/load the DB-backed config snapshot. This must happen after the
         # migration so app_config/app_secrets/config_state exist.
@@ -377,7 +384,8 @@ def build_lifespan(
         }
 
         # Listen for cross-replica config/catalog changes and approval decisions (fail-open).
-        assert engine is not None
+        if engine is None:
+            raise RuntimeError("engine is not configured")
         for resource_notifier in resource_notifiers.values():
             await resource_notifier.start(engine)
         await notifier.start(engine)

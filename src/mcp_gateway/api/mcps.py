@@ -388,7 +388,7 @@ async def test_mcp(
             tools=[t.name for t in tools],
             diagnostic=McpDiagnosticOut(**diagnostic.to_dict()),
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - probe failure is reported, not raised
         await record_audit(
             operation="mcp_tested",
             status="error",

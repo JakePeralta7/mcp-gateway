@@ -126,7 +126,7 @@ class ApprovalNotifier:
         if driver is not None:
             try:
                 await driver.remove_listener(CHANNEL, self._on_notification)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - listener cleanup is best-effort on disconnect
                 pass
         await self._close_connection()
         set_notifier_healthy(CHANNEL, False)
@@ -154,7 +154,8 @@ class ApprovalNotifier:
                 backoff = 1.0
                 while not self._stopping:
                     await asyncio.sleep(self._health_interval)
-                    assert self._connection is not None
+                    if self._connection is None:
+                        raise RuntimeError("health-check connection is not established")
                     await self._connection.execute(text("SELECT 1"))
             except asyncio.CancelledError:
                 raise
@@ -171,7 +172,8 @@ class ApprovalNotifier:
                 backoff = min(backoff * 2, 30.0)
 
     async def _open_listener(self) -> None:
-        assert self._engine is not None
+        if self._engine is None:
+            raise RuntimeError("listener engine is not configured")
         connection = await self._engine.connect()
         try:
             raw = await connection.get_raw_connection()
@@ -191,7 +193,7 @@ class ApprovalNotifier:
         if connection is not None:
             try:
                 await connection.close()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - connection close is best-effort on disconnect
                 pass
 
     # --- notification handling ------------------------------------------

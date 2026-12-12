@@ -92,7 +92,8 @@ def init_telemetry(
     global _tracer_provider, _meter_provider, _initialized
 
     if _initialized:
-        assert _tracer_provider is not None and _meter_provider is not None
+        if _tracer_provider is None or _meter_provider is None:
+            raise RuntimeError("telemetry providers are not initialized")
         return _tracer_provider, _meter_provider
 
     resource = _get_resource()

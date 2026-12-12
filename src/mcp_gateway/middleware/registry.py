@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
 @dataclass(frozen=True)
@@ -126,7 +127,10 @@ def resolve_middleware_class(class_path: str) -> type[Any]:
 
 
 def apply_middlewares(
-    app: FastAPI, *, max_request_size_bytes: int, db_factory: Any = None
+    app: FastAPI,
+    *,
+    max_request_size_bytes: int,
+    db_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> None:
     """Add every registered middleware in Starlette's reversed wrap order."""
     validate_rate_limit_policy()

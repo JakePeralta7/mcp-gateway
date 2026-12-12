@@ -159,7 +159,8 @@ class ResourceNotifier:
                 backoff = min(backoff * 2, 30.0)
 
     async def _open_listener(self) -> None:
-        assert self._engine is not None
+        if self._engine is None:
+            raise RuntimeError("listener engine is not configured")
         connection = await self._engine.connect()
         try:
             raw = await connection.get_raw_connection()
@@ -180,7 +181,7 @@ class ResourceNotifier:
         if connection is not None:
             try:
                 await connection.close()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - listener close is best-effort during shutdown
                 logger.debug("Failed to close %s listener connection", self._label, exc_info=True)
 
     # -- polling fallback --------------------------------------------------
@@ -196,7 +197,8 @@ class ResourceNotifier:
                 logger.warning("Failed to poll %s revision", self._label, exc_info=True)
 
     async def _poll_once(self) -> None:
-        assert self._engine is not None
+        if self._engine is None:
+            raise RuntimeError("listener engine is not configured")
         async with self._engine.connect() as connection:
             revision = (await connection.execute(text(self._revision_sql))).scalar()
         if isinstance(revision, int):
@@ -244,7 +246,7 @@ class ResourceNotifier:
             while True:
                 try:
                     await callback(revision)
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 - one failing callback must not stop delivery
                     logger.exception("%s change callback failed", self._label)
                 # No await between popping the pending revision and the
                 # follow-up decision, so no enqueue can slip in between.

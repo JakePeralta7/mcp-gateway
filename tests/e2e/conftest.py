@@ -98,7 +98,7 @@ async def _reset_clickhouse() -> None:
         await client.command(_DDL)
         await client.command("TRUNCATE TABLE audit_logs")
         await client.close()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - ClickHouse may be down; warn and continue
         import warnings
 
         warnings.warn(
@@ -110,7 +110,9 @@ async def _reset_clickhouse() -> None:
     # they cannot drain into this test's table mid-run.
     from pathlib import Path
 
-    for spool_file in Path(_TEST_SPOOL_DIR).glob("mcp_gateway_audit_spool*.jsonl*"):
+    for spool_file in Path(_TEST_SPOOL_DIR).glob(  # noqa: ASYNC240 - test fixture cleanup
+        "mcp_gateway_audit_spool*.jsonl*"
+    ):
         spool_file.unlink(missing_ok=True)
 
 

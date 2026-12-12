@@ -890,7 +890,8 @@ class ClickHouseAuditWriter:
 
     async def _collect_batch(self) -> list[_QueueItem]:
         """Take the first queued row, then gather more within the window."""
-        assert self._queue is not None
+        if self._queue is None:
+            raise RuntimeError("audit queue is not initialized")
         batch: list[_QueueItem] = [await self._queue.get()]
         # Publish immediately: if close() cancels the flusher mid-collect,
         # its leftover pass must see (and spool) the already-taken rows.
@@ -1134,7 +1135,8 @@ class ClickHouseAuditWriter:
         # between the checks above and the enqueue, so close() cannot
         # interleave a flush between the gate checks and put_nowait.
         self._start_flusher()
-        assert self._queue is not None
+        if self._queue is None:
+            raise RuntimeError("audit queue is not initialized")
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._pending += 1
         if self._idle_event is not None:
@@ -1155,7 +1157,7 @@ class ClickHouseAuditWriter:
         if self._client is None or not self._schema_ready:
             try:
                 await self._ensure_ready()
-            except Exception:
+            except Exception:  # noqa: BLE001 - writer still down; spool keeps buffering
                 return  # still down; spool keeps buffering
         if self._drift_blocking:
             # Type drift: replaying would fail every row and quarantine them

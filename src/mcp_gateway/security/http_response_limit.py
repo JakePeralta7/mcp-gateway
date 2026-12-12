@@ -99,7 +99,8 @@ class CappedAsyncTransport(httpx.AsyncBaseTransport):
             return response
         decoder = response._get_content_decoder()  # noqa: SLF001
         stream = response.stream
-        assert isinstance(stream, httpx.AsyncByteStream)
+        if not isinstance(stream, httpx.AsyncByteStream):
+            raise RuntimeError("response stream is not an AsyncByteStream")
         content_type = response.headers.get("content-type", "")
         limit: int | None = None
         if not content_type.lower().startswith("text/event-stream"):

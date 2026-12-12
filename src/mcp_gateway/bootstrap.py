@@ -103,7 +103,8 @@ async def _rewrap(old_path: Path, new_path: Path) -> None:
     configure_engine(new_bootstrap.database_url)
     await init_db()
     store = ConfigStore.configure(new_bootstrap.master_key)
-    assert session_factory is not None
+    if session_factory is None:
+        raise RuntimeError("session_factory is not configured")
     count = await store.rewrap_secrets(old_key, new_bootstrap.master_key, session_factory)
     print(f"Re-wrapped {count} secret(s) under the new master key")
 

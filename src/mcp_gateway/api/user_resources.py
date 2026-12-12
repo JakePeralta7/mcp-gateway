@@ -7,6 +7,8 @@ check. All write operations stay on the admin-only routers.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -145,9 +147,9 @@ async def list_workspace_audit(
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     membership=Depends(require_workspace_role("member")),
-) -> dict:
+) -> dict[str, Any]:
     """Audit rows for this workspace only — the path id is the sole scope."""
-    return await query_audit(
+    result = await query_audit(
         workspace_id=workspace_id,
         operation=operation,
         status=status,
@@ -162,3 +164,4 @@ async def list_workspace_audit(
         limit=limit,
         offset=offset,
     )
+    return dict(result)

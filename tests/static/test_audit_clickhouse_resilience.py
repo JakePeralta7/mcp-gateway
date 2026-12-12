@@ -321,8 +321,8 @@ def test_close_is_bounded_when_client_hangs(tmp_path: Path) -> None:
 # -- coalescing insert (Task 15b) -------------------------------------------------
 
 
-async def _wait_until(predicate, timeout: float = 2.0) -> None:
-    deadline = time.monotonic() + timeout
+async def _wait_until(predicate, timeout_s: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if predicate():
             return

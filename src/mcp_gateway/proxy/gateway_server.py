@@ -16,6 +16,7 @@ from typing import Any
 
 import mcp.types as types
 from mcp.server.lowlevel.server import Server
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.metrics import record_tool_call
@@ -34,7 +35,7 @@ class GatewayServer:
     def __init__(
         self,
         manager: McpManager,
-        db_factory: Any,
+        db_factory: async_sessionmaker[AsyncSession],
         cache: TTLCache | None = None,
         *,
         settings: ProxySettings | None = None,
@@ -153,7 +154,7 @@ def _result_bytes(result: Any) -> int | None:
 
 def build_gateway_server(
     manager: McpManager,
-    db_factory: Any,
+    db_factory: async_sessionmaker[AsyncSession],
     cache: TTLCache | None = None,
     *,
     settings: ProxySettings | None = None,

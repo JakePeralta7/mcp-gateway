@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -143,7 +144,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         requests_per_window: int = 5,
         window_seconds: int = 60,
         endpoints: list[str] | None = None,
-        db_factory=None,
+        db_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         super().__init__(app)
         self.requests_per_window = requests_per_window

@@ -180,7 +180,7 @@ def dcr_endpoint(client_id: str, redirect_uri: str):
     async def handler(request: Request) -> Response:
         try:
             body = await request.json()
-        except Exception:
+        except Exception:  # noqa: BLE001 - unparseable body is treated as empty below
             body = {}
         if not isinstance(body, dict):
             body = {}

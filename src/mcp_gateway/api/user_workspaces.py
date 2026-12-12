@@ -79,7 +79,8 @@ async def create_my_workspace(
         raise HTTPException(
             status_code=403, detail="admin accounts create workspaces via /api/admin/workspaces"
         )
-    assert auth.user is not None
+    if auth.user is None:
+        raise RuntimeError("authenticated user is required")
 
     ws = await create_workspace_record(db, body)
     db.add(WorkspaceMember(workspace_id=ws.id, user_id=auth.user.id, role="owner"))
@@ -218,7 +219,8 @@ async def update_workspace_member(
         if await _count_owners(db, workspace_id) <= 1:
             raise HTTPException(status_code=400, detail="cannot demote the last owner")
     user = await db.get(User, user_id)
-    assert user is not None
+    if user is None:
+        raise RuntimeError("user is missing")
 
     return await update_workspace_member_and_audit(db, workspace_id, target, user, body.role)
 

@@ -336,7 +336,8 @@ class McpManager:
 
         from mcp_gateway.db.session import session_factory
 
-        assert session_factory is not None
+        if session_factory is None:
+            raise RuntimeError("session_factory is not configured")
         async with session_factory() as db:
             result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
             mcps = list(result.scalars().all())
@@ -416,7 +417,7 @@ class McpManager:
             self._tick_task.cancel()
             try:
                 await self._tick_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not fail here
                 pass
         from mcp_gateway.db.session import session_factory
 
@@ -428,7 +429,7 @@ class McpManager:
                 owned = await leases.owned_now(
                     session_factory, list(self._handles), REPLICA_ID
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - shutdown lease release is best-effort
                 logger.warning("Could not confirm MCP runtime leases on shutdown", exc_info=True)
 
         async with self._lock:
@@ -462,7 +463,7 @@ class McpManager:
             handle._task.cancel()
             try:
                 await handle._task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not fail here
                 pass
             handle._task = None
 
@@ -694,7 +695,7 @@ class McpManager:
         handle.container_status = None
         try:
             cfg = self._launch_config(m, handle.ws_slug, handle.volume_name)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - launch-config failure recorded on the handle
             await self._fail_attempt(
                 handle,
                 McpDiagnostic(
@@ -787,7 +788,7 @@ class McpManager:
         except (ContainerStartFailed, McpEndpointNotReady) as exc:
             diag = diagnostic_for_exception(exc, cfg, handle.phase)
             await self._fail_attempt(handle, diag, "connect", handle.started_at)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - run failure recorded as a connect diagnostic
             if not handle._stop.is_set():
                 code = _PHASE_FAILURE_CODES.get(handle.phase, "run_failed")
                 await self._fail_attempt(
@@ -1243,7 +1244,7 @@ class McpManager:
             diagnostic = diagnostic_for_exception(exc, cfg, "image_pull")
         except (ContainerStartFailed, McpEndpointNotReady, ContainerRuntimeTimeout) as exc:
             diagnostic = diagnostic_for_exception(exc, cfg, "run")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - probe failure becomes the test diagnostic
             diagnostic = diagnostic_for_exception(exc, cfg, "run")
         finally:
             if self._is_http(mcp, cfg):

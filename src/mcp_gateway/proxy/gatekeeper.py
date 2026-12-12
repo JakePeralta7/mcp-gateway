@@ -18,6 +18,7 @@ from typing import Any
 
 import mcp.types as types
 from mcp.types import CallToolResult, TextContent
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.db.approvals import expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
@@ -144,7 +145,7 @@ class Gatekeeper:
     def __init__(
         self,
         manager: McpManager,
-        db_factory: Any,
+        db_factory: async_sessionmaker[AsyncSession],
         cache: TTLCache | None = None,
         *,
         settings: ProxySettings | None = None,
@@ -760,7 +761,7 @@ class Gatekeeper:
                         status = "error" if is_error else "ok"
                         _record_decision("approved" if not is_error else "failed")
                         return ctx.outcome(result, status)
-                    except Exception as exc:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001 - HITL errors surface as tool errors
                         logger.error(
                             "hitl_tool_call_error",
                             extra={

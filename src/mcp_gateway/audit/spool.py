@@ -370,7 +370,7 @@ class SpoolRelay:
             attempts = int(data.get("attempts") or 0)
             row_key = data.get("row_key")
             return max(0, offset), (str(row_key) if row_key else None), max(0, attempts)
-        except Exception:
+        except Exception:  # noqa: BLE001 - unreadable checkpoint falls back to defaults
             return 0, None, 0
 
     def _read_attempts(self) -> tuple[str | None, int]:
@@ -379,7 +379,7 @@ class SpoolRelay:
             data = json.loads(self._attempts_path().read_text(encoding="utf-8"))
             row_key = data.get("row_key")
             return (str(row_key) if row_key else None), max(0, int(data.get("attempts") or 0))
-        except Exception:
+        except Exception:  # noqa: BLE001 - unreadable attempts file falls back to defaults
             return None, 0
 
     def _write_attempts(self, row_key: str, attempts: int) -> None:
@@ -635,7 +635,7 @@ class SpoolRelay:
                         else:
                             try:
                                 await writer._do_insert(row)
-                            except Exception:
+                            except Exception:  # noqa: BLE001 - failure drives retry/poison handling
                                 key = self._row_key(raw)
                                 attempts = (
                                     pending_attempts + 1 if pending_key == key else 1

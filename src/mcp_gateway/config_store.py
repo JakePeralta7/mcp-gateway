@@ -211,7 +211,8 @@ class ConfigStore:
             self._reload_lock_loop = loop
             self._reload_lock = asyncio.Lock()
         lock = self._reload_lock
-        assert lock is not None
+        if lock is None:
+            raise RuntimeError("reload lock is not initialized")
         return lock
 
     # -- loading -----------------------------------------------------------

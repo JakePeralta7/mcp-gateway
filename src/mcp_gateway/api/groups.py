@@ -198,7 +198,8 @@ async def update_group_member(
     member.role = body.role
     await commit_refresh(db, member)
     user = await db.get(User, user_id)
-    assert user is not None
+    if user is None:
+        raise RuntimeError("user is missing")
 
     await record_audit(
         operation="group_member_updated",

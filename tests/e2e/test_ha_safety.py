@@ -129,7 +129,7 @@ async def test_spool_replays_remainder_and_recovers_inflight(tmp_path: Path) -> 
     assert inserted == ["one"]
     remaining = [json.loads(line)["id"] for line in path.read_text().splitlines()]
     assert remaining == ["two", "three"]
-    assert not list(tmp_path.glob("*.draining-*"))
+    assert not list(tmp_path.glob("*.draining-*"))  # noqa: ASYNC240 - test spool check
 
     # A crash mid-replay leaves the draining file. A later drain tick (not just
     # construction) must fold it back in and replay it.
@@ -146,7 +146,7 @@ async def test_spool_replays_remainder_and_recovers_inflight(tmp_path: Path) -> 
     assert inserted == ["one", "two", "three", "four"]
     assert relay2.size() == 0
     assert not draining.exists()
-    assert not list(tmp_path.glob("*.draining-*"))
+    assert not list(tmp_path.glob("*.draining-*"))  # noqa: ASYNC240 - test spool check
 
 
 async def test_spool_recreates_client_after_database_disappears(
@@ -399,7 +399,7 @@ async def test_spool_poison_row_quarantined_real_clickhouse(
             assert _ch_count_for_id(str(row["id"])) == 1
         dead_text = (tmp_path / "spool.jsonl.dead").read_text(encoding="utf-8")
         assert str(poison["id"]) in dead_text
-        assert not list(tmp_path.glob("*.draining-*"))
+        assert not list(tmp_path.glob("*.draining-*"))  # noqa: ASYNC240 - test spool check
     finally:
         await writer.close()
 
@@ -444,7 +444,7 @@ async def test_spool_crash_resume_from_checkpoint_real_clickhouse(
             assert resumed._spool.size() == 0
             for row in rows:
                 assert _ch_count_for_id(str(row["id"])) == 1
-            assert not list(tmp_path.glob("*.draining-*"))
+            assert not list(tmp_path.glob("*.draining-*"))  # noqa: ASYNC240 - test spool check
         finally:
             await resumed.close()
     finally:

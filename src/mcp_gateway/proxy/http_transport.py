@@ -22,6 +22,7 @@ from typing import Any
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
@@ -114,7 +115,7 @@ class AgentAuthMiddleware:
     def __init__(
         self,
         app: Any,
-        db_factory: Any,
+        db_factory: async_sessionmaker[AsyncSession],
         *,
         jwt_validator: JWTValidator | None = None,
         prm_url: str | None = None,

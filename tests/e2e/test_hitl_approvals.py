@@ -414,7 +414,7 @@ def test_wildcard_hitl_grant_requires_approval_before_execution(
                     "arguments": {"message": "wild-secret"},
                 },
             )
-        except Exception as exc:  # surfaced by the assertion after join
+        except Exception as exc:  # noqa: BLE001 - surfaced by the assertion after join
             outcome["error"] = exc
 
     thread = threading.Thread(target=_call, daemon=True)

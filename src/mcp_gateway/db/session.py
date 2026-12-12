@@ -1,3 +1,5 @@
+from collections.abc import AsyncGenerator
+
 from sqlalchemy import func, make_url, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -95,11 +97,13 @@ configure_engine()
 async def init_db() -> None:
     from mcp_gateway.db.migrate import init_schema
 
-    assert engine is not None
+    if engine is None:
+        raise RuntimeError("engine is not configured")
     await init_schema(engine)
 
     # Ensure a workspace always exists so fresh installs are immediately usable.
-    assert session_factory is not None
+    if session_factory is None:
+        raise RuntimeError("session_factory is not configured")
     async with session_factory() as db:
         count = await db.execute(select(func.count(Workspace.id)))
         if count.scalar_one() == 0:
@@ -107,7 +111,8 @@ async def init_db() -> None:
             await db.commit()
 
 
-async def get_session():
-    assert session_factory is not None
+async def get_session() -> AsyncGenerator[AsyncSession]:
+    if session_factory is None:
+        raise RuntimeError("session_factory is not configured")
     async with session_factory() as session:
         yield session

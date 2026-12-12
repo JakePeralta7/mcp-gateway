@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ async def execute_with_retry[T](
     async_func: Callable[[], Awaitable[T]],
     *,
     db: Any | None = None,
-    db_factory: Callable[[], Any] | None = None,
+    db_factory: async_sessionmaker[AsyncSession] | None = None,
     max_attempts: int | None = None,
     base_delay_ms: int | None = None,
     max_delay_ms: int | None = None,
@@ -106,7 +107,7 @@ async def execute_with_retry[T](
             try:
                 async with db_factory() as session:
                     config = await get_retry_config(session)
-            except Exception:
+            except Exception:  # noqa: BLE001 - retry-config load is best-effort; defaults apply
                 logger.debug("Failed to load retry config via db_factory, using defaults")
 
     resolved_max_attempts = max_attempts if max_attempts is not None else config["max_attempts"]
@@ -143,14 +144,15 @@ async def execute_with_retry[T](
             )
             await asyncio.sleep(total_delay_ms / 1000)
 
-    # Should not reach here, but satisfies type checker
-    assert last_exc is not None
+    # Unreachable when at least one attempt ran; satisfies the type checker.
+    if last_exc is None:
+        raise RuntimeError("retry loop exited without recording an exception")
     raise last_exc
 
 
 async def run_with_fresh_session[T](
-    factory: Callable[[], Any],
-    fn: Callable[[Any], Awaitable[T]],
+    factory: async_sessionmaker[AsyncSession],
+    fn: Callable[[AsyncSession], Awaitable[T]],
     *,
     operation_name: str = "database operation",
     max_attempts: int | None = None,

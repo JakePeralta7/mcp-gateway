@@ -82,7 +82,8 @@ async def lock_revision(
         raise missing_error()
     current = int(state.revision)
     if conflict_error is not None and expected_revision != current:
-        assert expected_revision is not None
+        if expected_revision is None:
+            raise RuntimeError("expected_revision is required when a conflict error is configured")
         raise conflict_error(expected_revision, current)
     return current
 
@@ -92,7 +93,8 @@ async def bump_revision(
 ) -> int:
     """Advance the singleton revision and emit its NOTIFY payload."""
     state: Any = await db.get(spec.state_model, spec.state_id)
-    assert state is not None
+    if state is None:
+        raise RuntimeError("revision state row is missing")
     state.revision = current + 1
     await db.execute(
         text("SELECT pg_notify(:channel, :payload)"),

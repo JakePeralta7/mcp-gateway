@@ -211,7 +211,8 @@ class CatalogStore:
             self._reload_lock_loop = loop
             self._reload_lock = asyncio.Lock()
         lock = self._reload_lock
-        assert lock is not None
+        if lock is None:
+            raise RuntimeError("reload lock is not initialized")
         return lock
 
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
@@ -310,7 +311,8 @@ class CatalogStore:
         entry = validate_and_build(payload)
         entry = replace(entry, source="custom", seed_hash=None)
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -352,7 +354,8 @@ class CatalogStore:
         payload["key"] = key
         entry = validate_and_build(payload)
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -389,7 +392,8 @@ class CatalogStore:
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(

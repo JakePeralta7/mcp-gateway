@@ -175,7 +175,8 @@ class SkillCatalogStore:
             self._reload_lock_loop = loop
             self._reload_lock = asyncio.Lock()
         lock = self._reload_lock
-        assert lock is not None
+        if lock is None:
+            raise RuntimeError("reload lock is not initialized")
         return lock
 
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
@@ -302,7 +303,8 @@ class SkillCatalogStore:
     ) -> HostedSkill:
         validated = validate_and_build(payload)
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -352,7 +354,8 @@ class SkillCatalogStore:
                 await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
         await self.reload(factory)
         entry = self.get_by_id(entry_id)
-        assert entry is not None
+        if entry is None:
+            raise RuntimeError("catalog entry is missing after reload")
         return entry
 
     async def update(
@@ -366,7 +369,8 @@ class SkillCatalogStore:
     ) -> HostedSkill:
         validated = validate_and_build(payload)
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -420,7 +424,8 @@ class SkillCatalogStore:
                 await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
         await self.reload(factory)
         entry = self.get_by_id(entry_id)
-        assert entry is not None
+        if entry is None:
+            raise RuntimeError("catalog entry is missing after reload")
         return entry
 
     async def delete(
@@ -432,7 +437,8 @@ class SkillCatalogStore:
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -460,7 +466,8 @@ class SkillCatalogStore:
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> HostedSkill:
         factory = factory or self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             async with db.begin():
                 current = await lock_revision(
@@ -489,12 +496,14 @@ class SkillCatalogStore:
                 await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
         await self.reload(factory)
         entry = self.get_by_id(entry_id)
-        assert entry is not None
+        if entry is None:
+            raise RuntimeError("catalog entry is missing after reload")
         return entry
 
     async def read_file(self, entry_id: int, path: str) -> str | None:
         factory = self._factory
-        assert factory is not None
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
         async with factory() as db:
             row = (
                 await db.execute(

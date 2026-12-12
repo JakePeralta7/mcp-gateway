@@ -26,7 +26,7 @@ class _FakeRuntime:
         assert paths is not None, "single-launch cleanup must never clear all pending files"
         self.cleaned.append([Path(p) for p in paths])
         for path in paths:
-            Path(path).unlink(missing_ok=True)
+            Path(path).unlink(missing_ok=True)  # noqa: ASYNC240 - test cleanup
 
 
 def _config() -> ContainerConfig:

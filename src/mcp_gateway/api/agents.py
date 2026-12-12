@@ -101,7 +101,8 @@ async def create_agent(
     db.add(agent)
     await db.commit()
     loaded_agent = await _load_agent(db, agent.id)
-    assert loaded_agent is not None
+    if loaded_agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     policy_ids = [p.id for p in loaded_agent.policies]
     policy_names = [p.name for p in loaded_agent.policies]
@@ -168,7 +169,8 @@ async def update_agent(
         agent.policies = await load_policies(db, body.policy_ids, agent.workspace_id)
     await db.commit()
     agent = await _load_agent(db, agent.id)
-    assert agent is not None
+    if agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     policy_ids = [p.id for p in agent.policies]
     policy_names = [p.name for p in agent.policies]
@@ -235,7 +237,8 @@ async def rotate_key(
     agent.key_prefix = key_prefix(raw_key)
     await db.commit()
     agent = await _load_agent(db, agent.id)
-    assert agent is not None
+    if agent is None:
+        raise RuntimeError("agent is missing after reload")
 
     await record_audit(
         operation="agent_key_rotated",

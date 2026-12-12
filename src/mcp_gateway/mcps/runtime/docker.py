@@ -89,7 +89,7 @@ class CliContainerRuntime:
                     socket_path = socket_path[7:]
                 elif socket_path.startswith("npipe://"):
                     socket_path = socket_path[8:]
-                if not Path(socket_path).exists():
+                if not await asyncio.to_thread(Path(socket_path).exists):
                     return McpDiagnostic(
                         code=self.PROFILE.socket_missing_code,
                         message=f"{self.binary} socket not found at {self.docker_socket}",
