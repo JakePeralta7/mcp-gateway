@@ -118,6 +118,19 @@ def _validate_allowed_ips(ips: list[dict]) -> None:
         _validate_cidr(entry["cidr"])
 
 
+def _validate_hitl_webhook_requirement(perms: list[dict], webhook_url: str | None) -> None:
+    """A permission requiring HITL needs a webhook to approve through.
+
+    Without one the gatekeeper fails closed and denies every gated call, so
+    reject the configuration at write time instead of stranding the agent.
+    """
+    if any(p.get("requires_hitl") for p in perms) and not webhook_url:
+        raise HTTPException(
+            status_code=400,
+            detail="hitl_webhook_url is required when any permission requires_hitl",
+        )
+
+
 @router.get("", response_model=list[PolicyOut])
 async def list_policies(
     db: AsyncSession = Depends(get_session),
@@ -151,6 +164,7 @@ async def create_policy(
 
     allowed_ips = [ip.model_dump() for ip in body.allowed_ips]
     _validate_allowed_ips(allowed_ips)
+    _validate_hitl_webhook_requirement(perms, body.hitl_webhook_url)
 
     if body.hitl_webhook_url:
         _validate_webhook_url(body.hitl_webhook_url)
@@ -223,6 +237,7 @@ async def update_policy(
 
     allowed_ips = [ip.model_dump() for ip in body.allowed_ips]
     _validate_allowed_ips(allowed_ips)
+    _validate_hitl_webhook_requirement(perms, body.hitl_webhook_url)
 
     if body.hitl_webhook_url:
         _validate_webhook_url(body.hitl_webhook_url)
@@ -268,6 +283,7 @@ async def update_permissions(
 
     perms = [p.model_dump() for p in permissions]
     await _validate_permissions(db, policy.workspace_id, perms)
+    _validate_hitl_webhook_requirement(perms, policy.hitl_webhook_url)
 
     policy_name = policy.name
     _apply_permissions(db, policy, perms)

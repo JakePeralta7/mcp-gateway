@@ -9,6 +9,8 @@ forged, mismatched, expired and replayed tokens, plus the happy paths.
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,6 +18,14 @@ from fastapi.testclient import TestClient
 
 from mcp_gateway.config import settings
 from mcp_gateway.security.approval_tokens import sign_approval_token
+from tests.e2e.conftest import (
+    McpClient,
+    bootstrap_and_login,
+    create_agent,
+    create_mcp,
+    create_workspace,
+    wait_mcp_status,
+)
 
 APPROVE_BODY = {"approved_by": "alice"}
 REJECT_BODY = {"rejection_reason": "not allowed", "rejected_by": "bob"}
@@ -231,3 +241,227 @@ def test_expired_approval_row_is_410_even_with_valid_token(
     assert resp.status_code == 410
     row = _approval_row(approval_id)
     assert row is not None and row.status == "expired"
+
+
+# ---------------------------------------------------------------------------
+# Gatekeeper fail-closed behaviour (wildcard grants + missing webhook)
+# ---------------------------------------------------------------------------
+
+WEBHOOK_URL = "https://approver.example/hook"
+
+
+def _setup_hitl_stack(
+    client: TestClient,
+    prefix: str,
+    perm_specs: list[tuple[str | None, bool]],
+    webhook_url: str | None = None,
+) -> dict:
+    """Connected MCP + policy + agent; returns stack incl. the echo tool name.
+
+    ``perm_specs`` are ``(tool_name, requires_hitl)`` pairs for this MCP;
+    ``tool_name=None`` is a wildcard (whole-MCP) permission.
+    """
+    bootstrap_and_login(client)
+    ws = create_workspace(client, f"{prefix}-ws")
+    mcp = create_mcp(client, f"{prefix}-mcp", ws["id"])
+    wait_mcp_status(client, mcp["id"], "connected")
+
+    body: dict = {
+        "name": f"{prefix}-pol",
+        "workspace_id": ws["id"],
+        "permissions": [
+            {"mcp_id": mcp["id"], "tool_name": tool, "requires_hitl": hitl}
+            for tool, hitl in perm_specs
+        ],
+    }
+    if webhook_url:
+        body["hitl_webhook_url"] = webhook_url
+    resp = client.post("/api/admin/policies", json=body)
+    assert resp.status_code == 201, resp.text
+    policy = resp.json()
+
+    agent = create_agent(client, f"{prefix}-agent", [policy["id"]], ws["id"])
+    mcp_client = McpClient(client, agent["api_key"], agent["guid"])
+    mcp_client.initialize()
+    mcp_client.initialized()
+    result, _ = mcp_client.request("tools/list", {})
+    echo_name = next(
+        t["name"] for t in result["result"]["tools"] if t["name"].endswith("__echo")
+    )
+    return {
+        "workspace": ws,
+        "mcp": mcp,
+        "policy": policy,
+        "agent": agent,
+        "mcp_client": mcp_client,
+        "echo_name": echo_name,
+    }
+
+
+def _poll_pending_approval_id(tool_name: str, timeout: float = 60.0) -> int | None:
+    from sqlalchemy import select
+
+    from mcp_gateway.db.enums import ApprovalStatus
+    from mcp_gateway.db.models import ToolApproval
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _run() -> int | None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
+            async with session_factory() as db:
+                stmt = (
+                    select(ToolApproval.id)
+                    .where(
+                        ToolApproval.tool_name == tool_name,
+                        ToolApproval.status == ApprovalStatus.PENDING,
+                    )
+                    .order_by(ToolApproval.id.desc())
+                    .limit(1)
+                )
+                found = (await db.execute(stmt)).scalar_one_or_none()
+            if found is not None:
+                return found
+            await asyncio.sleep(0.25)
+        return None
+
+    return asyncio.run(_run())
+
+
+def _approve_in_db(approval_id: int) -> None:
+    """Record an approval directly (the HTTP decision flow is covered above)."""
+    from mcp_gateway.db.enums import ApprovalStatus
+    from mcp_gateway.db.models import ToolApproval
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _run() -> None:
+        async with session_factory() as db:
+            row = await db.get(ToolApproval, approval_id)
+            assert row is not None
+            row.status = ApprovalStatus.APPROVED
+            row.approved_by = "e2e-test"
+            row.approved_at = datetime.now(UTC)
+            await db.commit()
+
+    asyncio.run(_run())
+
+
+def _mark_permission_hitl(policy_id: int, mcp_id: int, tool_name: str) -> None:
+    """Flip a permission's HITL flag directly, bypassing API validation.
+
+    Simulates a legacy row written before webhook-required validation
+    existed (or edited out of band).
+    """
+    from sqlalchemy import select
+
+    from mcp_gateway.db.models import PolicyPermission
+    from mcp_gateway.db.session import session_factory
+
+    assert session_factory is not None
+
+    async def _run() -> None:
+        async with session_factory() as db:
+            stmt = select(PolicyPermission).where(
+                PolicyPermission.policy_id == policy_id,
+                PolicyPermission.mcp_id == mcp_id,
+                PolicyPermission.tool_name == tool_name,
+            )
+            row = (await db.execute(stmt)).scalar_one()
+            row.requires_hitl = True
+            await db.commit()
+
+    asyncio.run(_run())
+
+
+def _audit_operations_for_reason(reason: str) -> list[str]:
+    import clickhouse_connect
+
+    from tests.e2e.conftest import _clickhouse_target
+
+    host, port, database = _clickhouse_target()
+    ch = clickhouse_connect.get_client(host=host, port=port, database=database)
+    result = ch.query(
+        "SELECT operation FROM audit_logs WHERE reason = {reason:String}",
+        parameters={"reason": reason},
+    )
+    return [row[0] for row in result.result_rows]
+
+
+def test_wildcard_hitl_grant_requires_approval_before_execution(
+    client: TestClient,
+) -> None:
+    """Wildcard (whole-MCP) HITL permission must route through approval.
+
+    The gatekeeper membership test previously missed ``(mcp_id, "*")``
+    entries, so the tool executed immediately with no approval at all.
+    """
+    stack = _setup_hitl_stack(
+        client, "hitl-wild", [(None, True)], webhook_url=WEBHOOK_URL
+    )
+    mcp_client: McpClient = stack["mcp_client"]
+    outcome: dict = {}
+
+    def _call() -> None:
+        try:
+            outcome["result"], _ = mcp_client.request(
+                "tools/call",
+                {
+                    "name": stack["echo_name"],
+                    "arguments": {"message": "wild-secret"},
+                },
+            )
+        except Exception as exc:  # surfaced by the assertion after join
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_call, daemon=True)
+    thread.start()
+
+    approval_id = _poll_pending_approval_id("echo", timeout=60)
+    assert approval_id is not None, "no HITL approval was requested for wildcard grant"
+
+    # No execution without a decision: the call stays blocked in the gatekeeper.
+    time.sleep(2)
+    assert thread.is_alive()
+    assert "result" not in outcome
+
+    _approve_in_db(approval_id)
+    thread.join(timeout=60)
+    assert not thread.is_alive()
+    assert "error" not in outcome, outcome.get("error")
+    call_result = outcome["result"]["result"]
+    assert not call_result.get("isError")
+    assert "wild-secret" in call_result["content"][0]["text"]
+
+    assert any(
+        op == "tool_approval_requested" for op, _, _ in _audit_rows()
+    ), _audit_rows()
+
+
+def test_hitl_without_webhook_is_denied_not_executed(client: TestClient) -> None:
+    """requires_hitl with no resolvable webhook must fail closed (deny).
+
+    The permission's HITL flag is flipped directly in the DB (a legacy
+    pre-validation row); the API would reject creating it now — see
+    test_policies.py.
+    """
+    from mcp_gateway.proxy.rbac import invalidate_grant_cache
+
+    stack = _setup_hitl_stack(client, "hitl-noweb", [("echo", False)], webhook_url=None)
+    _mark_permission_hitl(stack["policy"]["id"], stack["mcp"]["id"], "echo")
+    asyncio.run(invalidate_grant_cache(stack["agent"]["id"]))
+
+    result, _ = stack["mcp_client"].request(
+        "tools/call",
+        {"name": stack["echo_name"], "arguments": {"message": "noweb-secret"}},
+    )
+    call_result = result["result"]
+    assert call_result.get("isError") is True
+    text = call_result["content"][0]["text"]
+    assert "webhook" in text
+    assert "noweb-secret" not in text  # the tool never executed
+
+    assert "tool_call_denied" in _audit_operations_for_reason("hitl_no_webhook")

@@ -329,11 +329,13 @@ class Gatekeeper:
                 )
                 return ctx.denied(f"tool not allowed from this IP: {name}", reason="ip_restricted")
 
-            # HITL check - use grant.hitl_tools instead of re-scanning policies
+            # HITL check - grant.requires_hitl() covers wildcard (whole-MCP)
+            # permissions: a (mcp_id, "*") hitl entry must match any tool on
+            # that MCP, which a plain membership test would miss (fail-open).
             hitl_webhook_url = None
             hitl_policy_id = None
             hitl_policy_name = None
-            if grant.hitl_tools and (handle.mcp.id, native.name) in grant.hitl_tools:
+            if grant.requires_hitl(handle.mcp.id, native.name):
                 # Find the policy with the webhook URL
                 for policy in agent.policies:
                     if policy.workspace_id != agent.workspace_id:
@@ -351,6 +353,27 @@ class Gatekeeper:
                             break
                     if hitl_webhook_url:
                         break
+                if not hitl_webhook_url or not hitl_policy_id:
+                    # Fail closed: approval is required but no policy with a
+                    # webhook covers this tool, so the call could never be
+                    # approved. Deny instead of executing it unapproved.
+                    logger.warning(
+                        "tool_call_denied",
+                        extra={
+                            "agent_id": principal.agent_id,
+                            "agent_name": principal.agent_name,
+                            "workspace_id": principal.workspace_id,
+                            "mcp_id": handle.mcp.id,
+                            "mcp_name": handle.mcp.name,
+                            "tool": name,
+                            "reason": "hitl_no_webhook",
+                        },
+                    )
+                    return ctx.denied(
+                        "tool call denied: human approval required but no HITL "
+                        f"webhook is configured: {name}",
+                        reason="hitl_no_webhook",
+                    )
 
             if hitl_webhook_url and hitl_policy_id:
                 logger.info(
