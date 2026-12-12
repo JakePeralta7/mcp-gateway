@@ -29,12 +29,6 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
-      - name: Run shared UI component tests
-        working-directory: web/ui-components
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
@@ -47,3 +41,18 @@ jobs:
       - run: pnpm check:resources
       - run: pnpm check:routes
       - run: pnpm check:tokens
+
+      # ui-components pins pnpm 11.10.0 (web pins 12.21.0 above). This setup
+      # must come after the web steps: pnpm/action-setup puts its pnpm first
+      # on PATH, so no web `pnpm ...` step may follow it.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.10.0
+          run_install: false
+
+      - name: Run shared UI component tests
+        working-directory: web/ui-components
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
