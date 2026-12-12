@@ -9,15 +9,15 @@ from mcp_gateway.composition import FRONTEND_LAST, MCP_FIRST, features
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 # The only direct route-registration calls permitted in main.py. Every entry
-# must match exactly one call site; an unused entry fails the check so this
-# list cannot quietly become a junk drawer.
+# must match exactly one call site; zero or multiple matches fail the check
+# so this list cannot quietly become a junk drawer.
 MAIN_PY_ALLOWLIST: tuple[dict[str, str], ...] = (
     {
         "call": "app.mount",
         "path": "/mcp",
         "reason": (
-            "MCP transport mount must be registered before any other route "
-            "so it stays route zero (MCP_FIRST)"
+            "MCP transport mount must be registered before every application "
+            "route (MCP_FIRST)"
         ),
     },
 )
@@ -58,7 +58,7 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
     mount_lineno: int | None = None
     include_lineno: int | None = None
     has_http_routes = False
-    matched_allowlist: set[int] = set()
+    matched_allowlist: dict[int, int] = {}
     for node in ast.walk(main_tree):
         if not isinstance(node, ast.Call):
             continue
@@ -92,7 +92,7 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
             for index, entry in enumerate(MAIN_PY_ALLOWLIST):
                 if called == entry["call"] and path_arg == entry["path"]:
                     matched = True
-                    matched_allowlist.add(index)
+                    matched_allowlist[index] = matched_allowlist.get(index, 0) + 1
                     mount_lineno = node.lineno
             if not matched:
                 violations.append(
@@ -108,10 +108,16 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
                 )
 
     for index, entry in enumerate(MAIN_PY_ALLOWLIST):
-        if index not in matched_allowlist:
+        matches = matched_allowlist.get(index, 0)
+        if matches == 0:
             violations.append(
                 f"main.py allow-list entry {entry['call']}({entry['path']!r}) "
                 f"({entry['reason']}) matched no call site; remove it"
+            )
+        elif matches > 1:
+            violations.append(
+                f"main.py allow-list entry {entry['call']}({entry['path']!r}) "
+                f"({entry['reason']}) matched {matches} call sites; exactly one permitted"
             )
 
     if include_lineno is None:
@@ -122,7 +128,9 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
             "http_routes.register_http_routes()"
         )
     if mount_lineno is None:
-        violations.append("main.py no longer mounts the MCP transport at route index 0")
+        violations.append(
+            "main.py no longer mounts the MCP transport before every application route"
+        )
     elif include_lineno is not None and include_lineno < mount_lineno:
         violations.append("MCP mount must be registered before included features")
 

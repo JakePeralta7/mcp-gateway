@@ -2,8 +2,9 @@
 
 The registry owns identity and ordering only. Routers, stores, validation, and
 policy stay in their feature modules. ``MCP_FIRST`` and ``FRONTEND_LAST`` are
-explicit sentinels: the MCP transport must remain route zero and the frontend
-catch-all must remain the final route.
+explicit sentinels: the MCP transport must precede every application route
+(FastAPI's own docs routes may come first) and the frontend catch-all must
+remain the final route.
 """
 
 from __future__ import annotations

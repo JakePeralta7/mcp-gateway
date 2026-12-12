@@ -92,6 +92,7 @@ def test_main_py_path_honors_source_and_repo_roots(tmp_path: Path) -> None:
 def test_composition_check_rejects_direct_include_router_in_main(tmp_path: Path) -> None:
     violations = check_composition(_main_tree(tmp_path))
     assert any("main.py still includes routers directly" in v for v in violations)
+    assert any("mutates the route list directly" in v for v in violations)
 
 
 def test_middleware_check_rejects_direct_add_middleware_in_main(tmp_path: Path) -> None:
@@ -142,6 +143,15 @@ def test_composition_check_rejects_non_allowlisted_mount(tmp_path: Path) -> None
     violations = check_composition(_main_tree(tmp_path, main))
     assert any("mounts routes directly" in v for v in violations)
     assert any("allow-list entry" in v for v in violations)
+
+
+def test_composition_check_rejects_duplicate_allowlisted_mount(tmp_path: Path) -> None:
+    main = _COMPLIANT_MAIN.replace(
+        'app.mount("/mcp", app=object())',
+        'app.mount("/mcp", app=object())\n    app.mount("/mcp", app=object())',
+    )
+    violations = check_composition(_main_tree(tmp_path, main))
+    assert any("matched 2 call sites; exactly one permitted" in v for v in violations)
 
 
 def test_composition_check_rejects_routes_append_in_main(tmp_path: Path) -> None:

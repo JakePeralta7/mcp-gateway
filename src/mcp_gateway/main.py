@@ -157,9 +157,10 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     )
 
     # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
-    # Mounted before any other route registration so it stays route zero;
-    # the lifespan asserts this at startup (see composition.MCP_FIRST, and
-    # the single allow-listed mount in scripts/architecture/composition.py).
+    # Mounted before every application route registration (only FastAPI's
+    # own docs routes precede it); the lifespan asserts this at startup
+    # (see composition.MCP_FIRST, and the single allow-listed mount in
+    # scripts/architecture/composition.py).
     app.mount("/mcp", app=mcp_starlette_app)
 
     # Prometheus metrics + OAuth2/PRM/AS-facade routes (http_routes registry).
