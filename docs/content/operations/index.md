@@ -76,6 +76,81 @@ to `0` does not remove an existing TTL (run `ALTER TABLE audit_logs REMOVE TTL`
 manually). `audit_arguments_mode=keys_hash` additionally reduces tool-call
 arguments in audit rows to keys + hash only.
 
+## Multi-replica deployments
+
+Every replica is stateless against Postgres (config, catalog, leases,
+rate-limit counters) and ClickHouse (audit rows). The only per-replica state
+is the audit spool file, named by replica identity
+(`mcp_gateway_audit_spool-{REPLICA_ID}.jsonl` in `audit_spool_dir`): each
+replica flock-exclusive-locks its own spool file at startup, so two processes
+accidentally sharing one `MCP_GATEWAY_REPLICA_ID` fail fast at boot instead
+of corrupting each other's spool. Give every replica a distinct identity via
+the `MCP_GATEWAY_REPLICA_ID` environment variable (or a distinct hostname —
+the shipped compose pins `hostname: mcp-gateway`, so scaling the `app`
+service as-is would collide).
+
+Minimal second-replica override (`docker-compose.override.yml` next to the
+shipped `compose.yaml`; deliberately kept as a docs snippet, not a shipped
+file, so it cannot drift from the base service definition):
+
+```yaml
+services:
+  app:
+    environment:
+      MCP_GATEWAY_REPLICA_ID: replica-1
+  app-2:
+    build: .
+    image: mcp-gateway:latest
+    hostname: mcp-gateway-2
+    environment:
+      DOCKER_HOST: tcp://socket-proxy:2375
+      MCP_GATEWAY_REPLICA_ID: replica-2
+    ports:
+      - "8002:8000"
+    networks:
+      - default
+      - mcp-gateway-net
+    volumes:
+      - ./bootstrap.toml:/app/bootstrap.toml:ro
+      - ca_bundle:/etc/mcp-gateway
+      - audit_spool:/var/lib/mcp-gateway/spool
+      - /var/lib/mcp-gateway/env:/var/lib/mcp-gateway/env
+    depends_on:
+      db:
+        condition: service_healthy
+      clickhouse:
+        condition: service_started
+      socket-proxy:
+        condition: service_started
+    restart: unless-stopped
+```
+
+### Routing and MCP runtime ownership
+
+Ownership is **dynamic and per MCP**: whichever replica's reconcile tick
+grabs an MCP's 30-second Postgres lease runs its container (the first tick
+after an MCP is enabled typically leases the whole enabled set to one
+replica). There is therefore no static load-balancer key that can guarantee
+landing on the owner:
+
+- Keying the balancer on the **agent GUID** (`/mcp/{agent_guid}`) is the
+  recommended sticky key: one agent's requests consistently reach one
+  replica, which avoids cross-replica session churn and, when that replica
+  owns the agent's MCPs, serves with no detour. But if the pinned replica is
+  not the owner, guid-sticky retries alone will keep returning `503` until
+  ownership moves (owner death + lease expiry re-election, at most ~30 s) —
+  the balancer must be able to rehash/fail over rather than pin forever.
+- A request that reaches a non-owner gets
+  `503 mcp_runtime_owner_changed` with `Retry-After: 5` and an
+  `X-Gateway-Owner` header naming the current owner. Clients should honour
+  the retry delay and retry (ideally against a different backend selection);
+  once routed to the owner — or after the lease is re-elected — the same
+  request succeeds unchanged. `initialize`/`tools/list` on a non-owner whose
+  workspace it does not own at all are rejected the same way.
+- Gate balancer membership on `GET /readyz` (200 only when the database
+  answers and the MCP manager has started), not `/healthz`, which is
+  liveness-only and stays 200 while a replica is not yet able to serve.
+
 ## Documentation
 
 The docs pages are Markdown in `docs/content/`, bundled into the web app and

@@ -725,6 +725,12 @@
       "method": "GET",
       "path": "/healthz",
       "tag": "health"
+    },
+    {
+      "id": "readyz_readyz_get",
+      "method": "GET",
+      "path": "/readyz",
+      "tag": "health"
     }
   ]
 }

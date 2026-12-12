@@ -200,6 +200,9 @@ recreate.
 | `db_retry_max_attempts` | `3` | Transient DB retry count |
 | `db_retry_base_delay_ms` | `100` | Base retry backoff |
 | `db_retry_max_delay_ms` | `5000` | Maximum retry backoff |
+| `db_pool_size` | `5` | Steady-state connections in the main Postgres pool (the SQLAlchemy default; LISTEN connections use dedicated NullPool engines and never drain this pool) |
+| `db_max_overflow` | `10` | Extra connections the main Postgres pool may open beyond `db_pool_size` |
+| `db_pool_recycle_seconds` | `-1` | Seconds before a pooled connection is recycled (`-1` = never); a finite value bounds connection age across a Postgres failover |
 
 On Windows local Docker, set `docker_socket=npipe:////./pipe/docker_engine`
 through the config API or a deployment-time import. Docker's own `DOCKER_HOST`

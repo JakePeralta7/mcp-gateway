@@ -8,6 +8,7 @@
     "get_policy_api_admin_policies__policy_id__get": "Policy detail is embedded in the workspace-scoped list response.",
     "debug_ping_debug_ping_get": "Operator liveness ping retained from the former main.py debug router; deployment tooling may call it directly, not the admin API client (healthz is the canonical probe).",
     "healthz_healthz_get": "Deployment probes and container health checks call this directly, not the admin API client.",
+    "readyz_readyz_get": "Load balancers gate traffic on this readiness probe directly, not the admin API client.",
     "list_my_agents_api_user_agents_get": "User agents are listed through the workspace-scoped route so membership gating stays in one place.",
     "list_secrets_api_admin_config_secrets_get": "Secret presence is returned by the config list; the raw secret list is an operator maintenance endpoint.",
     "list_workspace_members_api_admin_workspaces__workspace_id__members_get": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",

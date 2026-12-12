@@ -25,6 +25,61 @@ def test_invalid_log_level_rejected() -> None:
         Settings(_env_file=None, log_level="verbose")
 
 
+def test_db_pool_defaults_match_sqlalchemy_queuepool_defaults() -> None:
+    # The pool knobs are explicit now; their defaults must preserve the exact
+    # behaviour the gateway had when pool sizing was left to SQLAlchemy
+    # (pool_size=5, max_overflow=10, pool_recycle=-1 = never). Registry and
+    # Settings defaults are locked together here and by check_architecture.
+    from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+
+    settings = Settings(_env_file=None)
+    for key, expected in (
+        ("db_pool_size", 5),
+        ("db_max_overflow", 10),
+        ("db_pool_recycle_seconds", -1),
+    ):
+        assert getattr(settings, key) == expected
+        assert STATIC_DEFAULTS[key] == expected
+        assert CONFIG_SPECS[key].default == expected
+        assert CONFIG_SPECS[key].restart_required is True
+        assert CONFIG_SPECS[key].ui_hidden is True
+
+
+def test_pool_reconfigure_pending_tracks_settings_drift(monkeypatch: pytest.MonkeyPatch) -> None:
+    # create_app rebuilds the import-time engine after DB preload when the
+    # loaded pool knobs differ from the ones it was built with; explicit
+    # poolclass engines (tests) must never be pending.
+    from mcp_gateway.db import session as db_session_module
+
+    original_engine = db_session_module.engine
+    original_factory = db_session_module.session_factory
+    original_values = db_session_module._engine_pool_values
+    created = None
+    try:
+        db_session_module.configure_engine(
+            "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"
+        )
+        created = db_session_module.engine
+        assert db_session_module.pool_reconfigure_pending() is False
+        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 9)
+        assert db_session_module.pool_reconfigure_pending() is True
+        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 5)
+
+        from sqlalchemy.pool import NullPool
+
+        db_session_module.configure_engine(
+            "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway",
+            poolclass=NullPool,
+        )
+        assert created is not None
+        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 9)
+        assert db_session_module.pool_reconfigure_pending() is False
+    finally:
+        db_session_module.engine = original_engine
+        db_session_module.session_factory = original_factory
+        db_session_module._engine_pool_values = original_values
+
+
 def test_oauth2_requires_issuer_and_client() -> None:
     with pytest.raises(ValidationError):
         Settings(

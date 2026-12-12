@@ -43,6 +43,7 @@ class ResourceNotifier:
         self._poll_interval = poll_interval
         self._health_interval = health_interval
         self._engine: Any = None
+        self._owns_engine = False
         self._connection: Any = None
         self._raw_driver: Any = None
         self._started = False
@@ -69,7 +70,15 @@ class ResourceNotifier:
     async def start(self, engine: Any) -> None:
         if self._started:
             return
-        self._engine = engine
+        # LISTEN isolation: the held LISTEN connection (plus short-lived
+        # poll connections) must not drain the main engine's pool, so run
+        # on a dedicated NullPool engine derived from the given one. The
+        # public API is unchanged; the dedicated engine is disposed in stop().
+        from mcp_gateway.db.session import make_listen_engine
+
+        listen_engine = make_listen_engine(engine)
+        self._owns_engine = listen_engine is not None
+        self._engine = listen_engine if listen_engine is not None else engine
         self._loop = asyncio.get_running_loop()
         self._stopping = False
         self._started = True
@@ -111,6 +120,13 @@ class ResourceNotifier:
                 logger.debug("Failed to remove %s listener", self._label, exc_info=True)
         await self._close_connection()
         set_notifier_healthy(self._channel, False)
+        if self._owns_engine and self._engine is not None:
+            try:
+                await self._engine.dispose()
+            except Exception:  # noqa: BLE001 - shutting down
+                logger.debug("Failed to dispose %s listen engine", self._label, exc_info=True)
+            self._engine = None
+            self._owns_engine = False
 
     # -- listener lifecycle ------------------------------------------------
 

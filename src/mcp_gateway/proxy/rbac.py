@@ -341,14 +341,24 @@ class GrantCacheNotifier:
         self._raw_driver: Any = None
         self._started = False
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._engine: Any = None
+        self._owns_engine = False
 
     async def start(self, engine) -> None:
         """Open the dedicated LISTEN connection (fail-open)."""
         if self._started:
             return
         self._loop = asyncio.get_running_loop()
+        # LISTEN isolation: dedicated NullPool engine so the held connection
+        # never drains the main pool (no reconnect loop here — the grant
+        # cache TTL remains the backstop, see the class docstring).
+        from mcp_gateway.db.session import make_listen_engine
+
+        listen_engine = make_listen_engine(engine)
+        self._owns_engine = listen_engine is not None
+        self._engine = listen_engine if listen_engine is not None else engine
         try:
-            self._connection = await engine.connect()
+            self._connection = await self._engine.connect()
             raw = await self._connection.get_raw_connection()
             driver = raw.driver_connection
             self._raw_driver = driver
@@ -375,6 +385,13 @@ class GrantCacheNotifier:
             except Exception:  # noqa: BLE001
                 pass
         await self._close_connection()
+        if self._owns_engine and self._engine is not None:
+            try:
+                await self._engine.dispose()
+            except Exception:  # noqa: BLE001 - shutting down
+                pass
+            self._engine = None
+            self._owns_engine = False
 
     async def _close_connection(self) -> None:
         connection = self._connection

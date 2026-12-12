@@ -9,6 +9,7 @@ race between replicas.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import func, select, text
@@ -47,6 +48,47 @@ async def try_acquire(
         acquired = result.scalar_one_or_none() is not None
         await db.commit()
     return acquired
+
+
+async def acquire_many(
+    factory: Any,
+    mcp_ids: Iterable[int],
+    owner_id: str,
+    *,
+    ttl_seconds: int = LEASE_TTL_SECONDS,
+) -> set[int]:
+    """Renew/take the leases for ``mcp_ids`` in one UPSERT statement.
+
+    Same conditional semantics as :func:`try_acquire` per id (own row, expired
+    row, or no row → this replica owns it; a live row owned by another replica
+    is untouched), but a single ``INSERT ... VALUES (...)`` per manager tick
+    instead of one round-trip per MCP. Ids whose target row is held by another
+    replica simply do not appear in the result. Callers must pass only ids
+    that exist in ``mcps``: one FK violation would abort the whole batch (the
+    manager tick filters out handles for deleted rows before calling).
+    """
+    ids = sorted({int(mid) for mid in mcp_ids})
+    if not ids:
+        return set()
+    placeholders = ", ".join(f"(CAST(:id_{index} AS int))" for index in range(len(ids)))
+    sql = text(f"""
+        INSERT INTO mcp_runtime_leases (mcp_id, owner_id, expires_at, updated_at)
+        SELECT v.mcp_id, :owner_id, now() + make_interval(secs => :ttl), now()
+          FROM (VALUES {placeholders}) AS v(mcp_id)
+        ON CONFLICT (mcp_id) DO UPDATE
+           SET owner_id = EXCLUDED.owner_id,
+               expires_at = EXCLUDED.expires_at,
+               updated_at = now()
+         WHERE mcp_runtime_leases.owner_id = EXCLUDED.owner_id
+            OR mcp_runtime_leases.expires_at <= now()
+        RETURNING mcp_id
+    """)
+    params: dict[str, Any] = {f"id_{index}": mid for index, mid in enumerate(ids)}
+    params.update({"owner_id": owner_id, "ttl": ttl_seconds})
+    async with factory() as db:
+        rows = (await db.execute(sql, params)).scalars().all()
+        await db.commit()
+    return {int(row) for row in rows}
 
 
 async def release(factory: Any, mcp_id: int, owner_id: str) -> None:

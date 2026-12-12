@@ -361,6 +361,17 @@ class Settings(BaseSettings):
     db_retry_max_attempts: int = 3
     db_retry_base_delay_ms: int = 100
     db_retry_max_delay_ms: int = 5000
+    # SQLAlchemy QueuePool sizing for the main engine. Defaults preserve the
+    # previous SQLAlchemy defaults exactly (pool_size=5, max_overflow=10,
+    # recycle disabled). LISTEN connections use dedicated NullPool engines in
+    # the notifiers, so they never drain this pool. Restart-required: the
+    # engine is built once at import/preload time.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    # Seconds before a pooled connection is recycled (-1 = never, the
+    # SQLAlchemy default). A finite value bounds how long a connection can
+    # live across a Postgres failover/restart.
+    db_pool_recycle_seconds: int = -1
 
     # Public-facing base URL used in RFC 9728 Protected Resource Metadata.
     # Defaults to http://{host}:{port}; set this in production.

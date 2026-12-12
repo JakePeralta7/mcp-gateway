@@ -47,6 +47,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+try:  # POSIX only; Windows dev hosts have no fcntl (production is Linux).
+    import fcntl
+except ImportError:  # pragma: no cover - exercised on Windows dev machines
+    fcntl = None  # type: ignore[assignment]
+
 from mcp_gateway.metrics import (
     record_audit_spool_bad_line,
     record_audit_spool_dropped,
@@ -102,6 +107,89 @@ def _open_private(path: Path, *, append: bool, binary: bool = False):
     return os.fdopen(fd, mode)
 
 
+# -- cross-process spool lock ----------------------------------------------
+#
+# Two replicas accidentally sharing a REPLICA_ID would otherwise append to
+# (and drain) the same spool file concurrently: the in-process threading
+# lock cannot stop that, so SpoolRelay takes an exclusive non-blocking
+# flock on a ``<spool>.lock`` sibling at startup and holds the fd for the
+# relay's life. Contention fails fast and loud, surfacing the duplicate
+# identity immediately. (A sibling lockfile is used rather than the spool
+# file itself because drains rename the spool file aside.)
+#
+# Same-process relays on one path (tests, writer reopen) share the lock via
+# a refcounted module registry — flock conflicts between separate open file
+# descriptions even within one process, which would false-positive there.
+_LOCK_REGISTRY: dict[str, tuple[int | None, int]] = {}
+_LOCK_REGISTRY_LOCK = threading.Lock()
+
+
+def _spool_lock_path(spool_path: Path) -> Path:
+    return spool_path.with_name(spool_path.name + ".lock")
+
+
+def _acquire_spool_lock(spool_path: Path) -> tuple[str, int | None]:
+    """Take the cross-process lock for ``spool_path``; return (registry key, fd).
+
+    Raises ``RuntimeError`` when another process holds the lock. On platforms
+    without ``fcntl`` (Windows dev) this is a no-op with a debug log.
+    """
+    lock_path = _spool_lock_path(spool_path)
+    key = str(lock_path.resolve())
+    with _LOCK_REGISTRY_LOCK:
+        existing = _LOCK_REGISTRY.get(key)
+        if existing is not None:
+            fd, refs = existing
+            _LOCK_REGISTRY[key] = (fd, refs + 1)
+            return key, fd
+        if fcntl is None:
+            logger.debug("audit_spool_flock_unavailable_no_fcntl", extra={"file": lock_path.name})
+            _LOCK_REGISTRY[key] = (None, 1)
+            return key, None
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            os.close(fd)
+            raise RuntimeError(
+                f"audit spool lock {lock_path} is held by another process; "
+                "a duplicate MCP_GATEWAY_REPLICA_ID (or a second gateway "
+                "process sharing this spool) would corrupt the spool — "
+                "shutting down fail-fast"
+            ) from exc
+        except OSError:
+            # Filesystem without flock support etc.: degrade loudly to the
+            # process-local lock rather than refusing to start at all.
+            os.close(fd)
+            logger.warning(
+                "audit_spool_flock_unavailable_degraded",
+                extra={"file": lock_path.name},
+                exc_info=True,
+            )
+            _LOCK_REGISTRY[key] = (None, 1)
+            return key, None
+        _LOCK_REGISTRY[key] = (fd, 1)
+        return key, fd
+
+
+def _release_spool_lock(key: str) -> None:
+    with _LOCK_REGISTRY_LOCK:
+        entry = _LOCK_REGISTRY.get(key)
+        if entry is None:
+            return
+        fd, refs = entry
+        if refs > 1:
+            _LOCK_REGISTRY[key] = (fd, refs - 1)
+            return
+        _LOCK_REGISTRY.pop(key, None)
+        if fd is not None and fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                logger.debug("audit_spool_flock_unlock_failed", exc_info=True)
+            os.close(fd)
+
+
 def _fsync_dir(path: Path) -> None:
     """Best-effort fsync of a directory so a rename/replace inside it sticks."""
     try:
@@ -134,9 +222,21 @@ class SpoolRelay:
             except OSError:
                 logger.debug("audit_spool_dir_chmod_failed", exc_info=True)
         self._lock = threading.Lock()
+        # Cross-process exclusivity (see _acquire_spool_lock): fail fast here,
+        # before counting/recovery touches the file, if another replica
+        # process already owns this spool.
+        self._spool_lock_key, self._spool_lock_fd = _acquire_spool_lock(path)
+        self._lock_released = False
         self._malformed_lines_total = 0
         self._active_rows, self._active_bytes = self._count_active()
         self.recover_inflight()
+
+    def close(self) -> None:
+        """Release the cross-process spool lock (idempotent)."""
+        if self._lock_released:
+            return
+        self._lock_released = True
+        _release_spool_lock(self._spool_lock_key)
 
     @property
     def malformed_lines_total(self) -> int:

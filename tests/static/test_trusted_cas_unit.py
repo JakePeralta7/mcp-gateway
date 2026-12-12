@@ -159,6 +159,26 @@ def test_write_ca_bundle_combines_public_roots_and_custom(
         pass
 
 
+def test_write_ca_bundle_replaces_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The bundle lives on a shared volume read by MCP containers at launch:
+    # readers must only ever see the old complete bundle or the new complete
+    # one (temp file in the same dir + os.replace), never a partial write.
+    bundle_path = tmp_path / "ca-bundle.pem"
+    bundle_path.write_text("previous-bundle\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "ca_bundle_path", str(bundle_path))
+
+    result = write_ca_bundle([TrustedCA(name="corp", content=PEM, fingerprint="x")])
+
+    assert result == str(bundle_path)
+    content = bundle_path.read_text(encoding="utf-8")
+    assert "previous-bundle" not in content
+    assert PEM in content and content.endswith("\n")
+    # No temp files are left behind in the bundle directory.
+    assert [p.name for p in tmp_path.iterdir()] == ["ca-bundle.pem"]
+
+
 def test_oidc_ssl_verify_uses_gateway_ca_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
     """OIDC HTTP calls must trust the same CAs as JWKS validation."""
     # Restore the module global after the test so it cannot leak into others.

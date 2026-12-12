@@ -577,6 +577,11 @@ class ClickHouseAuditWriter:
         await self._flush_pending()
         client, self._client = self._client, None
         await self._close_client(client)
+        # Release the spool's cross-process flock last, after any remainder
+        # has been spooled by _flush_pending above.
+        spool_close = getattr(self._spool, "close", None)
+        if spool_close is not None:
+            spool_close()
 
     @staticmethod
     def _build_row(

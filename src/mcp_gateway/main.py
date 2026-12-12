@@ -110,6 +110,17 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     # (none vs gRPC/HTTP) is decided at init time from the settings singleton.
     _preload_config()
 
+    # The import-time engine was built from Settings defaults, before the DB
+    # overlay existed. Rebuild it when the loaded pool knobs differ so a
+    # restart-required pool change actually applies; explicit-poolclass
+    # engines (tests) are left alone. Rebind the locals every component and
+    # the lifespan below capture.
+    from mcp_gateway.db import session as _db_session
+
+    if _db_session.pool_reconfigure_pending():
+        _db_session.configure_engine()
+        from mcp_gateway.db.session import engine, session_factory  # noqa: F401 - rebind
+
     # Instrument FastAPI before its first instance is constructed. Doing this in
     # the lifespan would miss framework auto-instrumentation entirely.
     init_telemetry()

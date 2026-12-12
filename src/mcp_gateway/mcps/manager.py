@@ -134,6 +134,21 @@ class McpManager:
         # no custom CAs configured). Set at startup and on CA CRUD; see
         # ca_bundle.refresh_ca_bundle.
         self.ca_bundle_path: str | None = None
+        # MCP ids this replica currently leases, from the last tick (None =
+        # not yet evaluated, e.g. before the first tick or in unit tests that
+        # drive reconcile() directly). connected_handles() serves only owned
+        # ids once known, closing the split-brain window where a stale local
+        # handle keeps serving after another replica took the lease.
+        self._owned_ids: set[int] | None = None
+        self._started = False
+
+    @property
+    def started(self) -> bool:
+        """Whether :meth:`start` completed (used by the /readyz readiness probe)."""
+        return self._started
+
+    def _is_owned(self, mcp_id: int) -> bool:
+        return self._owned_ids is None or mcp_id in self._owned_ids
 
     def set_ca_bundle_path(self, path: str | None) -> None:
         """Point new container launches at the given host CA bundle (or none).
@@ -204,6 +219,8 @@ class McpManager:
         non-owned MCPs are left untouched: losing a lease must never tear down a
         container that another replica is about to adopt.
         """
+        if owned_ids is not None:
+            self._owned_ids = set(owned_ids)
         async with self._lock:
             rows = {m.id: m for m in mcps}
             desired = {mid: m for mid, m in rows.items() if m.enabled}
@@ -285,15 +302,16 @@ class McpManager:
 
         owned_ids: set[int] = set()
         # Include handles for disabled MCPs so their teardown is leased too.
-        # Handles for deleted rows are harmless: acquisition fails the FK and
-        # is logged, and reconcile stops those containers without dropping data.
-        lease_ids = {m.id for m in mcps if m.enabled} | set(self._handles)
-        for mid in lease_ids:
-            try:
-                if await leases.try_acquire(session_factory, mid, REPLICA_ID):
-                    owned_ids.add(mid)
-            except Exception:  # noqa: BLE001 - fail closed for this MCP only
-                logger.warning("Could not renew runtime lease for MCP %s", mid, exc_info=True)
+        # Handles for deleted rows are excluded: lease acquisition would fail
+        # the FK, and one such id would abort the whole batch UPSERT below.
+        # Reconcile still stops those containers without dropping data.
+        row_ids = {m.id for m in mcps}
+        lease_ids = {m.id for m in mcps if m.enabled} | (set(self._handles) & row_ids)
+        try:
+            owned_ids = await leases.acquire_many(session_factory, lease_ids, REPLICA_ID)
+        except Exception:  # noqa: BLE001 - fail closed for every MCP this tick
+            logger.warning("Could not renew runtime leases (batch)", exc_info=True)
+        self._owned_ids = set(owned_ids)
         set_owned_leases(REPLICA_ID, len(owned_ids))
         await self.reconcile(mcps, owned_ids=owned_ids)
 
@@ -301,6 +319,7 @@ class McpManager:
         await self.tick()
         await self._sweep_orphans()
         self._tick_task = asyncio.create_task(self._tick_loop())
+        self._started = True
 
     async def _sweep_orphans(self) -> None:
         """Remove gateway-prefixed containers with no local handle or live lease.
@@ -350,6 +369,8 @@ class McpManager:
                 logger.exception("mcp reconcile tick failed")
 
     async def shutdown(self) -> None:
+        self._started = False
+        self._owned_ids = set()
         if self._tick_task is not None:
             self._tick_task.cancel()
             try:
@@ -876,7 +897,19 @@ class McpManager:
     # -- catalog + routing ------------------------------------------------
 
     def connected_handles(self) -> list[McpHandle]:
-        return [h for h in self._handles.values() if h.connected]
+        """Connected handles this replica may serve (lease-gated).
+
+        A handle whose lease moved to another replica must stop being
+        advertised/served here even if its local session is still up; the
+        transport layer additionally 503s ``owner_changed`` for requests
+        routed to a non-owner. Before the first tick (ownership unknown)
+        handles are served as before.
+        """
+        return [
+            h
+            for mid, h in self._handles.items()
+            if h.connected and self._is_owned(mid)
+        ]
 
     def handle_by_namespace(self, ws_slug: str, mcp_slug_: str) -> McpHandle | None:
         for handle in self._handles.values():

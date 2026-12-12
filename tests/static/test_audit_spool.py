@@ -9,7 +9,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from mcp_gateway.audit.spool import SpoolRelay
 
@@ -191,3 +194,48 @@ def test_invalid_uuid_id_is_bad_line_with_dedup_hook(tmp_path: Path) -> None:
     assert writer.inserted == [_UUID_A]
     assert relay.malformed_lines_total == 1
     assert relay.size() == 0
+
+
+def test_spool_flock_held_by_another_process_fails_fast(tmp_path: Path) -> None:
+    # POSIX-only: Windows dev hosts have no fcntl, so the lock is a no-op
+    # there (production runs in Linux containers where flock exists).
+    fcntl = pytest.importorskip("fcntl")
+    path = tmp_path / "spool.jsonl"
+    lock_path = tmp_path / "spool.jsonl.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Simulates a second gateway process (duplicate REPLICA_ID) already
+        # owning this spool: construction must fail fast and loud.
+        with pytest.raises(RuntimeError, match="held by another process"):
+            SpoolRelay(path)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    # Once released, the relay constructs normally.
+    relay = SpoolRelay(path)
+    relay.close()
+
+
+def test_spool_lock_shared_in_process_and_released_on_close(tmp_path: Path) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    path = tmp_path / "spool.jsonl"
+    lock_path = tmp_path / "spool.jsonl.lock"
+    first = SpoolRelay(path)
+    second = SpoolRelay(path)  # same process: shares the lock, must not fail
+    second.close()
+    # Still held (refcount > 0) by the first relay.
+    fd = os.open(lock_path, os.O_RDWR)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)
+    first.close()
+    first.close()  # idempotent
+    fd = os.open(lock_path, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # released: now succeeds
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)

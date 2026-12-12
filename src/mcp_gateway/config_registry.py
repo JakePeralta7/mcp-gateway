@@ -80,6 +80,9 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "db_retry_max_attempts": 3,
     "db_retry_base_delay_ms": 100,
     "db_retry_max_delay_ms": 5000,
+    "db_pool_size": 5,
+    "db_max_overflow": 10,
+    "db_pool_recycle_seconds": -1,
     "max_request_size_mb": 50,
     "allowed_origins": [
         "http://localhost:5173",
@@ -255,6 +258,9 @@ UI_HIDDEN_KEYS: frozenset[str] = frozenset(
         "ca_bundle_path",
         "ca_bundle_volume",
         "compose_project",
+        "db_max_overflow",
+        "db_pool_recycle_seconds",
+        "db_pool_size",
         "db_retry_base_delay_ms",
         "db_retry_max_attempts",
         "db_retry_max_delay_ms",
@@ -694,6 +700,36 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         default=5000,
         minimum=1,
         restart_required=False,
+    ),
+    "db_pool_size": _spec(
+        "db_pool_size",
+        "int",
+        "runtime",
+        "Steady-state connections in the main Postgres pool (LISTEN "
+        "connections use dedicated engines and do not count).",
+        default=5,
+        minimum=1,
+        maximum=200,
+    ),
+    "db_max_overflow": _spec(
+        "db_max_overflow",
+        "int",
+        "runtime",
+        "Extra connections the main Postgres pool may open beyond db_pool_size.",
+        default=10,
+        minimum=0,
+        maximum=200,
+    ),
+    "db_pool_recycle_seconds": _spec(
+        "db_pool_recycle_seconds",
+        "int",
+        "runtime",
+        "Seconds before a pooled Postgres connection is recycled "
+        "(-1 = never). A finite value bounds connection age across a "
+        "Postgres failover.",
+        default=-1,
+        minimum=-1,
+        maximum=86400,
     ),
     # --- Security & approvals ---------------------------------------------
     "max_request_size_mb": _spec(

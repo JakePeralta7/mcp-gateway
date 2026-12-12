@@ -9314,6 +9314,26 @@
           "health"
         ]
       }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Unauthenticated readiness probe: DB ping + manager started.\n\nReturns 503 with a ``reason`` when not ready (``database_unavailable``\nor ``manager_not_started``) so a load balancer can drain this replica\nwithout killing the process (liveness stays green via /healthz).",
+        "operationId": "readyz_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Readyz",
+        "tags": [
+          "health"
+        ]
+      }
     }
   }
 }

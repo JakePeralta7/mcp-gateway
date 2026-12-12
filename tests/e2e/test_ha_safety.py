@@ -70,6 +70,45 @@ def test_runtime_leases_are_exclusive_and_expiring(client: TestClient) -> None:
     asyncio.run(_scenario())
 
 
+def test_batch_lease_acquire_many_is_conditional_per_mcp(client: TestClient) -> None:
+    # The manager tick renews every owned lease with one UPSERT instead of
+    # one round-trip per MCP; the per-MCP conditional semantics (mine /
+    # expired / free vs a live foreign lease) must match try_acquire.
+    bootstrap_and_login(client)
+    workspace_id = get_workspace(client)["id"]
+    ids = [create_mcp(client, f"batch-lease-{suffix}", workspace_id)["id"] for suffix in "abc"]
+    factory = db_session.session_factory
+    assert factory is not None
+
+    async def _scenario() -> None:
+        async with factory() as db:
+            await db.execute(
+                text("DELETE FROM mcp_runtime_leases WHERE mcp_id = ANY(:ids)"), {"ids": ids}
+            )
+            await db.commit()
+        assert await leases.acquire_many(factory, [], "replica-a") == set()
+        assert await leases.acquire_many(factory, ids, "replica-a") == set(ids)
+        # Live leases owned by replica-a are not taken by replica-b.
+        assert await leases.acquire_many(factory, ids, "replica-b") == set()
+        # Renewal by the owner keeps all of them.
+        assert await leases.acquire_many(factory, ids, "replica-a") == set(ids)
+        # Expire one: replica-b takes over just that one in the same batch.
+        async with factory() as db:
+            await db.execute(
+                text(
+                    "UPDATE mcp_runtime_leases SET expires_at = now() - interval '1 second' "
+                    "WHERE mcp_id = :id"
+                ),
+                {"id": ids[0]},
+            )
+            await db.commit()
+        assert await leases.acquire_many(factory, ids, "replica-b") == {ids[0]}
+        await leases.release_all(factory, "replica-a")
+        await leases.release_all(factory, "replica-b")
+
+    asyncio.run(_scenario())
+
+
 async def test_spool_replays_remainder_and_recovers_inflight(tmp_path: Path) -> None:
     path = tmp_path / "spool.jsonl"
     relay = SpoolRelay(path)

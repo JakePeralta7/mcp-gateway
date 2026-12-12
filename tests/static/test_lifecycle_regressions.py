@@ -458,3 +458,28 @@ def test_inspect_reads_container_health(monkeypatch: pytest.MonkeyPatch) -> None
     assert status is not None
     assert status.healthy is False
 
+
+def test_connected_handles_are_gated_on_lease_ownership() -> None:
+    # A stale local handle must stop being served once the lease moves to
+    # another replica (split-brain window), even though its session is up.
+    mcp, name, _ = _model()
+    manager = McpManager(runtime=_Runtime())
+    handle = _handle(manager, mcp, name)
+    handle.status = "connected"
+    handle.session = object()  # type: ignore[assignment] - connected checks non-None
+    manager._handles[mcp.id] = handle
+
+    # Ownership not yet evaluated (before the first tick): served as before.
+    assert manager.connected_handles() == [handle]
+
+    # Lease owned here: still served.
+    asyncio.run(manager.reconcile([mcp], owned_ids={mcp.id}))
+    assert manager.connected_handles() == [handle]
+
+    # Lease moved to another replica: reconcile leaves the handle untouched
+    # (never tear down another owner's container) but serving stops.
+    asyncio.run(manager.reconcile([mcp], owned_ids=set()))
+    assert manager._handles[mcp.id] is handle
+    assert handle.connected
+    assert manager.connected_handles() == []
+

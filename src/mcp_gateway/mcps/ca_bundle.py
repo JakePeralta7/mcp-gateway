@@ -16,6 +16,8 @@ additive by design and simply ignores the extra roots.
 from __future__ import annotations
 
 import logging
+import os
+import stat
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -101,12 +103,53 @@ def write_ca_bundle(cas: Sequence[TrustedCA]) -> str | None:
     path = default_bundle_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(bundle, encoding="utf-8")
+        _write_atomically(path, bundle)
     except OSError as exc:
         logger.warning("Failed to write MCP CA bundle to %s: %s", path, exc)
         return None
     logger.info("Wrote MCP CA bundle with %d custom CA(s) to %s", len(cas), path)
     return str(path)
+
+
+def _write_atomically(path: Path, content: str) -> None:
+    """Write ``content`` via a temp file in the same dir + ``os.replace``.
+
+    The bundle lives on a shared volume that MCP containers read at launch;
+    a direct overwrite could expose a partially written PEM. The temp file
+    is fsynced before the atomic replace and the destination's previous
+    mode (or 0644 for a new file, matching the old ``write_text`` default)
+    is preserved.
+    """
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        mode = 0o644
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp, mode)
+        except OSError:  # Windows: mode bits are best-effort only
+            logger.debug("ca_bundle_chmod_failed", exc_info=True)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    # fsync the directory so the rename itself is durable (best effort).
+    try:
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        logger.debug("ca_bundle_dir_fsync_failed", exc_info=True)
 
 
 async def refresh_ca_bundle(db: AsyncSession) -> str | None:
