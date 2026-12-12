@@ -1,6 +1,13 @@
 """FastAPI application factory: mounts the admin API, the agent-facing MCP
 endpoint, and the frontend (static or Vite proxy).
 
+Importing this module is database-free. The serving entrypoint (``app``) is a
+:class:`ServingApp` wrapper: on lifespan startup it preloads the DB config
+snapshot in the server's own loop and only then constructs the app, so
+construction-bound consumers see ``restart_required`` values on restart.
+``create_app()`` stays directly callable by tests/scripts (no preload; its
+lifespan loads the config for them).
+
 This module only orchestrates construction. Route inclusion, middleware,
 the MCP sub-app, non-router HTTP routes, catalog lifecycle, and the
 lifespan are owned by their registries/builders (``composition``,
@@ -11,15 +18,18 @@ checks ban direct ``include_router``/``add_middleware``/``add_route``/
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import FastAPI
+from starlette.types import Receive, Scope, Send
 
 from mcp_gateway import __version__
 from mcp_gateway.app_factory import (
     build_lifespan,
     build_mcp_starlette_app,
     make_owner_hint,
+    preload_runtime_config,
 )
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.oidc_discovery import OidcDiscovery
@@ -40,7 +50,8 @@ logger = logging.getLogger(__name__)
 # The bootstrap contract is the only out-of-band config input. Configure the
 # store once at import so API handlers always have a snapshot available; this
 # is pure in-memory state (no database access). The database-backed snapshot is
-# loaded by the lifespan, which runs before uvicorn accepts requests.
+# loaded by the ServingApp preload (serving) or the app lifespan (direct
+# create_app callers), both before uvicorn accepts requests.
 ConfigStore.configure(bootstrap.master_key)
 
 
@@ -175,7 +186,43 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+class ServingApp:
+    """ASGI entrypoint: load the DB config snapshot, then construct the app once.
+
+    Uvicorn calls this with the lifespan scope first, so the preload runs in
+    the server's own loop before any request is served (and before
+    ``create_app`` snapshots ``settings`` into construction-bound consumers).
+    The constructed app then handles the lifespan/requests as usual.
+    """
+
+    def __init__(self) -> None:
+        self._app: FastAPI | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def app(self) -> FastAPI:
+        """The constructed app; raises until the first ASGI call built it."""
+        if self._app is None:
+            raise RuntimeError("application has not been constructed yet")
+        return self._app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        app = self._app
+        if app is None:
+            async with self._lock:
+                app = self._app
+                if app is None:
+                    await preload_runtime_config()
+                    app = create_app()
+                    self._app = app
+        await app(scope, receive, send)
+
+
+def create_serving_app() -> ServingApp:
+    return ServingApp()
+
+
+app = create_serving_app()
 
 
 def main() -> None:

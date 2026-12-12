@@ -64,6 +64,47 @@ async def start_catalog_stores(session_factory: Any) -> None:
         await store.start(session_factory)
 
 
+async def preload_runtime_config() -> None:
+    """Load the DB config snapshot before the serving app is constructed.
+
+    The serving entrypoint (``mcp_gateway.main:app``) runs this inside the
+    server's own event loop, before ``create_app()``. Construction-bound
+    settings (OAuth routes/validator, ``ProxySettings``, runtime selection,
+    telemetry, request size) snapshot ``settings`` while the app is built, so a
+    ``restart_required`` change only takes effect on restart when the DB values
+    are applied first.
+
+    ``create_app()`` itself stays database-free for tests/scripts; direct
+    callers get the same load from the app lifespan. ``init_db`` and the store
+    starts therefore run twice per boot (here and in the lifespan), matching
+    the pre-split behavior; they are not literal no-ops on the second call but
+    reload-only and re-entrant (no tasks or resources are spawned). Unlike the
+    old import-time preload this runs in the server's loop, so the engine is
+    NOT disposed.
+    """
+    from mcp_gateway.db import session as db_session
+
+    await db_session.init_db()
+    if db_session.session_factory is None:
+        raise RuntimeError("session_factory is not configured")
+    await ConfigStore.instance().start(db_session.session_factory)
+
+    # The engine was created at import from Settings defaults (only the
+    # bootstrap DSN is known then). Now that the DB snapshot is loaded, rebuild
+    # it when the pool knobs differ so construction and the lifespan use the
+    # configured pool. Same block as the lifespan; dispose only the previous
+    # engine.
+    if db_session.pool_reconfigure_pending():
+        previous_engine = db_session.engine
+        db_session.configure_engine()
+        if previous_engine is not None:
+            await previous_engine.dispose()
+        if db_session.session_factory is None:
+            raise RuntimeError("session_factory is not configured")
+
+    await start_catalog_stores(db_session.session_factory)
+
+
 def build_resource_reloaders(
     *, config_store: Any, manager: McpManager | None = None
 ) -> dict[str, Callable[[int], Awaitable[None]]]:
@@ -318,6 +359,13 @@ def build_lifespan(
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """Build the gateway lifespan (startup/shutdown sequence lives here).
 
+    Two entrypoints exist. The serving entrypoint (``mcp_gateway.main:app``)
+    first runs :func:`preload_runtime_config` in the server loop, then builds
+    the app, so construction-bound consumers already see DB values; its
+    lifespan then repeats the load (idempotent/reload-only) and owns the rest
+    of the startup. Direct ``create_app()`` callers (tests, scripts) have no
+    preload, so this lifespan is the only place their DB config is applied.
+
     Startup owns every database side effect: migration (``init_db``), the
     config snapshot load (which applies DB values to the Settings singleton),
     catalog store starts, and engine pool reconfiguration. Construction
@@ -345,8 +393,11 @@ def build_lifespan(
         # The engine was created at import from Settings defaults (only the
         # bootstrap DSN is known then). Now that the DB snapshot is loaded,
         # rebuild it when the pool knobs differ so they are not dead config.
-        # The rate-limit middleware keeps the construction-time factory:
-        # dispose() only closes checked-in connections, so it stays usable.
+        # The serving entrypoint already did this in preload, so on that path
+        # this is a no-op; it remains for direct create_app() callers, whose
+        # components captured the import-time factory before this point.
+        # dispose() only closes checked-in connections, so the old engine
+        # stays usable for those captured references.
         from mcp_gateway.db import session as db_session
 
         if db_session.pool_reconfigure_pending():

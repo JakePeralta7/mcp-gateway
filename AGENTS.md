@@ -131,9 +131,11 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   spec. `ConfigStore` owns row-locked global revisions,
   encrypted secrets, desired vs effective snapshots, and
   `pg_notify('mcp_gateway_config', revision)` hot reload. Every mutation requires
-  `expected_revision`; a stale revision is `409`. Construction (`create_app`) never connects: the
-  app lifespan runs `init_db`, loads the DB config snapshot, and starts the catalog stores before
-  uvicorn accepts requests, so restart-required values are applied to `Settings` at startup.
+  `expected_revision`; a stale revision is `409`. `create_app()` never connects to the database:
+  the serving entrypoint (`mcp_gateway.main:app`) preloads the DB config snapshot on lifespan
+  startup and only then constructs the app, so construction-bound consumers (OAuth routes/
+  validator, proxy settings, runtime, telemetry, request size) see restart-required values on
+  restart; direct `create_app()` callers get the same load from the app lifespan before serving.
 - Application composition and security policy are declarative: `composition.py` owns router
   inclusion/order with `MCP_FIRST` and `FRONTEND_LAST` sentinels, `catalog_registry.py` names the
   two catalog domains, `middleware/registry.py` owns middleware priorities/rate limits/metrics

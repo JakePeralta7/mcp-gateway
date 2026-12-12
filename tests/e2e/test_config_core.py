@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -276,3 +277,61 @@ def test_lifespan_owns_db_config_load(client: TestClient) -> None:
     lifespan loads the store on the serving loop before requests are served.
     """
     assert ConfigStore.instance().loaded
+
+
+def test_serving_entrypoint_preloads_config_before_construction(fresh_db) -> None:
+    """The serving wrapper applies DB config BEFORE ``create_app`` snapshots it.
+
+    Construction-bound consumers (here the tool cache TTL) read ``settings``
+    while the app is built, so a restart-required key changed in the DB must be
+    visible to them on the next start. The import-time preload used to cover
+    this; the serving wrapper now preloads in the server's own loop. The
+    settings singleton outlives the test, so restore it (and the seeded row).
+    """
+    import asyncio
+
+    from mcp_gateway.db.models import AppConfig, ConfigState
+    from mcp_gateway.main import create_serving_app
+
+    factory = _fresh_session_factory()
+    original_ttl = settings.tool_cache_ttl_seconds
+
+    async def _seed() -> None:
+        async with factory() as db:
+            db.add(
+                AppConfig(
+                    key="tool_cache_ttl_seconds",
+                    value=123,
+                    revision=2,
+                    updated_by="serving-preload-test",
+                )
+            )
+            state = await db.get(ConfigState, 1)
+            assert state is not None
+            state.revision = 2
+            await db.commit()
+
+    async def _restore() -> None:
+        async with factory() as db:
+            row = await db.get(AppConfig, "tool_cache_ttl_seconds")
+            if row is not None:
+                await db.delete(row)
+            state = await db.get(ConfigState, 1)
+            if state is not None:
+                state.revision = 1
+            await db.commit()
+
+    asyncio.run(_seed())
+    serving = create_serving_app()
+    try:
+        with pytest.raises(RuntimeError):
+            _ = serving.app
+        with TestClient(serving) as c:
+            assert c.get("/healthz").status_code == 200
+            # create_app() ran after the preload, so the construction-bound
+            # consumer saw the DB value instead of the import-time default.
+            assert serving.app.state.tool_cache.default_ttl_seconds == 123
+            assert settings.tool_cache_ttl_seconds == 123
+    finally:
+        settings.tool_cache_ttl_seconds = original_ttl
+        asyncio.run(_restore())
