@@ -8,6 +8,20 @@ from pathlib import Path
 from mcp_gateway.composition import FRONTEND_LAST, MCP_FIRST, features
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
+# The only direct route-registration calls permitted in main.py. Every entry
+# must match exactly one call site; an unused entry fails the check so this
+# list cannot quietly become a junk drawer.
+MAIN_PY_ALLOWLIST: tuple[dict[str, str], ...] = (
+    {
+        "call": "app.mount",
+        "path": "/mcp",
+        "reason": (
+            "MCP transport mount must be registered before any other route "
+            "so it stays route zero (MCP_FIRST)"
+        ),
+    },
+)
+
 
 def _module_name(path: Path, root: Path) -> str:
     relative = path.relative_to(root).with_suffix("")
@@ -30,6 +44,87 @@ def _declares_router(path: Path) -> bool:
         if isinstance(node.value, ast.Call) and ast.unparse(node.value.func).endswith("APIRouter"):
             return True
     return False
+
+
+def _check_main_py(root: Path, violations: list[str]) -> None:
+    main_path = main_py_path(root)
+    if not main_path.exists():
+        violations.append(
+            f"main.py is missing at {main_path}; composition gates cannot run"
+        )
+        return
+    main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
+
+    mount_lineno: int | None = None
+    include_lineno: int | None = None
+    has_http_routes = False
+    matched_allowlist: set[int] = set()
+    for node in ast.walk(main_tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = ast.unparse(func)
+        if called == "include_features" and node.args and isinstance(node.args[0], ast.Name) \
+                and node.args[0].id == "app":
+            include_lineno = node.lineno
+        if called == "register_http_routes":
+            has_http_routes = True
+        if not isinstance(func, ast.Attribute):
+            continue
+        attr = func.attr
+        if attr == "include_router":
+            violations.append(
+                f"main.py still includes routers directly (line {node.lineno}); "
+                "use include_features()"
+            )
+        elif attr == "add_route":
+            violations.append(
+                f"main.py still registers routes directly via add_route "
+                f"(line {node.lineno}); use http_routes.register_http_routes()"
+            )
+        elif attr == "mount":
+            path_arg = (
+                node.args[0].value
+                if node.args and isinstance(node.args[0], ast.Constant)
+                else None
+            )
+            matched = False
+            for index, entry in enumerate(MAIN_PY_ALLOWLIST):
+                if called == entry["call"] and path_arg == entry["path"]:
+                    matched = True
+                    matched_allowlist.add(index)
+                    mount_lineno = node.lineno
+            if not matched:
+                violations.append(
+                    f"main.py mounts routes directly (line {node.lineno}); "
+                    "only the allow-listed MCP mount is permitted"
+                )
+        elif attr in {"insert", "append"}:
+            receiver = ast.unparse(func.value)
+            if receiver == "routes" or receiver.endswith(".routes") or ".routes" in receiver:
+                violations.append(
+                    f"main.py mutates the route list directly (line {node.lineno}); "
+                    "mount/include via the registries instead"
+                )
+
+    for index, entry in enumerate(MAIN_PY_ALLOWLIST):
+        if index not in matched_allowlist:
+            violations.append(
+                f"main.py allow-list entry {entry['call']}({entry['path']!r}) "
+                f"({entry['reason']}) matched no call site; remove it"
+            )
+
+    if include_lineno is None:
+        violations.append("main.py does not build routes from include_features()")
+    if not has_http_routes:
+        violations.append(
+            "main.py does not register /metrics and OAuth routes via "
+            "http_routes.register_http_routes()"
+        )
+    if mount_lineno is None:
+        violations.append("main.py no longer mounts the MCP transport at route index 0")
+    elif include_lineno is not None and include_lineno < mount_lineno:
+        violations.append("MCP mount must be registered before included features")
 
 
 def check_composition(root: Path | None = None) -> list[str]:
@@ -66,47 +161,6 @@ def check_composition(root: Path | None = None) -> list[str]:
     if frontend is not None and frontend.order != max(orders, default=0):
         violations.append("frontend_last feature must have the highest order")
 
-    main_path = main_py_path(root)
-    if main_path.exists():
-        main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
-        calls = [
-            ast.unparse(node.func) for node in ast.walk(main_tree) if isinstance(node, ast.Call)
-        ]
-        if "include_features" not in calls:
-            violations.append("main.py does not build routes from include_features()")
-        if "app.include_router" in calls:
-            violations.append("main.py still includes routers directly")
-        mount_lineno: int | None = None
-        include_lineno: int | None = None
-        for node in ast.walk(main_tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and func.attr == "insert"
-                and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == 0
-                and isinstance(node.args[1], ast.Call)
-                and isinstance(node.args[1].func, ast.Name)
-                and node.args[1].func.id == "Mount"
-                and node.args[1].args
-                and isinstance(node.args[1].args[0], ast.Constant)
-                and node.args[1].args[0].value == "/mcp"
-            ):
-                mount_lineno = node.lineno
-            if (
-                isinstance(func, ast.Name)
-                and func.id == "include_features"
-                and node.args
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id == "app"
-            ):
-                include_lineno = node.lineno
-        if mount_lineno is None:
-            violations.append("main.py no longer mounts the MCP transport at route index 0")
-        elif include_lineno is not None and include_lineno < mount_lineno:
-            violations.append("MCP mount must be inserted before registered features")
+    _check_main_py(root, violations)
 
     return sorted(set(violations))

@@ -17,9 +17,11 @@ class CatalogDomainSpec:
     name: str
     store_module: str
     store_attr: str
+    reload_attr: str
     revision: str
     admin_router_module: str
     public_router_module: str | None = None
+    reconcile_on_reload: bool = False
 
 
 CATALOG_DOMAINS: dict[str, CatalogDomainSpec] = {
@@ -29,13 +31,16 @@ CATALOG_DOMAINS: dict[str, CatalogDomainSpec] = {
             name="mcp_catalog",
             store_module="mcp_gateway.mcps.catalog_store",
             store_attr="catalog_store",
+            reload_attr="reload_on_catalog_notification",
             revision="catalog",
             admin_router_module="mcp_gateway.api.catalog",
+            reconcile_on_reload=True,
         ),
         CatalogDomainSpec(
             name="skill_catalog",
             store_module="mcp_gateway.skills.catalog_store",
             store_attr="skill_catalog_store",
+            reload_attr="reload_on_skill_catalog_notification",
             revision="skill_catalog",
             admin_router_module="mcp_gateway.api.skills",
             public_router_module="mcp_gateway.skills.http_catalog",

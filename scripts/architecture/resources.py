@@ -60,28 +60,53 @@ def check_resources(root: Path | None = None) -> list[str]:
                 )
 
     main_path = main_py_path(root)
-    reloaders: set[str] | None = None
-    if main_path.exists():
-        tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Assign):
-                continue
-            if not any(
-                isinstance(t, ast.Name) and t.id == "resource_reloaders" for t in node.targets
-            ):
-                continue
-            if isinstance(node.value, ast.Dict):
-                reloaders = {
-                    key.value
-                    for key in node.value.keys
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
-                }
-    if reloaders is None:
-        violations.append("main.py has no resource_reloaders mapping")
-    elif reloaders != set(REVISIONED_RESOURCES):
+    if not main_path.exists():
+        violations.append(f"main.py is missing at {main_path}; resource gates cannot run")
+
+    factory_path = root / "app_factory.py"
+    if not factory_path.exists():
         violations.append(
-            "main.py resource_reloaders does not cover every revisioned resource: "
-            f"registry={sorted(REVISIONED_RESOURCES)}, reloaders={sorted(reloaders)}"
+            f"app_factory.py is missing at {factory_path}; "
+            "resource_reloaders wiring cannot be verified"
         )
+    else:
+        tree = ast.parse(factory_path.read_text(encoding="utf-8"), filename=str(factory_path))
+        referenced = {
+            node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
+        } | {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+        for registry_name in ("CATALOG_DOMAINS", "REVISIONED_RESOURCES"):
+            if registry_name not in referenced:
+                violations.append(
+                    f"app_factory.py resource_reloaders do not derive from {registry_name}"
+                )
+        iterates_catalogs = any(
+            isinstance(node, ast.For) and "CATALOG_DOMAINS" in ast.unparse(node.iter)
+            for node in ast.walk(tree)
+        ) or any(
+            isinstance(node, ast.comprehension)
+            and "CATALOG_DOMAINS" in ast.unparse(node.iter)
+            for node in ast.walk(tree)
+        )
+        if not iterates_catalogs:
+            violations.append(
+                "app_factory.py does not build resource_reloaders by iterating CATALOG_DOMAINS"
+            )
+        assigns_reloaders = any(
+            (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(t, ast.Name) and t.id == "resource_reloaders"
+                    for t in node.targets
+                )
+            )
+            or (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == "resource_reloaders"
+            )
+            for node in ast.walk(tree)
+        )
+        if not assigns_reloaders:
+            violations.append("app_factory.py has no resource_reloaders mapping")
 
     return sorted(violations)

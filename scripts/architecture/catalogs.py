@@ -31,6 +31,16 @@ def _declares_attr(path: Path, attr: str) -> bool:
     return False
 
 
+def _declares_function(path: Path, name: str) -> bool:
+    if not path.exists():
+        return False
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+        for node in tree.body
+    )
+
+
 def check_catalogs(root: Path | None = None) -> list[str]:
     root = root or SOURCE_ROOT
     source_root = root
@@ -42,6 +52,12 @@ def check_catalogs(root: Path | None = None) -> list[str]:
         if not _declares_attr(_module_path(source_root, spec.store_module), spec.store_attr):
             violations.append(
                 f"catalog {name!r} store {spec.store_module}.{spec.store_attr} is missing"
+            )
+        if not _declares_function(
+            _module_path(source_root, spec.store_module), spec.reload_attr
+        ):
+            violations.append(
+                f"catalog {name!r} reload {spec.store_module}.{spec.reload_attr} is missing"
             )
         for field in ("admin_router_module", "public_router_module"):
             module = getattr(spec, field)

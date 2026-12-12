@@ -22,27 +22,45 @@ def create_app(app):
     app.router.routes.insert(0, Mount("/mcp", app=object()))
     app.include_router(object())
     app.add_middleware(object)
+    app.add_route("/metrics", object())
     include_features(app)
 """
 
 _COMPLIANT_MAIN = """\
-from starlette.routing import Mount
-
-
 def create_app(app):
-    app.router.routes.insert(0, Mount("/mcp", app=object()))
     apply_middlewares(app)
-    oauth_routes_enabled({})
-    as_facade_enabled({})
+    app.mount("/mcp", app=object())
+    register_http_routes(app, object())
     include_features(app)
 """
 
+_COMPLIANT_HTTP_ROUTES = """\
+def register_http_routes(app, context):
+    oauth_routes_enabled({})
+    as_facade_enabled({})
+"""
 
-def _main_tree(tmp_path: Path, main_source: str = _VIOLATING_MAIN) -> Path:
+_COMPLIANT_APP_FACTORY = """\
+def build(app):
+    apply_agent_auth(app)
+    for spec in CATALOG_DOMAINS.values():
+        pass
+    resource_reloaders = {"config": object()}
+    names = REVISIONED_RESOURCES
+"""
+
+
+def _main_tree(
+    tmp_path: Path,
+    main_source: str = _VIOLATING_MAIN,
+    *,
+    http_routes_source: str = _COMPLIANT_HTTP_ROUTES,
+    app_factory_source: str = _COMPLIANT_APP_FACTORY,
+) -> Path:
     """Build a minimal source tree whose ``main.py`` exercises the main.py gates.
 
-    The companion files are the ones composition/middleware/auth read
-    unconditionally; everything else is reported, not raised, on a temp tree.
+    The companion files are the ones composition/middleware/auth/resources
+    read; everything else is reported, not raised, on a temp tree.
     """
     (tmp_path / "middleware").mkdir(parents=True, exist_ok=True)
     (tmp_path / "middleware" / "metrics.py").write_text("", encoding="utf-8")
@@ -52,6 +70,8 @@ def _main_tree(tmp_path: Path, main_source: str = _VIOLATING_MAIN) -> Path:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "factory.py").write_text("", encoding="utf-8")
     (tmp_path / "main.py").write_text(main_source, encoding="utf-8")
+    (tmp_path / "http_routes.py").write_text(http_routes_source, encoding="utf-8")
+    (tmp_path / "app_factory.py").write_text(app_factory_source, encoding="utf-8")
     return tmp_path
 
 
@@ -80,21 +100,90 @@ def test_middleware_check_rejects_direct_add_middleware_in_main(tmp_path: Path) 
     assert any("does not apply middleware from the registry" in v for v in violations)
 
 
-def test_auth_check_rejects_main_without_registry_helpers(tmp_path: Path) -> None:
-    violations = check_auth(_main_tree(tmp_path))
-    assert any("main.py does not use oauth_routes_enabled()" in v for v in violations)
-    assert any("main.py does not use as_facade_enabled()" in v for v in violations)
+def test_auth_check_rejects_http_routes_without_registry_helpers(tmp_path: Path) -> None:
+    bare = "def register_http_routes(app, ctx):\n    pass\n"
+    root = _main_tree(tmp_path, http_routes_source=bare)
+    violations = check_auth(root)
+    assert any("http_routes.py does not use oauth_routes_enabled()" in v for v in violations)
+    assert any("http_routes.py does not use as_facade_enabled()" in v for v in violations)
 
 
 def test_main_checks_accept_compliant_main(tmp_path: Path) -> None:
     root = _main_tree(tmp_path, _COMPLIANT_MAIN)
-    assert not any("includes routers directly" in v for v in check_composition(root))
+    composition_violations = check_composition(root)
+    assert not any("includes routers directly" in v for v in composition_violations)
+    assert not any("registers routes directly" in v for v in composition_violations)
+    assert not any("mounts routes directly" in v for v in composition_violations)
+    assert not any("route list directly" in v for v in composition_violations)
+    assert not any("no longer mounts" in v for v in composition_violations)
+    assert not any("allow-list entry" in v for v in composition_violations)
+    assert not any("register_http_routes" in v for v in composition_violations)
     middleware_violations = check_middleware(root)
     assert not any("adds middleware directly" in v for v in middleware_violations)
     assert not any("does not apply middleware" in v for v in middleware_violations)
+    assert not any("apply_agent_auth" in v for v in middleware_violations)
     auth_violations = check_auth(root)
     assert not any("does not use oauth_routes_enabled" in v for v in auth_violations)
     assert not any("does not use as_facade_enabled" in v for v in auth_violations)
+    resource_violations = check_resources(root)
+    assert not any("resource_reloaders" in v for v in resource_violations)
+
+
+def test_composition_check_rejects_add_route_in_main(tmp_path: Path) -> None:
+    main = _COMPLIANT_MAIN.replace(
+        "register_http_routes(app, object())", 'app.add_route("/metrics", object())'
+    )
+    violations = check_composition(_main_tree(tmp_path, main))
+    assert any("registers routes directly via add_route" in v for v in violations)
+
+
+def test_composition_check_rejects_non_allowlisted_mount(tmp_path: Path) -> None:
+    main = _COMPLIANT_MAIN.replace('app.mount("/mcp"', 'app.mount("/other"')
+    violations = check_composition(_main_tree(tmp_path, main))
+    assert any("mounts routes directly" in v for v in violations)
+    assert any("allow-list entry" in v for v in violations)
+
+
+def test_composition_check_rejects_routes_append_in_main(tmp_path: Path) -> None:
+    main = _COMPLIANT_MAIN.replace(
+        "include_features(app)", "app.router.routes.append(object())\n    include_features(app)"
+    )
+    violations = check_composition(_main_tree(tmp_path, main))
+    assert any("mutates the route list directly" in v for v in violations)
+
+
+def test_composition_check_rejects_mount_after_features(tmp_path: Path) -> None:
+    main = (
+        "def create_app(app):\n"
+        "    apply_middlewares(app)\n"
+        "    register_http_routes(app, object())\n"
+        "    include_features(app)\n"
+        '    app.mount("/mcp", app=object())\n'
+    )
+    violations = check_composition(_main_tree(tmp_path, main))
+    assert any("before included features" in v for v in violations)
+
+
+def test_middleware_check_rejects_add_middleware_on_any_receiver(tmp_path: Path) -> None:
+    main = _COMPLIANT_MAIN.replace(
+        "register_http_routes(app, object())", "mcp_app.add_middleware(object)"
+    )
+    violations = check_middleware(_main_tree(tmp_path, main))
+    assert any("adds middleware directly" in v for v in violations)
+
+
+def test_missing_main_py_is_loud_in_every_main_checker(tmp_path: Path) -> None:
+    for checker in (check_composition, check_middleware, check_auth, check_resources):
+        violations = checker(tmp_path)
+        assert any("main.py is missing" in v for v in violations), checker.__name__
+
+
+def test_resource_reloaders_cover_every_revisioned_resource() -> None:
+    from mcp_gateway.app_factory import build_resource_reloaders
+    from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+
+    reloaders = build_resource_reloaders(config_store=object(), manager=None)
+    assert set(reloaders) == set(REVISIONED_RESOURCES)
 
 
 def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:

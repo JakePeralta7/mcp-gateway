@@ -17,13 +17,19 @@ order: 4
 | `/docs`, `/docs/*` | In-app documentation (SPA route) | Public |
 | everything else | Frontend (SPA or Vite proxy) | Public shell |
 
-The frontend catch-all is registered **last**, and the MCP route is inserted
-before it. Only `/mcp/{agent_guid}` is an endpoint: bare `/mcp` has no handler
-and falls through to the SPA. `/docs` is also a frontend route, with Markdown
-pages bundled into the web app and rendered in the admin or public shell.
+The MCP transport is mounted **before every application route** (only
+FastAPI's own docs routes precede it) and the frontend catch-all is registered
+**last**. Only `/mcp/{agent_guid}` is an endpoint: bare `/mcp`
+has no handler and falls through to the SPA. `/docs` is also a frontend route,
+with Markdown pages bundled into the web app and rendered in the admin or
+public shell.
 Router inclusion comes from `composition.py`; `MCP_FIRST` and `FRONTEND_LAST`
-are explicit sentinels, and `scripts/check_architecture.py --composition` fails
-on an orphan router or a missing sentinel.
+are explicit sentinels, the lifespan asserts the MCP mount precedes every
+application route at startup, and `scripts/check_architecture.py --composition` fails on an orphan
+router or a missing sentinel. `main.py` only orchestrates construction:
+`http_routes.py` registers `/metrics` and the OAuth route family,
+`app_factory.py` builds the MCP sub-app and the lifespan, and the middleware
+registry declares each spec's target app (`app` vs the MCP sub-app).
 
 ## Agent request flow
 

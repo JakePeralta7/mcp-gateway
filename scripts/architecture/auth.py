@@ -56,33 +56,51 @@ def check_auth(root: Path | None = None) -> list[str]:
             violations.append(f"auth strategy {name!r} points to missing {class_path!r}")
 
     strategies_path = source_root / "proxy" / "auth_strategies.py"
-    strategies_tree = ast.parse(
-        strategies_path.read_text(encoding="utf-8"), filename=str(strategies_path)
-    )
-    for node in ast.walk(strategies_tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get"
-            and node.args
-            and isinstance(node.args[0], ast.Name)
-            and node.args[0].id == "auth_type"
-        ):
-            violations.append("auth strategy factory contains a silent fallback")
-            break
-    used_names = {node.id for node in ast.walk(strategies_tree) if isinstance(node, ast.Name)} | {
-        node.attr for node in ast.walk(strategies_tree) if isinstance(node, ast.Attribute)
-    }
-    if "strategy_class_path" not in used_names:
-        violations.append("auth strategy factory does not use the auth registry")
+    if not strategies_path.exists():
+        violations.append(f"proxy/auth_strategies.py is missing at {strategies_path}")
+    else:
+        strategies_tree = ast.parse(
+            strategies_path.read_text(encoding="utf-8"), filename=str(strategies_path)
+        )
+        for node in ast.walk(strategies_tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "get"
+                and node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == "auth_type"
+            ):
+                violations.append("auth strategy factory contains a silent fallback")
+                break
+        used_names = {
+            node.id for node in ast.walk(strategies_tree) if isinstance(node, ast.Name)
+        } | {
+            node.attr for node in ast.walk(strategies_tree) if isinstance(node, ast.Attribute)
+        }
+        if "strategy_class_path" not in used_names:
+            violations.append("auth strategy factory does not use the auth registry")
 
     main_path = main_py_path(root)
-    if main_path.exists():
-        main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
-        calls = _call_names(main_tree)
+    if not main_path.exists():
+        violations.append(f"main.py is missing at {main_path}; auth gates cannot run")
+
+    http_routes_path = source_root / "http_routes.py"
+    if not http_routes_path.exists():
+        violations.append(
+            f"http_routes.py is missing at {http_routes_path}; "
+            "OAuth route gating cannot be verified"
+        )
+    else:
+        routes_tree = ast.parse(
+            http_routes_path.read_text(encoding="utf-8"), filename=str(http_routes_path)
+        )
+        calls = _call_names(routes_tree)
         for helper in ("oauth_routes_enabled", "as_facade_enabled"):
             if helper not in calls:
-                violations.append(f"main.py does not use {helper}() from the auth registry")
+                violations.append(
+                    f"http_routes.py does not use {helper}() from the auth registry"
+                )
 
     configured_modes = set(CONFIG_SPECS["container_runtime"].choices or ())
     if configured_modes != RUNTIME_MODES:
@@ -97,16 +115,21 @@ def check_auth(root: Path | None = None) -> list[str]:
             violations.append(f"runtime adapter {runtime!r} points to missing {class_path!r}")
 
     factory_path = source_root / "mcps" / "runtime" / "factory.py"
-    factory_tree = ast.parse(factory_path.read_text(encoding="utf-8"), filename=str(factory_path))
-    factory_calls = _call_names(factory_tree)
-    if "resolve_runtime" not in factory_calls or "adapter_class_path" not in factory_calls:
-        violations.append("runtime factory does not use the runtime registry")
-    if any(
-        isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and "Unknown container runtime" in node.value
-        for node in ast.walk(factory_tree)
-    ):
-        violations.append("runtime factory still contains an ad-hoc unknown-runtime error")
+    if not factory_path.exists():
+        violations.append(f"mcps/runtime/factory.py is missing at {factory_path}")
+    else:
+        factory_tree = ast.parse(
+            factory_path.read_text(encoding="utf-8"), filename=str(factory_path)
+        )
+        factory_calls = _call_names(factory_tree)
+        if "resolve_runtime" not in factory_calls or "adapter_class_path" not in factory_calls:
+            violations.append("runtime factory does not use the runtime registry")
+        if any(
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "Unknown container runtime" in node.value
+            for node in ast.walk(factory_tree)
+        ):
+            violations.append("runtime factory still contains an ad-hoc unknown-runtime error")
 
     return sorted(set(violations))

@@ -1,0 +1,444 @@
+"""Application builders extracted from ``create_app``.
+
+``main.create_app`` orchestrates construction; the pieces that wire routes,
+middleware, catalog lifecycle, and the lifespan live here, driven by the
+registries (``CATALOG_DOMAINS``, ``REVISIONED_RESOURCES``, middleware specs)
+so adding a catalog domain never touches ``main.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import tempfile
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from importlib import import_module
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter, set_writer
+from mcp_gateway.auth.sessions import purge_expired_sessions
+from mcp_gateway.catalog_registry import CATALOG_DOMAINS
+from mcp_gateway.config import settings
+from mcp_gateway.config_notifier import notifiers as resource_notifiers
+from mcp_gateway.config_store import ConfigStore, reload_on_notification
+from mcp_gateway.db.models import TrustedCA
+from mcp_gateway.db.retention import run_retention_sweep
+from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+from mcp_gateway.mcps.ca_bundle import set_gateway_ca_bundle, write_ca_bundle
+from mcp_gateway.mcps.leases import mcp_id_for_namespace, non_owner_hint
+from mcp_gateway.middleware.registry import apply_agent_auth
+from mcp_gateway.proxy.approval_notifier import notifier
+from mcp_gateway.proxy.rbac import grant_notifier
+from mcp_gateway.runtime_identity import REPLICA_ID
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+    from starlette.applications import Starlette
+
+    from mcp_gateway.auth.jwt_validator import JWTValidator
+    from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+    from mcp_gateway.mcps.manager import McpManager
+    from mcp_gateway.proxy.gateway_server import GatewayServer
+
+logger = logging.getLogger(__name__)
+
+
+def catalog_store_objects() -> dict[str, Any]:
+    """Resolve every catalog-domain store from ``CATALOG_DOMAINS``."""
+    return {
+        spec.name: getattr(import_module(spec.store_module), spec.store_attr)
+        for spec in CATALOG_DOMAINS.values()
+    }
+
+
+async def start_catalog_stores(session_factory: Any) -> None:
+    """Start every catalog-domain store in registry order."""
+    for store in catalog_store_objects().values():
+        await store.start(session_factory)
+
+
+def preload_config() -> None:
+    """Load DB config before the app is built.
+
+    Startup-bound components (middleware, JWT validator, ProxySettings, runtime
+    selection) snapshot ``settings`` inside ``create_app``. Reading the
+    database here — rather than only in the lifespan — makes a restart apply
+    every ``restart_required`` change consistently across replicas.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError(
+            "create_app() must be called outside a running event loop so DB config can be "
+            "preloaded before startup-bound components are built"
+        )
+
+    async def _load() -> None:
+        from mcp_gateway.db.session import engine, init_db, session_factory
+
+        await init_db()
+        assert session_factory is not None
+        await ConfigStore.instance().start(session_factory)
+        await start_catalog_stores(session_factory)
+        # asyncio.run owns a temporary event loop. asyncpg pools bind their
+        # connections to it, so release them before uvicorn's lifespan loop
+        # reuses this engine; otherwise startup fails with "attached to a
+        # different loop".
+        assert engine is not None
+        await engine.dispose()
+
+    asyncio.run(_load())
+
+
+def build_resource_reloaders(
+    *, config_store: Any, manager: McpManager | None = None
+) -> dict[str, Callable[[int], Awaitable[None]]]:
+    """Map every revisioned resource to its NOTIFY reload handler.
+
+    Catalog reloaders are derived from ``CATALOG_DOMAINS`` (store + reload
+    function per domain); a domain marked ``reconcile_on_reload`` also ticks
+    the manager so existing MCPs pick up launch-spec changes immediately.
+    """
+    async def _reload_config(revision: int) -> None:
+        await reload_on_notification(config_store, revision)
+
+    resource_reloaders: dict[str, Callable[[int], Awaitable[None]]] = {
+        "config": _reload_config,
+    }
+    for spec in CATALOG_DOMAINS.values():
+        store = getattr(import_module(spec.store_module), spec.store_attr)
+        reload_fn: Callable[[Any, int], Awaitable[None]] = getattr(
+            import_module(spec.store_module), spec.reload_attr
+        )
+        reconcile = spec.reconcile_on_reload
+
+        def _make_handler(
+            store: Any = store,
+            reload_fn: Callable[[Any, int], Awaitable[None]] = reload_fn,
+            reconcile: bool = reconcile,
+        ) -> Callable[[int], Awaitable[None]]:
+            async def handler(revision: int) -> None:
+                await reload_fn(store, revision)
+                if reconcile and manager is not None:
+                    # A catalog change alters launch specs; reconcile so
+                    # existing MCPs pick up the new entry without waiting
+                    # for the next 5s tick.
+                    await manager.tick()
+
+            return handler
+
+        resource_reloaders[spec.revision] = _make_handler()
+    return resource_reloaders
+
+
+def make_owner_hint(
+    manager: McpManager, session_factory: Any
+) -> Callable[[int, str | None], Awaitable[str | None]]:
+    """Build the non-owner hint callback used by the MCP sub-app auth."""
+
+    async def _mcp_id_for_tool(
+        tool_name: str | None, workspace_id: int | None = None
+    ) -> int | None:
+        # Namespaced tool names are ``{ws_slug}__{mcp_slug}__{tool}``.
+        if not tool_name:
+            return None
+        parts = tool_name.split("__", 2)
+        if len(parts) < 3:
+            return None
+        ws_slug, mcp_slug_, _ = parts
+        # The replica serving the request may not own this MCP, so it has no
+        # local handle. Resolve the target from the DB for a per-MCP hint
+        # instead of falling back to the ambiguous workspace-level check.
+        if session_factory is not None:
+            mcp_id = await mcp_id_for_namespace(
+                session_factory, ws_slug, mcp_slug_, workspace_id=workspace_id
+            )
+            if mcp_id is not None:
+                return mcp_id
+        # Unit/startup paths can have handles before the DB is reachable.
+        handle = manager.handle_by_namespace(ws_slug, mcp_slug_)
+        return handle.mcp.id if handle is not None else None
+
+    async def _owner_hint(workspace_id: int, tool_name: str | None = None) -> str | None:
+        mcp_id = await _mcp_id_for_tool(tool_name, workspace_id)
+        return await non_owner_hint(
+            session_factory, workspace_id, REPLICA_ID, mcp_id=mcp_id
+        )
+
+    return _owner_hint
+
+
+def build_mcp_starlette_app(
+    *,
+    gateway_server: GatewayServer,
+    session_factory: Any,
+    jwt_validator: JWTValidator | None,
+    prm_url: str,
+    public_base_url: str,
+    owner_hint: Callable[[int, str | None], Awaitable[str | None]],
+) -> Starlette:
+    """Build the agent-facing MCP sub-app (mounted at ``/mcp`` by main)."""
+    # Create FastMCP server and replace its internal server with gateway's server
+    from fastmcp import FastMCP
+
+    fastmcp_server = FastMCP("mcp-gateway", version="0.1.0")
+    # Replace the internal low-level server with our gateway server
+    # which already has the correct on_list_tools and on_call_tool handlers
+    fastmcp_server._mcp_server = gateway_server.server  # type: ignore[assignment]
+
+    # Create Starlette app with FastMCP's built-in Streamable HTTP transport
+    # Path is relative to mount point, so use /{agent_guid}
+    mcp_starlette_app = fastmcp_server.http_app(
+        path="/{agent_guid}",
+        transport="streamable-http",
+        stateless_http=True,
+    )
+    # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
+    # Middleware comes from the registry (target "mcp").
+    apply_agent_auth(
+        mcp_starlette_app,
+        db_factory=session_factory,
+        jwt_validator=jwt_validator,
+        prm_url=prm_url,
+        public_base_url=public_base_url,
+        owner_hint=owner_hint,
+    )
+    return mcp_starlette_app
+
+
+async def _session_purge_loop(session_factory: Any) -> None:
+    # Drop expired/revoked sessions even when no request triggers the
+    # lazy purge (M3). Errors must not kill the loop.
+    while True:
+        await asyncio.sleep(900)
+        assert session_factory is not None
+        try:
+            async with session_factory() as db:
+                await purge_expired_sessions(db)
+        except Exception:
+            logger.exception("Periodic session purge failed")
+
+
+async def _run_retention_sweep(db: AsyncSession) -> None:
+    # Retention knobs are hot-reloadable (restart_required=False): read the
+    # effective DB value each sweep so a Settings change applies without a
+    # restart, falling back to the preloaded settings snapshot.
+    try:
+        store = ConfigStore.instance()
+    except RuntimeError:
+        store = None
+
+    def _days(key: str, fallback: int) -> int:
+        value = store.get_effective(key, fallback) if store is not None else fallback
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return fallback
+        return int(value)
+
+    await run_retention_sweep(
+        db,
+        approval_retention_days=_days(
+            "approval_retention_days", settings.approval_retention_days
+        ),
+        connection_event_retention_days=_days(
+            "connection_event_retention_days", settings.connection_event_retention_days
+        ),
+    )
+
+
+async def _retention_loop(session_factory: Any) -> None:
+    # Same cadence/shape as the session purge loop. The sweeps are bulk
+    # UPDATE/DELETEs, so concurrent runs on other replicas are harmless.
+    while True:
+        await asyncio.sleep(900)
+        assert session_factory is not None
+        try:
+            async with session_factory() as db:
+                await _run_retention_sweep(db)
+        except Exception:
+            logger.exception("Periodic retention purge failed")
+
+
+def _init_audit_writer() -> ClickHouseAuditWriter:
+    spool_dir = settings.audit_spool_dir
+    if spool_dir:
+        # Create the configured spool directory instead of silently
+        # falling back to the shared OS temp dir (rows would be stranded
+        # across restarts/containers). Tempdir is only a fallback when
+        # creation actually fails, and that failure is logged loudly.
+        spool_path_dir = Path(spool_dir)
+        dir_existed = spool_path_dir.is_dir()
+        try:
+            spool_path_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            logger.exception(
+                "audit_spool_dir_create_failed", extra={"dir": spool_dir}
+            )
+            spool_dir = tempfile.gettempdir()
+        else:
+            if not dir_existed:
+                # Rows can carry full tool arguments: a spool directory
+                # we create is private (0700). Existing directories are
+                # left alone (see SpoolRelay).
+                try:
+                    os.chmod(spool_path_dir, 0o700)
+                except OSError:
+                    logger.debug("audit_spool_dir_chmod_failed", exc_info=True)
+    else:
+        spool_dir = tempfile.gettempdir()
+    return ClickHouseAuditWriter(
+        url=settings.clickhouse_url,
+        database=settings.clickhouse_database,
+        spool_path=Path(spool_dir) / f"mcp_gateway_audit_spool-{REPLICA_ID}.jsonl",
+        user=settings.clickhouse_user,
+        password=settings.clickhouse_password,
+        retention_days=settings.audit_retention_days,
+        arguments_mode=settings.audit_arguments_mode,
+        spool_max_bytes=settings.audit_spool_max_mb * 1024 * 1024,
+    )
+
+
+def assert_mcp_first_route(app: FastAPI) -> None:
+    """Fail startup unless the MCP mount precedes every application route.
+
+    FastAPI's constructor pre-registers its docs/openapi routes, so the
+    mount cannot literally be route zero via ``app.mount``; those framework
+    paths are disjoint from ``/mcp`` and are allowed to precede it. Nothing
+    application-owned (metrics, OAuth, features, frontend) may come first.
+    """
+    from starlette.routing import Mount
+
+    framework_paths = {
+        path
+        for path in (app.openapi_url, app.docs_url, app.redoc_url, "/docs/oauth2-redirect")
+        if path
+    }
+    routes = app.router.routes
+    mount_index = next(
+        (
+            index
+            for index, route in enumerate(routes)
+            if isinstance(route, Mount) and route.path == "/mcp"
+        ),
+        None,
+    )
+    assert mount_index is not None, "MCP transport mount (/mcp) is missing"
+    preceding = [getattr(route, "path", None) for route in routes[:mount_index]]
+    assert all(path in framework_paths for path in preceding), (
+        f"MCP mount must precede every application route; preceded by {preceding!r}"
+    )
+
+
+def build_lifespan(
+    *,
+    manager: McpManager,
+    mcp_starlette_app: Starlette,
+    jwt_validator: JWTValidator | None,
+    oidc_discovery: OidcDiscovery | None,
+    session_factory: Any,
+    engine: Any,
+    init_db: Callable[[], Awaitable[None]],
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """Build the gateway lifespan (startup/shutdown sequence lives here)."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        assert_mcp_first_route(app)
+        await init_db()
+        assert session_factory is not None
+
+        # Seed/load the DB-backed config snapshot. This must happen after the
+        # migration so app_config/app_secrets/config_state exist.
+        store = ConfigStore.instance()
+        await store.start(session_factory)
+        await start_catalog_stores(session_factory)
+
+        resource_reloaders = build_resource_reloaders(
+            config_store=store, manager=manager
+        )
+
+        def _subscribe(name: str) -> Callable[[int], Awaitable[None]]:
+            async def handler(revision: int) -> None:
+                await resource_reloaders[name](revision)
+
+            resource_notifiers[name].subscribe(handler)
+            return handler
+
+        resource_handlers = {
+            spec.name: _subscribe(spec.name) for spec in REVISIONED_RESOURCES.values()
+        }
+
+        # Listen for cross-replica config/catalog changes and approval decisions (fail-open).
+        assert engine is not None
+        for resource_notifier in resource_notifiers.values():
+            await resource_notifier.start(engine)
+        await notifier.start(engine)
+        await grant_notifier.start(engine)
+
+        # Initialise ClickHouse audit writer (fail-open: app starts even if CH is down).
+        ch_writer = _init_audit_writer()
+        await ch_writer.init()
+        set_writer(ch_writer)
+
+        async with session_factory() as db:
+            await purge_expired_sessions(db)
+            await _run_retention_sweep(db)
+            # Load trusted CAs once: they feed both the gateway's own OIDC TLS
+            # context and the CA bundle mounted into MCP containers.
+            cas = (await db.execute(select(TrustedCA))).scalars().all()
+            if cas:
+                logger.info("Loaded %d trusted CA(s) from database", len(cas))
+            ca_bundle_path = write_ca_bundle(cas)
+            set_gateway_ca_bundle(ca_bundle_path)
+            if jwt_validator is not None and ca_bundle_path:
+                jwt_validator.set_ssl_verify(ca_bundle_path)
+            manager.set_ca_bundle_path(ca_bundle_path)
+        logger.info("About to call manager.start()")
+        await manager.start()
+        logger.info("manager.start() completed")
+
+        purge_task = asyncio.create_task(_session_purge_loop(session_factory))
+        logger.info("purge_task created")
+        retention_task = asyncio.create_task(_retention_loop(session_factory))
+        logger.info("retention_task created")
+        ch_writer.start_relay_task()
+        logger.info("ch_writer.start_relay_task() completed")
+        app.state.mcp_starlette_app = mcp_starlette_app
+        app.state.manager = manager
+        logger.info("About to enter mcp_starlette_app lifespan")
+        try:
+            async with mcp_starlette_app.lifespan(app):  # type: ignore[attr-defined]
+                logger.info("mcp_starlette_app lifespan yielded, app is running")
+                yield
+            logger.info("mcp_starlette_app lifespan exited")
+        finally:
+            purge_task.cancel()
+            retention_task.cancel()
+            await ch_writer.stop_relay_task()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purge_task
+            with contextlib.suppress(asyncio.CancelledError):
+                await retention_task
+            if jwt_validator is not None:
+                await jwt_validator.close()
+            if oidc_discovery is not None:
+                await oidc_discovery.close()
+            await manager.shutdown()
+            await ch_writer.close()
+            set_writer(None)
+            for name, handler in resource_handlers.items():
+                resource_notifiers[name].unsubscribe(handler)
+            for resource_notifier in resource_notifiers.values():
+                await resource_notifier.stop()
+            await notifier.stop()
+            await grant_notifier.stop()
+
+    return lifespan

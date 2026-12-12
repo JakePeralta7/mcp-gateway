@@ -16,12 +16,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class MiddlewareSpec:
-    """One ASGI middleware and its execution priority (higher runs first)."""
+    """One ASGI middleware and its execution priority (higher runs first).
+
+    ``target`` names the ASGI app the middleware wraps: ``"app"`` for the
+    gateway FastAPI app, ``"mcp"`` for the agent-facing MCP sub-app.
+    """
 
     name: str
     class_path: str
     order: int
     stream_safe: bool
+    target: str = "app"
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,15 @@ MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
         stream_safe=True,
     ),
     MiddlewareSpec("rate_limit", "mcp_gateway.security.middleware.RateLimitMiddleware", 100, False),
+    # Agent auth wraps the MCP sub-app, not the gateway app; its order only
+    # needs to be unique within the registry.
+    MiddlewareSpec(
+        "agent_auth",
+        "mcp_gateway.proxy.http_transport.AgentAuthMiddleware",
+        50,
+        stream_safe=False,
+        target="mcp",
+    ),
 )
 
 REQUIRED_RATE_LIMIT_ENDPOINTS: frozenset[str] = frozenset(
@@ -73,9 +87,15 @@ RATE_LIMIT_RULES: tuple[RateLimitRule, ...] = tuple(
 METRICS_SKIP_PREFIXES: tuple[str, ...] = ("/metrics", "/assets/", "/favicon", "/static/")
 
 
-def middleware_specs() -> tuple[MiddlewareSpec, ...]:
-    """Middleware in Starlette ``add_middleware`` order."""
-    return tuple(sorted(MIDDLEWARE_SPECS, key=lambda spec: spec.order, reverse=True))
+def middleware_specs(target: str = "app") -> tuple[MiddlewareSpec, ...]:
+    """Middleware for ``target`` in Starlette ``add_middleware`` order."""
+    return tuple(
+        sorted(
+            (spec for spec in MIDDLEWARE_SPECS if spec.target == target),
+            key=lambda spec: spec.order,
+            reverse=True,
+        )
+    )
 
 
 def rate_limit_configs() -> list[dict[str, object]]:
@@ -122,3 +142,10 @@ def apply_middlewares(
                 )
             continue
         app.add_middleware(cast(Any, middleware_class), **kwargs_by_name.get(spec.name, {}))
+
+
+def apply_agent_auth(app: Any, **kwargs: Any) -> None:
+    """Add the registered MCP-sub-app middleware (agent authentication)."""
+    for spec in middleware_specs(target="mcp"):
+        middleware_class = resolve_middleware_class(spec.class_path)
+        app.add_middleware(cast(Any, middleware_class), **kwargs)
