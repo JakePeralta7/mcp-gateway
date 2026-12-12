@@ -84,8 +84,8 @@ Read-only workspace views (workspace `member` or higher):
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/workspaces/{id}/mcp-catalog` | Catalog entries |
-| `GET` | `/api/workspaces/{id}/mcps` | Configured MCPs (secrets redacted) |
-| `GET` | `/api/workspaces/{id}/agents` | Agents (no plaintext keys) |
+| `GET` | `/api/workspaces/{id}/mcps` | Configured MCPs (all env values and headers redacted) |
+| `GET` | `/api/workspaces/{id}/agents` | Agents (no plaintext keys; GUID/MCP URL only for own agents) |
 | `GET` | `/api/workspaces/{id}/policies` | Policies and permissions |
 | `GET` | `/api/workspaces/{id}/cache/stats` | Cached entry count plus hit/miss counters |
 | `GET` | `/api/workspaces/{id}/audit` | Workspace-scoped audit rows |

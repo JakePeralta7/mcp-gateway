@@ -47,7 +47,11 @@ async def list_workspace_mcps(
     membership=Depends(require_workspace_role("member")),
     db: AsyncSession = Depends(get_session),
 ) -> list[McpOut]:
-    """List MCPs configured in a workspace the caller belongs to."""
+    """List MCPs configured in a workspace the caller belongs to.
+
+    Member view: the admin representation only strips catalog-declared
+    secrets, so redact every env value and header here instead.
+    """
     stmt = (
         select(Mcp)
         .where(Mcp.workspace_id == workspace_id)
@@ -55,7 +59,7 @@ async def list_workspace_mcps(
         .order_by(Mcp.name)
     )
     mcps = (await db.execute(stmt)).scalars().all()
-    return [await mcp_to_out(m, request, with_tools=True) for m in mcps]
+    return [await mcp_to_out(m, request, with_tools=True, redact_all=True) for m in mcps]
 
 
 @router.get("/{workspace_id}/agents", response_model=list[AgentOut])
@@ -64,7 +68,13 @@ async def list_workspace_agents(
     membership=Depends(require_workspace_role("member")),
     db: AsyncSession = Depends(get_session),
 ) -> list[AgentOut]:
-    """List agents in a workspace the caller belongs to (no plaintext keys)."""
+    """List agents in a workspace the caller belongs to (no plaintext keys).
+
+    The list itself is shared, but an agent's GUID/MCP URL is only returned
+    to its owner (``membership`` is None for superadmins, who use the admin
+    API): members manage their own agents via ``/api/user/agents`` and must
+    not be able to enumerate anyone else's ``/mcp/{guid}`` URL here.
+    """
     stmt = (
         select(Agent)
         .where(Agent.workspace_id == workspace_id)
@@ -76,7 +86,11 @@ async def list_workspace_agents(
         .order_by(Agent.name)
     )
     agents = (await db.execute(stmt)).scalars().all()
-    return [agent_out(a) for a in agents]
+    own_user_id = membership.user_id if membership is not None else None
+    return [
+        agent_out(a, include_guid=own_user_id is not None and a.owner_user_id == own_user_id)
+        for a in agents
+    ]
 
 
 @router.get("/{workspace_id}/policies", response_model=list[PolicyOut])

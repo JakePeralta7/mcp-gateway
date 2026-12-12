@@ -8332,7 +8332,7 @@
     },
     "/api/workspaces/{workspace_id}/agents": {
       "get": {
-        "description": "List agents in a workspace the caller belongs to (no plaintext keys).",
+        "description": "List agents in a workspace the caller belongs to (no plaintext keys).\n\nThe list itself is shared, but an agent's GUID/MCP URL is only returned\nto its owner (``membership`` is None for superadmins, who use the admin\nAPI): members manage their own agents via ``/api/user/agents`` and must\nnot be able to enumerate anyone else's ``/mcp/{guid}`` URL here.",
         "operationId": "list_workspace_agents_api_workspaces__workspace_id__agents_get",
         "parameters": [
           {
@@ -8933,7 +8933,7 @@
     },
     "/api/workspaces/{workspace_id}/mcps": {
       "get": {
-        "description": "List MCPs configured in a workspace the caller belongs to.",
+        "description": "List MCPs configured in a workspace the caller belongs to.\n\nMember view: the admin representation only strips catalog-declared\nsecrets, so redact every env value and header here instead.",
         "operationId": "list_workspace_mcps_api_workspaces__workspace_id__mcps_get",
         "parameters": [
           {

@@ -125,7 +125,11 @@ def policy_out(policy: Policy, mcps: dict[int, str]) -> PolicyOut:
     )
 
 
-def agent_out(agent: Agent) -> AgentOut:
+def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
+    # Shared read views pass include_guid=False for agents the caller does not
+    # own: the GUID is the /mcp/{guid} credential-bearing URL, so other users'
+    # agents must not be enumerable there. Owners still see their own.
+    guid = str(agent.guid) if agent.guid and include_guid else None
     return AgentOut(
         id=agent.id,
         name=agent.name,
@@ -138,8 +142,8 @@ def agent_out(agent: Agent) -> AgentOut:
         created_at=agent.created_at,
         policies=[agent_policy_out(p) for p in agent.policies],
         auth_type=agent.auth_type,
-        guid=str(agent.guid) if agent.guid else None,
-        mcp_url=_mcp_url(str(agent.guid) if agent.guid else None),
+        guid=guid,
+        mcp_url=_mcp_url(guid),
         owner_user_id=agent.owner_user_id,
         owner_username=agent.owner.username if agent.owner else None,
         tool_exposure_mode=agent.tool_exposure_mode,
@@ -243,7 +247,9 @@ async def _endpoint(manager: McpManager, mcp: Mcp, cfg: ContainerConfig, handle)
         return None
 
 
-def _redact(cfg: ContainerConfig, mcp: Mcp) -> tuple[ContainerConfig, list[str]]:
+def _redact(
+    cfg: ContainerConfig, mcp: Mcp, *, redact_all: bool = False
+) -> tuple[ContainerConfig, list[str]]:
     """Strip secret values from a spec before it crosses the wire.
 
     Returns the sanitized config plus the names of secrets that do hold a
@@ -252,7 +258,18 @@ def _redact(cfg: ContainerConfig, mcp: Mcp) -> tuple[ContainerConfig, list[str]]
 
     Non-secret values are left visible: a URL or a timeout is worth proofreading
     before saving, and only redacting credentials is what keeps that possible.
+
+    Member-facing views pass ``redact_all``: every env value and every http
+    header is stripped (same masked shape — keys absent from the dict, names
+    reported in the redacted list), because a plain workspace member has no
+    business reading launch-spec values an admin typed, declared secret or not.
     """
+    if redact_all:
+        redacted_all = sorted(name for name, value in cfg.env.items() if value)
+        update: dict[str, object] = {"env": {}}
+        if cfg.http is not None:
+            update["http"] = cfg.http.model_copy(update={"headers": {}})
+        return cfg.model_copy(update=update), redacted_all
     entry = get_catalog(mcp.catalog_key) if mcp.catalog_key else None
     secret_names = entry.secret_env if entry is not None else frozenset()
     if not secret_names:
@@ -265,12 +282,14 @@ def _redact(cfg: ContainerConfig, mcp: Mcp) -> tuple[ContainerConfig, list[str]]
     )
 
 
-async def mcp_to_out(mcp: Mcp, request: Request, with_tools: bool = False) -> McpOut:
+async def mcp_to_out(
+    mcp: Mcp, request: Request, with_tools: bool = False, *, redact_all: bool = False
+) -> McpOut:
     manager = get_manager(request)
     handle = manager.handle(mcp.id)
     tools = [t.name for t in handle.tools] if handle is not None else []
     cfg = mcp_cfg(mcp)
-    cfg, redacted_env = _redact(cfg, mcp)
+    cfg, redacted_env = _redact(cfg, mcp, redact_all=redact_all)
     persistent, data_path = _persistence(mcp)
     diagnostic = None
     if handle is not None and handle.diagnostic_code:
