@@ -19,5 +19,5 @@ tests
 bootstrap.toml
 .dockerignore
 Dockerfile
-docker-compose.yml
+compose.yaml
 README*

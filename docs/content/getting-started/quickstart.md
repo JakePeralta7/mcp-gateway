@@ -20,7 +20,7 @@ Running bare metal (uvicorn) the UI is on `http://127.0.0.1:8000` instead.
 ## Prerequisites
 
 - Docker and Docker Compose
-- A `bootstrap.toml` file next to `docker-compose.yml`:
+- A `bootstrap.toml` file next to `compose.yaml`:
 
 ```bash
 cp bootstrap.toml.example bootstrap.toml

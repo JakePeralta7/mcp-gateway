@@ -253,4 +253,4 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   that nested `node_modules`.
 - OIDC issuer/secret and all other app settings live in Postgres and are entered in the UI.
   `bootstrap.toml` (DSN + master key) is git-ignored; never commit it or real values. Shipped
-  `docker-compose.yml` has no `.env` interpolation for app config and offers no env-based fallback.
+  `compose.yaml` has no `.env` interpolation for app config and offers no env-based fallback.
