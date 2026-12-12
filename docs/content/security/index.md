@@ -56,6 +56,11 @@ Containers are hardened by default:
 - `--read-only` root filesystem with `tmpfs` for `/tmp` and `/var/tmp`
 - `--init`
 - Memory, CPU, and PID limits (see [Configuration](../operations/configuration.md))
+- stdio MCP containers launch with `--network none` by default: they can
+  neither reach the host nor other containers. A catalog entry opts into
+  outbound egress only by explicitly naming the gateway network
+  (`mcp_gateway_network`); `host`, `bridge`, `default`, and arbitrary network
+  names are rejected.
 
 The gateway process environment is scrubbed before spawning the Docker CLI:
 `GATEWAY_*`, `UV_*`, `VIRTUAL_ENV`, `PYTHONHOME`, `PYTHONPATH`, and `.venv`

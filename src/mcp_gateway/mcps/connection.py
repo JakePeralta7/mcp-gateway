@@ -230,6 +230,12 @@ class StdioMcpConnection(McpConnection):
     async def _open_transport(self) -> AsyncIterator[tuple[Any, Any]]:
         async with AsyncExitStack() as stack:
             with self._timed_phase("run"):
+                # A stdio entry that opted into the gateway network needs it
+                # to exist before `docker run --network <name>` (bare-metal
+                # runs may not have created it yet; compose pre-creates it).
+                gateway = (settings.mcp_gateway_network or "").strip()
+                if not self.cfg.disable_network and gateway and self.cfg.network == gateway:
+                    await self.runtime.ensure_network(gateway)
                 await self.runtime.remove(self.name)
                 argv = self.runtime.run_argv(self.cfg, self.name)
                 paths = env_file_paths(argv)

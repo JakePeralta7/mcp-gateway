@@ -176,6 +176,28 @@ class CliContainerRuntime:
             raise ValueError("start_argv requires cfg.http to be set")
         return self._common_argv(cfg, name, detached=True, publish=cfg.http)
 
+    @staticmethod
+    def _launch_network(cfg: ContainerConfig) -> str:
+        """Resolve the ``--network`` value for a launch.
+
+        HTTP MCPs keep their configured network (the gateway network, set by
+        ``entry_config``) because the gateway must reach them. A stdio MCP
+        only joins a network when it explicitly opted into the gateway
+        network — the only network the catalog allowlist permits besides
+        ``none``. Everything else (``disable_network``, ``none``, and legacy
+        snapshot values such as ``bridge``/``host``/custom names) launches
+        with no network, so an old ``container_json`` snapshot cannot restore
+        egress the catalog no longer grants.
+        """
+        if cfg.http is not None:
+            return "none" if cfg.disable_network else cfg.network
+        if cfg.disable_network:
+            return "none"
+        gateway = (settings.mcp_gateway_network or "").strip()
+        if gateway and cfg.network == gateway:
+            return gateway
+        return "none"
+
     def _common_argv(
         self,
         cfg: ContainerConfig,
@@ -197,7 +219,7 @@ class CliContainerRuntime:
             "--name",
             name,
             "--network",
-            "none" if cfg.disable_network else cfg.network,
+            self._launch_network(cfg),
         ]
         if cfg.user:
             argv += ["--user", cfg.user]

@@ -39,6 +39,22 @@ def validate_config_snapshot(values: Mapping[str, Any]) -> None:
             return normalized[key]
         return CONFIG_SPECS[key].default
 
+    # The gateway network name is the one egress network catalog entries may
+    # join. Naming it after a Docker built-in mode ("bridge"/"host"/"none"/
+    # "default") would smuggle that built-in past the catalog allowlist, so
+    # reject builtin names outright.
+    gateway_network = value("mcp_gateway_network")
+    if isinstance(gateway_network, str) and gateway_network.strip().lower() in {
+        "none",
+        "bridge",
+        "host",
+        "default",
+    }:
+        raise ValueError(
+            "mcp_gateway_network must not be a built-in network name "
+            f"('none'/'bridge'/'host'/'default'), got {gateway_network!r}"
+        )
+
     # An HTTPS public base URL with a non-Secure admin session cookie would
     # send the session credential over plaintext-eligible requests: refuse
     # the combination instead of merely warning. HTTP deployments (local
@@ -226,7 +242,6 @@ class Settings(BaseSettings):
     # reconcile loop and every lifecycle admin endpoint indefinitely.
     docker_cli_timeout_seconds: float = 30.0
     docker_default_pull_policy: str = "missing"  # missing | always | never
-    docker_default_network: str = "bridge"  # none | bridge | host
     compose_project: str | None = None  # labels spawned MCP containers into this compose project
 
     # Container runtime backend: "docker" | "podman" | "auto" (default: auto)

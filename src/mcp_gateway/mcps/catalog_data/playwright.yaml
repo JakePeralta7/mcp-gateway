@@ -2,6 +2,8 @@ key: playwright
 name: Playwright
 description: "Browser automation with Playwright: navigate pages, take screenshots, run scripts."
 image: mcp/playwright
+# Opts into the gateway network: the browser loads pages over outbound egress.
+network: mcp-gateway-net
 # readOnlyHint: false is explicit: browser automation mutates page/session
 # state and is not idempotent, so results must never be cached.
 tool_annotations:

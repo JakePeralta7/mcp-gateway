@@ -2,6 +2,8 @@ key: duckduckgo
 name: DuckDuckGo Search
 description: "Web search via DuckDuckGo. No API key required."
 image: mcp/duckduckgo
+# Opts into the gateway network: web search needs outbound egress.
+network: mcp-gateway-net
 # Explicit readOnlyHint: search/fetch never mutate state, so the gateway tool
 # cache may cache results (a short TTL bounds staleness as the web changes).
 tool_annotations:

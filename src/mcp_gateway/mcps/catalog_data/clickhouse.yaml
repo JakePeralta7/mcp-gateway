@@ -2,6 +2,9 @@ key: clickhouse
 name: ClickHouse
 description: "ClickHouse SQL access with per-call database selection: list databases/tables, describe tables, and run arbitrary SQL."
 image: ghcr.io/jakeperalta7/clickhouse-mcp:latest
+# Opts into the gateway network: CLICKHOUSE_HOST is an operator-configured
+# server (LAN, host-published, or remote), unreachable with none.
+network: mcp-gateway-net
 # stdio is the only transport this image supports; no command override or
 # persistent volume is needed. There is deliberately no CLICKHOUSE_DATABASE:
 # every database-touching tool takes `database` as a validated argument.

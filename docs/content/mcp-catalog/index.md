@@ -27,7 +27,10 @@ reconcile; no app restart is required.
 - `transport: http` requires `container_port`.
 - `network` must be unset, `none`, or the configured gateway network
   (`mcp_gateway_network`). `host`, `bridge`, `default`, infrastructure
-  networks, and arbitrary names are rejected.
+  networks, and arbitrary names are rejected. For `stdio` entries an unset
+  or `none` network launches with `--network none` — set `network` to the
+  gateway network to opt into outbound egress. For `http` entries an unset
+  network joins the gateway network.
 - Env var names must be unique and non-blank. `${VAR}` references in env
   values resolve only against the MCP's own env vars — never the gateway
   process environment.

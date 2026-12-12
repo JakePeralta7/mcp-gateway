@@ -36,7 +36,13 @@ servers.
 
 - Container lifecycle: the gateway starts/stops the process with the connection
 - No published ports needed
-- Simpler networking (no Docker network required for the MCP container)
+- The container launches with `--network none` by default, so it cannot reach
+  the host, other containers, or the internet. A catalog entry that needs
+  outbound access (a web fetch/search server, or one dialling an
+  operator-configured LAN/internet endpoint) opts in explicitly with
+  `network: <mcp_gateway_network>`; `disable_network: true` remains an
+  explicit opt-out. Legacy launch snapshots naming `bridge`/`host` are
+  clamped to `none` at launch.
 
 ## http transport
 

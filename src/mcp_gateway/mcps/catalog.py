@@ -345,11 +345,23 @@ def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> C
     shared user-defined network — the only network kind that resolves container
     names. Shared by the admin API (which snapshots the spec onto the row) and
     the manager (which re-resolves it on every launch) so the two always agree.
+
+    A ``stdio`` entry launches with no network unless it explicitly names the
+    gateway network; ``disable_network`` remains an explicit opt-out.
     """
+    # stdio defaults to no network. An entry opts into egress by naming the
+    # gateway network (the catalog allowlist permits only unset/"none"/that
+    # name); resolve it to the currently configured gateway network so a
+    # renamed `mcp_gateway_network` still launches opted-in entries on it.
     cfg = ContainerConfig(
         image=entry.image,
         command=list(entry.command),
         env=merge_env(entry, env or {}),
+        network=(
+            "none"
+            if entry.network in (None, "none")
+            else settings.mcp_gateway_network
+        ),
         disable_network=entry.disable_network,
     )
     if not entry.is_http:

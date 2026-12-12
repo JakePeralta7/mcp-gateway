@@ -147,8 +147,13 @@ class ContainerConfig(BaseModel):
     tag: str = "latest"
     command: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
-    network: str = "bridge"
+    # Default is no network: a stdio MCP gets egress only when its catalog
+    # entry explicitly opts into the gateway network (see ``entry_config``).
+    # The runtime argv builder also clamps legacy values ("bridge"/"host"/…)
+    # from older snapshots to "none" for stdio launches.
+    network: str = "none"
     # Isolate a stdio MCP from all networks (`docker run --network=none`).
+    # Explicit opt-out; stdio already defaults to no network.
     disable_network: bool = False
     mounts: list[ContainerMount] = Field(default_factory=list)
     volumes: list[ContainerVolume] = Field(default_factory=list)

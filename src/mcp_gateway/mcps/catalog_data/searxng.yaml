@@ -2,6 +2,9 @@ key: searxng
 name: SearXNG
 description: "SearXNG metasearch: web, image, news and video search, autocomplete, and instance/engine discovery."
 image: ghcr.io/jakeperalta7/searxng-mcp:latest
+# Opts into the gateway network: queries go to the operator-configured
+# SEARXNG_URL instance, which may sit on the LAN or the internet.
+network: mcp-gateway-net
 # SearXNG disables its JSON API by default: the instance must list `json` in
 # search.formats. Every tool is a read-only query, so the gateway tool cache may
 # store results (a short TTL bounds staleness as the web changes).

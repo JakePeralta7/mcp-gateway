@@ -71,7 +71,6 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "docker_cli_timeout_seconds": 30.0,
     "compose_project": "",
     "docker_default_pull_policy": "missing",
-    "docker_default_network": "bridge",
     "container_runtime": "auto",
     "mcp_memory_limit_mb": 512,
     "mcp_cpus_limit": 1.0,
@@ -612,12 +611,6 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "When to pull MCP images.",
         choices=("missing", "always", "never"),
     ),
-    "docker_default_network": _spec(
-        "docker_default_network",
-        "string",
-        "containers-resources",
-        "Default Docker network for MCP containers.",
-    ),
     "container_runtime": _spec(
         "container_runtime",
         "enum",
@@ -818,9 +811,6 @@ for _key, (_group, _order, _when) in _WIZARD_METADATA.items():
 # Single-field rules that used to live in config.py now live with each spec.
 for _key in ("log_level", "otel_exporter_otlp_protocol"):
     CONFIG_SPECS[_key] = replace(CONFIG_SPECS[_key], case_insensitive=True)
-CONFIG_SPECS["docker_default_network"] = replace(
-    CONFIG_SPECS["docker_default_network"], allow_custom=True
-)
 CONFIG_SPECS["otel_exporter_otlp_endpoint"] = replace(
     CONFIG_SPECS["otel_exporter_otlp_endpoint"], http_url=True
 )

@@ -2,6 +2,9 @@ key: forgejo
 name: Forgejo
 description: "Forgejo REST API access: repositories, issues, pull requests, files, commits, CI/CD workflows, and organizations."
 image: ghcr.io/jakeperalta7/forgejo-mcp:latest
+# Opts into the gateway network: calls go to the operator-configured
+# FORGEJO_URL instance, which may sit on the LAN or the internet.
+network: mcp-gateway-net
 env:
   - name: FORGEJO_URL
     description: "Forgejo instance base URL (e.g., https://codeberg.org)"

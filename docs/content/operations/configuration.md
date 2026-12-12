@@ -107,7 +107,6 @@ In `oauth2` mode the gateway rejects the configuration unless
 | `container_runtime` | `auto` | `docker`, `podman`, or `auto` (Docker first, then Podman) |
 | `docker_cli_timeout_seconds` | `30` | Upper bound for one container-runtime CLI call |
 | `docker_default_pull_policy` | `missing` | `missing` / `always` / `never` |
-| `docker_default_network` | `bridge` | `none` / `bridge` / `host`, or a custom network |
 | `mcp_memory_limit_mb` | `512` | Per-MCP memory limit (MB) |
 | `mcp_cpus_limit` | `1.0` | Per-MCP CPU limit |
 | `mcp_pids_limit` | `256` | Per-MCP PID limit |

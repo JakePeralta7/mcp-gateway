@@ -2,6 +2,9 @@ key: s3
 name: S3
 description: "Generic S3-compatible object storage (RustFS, MinIO, R2, B2, AWS): buckets, objects, presigned URLs."
 image: ghcr.io/jakeperalta7/s3-mcp:latest
+# Opts into the gateway network: S3 endpoints (AWS or an operator/self-hosted
+# store) are reached over outbound connections.
+network: mcp-gateway-net
 env:
   - name: S3_ENDPOINT_URL
     description: "S3-compatible endpoint URL (omit to target real AWS)"

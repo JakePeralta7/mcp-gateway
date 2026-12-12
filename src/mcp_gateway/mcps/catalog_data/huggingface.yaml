@@ -2,6 +2,8 @@ key: huggingface
 name: Hugging Face
 description: "Hugging Face Hub (read-only): model, dataset and Space search and details, repo files/commits/refs, users, collections, and dataset-viewer rows."
 image: ghcr.io/jakeperalta7/huggingface-mcp:latest
+# Opts into the gateway network: the Hub and datasets-server APIs need egress.
+network: mcp-gateway-net
 # Every tool is read-only, so the gateway tool cache may store results.
 # repo_id is a per-call argument (there is deliberately no HF_REPO): one MCP
 # serves many repos without reconnecting. Use a read-scoped token.

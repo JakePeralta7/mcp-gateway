@@ -2,6 +2,9 @@ key: truenas
 name: TrueNAS
 description: "TrueNAS management over the WebSocket JSON-RPC API: pools, datasets, snapshots, VMs, apps, users, shares, disks and system settings."
 image: ghcr.io/jakeperalta7/truenas-mcp:latest
+# Opts into the gateway network: the WebSocket API endpoint is the
+# operator-configured TRUENAS_URL (usually a LAN NAS), unreachable with none.
+network: mcp-gateway-net
 # The upstream stdio image starts `truenas-mcp` as its ENTRYPOINT, so no command
 # override, persistent volume or HTTP fields are needed. TRUENAS_LOCAL is
 # deliberately not declared: the local middleware Unix socket does not exist

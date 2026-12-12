@@ -14,13 +14,16 @@ The gateway runs the container as a child process (`docker run -i --rm ...`)
 and speaks MCP over stdin/stdout.
 
 - **Lifecycle**: Gateway starts/stops the process with the connection
-- **Networking**: No published ports needed; simpler (no Docker network required)
+- **Networking**: No published ports needed. The container launches with
+  `--network none` by default and cannot reach the host, other containers,
+  or the internet; name the gateway network to opt into outbound egress
 - **Use when**: Server speaks MCP over stdio (most reference servers)
 
 Catalog config:
 ```yaml
 transport: stdio
 # command: []  # optional override of image entrypoint
+# network: mcp-gateway-net  # opt into outbound egress (default: none)
 ```
 
 ## http
@@ -69,10 +72,11 @@ daemon can otherwise read the gateway's files.
 
 ### Network isolation
 
-Catalog entries may set `disable_network: true` for stdio MCPs that need no
-outbound network access. The gateway launches those containers with
-`--network=none`; HTTP MCPs cannot use this option because they need a network
-to be reachable. A Docker-level host allowlist (`allow_hosts`) is **not**
+Stdio MCPs launch with `--network=none` by default. An entry opts into
+outbound egress by setting `network` to the configured gateway network;
+`disable_network: true` remains an explicit opt-out for stdio entries.
+HTTP MCPs cannot use `disable_network` because they need a network to be
+reachable. A Docker-level host allowlist (`allow_hosts`) is **not**
 implemented — the daemon has no portable per-container egress ACL — so use a
 separate firewall/network policy where that control is required.
 
