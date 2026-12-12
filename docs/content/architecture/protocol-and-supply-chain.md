@@ -15,10 +15,21 @@ downstream MCPs with the SDK's `ClientSession` and serves agents through
 FastMCP's Streamable HTTP transport, so it does not hard-code or downgrade the
 protocol version.
 
-No session/discovery protocol rewrite was made as part of the lifecycle audit:
-the deployed SDK already negotiates the current revision, and unverified spec
-text was not treated as a requirement. Revisit only when bumping the SDK or
-when an MCP actually requires a newer optional capability.
+Downstream connects probe the modern era first (`server/discover`, spec
+`2026-07-28`) and fall back to the legacy `initialize` handshake
+(`<=2025-11-25`) on the same SDK session — see
+[Connections](connections.md#protocol-eras-downstream-negotiation).
+Introspection of the installed SDK confirmed full client-side modern
+support (`ClientSession.discover()` with `-32022` retry,
+`LATEST_MODERN_VERSION = 2026-07-28`, per-request `_meta`/header stamping
+after adoption), and a raw-JSON-RPC probe confirmed the agent-facing
+FastMCP `http_app` with the swapped low-level server already answers
+`server/discover` and modern-stamped `tools/list`, so neither side needed
+a transport rewrite. Known remaining gaps: modern
+`InputRequiredResult` multi-round-trip calls are not driven by the gateway
+(the SDK raises on an unexpected input-required result during a proxied
+call), and downstream `ping` is legacy-only (modern liveness is a
+`server/discover` re-probe).
 
 ## Container image supply chain
 

@@ -729,6 +729,8 @@ class McpManager:
             conn = self._create_connection(m, cfg, handle.container_name, handle.ws_slug)
             async with conn.connect() as result:
                 handle.session = result.session
+                handle.era = result.era
+                handle.protocol_version = result.protocol_version
 
                 entry = self._catalog_entry(m)
                 await self._finalize_connected_tools(
@@ -1015,10 +1017,14 @@ class McpManager:
     async def _watch_connection(self, handle: McpHandle, session: ClientSession) -> None:
         """Return when the downstream connection is lost.
 
-        Periodically pings the MCP. Over stdio the SDK offers no process-exit
-        signal at all, so this ping is the only way the manager notices a
-        crashed MCP; over http it also covers a server that stops answering
-        without closing the stream. Disabled when the interval is 0.
+        Periodically probes the MCP: a legacy-era ping (the spec-2026-07-28
+        modern era removed ``ping``, so a modern handle is re-probed with
+        ``server/discover`` at its negotiated version instead — bounded by
+        the SDK's discover timeout, not the heartbeat timeout). Over stdio
+        the SDK offers no process-exit signal at all, so this probe is the
+        only way the manager notices a crashed MCP; over http it also
+        covers a server that stops answering without closing the stream.
+        Disabled when the interval is 0.
         """
         interval = settings.mcp_heartbeat_interval_seconds
         if interval <= 0:
@@ -1036,11 +1042,17 @@ class McpManager:
                 except Exception:  # noqa: BLE001 - ping remains the liveness signal
                     logger.debug("container health check skipped", exc_info=True)
             try:
-                await session.send_request(
-                    PingRequest(),
-                    EmptyResult,
-                    request_read_timeout_seconds=timeout,
-                )
+                if handle.era == "modern":
+                    version = session.protocol_version
+                    if version is None:
+                        return
+                    await session.send_discover(version)
+                else:
+                    await session.send_request(
+                        PingRequest(),
+                        EmptyResult,
+                        request_read_timeout_seconds=timeout,
+                    )
                 handle.last_seen = time.time()
             except Exception:  # noqa: BLE001  connection lost
                 return
@@ -1153,6 +1165,8 @@ class McpManager:
                     "workspace_id": handle.mcp.workspace_id,
                     "status": handle.status,
                     "error": handle.error,
+                    "era": handle.era,
+                    "protocol_version": handle.protocol_version,
                     "phase": handle.phase,
                     "diagnostic_code": handle.diagnostic_code,
                     "tools": len(handle.tools),

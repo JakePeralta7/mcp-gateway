@@ -13,7 +13,7 @@ How the gateway connects to MCP servers inside containers.
 `mcps/connection.py` implements a Template Method for connections:
 
 ```
-preflight → ensure image → open transport → initialize session → list tools
+preflight → ensure image → open transport → negotiate era → list tools
 ```
 
 `McpConnection.connect()` is an async context manager. Subclasses only
@@ -27,6 +27,30 @@ implement `_open_transport()`:
 The transport and the MCP `ClientSession` are entered and exited in the same
 task inside one `async with`; the session must be entered as a context manager
 for its receive loop to start.
+
+## Protocol eras (downstream negotiation)
+
+Every connect probes the modern era first and falls back to the legacy
+handshake on the same session:
+
+- **Modern** (spec `2026-07-28`): the client sends `server/discover`; the
+  server replies with its `supportedVersions` and capabilities. There is no
+  session and no `initialize`/`ping`. Afterwards every request carries its
+  protocol version per-request (`_meta` over stdio; `Mcp-Protocol-Version`,
+  `Mcp-Method` and, for name-bearing methods such as `tools/call`,
+  `Mcp-Name` headers over HTTP). The SDK stamps all of this once
+  `ClientSession.discover()` adopts the result.
+- **Legacy** (`<=2025-11-25`): `server/discover` is rejected (typically
+  method-not-found) and the same session runs the `initialize` handshake
+  unchanged.
+
+The negotiated era and protocol version are stored on the MCP handle
+(`era`, `protocol_version`, also surfaced in the admin status payload) and
+are re-probed on every reconnect, so an MCP whose image switched eras after
+a `:latest` bump is picked up by its next connect; dual-era servers are
+taken as modern. Liveness follows the era: legacy handles are `ping`ed by
+the watchdog, modern handles are re-probed with `server/discover` instead
+(the modern era removed `ping`).
 
 ## stdio transport (default)
 

@@ -42,6 +42,13 @@ class McpHandle:
     status: str = "registered"  # registered | connecting | connected | failed | stopped
     phase: str = "registered"
     session: ClientSession | None = None
+    # Negotiated downstream era from the last successful connect:
+    # "legacy" (initialize handshake, <=2025-11-25; default for handles that
+    # have not connected yet) or "modern" (server/discover, 2026-07-28).
+    # Re-probed on every reconnect, so an MCP whose image switched eras
+    # across restarts is picked up by the next connect.
+    era: str = "legacy"
+    protocol_version: str | None = None
     tools: list[Tool] = field(default_factory=list)
     # Per-tool definition hashes from the last connect (rug-pull tripwire).
     # In-memory and per-process only: resets on restart, so the first connect

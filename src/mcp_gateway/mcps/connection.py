@@ -2,7 +2,8 @@
 
 The template fixes the order of a connection attempt:
 
-    preflight -> ensure image -> open transport -> initialize session -> list tools
+    preflight -> ensure image -> open transport -> negotiate era -> list tools
+    (modern: server/discover; legacy fallback: initialize handshake)
 
 Subclasses only implement the transport-specific :meth:`_open_transport` step.
 ``connect()`` is an async context manager because an MCP connection is
@@ -15,6 +16,7 @@ backbone) requires.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Iterator
@@ -48,6 +50,15 @@ from mcp_gateway.mcps.runtime import (
 )
 from mcp_gateway.metrics import record_mcp_phase
 from mcp_gateway.security.http_response_limit import CappedAsyncTransport
+
+logger = logging.getLogger(__name__)
+
+# Downstream protocol eras (spec 2026-07-28): "modern" negotiates via
+# server/discover with per-request versions and no session/initialize/ping;
+# "legacy" (<=2025-11-25) uses the initialize handshake. The installed SDK
+# ClientSession supports both; connect() probes modern first.
+ERA_MODERN = "modern"
+ERA_LEGACY = "legacy"
 
 _BUILTIN_NETWORKS = ("none", "bridge", "host")
 _ADDRESS_MODES = ("auto", "network", "published")
@@ -102,6 +113,10 @@ class ConnectionResult:
     session: ClientSession
     read_stream: Any
     write_stream: Any
+    # Negotiated downstream era: ERA_MODERN (server/discover) or ERA_LEGACY
+    # (initialize handshake), plus the negotiated protocol version string.
+    era: str = ERA_LEGACY
+    protocol_version: str | None = None
 
 
 class McpConnectionFailed(Exception):
@@ -148,9 +163,9 @@ class McpConnection(ABC):
         self._validate_transport()
         async with self._open_transport() as (read, write):
             async with ClientSession(read, write) as session:
-                # Phase: initialize
+                # Phase: initialize (era negotiation: discover -> initialize)
                 with self._timed_phase("initialize"):
-                    await session.initialize()
+                    era = await self._negotiate_era(session)
 
                 # Phase: list_tools
                 with self._timed_phase("list_tools"):
@@ -162,7 +177,37 @@ class McpConnection(ABC):
                     session=session,
                     read_stream=read,
                     write_stream=write,
+                    era=era,
+                    protocol_version=session.protocol_version,
                 )
+
+    async def _negotiate_era(self, session: ClientSession) -> str:
+        """Probe the modern era first, fall back to the legacy handshake.
+
+        The spec-2026-07-28 era has no session or ``initialize``: a modern
+        server answers ``server/discover`` and then expects per-request
+        protocol versions (the SDK stamps them after ``discover()`` adopts
+        the result, including the ``Mcp-Method``/``Mcp-Name`` /
+        ``Mcp-Protocol-Version`` headers on HTTP). A legacy server rejects
+        ``server/discover`` (typically ``METHOD_NOT_FOUND``), and the same
+        session then runs the unchanged ``initialize()`` handshake. Any
+        discover failure falls back — the legacy result only fails the
+        connect when the handshake itself fails. Dual-era servers are
+        preferentially taken as modern.
+        """
+        try:
+            await session.discover()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - any probe failure means legacy fallback
+            logger.debug(
+                "server/discover probe failed for %s; falling back to initialize",
+                self.name,
+                exc_info=True,
+            )
+            await session.initialize()
+            return ERA_LEGACY
+        return ERA_MODERN
 
     # --- Override points -------------------------------------------------
 
