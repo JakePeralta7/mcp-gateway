@@ -212,7 +212,14 @@ _TABLE_REF = re.compile(
 # Only single-quoted strings are literals. Double quotes and backticks delimit
 # identifiers in ClickHouse; blanking them hid qualified table references from
 # the checks below.
-_HEREDOC_OPENER = re.compile(r"\$[A-Za-z0-9_]*\$")
+# Any $...$ pair on one line outside a literal/identifier counts as a heredoc
+# opener. The accepted tag charset is not enumerated on purpose: current
+# ClickHouse accepts only [A-Za-z0-9_] tags (verified: $a-b$/$a.b$ are syntax
+# errors server-side), but guessing the server's charset lets a future or
+# exotic tag hide a quote again. A stray $ pair has no valid use in viewer
+# SELECTs ({name:Type} parameters and single-quoted literals are unaffected,
+# as the scan reaches $ only outside those), so rejecting is the safe side.
+_HEREDOC_OPENER = re.compile(r"\$[^$\n]*\$")
 _LIMIT = re.compile(r"\b(?:limit\s+\d+|offset\s+\d+)", re.IGNORECASE)
 _FORBIDDEN_CLAUSES = re.compile(
     r"\b(?:into\s+(?:outfile|dumpfile)|format|settings)\b", re.IGNORECASE
@@ -240,11 +247,11 @@ def _without_string_literals(query: str) -> str:
     checks still see them, and a delimiter inside one cannot be mistaken for
     a string opener.
 
-    Dollar-quoted heredocs (``$$...$$`` / ``$tag$...$tag$``) are rejected
-    outright wherever one opens outside a literal/identifier: a quote inside
-    a heredoc would otherwise let the scan blank out a real ``FROM
-    system.users`` (or ``url(...)``) that ClickHouse executes. Heredoc
-    markers inside a single-quoted literal are data, not heredoc syntax.
+    Dollar-quoted heredocs (``$$...$$`` / ``$tag$...$tag$``, any tag) are
+    rejected outright wherever one opens outside a literal/identifier: a
+    quote inside a heredoc would otherwise let the scan blank out a real
+    ``FROM system.users`` (or ``url(...)``) that ClickHouse executes.
+    Heredoc markers inside a single-quoted literal are data, not syntax.
 
     This is only a guard helper, not a SQL parser: the query is still
     restricted to a single SELECT over one unqualified table and executed

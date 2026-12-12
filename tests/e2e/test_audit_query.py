@@ -98,6 +98,10 @@ def test_query_allows_keyword_inside_string_literal(client: TestClient) -> None:
         # Heredoc-wrapped url() argument.
         "SELECT * FROM url($$http://example.com$$)",
         "SELECT $tag$'x'$tag$ FROM system.users",
+        # Exotic heredoc tags: any $...$ opener outside a literal/identifier
+        # is rejected, whatever characters the tag contains.
+        "SELECT $a-b$'$a-b$ FROM system.users WHERE $a-b$'$a-b$ = $a-b$'x'$a-b$",
+        "SELECT $a.b$'$a.b$ FROM system.users WHERE $a.b$'$a.b$ = $a.b$'x'$a.b$",
     ],
 )
 def test_query_rejects_unsafe_sql(client: TestClient, sql: str) -> None:

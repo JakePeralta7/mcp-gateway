@@ -123,6 +123,10 @@ def test_writer_threads_credentials_into_both_clients(
         "SELECT * FROM url($$http://example.com$$)",
         # Tagged heredoc.
         "SELECT $tag$'x'$tag$ FROM system.users",
+        # Exotic tags: any $...$ opener outside a literal/identifier counts,
+        # whatever characters the tag contains (review probe + dotted tag).
+        "SELECT $a-b$'$a-b$ FROM system.users WHERE $a-b$'$a-b$ = $a-b$'x'$a-b$",
+        "SELECT $a.b$'$a.b$ FROM system.users WHERE $a.b$'$a.b$ = $a.b$'x'$a.b$",
     ],
 )
 def test_validated_query_rejects_heredocs(sql: str) -> None:
@@ -143,6 +147,10 @@ def test_validated_query_rejects_heredocs(sql: str) -> None:
         "SELECT operation FROM audit_logs WHERE operation LIKE '%$$%'",
         # Backtick-quoted identifier stays visible and valid.
         "SELECT operation FROM `audit_logs`",
+        # {name:Type} parameters contain no heredoc opener.
+        "SELECT operation FROM audit_logs WHERE operation = {op:String}",
+        # $ inside a quoted identifier is identifier content, not a heredoc.
+        "SELECT `weird$name` FROM audit_logs",
     ],
 )
 def test_validated_query_allows_escaped_literals(sql: str) -> None:
