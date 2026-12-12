@@ -89,10 +89,10 @@ telemetry wiring:
 uv run pytest -q --tb=short \
   tests/e2e/test_setup.py::test_bootstrap_is_atomic_and_issues_session \
   tests/e2e/test_mcp_endpoint.py \
-  tests/e2e/test_tool_search.py \
+  tests/static/test_tool_search.py \
   tests/e2e/test_audit.py::test_tool_call_recorded \
   tests/e2e/test_migrations.py \
-  tests/e2e/test_telemetry_wiring.py
+  tests/e2e/test_metrics.py
 ```
 
 Keep `uv run pytest` available for nightly/manual full-suite runs; do not change
@@ -101,7 +101,7 @@ whenever an upgraded dependency changes a code path it does not already cover.
 
 ## Test infrastructure
 
-`conftest.py` does per-test:
+The `fresh_db` fixture in `tests/e2e/conftest.py` does the per-test reset:
 
 1. Drops tables and Postgres enum types, then recreates enums **derived from ORM
    metadata** (models use `create_type=False`; new enums need no fixture edit)
@@ -110,8 +110,9 @@ whenever an upgraded dependency changes a code path it does not already cover.
 3. Recreates ClickHouse `audit_logs` from the production DDL, truncates it, and
    removes stale JSONL spool rows
 
-The autouse fixture applies to every file under `tests/e2e/`, including the
-config-validation tests.
+`fresh_db` is **not autouse**: `app`/`client` depend on it transitively, and
+tests that use the database without the app request it directly. Service-free
+tests in `tests/static/` never pay for a reset.
 
 `tests/e2e/test_migrations.py` re-checks the real migration path:
 - Empty → head

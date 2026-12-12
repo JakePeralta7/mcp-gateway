@@ -103,7 +103,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     )
 
     # Load DB config before initialising telemetry: the OTLP exporter choice
-    # (console vs gRPC/HTTP) is decided at init time from the settings singleton.
+    # (none vs gRPC/HTTP) is decided at init time from the settings singleton.
     _preload_config()
 
     # Instrument FastAPI before its first instance is constructed. Doing this in

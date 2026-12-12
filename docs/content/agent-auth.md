@@ -68,7 +68,8 @@ client with the same URI and `callback_port`. For OpenCode:
 }
 ```
 
-Relevant settings:
+Relevant settings (in `oauth2` mode, `oidc_issuer_url`, `oidc_client_id` and
+both redirect URIs are required — the configuration is rejected without them):
 
 | Setting | Purpose |
 | --- | --- |
@@ -76,10 +77,10 @@ Relevant settings:
 | `oidc_issuer_url` | Provider issuer URL; also where discovery is fetched |
 | `oidc_audience` | Expected token audience |
 | `oidc_role_claim` | Claim used for role mapping |
-| `oidc_client_id` | Enables the AS facade when set |
+| `oidc_client_id` | *Required in oauth2 mode.* Pre-registered provider client; enables the AS facade |
 | `oidc_client_secret` | Provider client secret |
-| `oidc_redirect_uri` | Admin UI callback URL |
-| `oidc_agent_redirect_uri` | MCP client callback URL for the AS facade |
+| `oidc_redirect_uri` | *Required in oauth2 mode.* Admin UI callback URL |
+| `oidc_agent_redirect_uri` | *Required in oauth2 mode.* MCP client callback URL for the AS facade |
 | `public_base_url` | Public base URL for agent MCP URLs and OAuth metadata |
 | `oidc_ssl_verify` | Verify the provider TLS certificate |
 

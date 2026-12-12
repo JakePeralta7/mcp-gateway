@@ -438,14 +438,14 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "tool_cache_ttl_seconds",
         "int",
         "tools-discovery",
-        "Tool-list cache TTL in seconds (0 disables caching).",
+        "Tool-call result cache TTL in seconds (0 disables caching).",
         minimum=0,
     ),
     "tool_cache_max_entries": _spec(
         "tool_cache_max_entries",
         "int",
         "tools-discovery",
-        "Maximum number of cached tool lists.",
+        "Maximum number of cached tool-call results.",
         minimum=1,
     ),
     "rbac_cache_ttl": _spec(

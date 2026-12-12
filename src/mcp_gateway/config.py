@@ -184,8 +184,8 @@ class Settings(BaseSettings):
 
     # --- Observability ------------------------------------------------------
     # Prometheus metrics are always exposed at /metrics. Traces are exported
-    # over OTLP when an endpoint is configured; otherwise they go to the
-    # console (development convenience).
+    # over OTLP when an endpoint is configured; otherwise spans are dropped
+    # (there is deliberately no console exporter).
     otel_exporter_otlp_endpoint: str = ""
     otel_exporter_otlp_protocol: str = "grpc"  # grpc | http
     environment: str = "development"

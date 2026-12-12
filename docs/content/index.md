@@ -47,10 +47,11 @@ Start with the [Quick start](getting-started/quickstart.md) or
 
 | Section | Pages |
 |---------|-------|
-| Getting started | [Quick start](getting-started/quickstart.md) · [Connect an agent](getting-started/connect-agent.md) |
-| Architecture | [Overview](architecture/index.md) · [Connections](architecture/connections.md) · [Tool exposure](architecture/tool-exposure.md) |
-| Operations | [Overview](operations/index.md) · [Configuration](operations/configuration.md) · [Database](operations/database.md) · [Troubleshooting](operations/troubleshooting.md) |
+| Getting started | [Quick start](getting-started/quickstart.md) · [Bootstrap & first-run setup](getting-started/bootstrap.md) · [Connect an agent](getting-started/connect-agent.md) |
+| Architecture | [Overview](architecture/index.md) · [Connections](architecture/connections.md) · [Tool exposure](architecture/tool-exposure.md) · [Protocol & supply chain](architecture/protocol-and-supply-chain.md) |
+| Operations | [Overview](operations/index.md) · [Configuration](operations/configuration.md) · [Observability](operations/observability.md) · [Database](operations/database.md) · [Troubleshooting](operations/troubleshooting.md) |
 | Security | [Overview](security/index.md) · [HITL approvals](security/approvals.md) · [Users, groups & sharing](security/users-groups-sharing.md) · [Agent authentication](agent-auth.md) |
 | MCP catalog | [Reference](mcp-catalog/index.md) · [Transports](mcp-catalog/transports.md) · [Lifecycle](mcp-catalog/lifecycle.md) |
-| API reference | [Endpoints](api.md) |
+| Skills | [Overview](skills/index.md) · [Operations](skills/operations.md) · [HTTP catalogs](skills/http-catalog.md) |
+| API reference | [Endpoints](api.md) · [Admin API reference](development/api-reference.md) |
 | Development | [Setup](development/index.md) · [Testing](development/testing.md) · [Writing docs](development/writing-docs.md) |

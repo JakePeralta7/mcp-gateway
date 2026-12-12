@@ -39,11 +39,17 @@ sync with the models.
 
 ```bash
 # Dump
-docker exec -t mcp-gateway-db-1 pg_dump -U gateway gateway > backup.sql
+docker compose exec -T db pg_dump -U gateway gateway > backup.sql
 
 # Restore
-cat backup.sql | docker exec -i mcp-gateway-db-1 psql -U gateway gateway
+cat backup.sql | docker compose exec -T db psql -U gateway gateway
 ```
+
+> **Warning:** the shipped Compose stack uses the local-development defaults
+> `gateway` / `gateway` for Postgres (see `compose.yaml` and
+> `bootstrap.toml.example`). Change the password — in `POSTGRES_PASSWORD`,
+> `bootstrap.toml`, and anywhere the DSN is copied — before any production or
+> shared deployment.
 
 Or use `pg_dump`/`pg_restore` with custom format for large databases.
 
@@ -94,6 +100,10 @@ The e2e suite uses separate test databases:
 |----------|---------------|
 | Postgres | `postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test` |
 | ClickHouse | `http://127.0.0.1:8123` (database `gateway_test`) |
+
+These `gateway`/`gateway` credentials are local-test defaults bound to
+loopback only — never reuse them outside a disposable test stack (see the
+production warning under [Backup](#backup) above).
 
 Start them with:
 

@@ -140,7 +140,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   SQL, or a notifier/reloader that is not in the registry.
 - Shipped compose never mounts the raw Docker socket into the app: a `socket-proxy` service
   (`tecnativa/docker-socket-proxy`) is the sole holder, kept off `mcp-gateway-net` and allow-listing
-  only the CONTAINERS/IMAGES/NETWORKS/VOLUMES/INFO API sections (plus POST/DELETE methods). The
+  only the CONTAINERS/IMAGES/NETWORKS/VOLUMES/INFO API sections (plus POST/DELETE methods and
+  `ATTACH=1` for stdio attach). The
   gateway reaches it via `DOCKER_HOST=tcp://socket-proxy:2375` (the `docker_socket` setting mirrors it).
   Local sockets (`unix://`/`npipe://`) still work bare-metal; `preflight` skips the on-disk check
   for `tcp://`/`http(s)://` endpoints.
@@ -156,7 +157,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   ASGI middleware (`middleware/metrics.py`) so the `/mcp/{guid}` streams are untouched, label
   `endpoint` with the route template, and exclude `/metrics`/static.
 - OpenTelemetry (`telemetry.py`) auto-instruments FastAPI/SQLAlchemy/HTTPX/asyncio/logging and exports
-  OTLP when `otel_exporter_otlp_endpoint` is set in Settings (console exporter otherwise). Protocol
+  OTLP when `otel_exporter_otlp_endpoint` is set in Settings (traces dropped when unset — there is
+  deliberately no console exporter). Protocol
   is `otel_exporter_otlp_protocol` (grpc|http); resource label is `environment`. Never read raw env
   in telemetry code.
 - Audit writer is multi-replica safe: every replica inserts into ClickHouse, owns a per-replica

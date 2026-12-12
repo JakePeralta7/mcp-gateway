@@ -6,21 +6,12 @@ order: 1
 
 # Quick start
 
-```bash
-docker compose up -d --build        # gateway + Postgres + ClickHouse
-docker compose logs -f app
-```
-
-The admin UI is at <http://localhost:8001>, and these docs are at
-<http://localhost:8001/docs> (public, no login required). On first login the UI
-prompts you to create the admin user (bootstrap).
-
-Running bare metal (uvicorn) the UI is on `http://127.0.0.1:8000` instead.
-
 ## Prerequisites
 
 - Docker and Docker Compose
-- A `bootstrap.toml` file next to `compose.yaml`:
+- A `bootstrap.toml` file next to `compose.yaml`. Create it **before** the
+  first `docker compose` command below — the app mounts the file and fails
+  fast without it:
 
 ```bash
 cp bootstrap.toml.example bootstrap.toml
@@ -29,10 +20,25 @@ uv run python -m mcp_gateway.bootstrap --generate  # paste into master_key
 
 `bootstrap.toml` contains only the Postgres DSN and the master encryption key.
 Everything else — including ClickHouse, OIDC, auth mode and secrets — is
-configured in the admin UI after the first login.
+configured in the admin UI: the first-run wizard creates the admin account
+(signing you in) and then walks through the core settings.
 
 For local development you can choose `api_key` mode in
 **Settings → Authentication** instead of configuring OIDC.
+
+## Start the stack
+
+```bash
+docker compose up -d --build        # gateway + Postgres + ClickHouse (+ Jaeger, socket-proxy)
+docker compose logs -f app
+```
+
+The admin UI is at <http://localhost:8001>, and these docs are at
+<http://localhost:8001/docs> (public, no login required). On your first visit
+the UI redirects you to the first-run wizard to create the admin user
+(bootstrap); there is no login before that step.
+
+Running bare metal (uvicorn) the UI is on `http://127.0.0.1:8000` instead.
 
 ## First run walkthrough
 
@@ -42,7 +48,10 @@ For local development you can choose `api_key` mode in
 docker compose up -d --build
 ```
 
-Wait for all services to report healthy (`docker compose ps`).
+Wait for the app itself to answer: `curl http://localhost:8001/healthz`.
+(Only `db` and `clickhouse` define healthchecks in `compose.yaml`; the app
+boots fail-open while ClickHouse is still starting, so do not wait for every
+service to report `healthy`.)
 
 ### 2. Bootstrap the admin user
 

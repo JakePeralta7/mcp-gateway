@@ -61,7 +61,7 @@ order: 12
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `503` on `/` | `web/dist` missing | `docker compose up -d --build app` or `pnpm build` |
-| Docs show "Page not found" | Slug mismatch | Check `nav.ts` slug matches `docs/content/**/*.md` path |
+| Docs show "Page not found" | Slug mismatch | Slugs derive from the `docs/content/**/*.md` path and frontmatter; check the file location and run `pnpm check:docs` (do not hand-edit `nav.ts` — it is generated) |
 | Vite proxy errors | Dev server not running | `cd web && pnpm dev` (port 5173) |
 
 ## Common commands
@@ -85,9 +85,20 @@ docker compose exec clickhouse clickhouse-client --database gateway
 # Force migrate
 docker compose exec app uv run alembic upgrade head
 
-# View config (sanitized)
-docker compose exec app uv run python -c "from mcp_gateway.config import settings; print(settings.model_dump())"
+# View config (secrets redacted; GET /api/admin/config masks them too):
+docker compose exec app uv run python -c "
+from mcp_gateway.config import settings
+from mcp_gateway.config_registry import SECRET_KEYS
+d = settings.model_dump()
+for k in SECRET_KEYS:
+    if d.get(k):
+        d[k] = '***'
+print(d)"
 ```
+
+> **Warning:** never paste a raw `settings.model_dump()` into an issue or log.
+> The in-process settings hold decrypted secrets (approval/OIDC/webhook); the
+> dump above redacts them, and `GET /api/admin/config` masks them by design.
 
 ## Getting help
 

@@ -9,9 +9,15 @@ order: 9
 Runtime configuration is stored in Postgres and edited in the admin UI. The
 only out-of-band input is `bootstrap.toml`, which supplies the Postgres DSN and
 the master key used to encrypt secrets. No environment variable (including a
-private prefix), dotenv file, or secret file can override application settings;
-`DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain deployment wiring for the
-container runtime.
+private prefix), dotenv file, or secret file can override application settings
+at runtime; `DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain deployment wiring
+for the container runtime.
+
+One seed-once exception: when the database is first created, legacy
+`GATEWAY_*` environment values are imported into Postgres once (the shipped
+Docker image sets a few, such as `GATEWAY_FRONTEND_MODE=dist`). After that
+first seed the database rows are authoritative and the environment variables
+are ignored, even if they remain set.
 
 > Source of truth: `src/mcp_gateway/config_registry.py` (types, seed defaults,
 > validation, UI metadata, wizard metadata, and section labels) and the
@@ -60,10 +66,13 @@ belongs to the AS facade, but it remains write-only.
 | `oidc_role_claim` | `groups` | JWT claim for role mapping |
 | `oidc_jwks_cache_ttl` | `3600` | JWKS cache TTL (seconds); a `Cache-Control: max-age` from the issuer can only shorten it. A token failing against the cached keys (unknown `kid` or bad signature, e.g. after key rotation) triggers one refetch, rate-limited to at most one per 30 seconds |
 | `oidc_ssl_verify` | `true` | Verify provider TLS (set `false` for dev) |
-| `oidc_client_id` | *optional* | Enables the AS facade when set |
+| `oidc_client_id` | *required in oauth2 mode* | Pre-registered provider client; enables the AS facade |
 | `oidc_client_secret` | *optional* | Provider client secret (write-only) |
-| `oidc_redirect_uri` | *optional* | Admin UI login callback URL |
-| `oidc_agent_redirect_uri` | *optional* | Loopback callback for MCP clients using the AS facade |
+| `oidc_redirect_uri` | *required in oauth2 mode* | Admin UI login callback URL |
+| `oidc_agent_redirect_uri` | *required in oauth2 mode* | Loopback callback for MCP clients using the AS facade |
+
+In `oauth2` mode the gateway rejects the configuration unless
+`oidc_client_id` and both redirect URIs are set.
 
 ## Settings → Tools & discovery
 
@@ -75,8 +84,8 @@ belongs to the AS facade, but it remains write-only.
 | `tool_search_min_tools` | `0` | Min tools to engage search (0 = always) |
 | `tool_search_always_visible` | `""` | Comma-separated pinned tool names |
 | `tool_search_result_format` | `json` | `json` or `markdown` |
-| `tool_cache_ttl_seconds` | `3600` | Tool-list cache TTL (0 disables) |
-| `tool_cache_max_entries` | `10000` | Tool-list cache size bound |
+| `tool_cache_ttl_seconds` | `3600` | Tool-call result cache TTL (0 disables); only tools annotated `readOnlyHint`/`idempotentHint` are cached |
+| `tool_cache_max_entries` | `10000` | Tool-call result cache size bound |
 
 ## Settings → MCP servers
 
@@ -137,7 +146,7 @@ reverse proxy.
 | `clickhouse_url` | `http://clickhouse:8123` | ClickHouse HTTP endpoint for audit logs |
 | `clickhouse_database` | `gateway` | ClickHouse database for audit logs |
 | `environment` | `development` | `deployment.environment` resource attribute |
-| `otel_exporter_otlp_endpoint` | `""` | OTLP collector URL; empty keeps the console exporter |
+| `otel_exporter_otlp_endpoint` | `""` | OTLP collector URL; empty disables trace export (spans are dropped, no console exporter) |
 | `otel_exporter_otlp_protocol` | `grpc` | `grpc` or `http` |
 
 Prometheus metrics are always served at `/metrics` — see
@@ -174,7 +183,7 @@ recreate.
 | `mcp_gateway_network` | `mcp-gateway-net` | Docker network shared with HTTP MCPs |
 | `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
-| `audit_spool_dir` | platform temp dir | Fail-open audit spool (JSONL) |
+| `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL) |
 | `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
 | `rbac_cache_ttl` | `300` | Grant cache TTL (legacy settings API compatibility) |
 | `db_retry_max_attempts` | `3` | Transient DB retry count |
@@ -186,5 +195,18 @@ through the config API or a deployment-time import. Docker's own `DOCKER_HOST`
 variable is honoured by the container runtime and takes precedence over
 `docker_socket`.
 
-Check the effective in-process config with
-`uv run python -c "from mcp_gateway.config import settings; print(settings.model_dump())"`.
+Check the effective in-process config through the admin config API
+(`GET /api/admin/config`, session-authenticated), which masks secret values.
+Never paste a raw `settings.model_dump()` into logs or issues: the in-process
+settings hold decrypted secrets. If you must dump locally, redact first:
+
+```bash
+uv run python -c "
+from mcp_gateway.config import settings
+from mcp_gateway.config_registry import SECRET_KEYS
+d = settings.model_dump()
+for k in SECRET_KEYS:
+    if d.get(k):
+        d[k] = '***'
+print(d)"
+```

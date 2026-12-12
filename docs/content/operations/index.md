@@ -15,6 +15,7 @@ order: 8
 | `app` | FastAPI gateway + admin UI + docs | `8001` → `8000` |
 | `db` | Postgres | `5433` → `5432` |
 | `clickhouse` | Audit store | `8123` |
+| `jaeger` | OTLP collector + trace UI | `16686` (UI) |
 | `socket-proxy` | Allow-listed Docker API | internal only |
 
 ## Quick reference
@@ -56,5 +57,6 @@ served at `/docs`. They render inside the admin UI when you are signed in and
 in a public shell otherwise, so editing them means rebuilding the frontend
 (`docker compose up -d --build app`, or `pnpm build` for a bare-metal deploy).
 
-Add a page by creating `docs/content/<section>/<page>.md` and listing it in
-`web/src/docs/nav.ts`.
+Add a page by creating `docs/content/<section>/<page>.md` with frontmatter
+(`title`, `section`, unique `order`) — that is all. The nav
+(`web/src/docs/nav.ts`) is generated from the frontmatter; do not hand-edit it.

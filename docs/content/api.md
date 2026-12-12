@@ -114,7 +114,7 @@ the only scope. Ad-hoc SQL (`POST /api/admin/audit/query`) is admin-only.
 | `POST` | `/api/admin/mcps/{id}/pull-image` | Pull the image |
 | `GET` | `/api/admin/mcps/{id}/container-logs` | Container logs |
 
-Catalog mutations take an optional `expected_revision` query parameter;
+Catalog mutations require an `expected_revision` query parameter;
 a stale value returns `409`. Deleting an entry used by an MCP also returns `409`.
 
 ## Agents and policies
@@ -178,7 +178,7 @@ the gateway (see [Operations → Databases](operations/database.md)).
 | `GET` / `POST` | `/api/admin/settings/trusted-cas` | List / add trusted CAs |
 | `GET` / `DELETE` | `/api/admin/settings/trusted-cas/{id}` | Read / delete a trusted CA |
 
-Every config write accepts an optional `expected_revision`; a stale value returns
+Every config write requires `expected_revision`; a stale value returns
 409. Secret reads never return plaintext — only `configured` and a masked hint.
 Changes are audited as `config_updated`, `config_secret_rotated` and
 `config_reloaded`.

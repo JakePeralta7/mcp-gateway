@@ -82,10 +82,11 @@ signed in and in a public shell otherwise. There is no separate docs container
 or build step: editing docs means rebuilding the frontend (`pnpm build`, or
 `docker compose up -d --build app`).
 
-Add new pages by creating `docs/content/<section>/<page>.md` and listing the
-page in `web/src/docs/nav.ts` (which controls order, titles, and sidebar
-grouping). Link between pages with relative `*.md` paths; the renderer maps
-them to app routes.
+Add new pages by creating `docs/content/<section>/<page>.md` with frontmatter
+(`title`, `section`, unique `order`) — that is all. The sidebar nav
+(`web/src/docs/nav.ts`) is generated from the frontmatter; do not hand-edit it.
+Link between pages with relative `*.md` paths; the renderer maps them to app
+routes.
 
 ### Development
 
@@ -104,8 +105,11 @@ environment variable still selects the daemon for the CLI.
 
 Runtime configuration is stored in Postgres (`app_config` and `app_secrets`)
 and edited in the admin UI under **Settings**. No environment source is read
-for application settings (not even a private prefix), and there is no
-env-based fallback. The only out-of-band inputs are:
+for application settings at runtime (not even a private prefix), and there is
+no env-based fallback. One seed-once exception: when the database is first
+created, legacy `GATEWAY_*` values are imported into Postgres once (the shipped
+Docker image sets a few); afterwards the database rows are authoritative and
+the variables are ignored. The only out-of-band inputs are:
 
 | Input | Purpose |
 | --- | --- |
@@ -131,7 +135,7 @@ the UI lists available MCPs under **MCPs → Catalog** for adding to a workspace
 The YAML files in
 `src/mcp_gateway/mcps/catalog_data/` (e.g. `memory`, `playwright`, `github`,
 `forgejo`, `s3`, `poznote`, `duckduckgo`, `searxng`, `huggingface`, `fetch`, `sequential-thinking`,
-`time`, `youtube-transcript`, `truenas`, `everything`) seed a fresh database
+`time`, `youtube-transcript`, `truenas`, `everything`, `clickhouse`) seed a fresh database
 once. Afterwards the DB is authoritative; deletions are tombstoned so seeded
 entries stay deleted.
 

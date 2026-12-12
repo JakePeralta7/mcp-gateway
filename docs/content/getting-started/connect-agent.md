@@ -15,11 +15,21 @@ Bearer token. Two authentication modes are supported.
 # 1. Create an agent in the UI (Auth type = api_key)
 # 2. Copy the key shown once: mcpk_abc123...
 
-# 3. Initialize
+# 3. Initialize (capture the Mcp-Session-Id returned in the response headers)
+curl -sS -D headers.txt -X POST http://localhost:8001/mcp/<agent_guid> \
+  -H "Authorization: Bearer mcpk_abc123..." \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"my-client","version":"1.0"}}}'
+SESSION_ID=$(grep -i '^Mcp-Session-Id:' headers.txt | cut -d' ' -f2 | tr -d '\r')
+
+# 4. List tools in the same session (replay the session id)
 curl -X POST http://localhost:8001/mcp/<agent_guid> \
   -H "Authorization: Bearer mcpk_abc123..." \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"my-client","version":"1.0"}}}'
+  -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SESSION_ID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
 
 **Environment** (for your agent process):
@@ -31,8 +41,9 @@ MCP_API_KEY=mcpk_abc123...
 ### Python example (using `mcp` client)
 
 ```python
+import asyncio
 import os
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 async def main():
@@ -48,14 +59,25 @@ async def main():
             tools = await session.list_tools()
             print(f"Available: {[t.name for t in tools.tools]}")
             # Call a tool: result = await session.call_tool("workspace__mcp__tool", {...})
+
+
+asyncio.run(main())
 ```
 
 ## OIDC mode
 
-API keys are the shipped compose default. To use OIDC, set
-`agent_auth_mode=oauth2` in **Settings → Authentication** and restart the gateway.
-Agents
-have `auth_type=oidc` and bind to the owner's immutable provider `sub` claim.
+API keys are the shipped compose default. To use OIDC:
+
+1. Set `agent_auth_mode=oauth2` in **Settings → Authentication**.
+2. In **Settings → SSO / OIDC**, set `oidc_client_id` and **both** redirect
+   URIs — `oidc_redirect_uri` (admin UI callback) and
+   `oidc_agent_redirect_uri` (MCP client loopback callback). All three are
+   **required** in `oauth2` mode; the gateway rejects the configuration
+   without them.
+3. Restart the gateway.
+
+Agents have `auth_type=oidc` and bind to the owner's immutable provider `sub`
+claim.
 
 The gateway publishes [RFC 9728 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728.html)
 at `/.well-known/oauth-protected-resource`, so compliant MCP clients can

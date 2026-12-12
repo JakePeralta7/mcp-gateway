@@ -70,8 +70,10 @@ host and in the app; `argv` delivery remains an explicit, less-safe override.
 
 The shipped compose stack never mounts the raw Docker socket into the app. A
 `socket-proxy` service holds it and allow-lists only the API sections the
-gateway needs: containers, images, networks, volumes, and info. The gateway
-reaches it at `DOCKER_HOST=tcp://socket-proxy:2375`.
+gateway needs: containers, images, networks, volumes, and info — plus
+`ATTACH=1`, so stdio MCPs can attach to their container's stdin/stdout
+(`docker run -i` semantics). The gateway reaches it at
+`DOCKER_HOST=tcp://socket-proxy:2375`.
 
 Local Unix sockets and Windows named pipes still work for bare-metal runs.
 

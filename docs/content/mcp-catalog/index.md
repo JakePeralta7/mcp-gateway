@@ -154,7 +154,7 @@ tombstone.
 | `DELETE` | `/api/admin/mcp-catalog/{key}` | Tombstone an entry |
 | `POST` | `/api/admin/mcp-catalog/reload` | Reload the in-process snapshot |
 
-Mutations accept an optional `expected_revision` query parameter. A mismatch
+Mutations require an `expected_revision` query parameter. A mismatch
 returns `409` so two admins cannot silently overwrite each other. Reads for
 adding MCPs remain at `/api/admin/mcps/catalog`.
 

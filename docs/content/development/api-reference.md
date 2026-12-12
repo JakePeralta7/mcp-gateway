@@ -8,16 +8,16 @@ order: 25
 
 This reference covers the config/catalog/setup and observability endpoints
 introduced by the database-authoritative configuration program. The interactive
-OpenAPI schema at `/docs` (FastAPI) remains the authoritative request/response
-contract.
+OpenAPI schema at `/api/swagger` (FastAPI) remains the authoritative
+request/response contract.
 
 ## Setup
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/setup/bootstrap-status` | `{needs_bootstrap, needs_admin, setup_completed}`; safe unauthenticated routing info |
+| GET | `/api/admin/bootstrap-status` | `{needs_bootstrap, needs_admin, setup_completed}`; safe unauthenticated routing info |
 | GET | `/api/setup/status` | Admin-only setup state including config revision |
-| POST | `/api/setup/bootstrap` | Atomically create the first admin; returns a session |
+| POST | `/api/admin/bootstrap` | Atomically create the first admin; returns a session |
 | POST | `/api/setup/complete` | Mark setup complete; requires `expected_revision` |
 
 Bootstrap is atomic: two racing requests cannot both create the first admin.
@@ -30,8 +30,7 @@ Conflicts return `409`.
 | GET | `/api/admin/config` | All keys with values, effective values, metadata, and revision |
 | PUT | `/api/admin/config` | Update typed values; requires `expected_revision` |
 | POST | `/api/admin/config/reload` | Re-read DB snapshot and apply hot-reloadable settings |
-| GET/PUT/DELETE | `/api/admin/config/secrets/{key}` | Secret metadata, write-only rotation, clear |
-| GET | `/api/admin/config/pending-restart` | Keys whose DB value differs from the running process |
+| PUT/DELETE | `/api/admin/config/secrets/{key}` | Write-only rotation, clear (no GET; metadata rides on `GET /api/admin/config`) |
 
 Important response fields:
 
