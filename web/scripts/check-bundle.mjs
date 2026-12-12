@@ -13,7 +13,14 @@ import { fileURLToPath } from "node:url";
 const webRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const distDir = join(webRoot, "dist");
 const indexHtml = join(distDir, "index.html");
-const budgetKb = Number(process.env.MAIN_CHUNK_BUDGET_KB || 725);
+const budgetRaw = process.env.MAIN_CHUNK_BUDGET_KB;
+const budgetKb = budgetRaw ? Number(budgetRaw) : 725;
+if (!Number.isFinite(budgetKb) || budgetKb <= 0) {
+  console.error(
+    `Bundle check failed: MAIN_CHUNK_BUDGET_KB must be a positive number, got ${JSON.stringify(budgetRaw)}.`,
+  );
+  process.exit(1);
+}
 
 if (!existsSync(indexHtml)) {
   console.error("Bundle check failed: dist/index.html not found. Run `pnpm build` first.");

@@ -82,9 +82,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   spool to per-replica JSONL files on the `audit_spool` volume and a 30s relay drains them on
   recovery. The app boots degraded while ClickHouse is down (compose dep `service_started`, not
   `service_healthy`) and the
-  viewer answers 503. No TTL — rows are retained forever. Knobs (Settings): `clickhouse_url`,
-  `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb` (0 = unbounded; beyond the
-  cap the oldest spooled rows are dropped, loud log + metric).
+  viewer answers 503. Rows are kept forever by default; `audit_retention_days` (> 0) applies a
+  ClickHouse table TTL at schema ensure (returning to 0 does not remove an existing TTL). Knobs
+  (Settings): `clickhouse_url`, `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb`
+  (0 = unbounded; beyond the cap the oldest spooled rows are dropped, loud log + metric).
   Operation facts live once in `audit/schema.py` (`DATASETS` / `EventSpec`, including viewer summary
   rules); `api/audit_log.py` renders from `summarize_audit_row()` and never branches on operation
   prefixes. `scripts/check_architecture.py --audit` checks operation/identity/summary completeness
@@ -218,8 +219,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   declare a `default`; `transport: http` requires `container_port`; env names must be unique.
 - Fields: `image`, `command`, `env[{name,description,required,default,secret}]`, `persistent`+`data_path`,
   `tool_annotations`, `transport`, `container_port`, `path`, `publish`, `network`, `headers`.
-- Deleting a catalog key referenced by an MCP returns `409`. Secret env *values* live on the MCP, not
-  in the catalog; `container_json` snapshots omit them.
+- Deleting a catalog key referenced by an MCP returns `409`. Env *values* live on the MCP, not in
+  the catalog; `container_json` snapshots mask every env value (keys kept, values blank), secret or
+  not.
 - Invalid shipped files are logged and skipped (one bad entry can't stop startup).
 - Images float on `:latest` by design. Upstream drift is accepted and tracked out of band
   (Poznote `has_update` check + post-bump re-verify), not by pinning.
