@@ -6,13 +6,11 @@ import asyncio
 import logging
 import random
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import Any
 
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 RETRYABLE_SQLSTATES = {
     "40P01",
@@ -71,7 +69,7 @@ async def get_retry_config(db: Any | None = None) -> dict[str, Any]:
         return defaults
 
 
-async def execute_with_retry(
+async def execute_with_retry[T](
     async_func: Callable[[], Awaitable[T]],
     *,
     db: Any | None = None,
@@ -150,7 +148,7 @@ async def execute_with_retry(
     raise last_exc
 
 
-async def run_with_fresh_session(
+async def run_with_fresh_session[T](
     factory: Callable[[], Any],
     fn: Callable[[Any], Awaitable[T]],
     *,

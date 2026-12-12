@@ -53,7 +53,7 @@ def load_master_key(path: str | Path) -> bytes:
     """
     try:
         import tomllib
-    except ImportError:  # pragma: no cover - Python 3.11 always has tomllib
+    except ImportError:  # pragma: no cover - Python 3.14 always has tomllib
         import tomli as tomllib  # type: ignore[no-redef]
 
     data = Path(path).read_text(encoding="utf-8")

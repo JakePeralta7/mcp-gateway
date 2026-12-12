@@ -8,7 +8,7 @@ order: 24
 
 ## Requirements
 
-- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- Python 3.14+ and [uv](https://docs.astral.sh/uv/)
 - Node 20+ and [pnpm](https://pnpm.io/) for `web/`
 - Docker daemon, Postgres, and ClickHouse for the test suite
 

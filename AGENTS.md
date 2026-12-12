@@ -2,7 +2,7 @@
 
 ## Project
 FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cache, admin UI).
-- Backend: `src/mcp_gateway/` (Python 3.11+, uv). Frontend: `web/` (React 19, Vite, pnpm).
+- Backend: `src/mcp_gateway/` (Python 3.14+, uv). Frontend: `web/` (React 19, Vite, pnpm).
 - Backend is the single entry point. Dev: `http://127.0.0.1:8000` (uvicorn). Docker:
   `http://localhost:8001` — compose maps host `8001`→container `8000`. In dev it
   reverse-proxies everything except `/api`, `/mcp`, `/healthz`, `/metrics` to Vite (`:5173`).
@@ -242,7 +242,7 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   Everything under `docs/content/` ships in the public web bundle.
 
 ## Conventions
-- Ruff: line-length 100, target py311, rules `E,F,I,UP,B` (`B008` ignored). Modules use
+- Ruff: line-length 100, target py314, rules `E,F,I,UP,B` (`B008` ignored). Modules use
   `from __future__ import annotations`.
 - Frontend: strict TS (+ `noUnusedLocals`/`noUnusedParameters`); Tailwind 4 CSS-first
   (`@tailwindcss/vite`; `index.css` imports the shared tokens/theme and declares `@source`);

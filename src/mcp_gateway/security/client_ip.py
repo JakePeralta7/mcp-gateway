@@ -14,7 +14,7 @@ import logging
 from collections.abc import Mapping
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
-from typing import Any, TypeAlias
+from typing import Any
 
 from starlette.requests import Request
 
@@ -22,7 +22,7 @@ from mcp_gateway.config import settings
 
 logger = logging.getLogger(__name__)
 
-_Network: TypeAlias = IPv4Network | IPv6Network
+type _Network = IPv4Network | IPv6Network
 
 
 @lru_cache(maxsize=8)

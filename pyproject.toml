@@ -2,7 +2,7 @@
 name = "mcp-gateway"
 version = "0.1.0"
 description = "Centralized proxy between AI agents and downstream MCP tools with RBAC, audit, and an admin UI."
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = { text = "MIT" }
 dependencies = [
     "fastapi>=0.165.0",
@@ -58,7 +58,7 @@ markers = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
