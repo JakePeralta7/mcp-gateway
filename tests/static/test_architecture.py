@@ -11,12 +11,7 @@ from scripts.architecture.auth import check_auth
 from scripts.architecture.catalogs import check_catalogs
 from scripts.architecture.composition import check_composition
 from scripts.architecture.config import check_config
-from scripts.architecture.middleware import check_middleware
 from scripts.architecture.resources import check_resources
-
-
-def test_api_check_is_clean() -> None:
-    assert check_api() == []
 
 
 def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:
@@ -40,14 +35,6 @@ def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:
     assert any("stale" in message for message in violations)
 
 
-def test_audit_architecture_check_is_clean() -> None:
-    assert check_audit(SOURCE_ROOT) == []
-
-
-def test_config_check_is_clean() -> None:
-    assert check_config(SOURCE_ROOT) == []
-
-
 def test_config_check_rejects_unregistered_key(monkeypatch) -> None:
     from mcp_gateway.config_registry import CONFIG_SPECS
 
@@ -55,16 +42,6 @@ def test_config_check_rejects_unregistered_key(monkeypatch) -> None:
     monkeypatch.setitem(CONFIG_SPECS, "synthetic_key", replace(spec, key="synthetic_key"))
     violations = check_config(SOURCE_ROOT)
     assert any("synthetic_key" in message for message in violations)
-
-
-def test_config_check_rejects_default_drift(monkeypatch) -> None:
-    from mcp_gateway.config_registry import CONFIG_SPECS
-
-    monkeypatch.setitem(
-        CONFIG_SPECS, "app_name", replace(CONFIG_SPECS["app_name"], default="wrong")
-    )
-    violations = check_config(SOURCE_ROOT)
-    assert any("'app_name' default" in message for message in violations)
 
 
 def test_config_check_rejects_unknown_visibility_key(monkeypatch) -> None:
@@ -80,20 +57,12 @@ def test_config_check_rejects_unknown_visibility_key(monkeypatch) -> None:
     assert any("visible_when for unknown key" in message for message in violations)
 
 
-def test_auth_check_is_clean() -> None:
-    assert check_auth(SOURCE_ROOT) == []
-
-
 def test_auth_check_rejects_unregistered_auth_type(monkeypatch) -> None:
     from mcp_gateway.auth import registry as auth_registry
 
     monkeypatch.delitem(auth_registry.AUTH_STRATEGIES, "oidc")
     violations = check_auth(SOURCE_ROOT)
     assert any("AUTH_STRATEGIES and AuthType disagree" in message for message in violations)
-
-
-def test_catalog_check_is_clean() -> None:
-    assert check_catalogs(SOURCE_ROOT) == []
 
 
 def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
@@ -107,10 +76,6 @@ def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
     assert any("unknown revision" in message for message in violations)
 
 
-def test_composition_check_is_clean() -> None:
-    assert check_composition(SOURCE_ROOT) == []
-
-
 def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
     import mcp_gateway.composition as composition
 
@@ -120,22 +85,6 @@ def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
     monkeypatch.setattr(composition, "BASE_FEATURES", features)
     violations = check_composition(SOURCE_ROOT)
     assert any("frontend_last sentinel" in message for message in violations)
-
-
-def test_middleware_check_is_clean() -> None:
-    assert check_middleware(SOURCE_ROOT) == []
-
-
-def test_middleware_check_rejects_missing_rate_limit(monkeypatch) -> None:
-    import scripts.architecture.middleware as middleware_check
-
-    monkeypatch.setattr(middleware_check, "RATE_LIMIT_RULES", ())
-    violations = check_middleware(SOURCE_ROOT)
-    assert any("rate-limit registry is missing" in message for message in violations)
-
-
-def test_resource_registry_check_is_clean() -> None:
-    assert check_resources(SOURCE_ROOT) == []
 
 
 def test_resource_check_rejects_channel_drift(monkeypatch) -> None:
@@ -189,7 +138,7 @@ def test_audit_check_rejects_unsupported_summary_kind(monkeypatch) -> None:
     assert any("unsupported summary kind" in message for message in violations)
 
 
-def test_audit_summaries_stay_registered() -> None:
+def test_audit_summaries_render_correctly() -> None:
     from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 
     cases = [

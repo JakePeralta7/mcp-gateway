@@ -73,7 +73,7 @@ async def _expire(approval_id: int) -> bool:
 
 
 @pytest.mark.asyncio
-async def test_expire_pending_approval_is_a_compare_and_set() -> None:
+async def test_expire_pending_approval_is_a_compare_and_set(fresh_db) -> None:
     run_id = uuid4().hex[:8]
     past = datetime.now(UTC) - timedelta(seconds=1)
     future = datetime.now(UTC) + timedelta(minutes=5)

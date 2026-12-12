@@ -22,7 +22,7 @@ def test_local_notify_wakes_waiter() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pg_notify_wakes_waiter_across_connections() -> None:
+async def test_pg_notify_wakes_waiter_across_connections(fresh_db) -> None:
     assert db_session.engine is not None
     assert db_session.session_factory is not None
 

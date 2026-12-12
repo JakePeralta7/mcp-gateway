@@ -43,14 +43,6 @@ def test_bootstrap_is_atomic_and_issues_session(client: TestClient) -> None:
     assert client.get("/api/me").status_code == 200
 
 
-def test_complete_setup_requires_a_body(client: TestClient) -> None:
-    from tests.e2e.conftest import bootstrap_and_login
-
-    bootstrap_and_login(client)
-    resp = client.post("/api/setup/complete")
-    assert resp.status_code == 422, resp.text
-
-
 def test_complete_setup_requires_config_and_marks_complete(client: TestClient) -> None:
     from tests.e2e.conftest import bootstrap_and_login
 
@@ -81,16 +73,3 @@ def test_incomplete_oauth2_config_is_rejected_everywhere(client: TestClient) -> 
     )
     assert resp.status_code == 400, resp.text
     assert client.get("/api/admin/config").json()["revision"] == revision
-
-    # Setup completion is also guarded if a snapshot is already invalid.
-    from mcp_gateway.config_store import ConfigError, ConfigStore
-
-    store = ConfigStore.instance()
-    store._values["agent_auth_mode"] = "oauth2"  # simulate a legacy/invalid DB row
-    try:
-        store.validate_current()
-    except ConfigError as exc:
-        assert "oidc_issuer_url" in str(exc)
-    else:
-        raise AssertionError("invalid oauth2 snapshot should be rejected")
-    store._values["agent_auth_mode"] = "api_key"

@@ -45,9 +45,12 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   drops/recreates Postgres enum types **derived from ORM metadata** (models use
   `create_type=False`), `create_all`s and stamps the current Alembic head. New enums need no
   fixture edit.
-- The autouse reset applies to every `tests/e2e/` file, including config-validation tests.
-  `tests/e2e/test_migrations.py` checks empty→head, `compare_metadata` drift, and data-preserving
-  upgrades from `0002`; `tests/e2e/test_ha_safety.py` covers leases, audit spool replay, and
+- The `fresh_db` reset fixture is **not** autouse: `client`/`app` depend on it transitively, and
+  tests that use the DB without the app request it directly. Service-free tests live in
+  `tests/static/` and never touch Postgres/ClickHouse/Docker.
+  `tests/e2e/test_migrations.py` checks empty→head, `compare_metadata` drift, and `init_db`
+  seeding from empty (there is a single baseline revision, so no mid-history upgrade path exists);
+  `tests/e2e/test_ha_safety.py` covers leases, audit spool replay, and
   config/catalog `NOTIFY` convergence. Keep migrations in sync with the models.
 - `pyproject.toml` sets `asyncio_mode = auto`.
 

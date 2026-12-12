@@ -24,28 +24,12 @@ def _repo_root(root: Path | None) -> Path:
 
 def check_api(root: Path | None = None) -> list[str]:
     """Report drift in the committed OpenAPI and generated operation files."""
-    violations: list[str] = []
     repo = _repo_root(root)
     openapi_path = repo / "web" / "src" / "api" / "openapi.json"
-    operations_path = exporter.operations_output(openapi_path)
 
     with exporter._temporary_bootstrap():
         schema = exporter.build_schema()
-    expected_openapi = exporter.render(schema)
-    expected_operations = exporter.render_operations(exporter.build_operations(schema))
-
-    for path, expected in (
-        (openapi_path, expected_openapi),
-        (operations_path, expected_operations),
-    ):
-        if not path.exists():
-            violations.append(f"API snapshot missing: {path.relative_to(repo)}")
-            continue
-        if path.read_text(encoding="utf-8") != expected:
-            violations.append(
-                f"API snapshot is stale: {path.relative_to(repo)} "
-                "(regenerate with uv run python scripts/export_openapi.py)"
-            )
+    violations = exporter.snapshot_drift(openapi_path, schema)
 
     descriptor = exporter.build_operations(schema)["operations"]
     if not isinstance(descriptor, list):

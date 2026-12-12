@@ -1,48 +1,50 @@
-"""E2E: MCP lifecycle - reconnect, crash recovery, watchdog."""
+"""E2E: MCP lifecycle - reconnect a connected MCP and keep using it."""
 
 from __future__ import annotations
-
-import time
 
 from fastapi.testclient import TestClient
 
 from tests.e2e.conftest import (
+    McpClient,
     bootstrap_and_login,
+    create_agent,
     create_mcp,
+    create_policy,
     create_workspace,
     wait_mcp_status,
 )
 
 
-def test_reconnect_recovers_failed_mcp(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "recon-ws")
-    mcp = create_mcp(client, "recon-everything", ws["id"])
-    wait_mcp_status(client, mcp["id"], "connected", timeout=60)
-
-    client.post(f"/api/admin/mcps/{mcp['id']}/reconnect")
-    time.sleep(2)
-
-    resp = client.get(f"/api/admin/mcps/{mcp['id']}")
-    assert resp.status_code == 200
-    assert resp.json()["status"] in ("connected", "connecting")
-
-
-def test_reconnect_restarts_connected_mcp(client: TestClient) -> None:
+def test_reconnect_restarts_connected_mcp_and_tools_call_succeeds(
+    client: TestClient,
+) -> None:
     bootstrap_and_login(client)
     ws = create_workspace(client, "restart-ws")
     mcp = create_mcp(client, "restart-everything", ws["id"])
     wait_mcp_status(client, mcp["id"], "connected", timeout=60)
 
+    policy = create_policy(
+        client, "restart-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
+    )
+    agent = create_agent(client, "restart-agent", [policy["id"]], ws["id"])
+
     resp = client.post(f"/api/admin/mcps/{mcp['id']}/reconnect")
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["status"] in ("connecting", "connected")
 
+    # Reconnect must settle back into a usable connected state — no fixed
+    # sleeps, no accepting an intermediate "connecting" status.
+    wait_mcp_status(client, mcp["id"], "connected", timeout=60)
 
-def test_unsupported_http_methods_return_401(client: TestClient) -> None:
-    resp = client.request("OPTIONS", "/mcp/00000000-0000-0000-0000-000000000000")
-    assert resp.status_code in (401, 405)
+    mcp_client = McpClient(client, agent["api_key"], agent_guid=agent["guid"])
+    mcp_client.initialize()
+    mcp_client.initialized()
 
-    resp = client.request("PATCH", "/mcp/00000000-0000-0000-0000-000000000000", json={})
-    assert resp.status_code in (401, 405)
+    result, _ = mcp_client.request("tools/list", {})
+    tool_names = [t["name"] for t in result["result"]["tools"]]
+    echo_name = next(n for n in tool_names if n.endswith("__echo"))
+
+    result, _ = mcp_client.request(
+        "tools/call",
+        {"name": echo_name, "arguments": {"message": "after-reconnect"}},
+    )
+    assert "after-reconnect" in result["result"]["content"][0]["text"]

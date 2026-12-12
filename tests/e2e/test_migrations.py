@@ -3,8 +3,10 @@
 The autouse reset fixture builds the schema with ``create_all`` for speed, so
 these tests exist to prove the migration path itself is correct:
 * upgrading an empty database produces exactly the ORM schema (drift guard),
-* the app's startup ``init_db`` migrates + seeds from empty,
-* the history has a single linear head.
+* the app's startup ``init_db`` migrates + seeds from empty.
+
+The single-head guard is service-free and lives in
+``tests/static/test_migration_heads.py``.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import asyncio
 
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
 from mcp_gateway.db import models  # noqa: F401
@@ -51,7 +52,7 @@ async def _drop_schema() -> None:
         await conn.execute(text("CREATE SCHEMA public"))
 
 
-def test_upgrade_from_empty_matches_models() -> None:
+def test_upgrade_from_empty_matches_models(fresh_db) -> None:
     async def run() -> tuple[int, list]:
         await _drop_schema()
         async with _eng().connect() as conn:
@@ -73,7 +74,7 @@ def test_upgrade_from_empty_matches_models() -> None:
     assert diffs == [], diffs
 
 
-def test_init_db_migrates_and_seeds_from_empty() -> None:
+def test_init_db_migrates_and_seeds_from_empty(fresh_db) -> None:
     async def run() -> int:
         await _drop_schema()
         await db_session.init_db()
@@ -83,7 +84,7 @@ def test_init_db_migrates_and_seeds_from_empty() -> None:
     assert asyncio.run(run()) == 1
 
 
-def test_skill_catalog_entries_cascade_on_workspace_delete() -> None:
+def test_skill_catalog_entries_cascade_on_workspace_delete(fresh_db) -> None:
     async def run() -> tuple[int, int]:
         await _drop_schema()
         async with _eng().connect() as conn:
@@ -111,6 +112,26 @@ def test_skill_catalog_entries_cascade_on_workspace_delete() -> None:
                 """),
                 {"workspace_id": workspace_id},
             )
+            entry_id = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM skill_catalog_entries "
+                        "WHERE workspace_id = :workspace_id AND is_global = false"
+                    ),
+                    {"workspace_id": workspace_id},
+                )
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_catalog_files (entry_id, path, content, digest, size) "
+                    "VALUES (:entry_id, 'SKILL.md', 'body', :digest, 4)"
+                ),
+                {"entry_id": entry_id, "digest": "a" * 71},
+            )
+            files_before = (
+                await conn.execute(text("SELECT count(*) FROM skill_catalog_files"))
+            ).scalar_one()
+            assert files_before == 1
         async with _eng().begin() as conn:
             await conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace_id})
         async with _eng().connect() as conn:
@@ -126,8 +147,3 @@ def test_skill_catalog_entries_cascade_on_workspace_delete() -> None:
         return int(entries), int(files)
 
     assert asyncio.run(run()) == (0, 0)
-
-
-def test_migration_history_has_single_head() -> None:
-    script = ScriptDirectory.from_config(alembic_config())
-    assert len(script.get_heads()) == 1

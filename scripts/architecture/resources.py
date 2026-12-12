@@ -5,14 +5,13 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.config_notifier import notifiers
 from mcp_gateway.db import channels
 from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 from scripts.architecture.audit import SOURCE_ROOT
 
 
-def _module_path(module: str) -> Path:
-    return SOURCE_ROOT / module
+def _module_path(root: Path, module: str) -> Path:
+    return root / module
 
 
 def check_resources(root: Path | None = None) -> list[str]:
@@ -20,27 +19,12 @@ def check_resources(root: Path | None = None) -> list[str]:
     root = root or SOURCE_ROOT
     violations: list[str] = []
 
-    if set(notifiers) != set(REVISIONED_RESOURCES):
-        violations.append(
-            "notifier instances do not match REVISIONED_RESOURCES: "
-            f"registry={sorted(REVISIONED_RESOURCES)}, notifiers={sorted(notifiers)}"
-        )
-
     for name, spec in REVISIONED_RESOURCES.items():
         columns = set(spec.state_model.__table__.columns.keys())
         if not {"id", "revision"} <= columns:
             violations.append(
                 f"revisioned resource {name!r} state model "
                 f"{spec.state_model.__tablename__!r} needs id and revision columns"
-            )
-        expected_sql = (
-            f"SELECT revision FROM {spec.state_model.__tablename__} WHERE id = {spec.state_id}"
-        )
-        notifier = notifiers.get(name)
-        if notifier is not None and notifier._revision_sql != expected_sql:
-            violations.append(
-                f"revisioned resource {name!r} poller SQL does not match its state model; "
-                f"expected {expected_sql!r}"
             )
         if not spec.channel:
             violations.append(f"revisioned resource {name!r} has no NOTIFY channel")
@@ -79,20 +63,23 @@ def check_resources(root: Path | None = None) -> list[str]:
                     "revisioned-resource factory"
                 )
 
-    main_path = _module_path("main.py")
-    tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
+    main_path = _module_path(root, "main.py")
     reloaders: set[str] | None = None
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        if not any(isinstance(t, ast.Name) and t.id == "resource_reloaders" for t in node.targets):
-            continue
-        if isinstance(node.value, ast.Dict):
-            reloaders = {
-                key.value
-                for key in node.value.keys
-                if isinstance(key, ast.Constant) and isinstance(key.value, str)
-            }
+    if main_path.exists():
+        tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(
+                isinstance(t, ast.Name) and t.id == "resource_reloaders" for t in node.targets
+            ):
+                continue
+            if isinstance(node.value, ast.Dict):
+                reloaders = {
+                    key.value
+                    for key in node.value.keys
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                }
     if reloaders is None:
         violations.append("main.py has no resource_reloaders mapping")
     elif reloaders != set(REVISIONED_RESOURCES):

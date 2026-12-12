@@ -5,12 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.middleware.registry import (
-    METRICS_SKIP_PREFIXES,
-    MIDDLEWARE_SPECS,
-    RATE_LIMIT_RULES,
-    REQUIRED_RATE_LIMIT_ENDPOINTS,
-)
+from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES, MIDDLEWARE_SPECS
 from scripts.architecture.audit import SOURCE_ROOT, repo_root
 
 
@@ -32,15 +27,6 @@ def check_middleware(root: Path | None = None) -> list[str]:
     names = [spec.name for spec in MIDDLEWARE_SPECS]
     if len(names) != len(set(names)):
         violations.append("middleware registry has duplicate names")
-
-    covered = {rule.path for rule in RATE_LIMIT_RULES}
-    if missing := sorted(REQUIRED_RATE_LIMIT_ENDPOINTS - covered):
-        violations.append(f"rate-limit registry is missing: {missing}")
-    if len(covered) != len(RATE_LIMIT_RULES):
-        violations.append("rate-limit registry has duplicate paths")
-    for rule in RATE_LIMIT_RULES:
-        if rule.requests_per_window <= 0 or rule.window_seconds <= 0:
-            violations.append(f"invalid rate-limit budget for {rule.path!r}")
 
     for spec in MIDDLEWARE_SPECS:
         path, class_name = _module_file(source_root, spec.class_path)

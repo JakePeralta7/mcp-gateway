@@ -76,12 +76,37 @@ def check_composition(root: Path | None = None) -> list[str]:
             violations.append("main.py does not build routes from include_features()")
         if "app.include_router" in calls:
             violations.append("main.py still includes routers directly")
-        main_source = main_path.read_text(encoding="utf-8")
-        if 'routes.insert(0, Mount("/mcp"' not in main_source:
+        mount_lineno: int | None = None
+        include_lineno: int | None = None
+        for node in ast.walk(main_tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "insert"
+                and len(node.args) >= 2
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == 0
+                and isinstance(node.args[1], ast.Call)
+                and isinstance(node.args[1].func, ast.Name)
+                and node.args[1].func.id == "Mount"
+                and node.args[1].args
+                and isinstance(node.args[1].args[0], ast.Constant)
+                and node.args[1].args[0].value == "/mcp"
+            ):
+                mount_lineno = node.lineno
+            if (
+                isinstance(func, ast.Name)
+                and func.id == "include_features"
+                and node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == "app"
+            ):
+                include_lineno = node.lineno
+        if mount_lineno is None:
             violations.append("main.py no longer mounts the MCP transport at route index 0")
-        if "include_features(app)" in main_source and main_source.index(
-            "include_features(app)"
-        ) < main_source.index('routes.insert(0, Mount("/mcp"'):
+        elif include_lineno is not None and include_lineno < mount_lineno:
             violations.append("MCP mount must be inserted before registered features")
 
     return sorted(set(violations))

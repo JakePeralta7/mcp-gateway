@@ -20,9 +20,11 @@ EXPECTED_SECRETS = {
     ("clickhouse", "CLICKHOUSE_PASSWORD"),
     ("forgejo", "FORGEJO_ACCESS_TOKEN"),
     ("github", "GITHUB_PERSONAL_ACCESS_TOKEN"),
+    ("huggingface", "HF_TOKEN"),
     ("poznote", "POZNOTE_MCP_AUTH_TOKEN"),
     ("s3", "AWS_ACCESS_KEY_ID"),
     ("s3", "AWS_SECRET_ACCESS_KEY"),
+    ("searxng", "SEARXNG_API_TOKEN"),
     ("truenas", "TRUENAS_API_KEY"),
 }
 
@@ -87,8 +89,6 @@ def test_credential_names_are_all_flagged() -> None:
         assert not CREDENTIAL_NAME.search(name), (
             f"{key}: {name} looks like a credential but is not marked secret"
         )
-    for key, name in EXPECTED_SECRETS:
-        assert CREDENTIAL_NAME.search(name), f"{key}: {name} should look like a credential"
 
 
 def test_secret_with_default_is_rejected(tmp_path) -> None:

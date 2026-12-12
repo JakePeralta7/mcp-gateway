@@ -29,15 +29,20 @@ def test_admin_actions_recorded(client: TestClient) -> None:
     operations = [item["operation"] for item in data["items"]]
     assert "admin_bootstrapped" in operations or "admin_login" in operations
 
-    boot = next((i for i in data["items"] if i["operation"] == "admin_bootstrapped"), None)
-    if boot is not None:
-        assert boot["dataset"] == "authentication"
-        assert boot["action"] == "bootstrap"
-        assert boot["object_type"] == "admin_user"
-        assert boot["object_name"] == ADMIN_USER
-        assert boot["actor_type"] == "system"
-        assert boot["actor_name"] == ADMIN_USER
-        assert "username" not in boot["details"]
+    # Query by operation so the bootstrap row cannot be paginated out of the
+    # first page; the envelope assertions below are unconditional.
+    boot_data = client.get(
+        "/api/admin/audit", params={"operation": "admin_bootstrapped"}
+    ).json()
+    assert boot_data["total"] >= 1
+    boot = next(i for i in boot_data["items"] if i["operation"] == "admin_bootstrapped")
+    assert boot["dataset"] == "authentication"
+    assert boot["action"] == "bootstrap"
+    assert boot["object_type"] == "admin_user"
+    assert boot["object_name"] == ADMIN_USER
+    assert boot["actor_type"] == "system"
+    assert boot["actor_name"] == ADMIN_USER
+    assert "username" not in boot["details"]
 
 
 def test_envelope_derived_for_configuration_events(client: TestClient) -> None:
@@ -115,20 +120,3 @@ def test_tool_call_recorded(client: TestClient) -> None:
     assert "mcp_id" not in row["details"]
     assert row["details"]["arguments"] == {"message": "hi"}
 
-
-def test_audit_filterable_by_workspace(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws1 = create_workspace(client, "audit-filter-ws-1")
-    ws2 = create_workspace(client, "audit-filter-ws-2")
-
-    create_mcp(client, "af-mcp-1", ws1["id"])
-    create_mcp(client, "af-mcp-2", ws2["id"])
-
-    resp1 = client.get(f"/api/admin/audit?workspace_id={ws1['id']}")
-    resp2 = client.get(f"/api/admin/audit?workspace_id={ws2['id']}")
-    assert resp1.status_code == 200
-    assert resp2.status_code == 200
-
-    for item in resp1.json()["items"]:
-        if item["workspace_id"] is not None:
-            assert item["workspace_id"] == ws1["id"]

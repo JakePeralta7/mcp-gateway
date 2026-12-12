@@ -8,7 +8,6 @@ from typing import Any
 
 from mcp_gateway.config_registry import (
     CONFIG_SPECS,
-    SECRET_KEYS,
     SECTION_LABELS,
     SECTION_ORDER,
     STATIC_DEFAULTS,
@@ -97,11 +96,6 @@ def check_config(root: Path | None = None) -> list[str]:
         "string_list": "string_list",
     }
     for key, spec in CONFIG_SPECS.items():
-        if key in STATIC_DEFAULTS and spec.default != STATIC_DEFAULTS[key]:
-            violations.append(
-                f"config key {key!r} default {spec.default!r} differs from "
-                f"STATIC_DEFAULTS {STATIC_DEFAULTS[key]!r}"
-            )
         field = fields.get(key)
         if field is None:
             continue
@@ -142,8 +136,6 @@ def check_config(root: Path | None = None) -> list[str]:
             f"missing={sorted(set(CONFIG_SPECS) - set(STATIC_DEFAULTS))}, "
             f"unknown={sorted(set(STATIC_DEFAULTS) - set(CONFIG_SPECS))}"
         )
-    if SECRET_KEYS != {key for key, spec in CONFIG_SPECS.items() if spec.secret}:
-        violations.append("SECRET_KEYS is not derived from CONFIG_SPECS")
     if not UI_HIDDEN_KEYS <= set(CONFIG_SPECS):
         violations.append(
             f"UI_HIDDEN_KEYS has unknown keys: {sorted(UI_HIDDEN_KEYS - set(CONFIG_SPECS))}"

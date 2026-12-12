@@ -93,6 +93,41 @@ def render_operations(descriptor: dict[str, object]) -> str:
     return json.dumps(descriptor, indent=2, sort_keys=True) + "\n"
 
 
+def _display_path(path: Path) -> str:
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def snapshot_drift(
+    output: Path = DEFAULT_OUTPUT, schema: dict[str, object] | None = None
+) -> list[str]:
+    """Return every committed-snapshot drift message for ``output``.
+
+    Builds the schema dynamically (so tests may monkeypatch
+    :func:`build_schema`) unless the caller supplies one it already built.
+    """
+    if schema is None:
+        with _temporary_bootstrap():
+            schema = build_schema()
+    expected_openapi = render(schema)
+    expected_operations = render_operations(build_operations(schema))
+    drift: list[str] = []
+    for path, expected in (
+        (output, expected_openapi),
+        (operations_output(output), expected_operations),
+    ):
+        if not path.exists():
+            drift.append(f"API snapshot missing: {_display_path(path)}")
+        elif path.read_text(encoding="utf-8") != expected:
+            drift.append(
+                f"API snapshot is stale: {_display_path(path)} "
+                "(regenerate with uv run python scripts/export_openapi.py)"
+            )
+    return drift
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
@@ -103,28 +138,24 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.check:
+        drift = snapshot_drift(args.output)
+        if drift:
+            for message in drift:
+                print(message)
+            print("Regenerate with: uv run python scripts/export_openapi.py")
+            return 1
+        paths = build_path_count(args.output.read_text(encoding="utf-8"))
+        operations_path = operations_output(args.output)
+        operations = len(json.loads(operations_path.read_text(encoding="utf-8"))["operations"])
+        print(f"API snapshots are current ({paths} paths, {operations} operations).")
+        return 0
+
     with _temporary_bootstrap():
         schema = build_schema()
     expected_openapi = render(schema)
     expected_operations = render_operations(build_operations(schema))
     operations_path = operations_output(args.output)
-
-    if args.check:
-        for path, expected in (
-            (args.output, expected_openapi),
-            (operations_path, expected_operations),
-        ):
-            if not path.exists():
-                print(f"API snapshot missing: {path}")
-                return 1
-            if path.read_text(encoding="utf-8") != expected:
-                print(f"API snapshot is stale: {path}")
-                print("Regenerate with: uv run python scripts/export_openapi.py")
-                return 1
-        paths = build_path_count(expected_openapi)
-        operations = len(json.loads(expected_operations)["operations"])  # type: ignore[index]
-        print(f"API snapshots are current ({paths} paths, {operations} operations).")
-        return 0
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     operations_path.parent.mkdir(parents=True, exist_ok=True)

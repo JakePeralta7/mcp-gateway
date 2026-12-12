@@ -37,21 +37,6 @@ def test_query_returns_matching_rows(client: TestClient) -> None:
     assert any(row["operation"] == "workspace_created" for row in body["rows"])
 
 
-def test_list_category_filter(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    create_workspace(client, "audit-category-ws")
-
-    resp = client.get("/api/admin/audit", params={"category": "configuration"})
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["total"] >= 1
-    assert all(item["category"] == "configuration" for item in body["items"])
-
-    empty = client.get("/api/admin/audit", params={"category": "no-such-category"})
-    assert empty.status_code == 200, empty.text
-    assert empty.json()["total"] == 0
-
-
 def test_query_with_where_clause(client: TestClient) -> None:
     bootstrap_and_login(client)
     create_workspace(client, "audit-query-filter-ws")

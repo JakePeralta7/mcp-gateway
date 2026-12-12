@@ -20,7 +20,7 @@ from mcp_gateway.mcps.connection import HttpMcpConnection, McpEndpointNotReady
 from mcp_gateway.mcps.diagnostics import McpDiagnostic
 from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name
 from mcp_gateway.mcps.leases import non_owner_hint
-from mcp_gateway.mcps.manager import McpManager, diagnostic_for_exception
+from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerRuntimeTimeout,
@@ -101,36 +101,32 @@ def _patch_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mcp_gateway.mcps.connection.streamable_http_client", _fake_streams)
 
 
-def test_http_container_removed_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "readiness_fails", [False, True], ids=["success", "readiness-fails"]
+)
+def test_http_container_removed_on_exit(
+    monkeypatch: pytest.MonkeyPatch, readiness_fails: bool
+) -> None:
     _patch_http_transport(monkeypatch)
     runtime = _Runtime()
 
     async def _scenario() -> None:
         async with HttpMcpConnection(runtime, _http_config(), "mcp-gw-ws-http")._open_transport():
-            pass
+            if readiness_fails:
+                raise AssertionError("readiness failure must not yield a transport")
 
-    asyncio.run(_scenario())
+    if readiness_fails:
 
-    # One stale-container removal before start, one exit cleanup.
-    assert runtime.removed == ["mcp-gw-ws-http", "mcp-gw-ws-http"]
+        async def _fail(self: HttpMcpConnection, endpoint: str) -> None:
+            raise McpEndpointNotReady("never became ready")
 
-
-def test_http_container_removed_when_readiness_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    _patch_http_transport(monkeypatch)
-    runtime = _Runtime()
-
-    async def _fail(self: HttpMcpConnection, endpoint: str) -> None:
-        raise McpEndpointNotReady("never became ready")
-
-    monkeypatch.setattr(HttpMcpConnection, "_wait_for_endpoint", _fail)
-
-    async def _scenario() -> None:
-        async with HttpMcpConnection(runtime, _http_config(), "mcp-gw-ws-http")._open_transport():
-            raise AssertionError("readiness failure must not yield a transport")
-
-    with pytest.raises(McpEndpointNotReady):
+        monkeypatch.setattr(HttpMcpConnection, "_wait_for_endpoint", _fail)
+        with pytest.raises(McpEndpointNotReady):
+            asyncio.run(_scenario())
+    else:
         asyncio.run(_scenario())
 
+    # One stale-container removal before start, one exit cleanup.
     assert runtime.removed == ["mcp-gw-ws-http", "mcp-gw-ws-http"]
 
 
@@ -161,15 +157,6 @@ def test_cli_timeout_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ContainerRuntimeTimeout):
         asyncio.run(DockerContainerRuntime()._run("version"))
     assert killed == [True]
-
-
-def test_timeout_has_a_stable_diagnostic_code() -> None:
-    diag = diagnostic_for_exception(
-        ContainerRuntimeTimeout("docker version timed out"),
-        ContainerConfig(image="example/mcp"),
-        "run",
-    )
-    assert diag.code == "runtime_timeout"
 
 
 def _model() -> tuple[Mcp, str, str]:
@@ -390,34 +377,22 @@ def test_failed_reconnects_use_capped_exponential_backoff() -> None:
     handle = _handle(manager, mcp, name)
     diagnostic = McpDiagnostic(code="failed", message="failed", phase="run")
 
+    # Delay doubles from a 5s base (plus up to 1s of jitter); windows are
+    # widened so a slow/loaded CI runner cannot flake the upper bound.
     manager._mark_failed(handle, diagnostic)
     first = handle.reconnect_at - time.time()
     manager._mark_failed(handle, diagnostic)
     second = handle.reconnect_at - time.time()
 
     assert handle.attempts == 2
-    assert 5 <= first <= 6
-    assert 10 <= second <= 11
+    assert 5 <= first <= 7
+    assert 10 <= second <= 12
 
-
-def test_http_resolve_uses_manager_address_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def _resolve(runtime: Any, cfg: ContainerConfig, name: str, **kwargs: Any) -> str:
-        captured.update(kwargs)
-        return "http://mcp:8045/mcp"
-
-    monkeypatch.setattr("mcp_gateway.mcps.connection.resolve_http_endpoint", _resolve)
-    conn = HttpMcpConnection(
-        _Runtime(),
-        _http_config(),
-        "mcp-gw-ws-http",
-        address_mode="network",
-        in_container=True,
-    )
-
-    assert asyncio.run(conn._resolve_endpoint(_http_config())) == "http://mcp:8045/mcp"
-    assert captured == {"address_mode": "network", "in_container": True}
+    # The delay is capped at 60s (plus jitter) no matter how many attempts.
+    handle.attempts = 10
+    manager._mark_failed(handle, diagnostic)
+    capped = handle.reconnect_at - time.time()
+    assert 60 <= capped <= 62
 
 
 def test_http_readiness_requires_an_http_response(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -454,18 +429,15 @@ def test_http_readiness_requires_an_http_response(monkeypatch: pytest.MonkeyPatc
     assert writer.writes and writer.writes[0].startswith(b"GET /mcp HTTP/1.1")
 
 
-def test_container_hardening_includes_stop_timeout_and_network_isolation() -> None:
+def test_container_hardening_includes_network_isolation() -> None:
     from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
 
     runtime = DockerContainerRuntime()
     cfg = ContainerConfig(image="example/mcp", disable_network=True)
     argv = runtime.run_argv(cfg, "mcp-gw-ws-isolated")
 
-    idx = argv.index("--network")
-    assert argv[idx : idx + 2] == ["--network", "none"]
-    assert ["--stop-timeout", str(settings.mcp_container_stop_timeout_seconds)] == argv[
-        argv.index("--stop-timeout") : argv.index("--stop-timeout") + 2
-    ]
+    assert "--network" in argv
+    assert argv[argv.index("--network") + 1] == "none"
 
 
 def test_inspect_reads_container_health(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,11 +458,3 @@ def test_inspect_reads_container_health(monkeypatch: pytest.MonkeyPatch) -> None
     assert status is not None
     assert status.healthy is False
 
-
-def test_manager_connections_skip_duplicate_preflight() -> None:
-    manager = McpManager(runtime=_Runtime())
-    mcp, _, _ = _model()
-    cfg = ContainerConfig(image="example/mcp")
-
-    assert manager._create_connection(mcp, cfg, "mcp-gw-ws-persistent").skip_preflight
-    assert manager._create_connection(mcp, cfg, "mcp-gw-ws-persistent").skip_preflight

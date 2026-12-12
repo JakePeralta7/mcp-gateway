@@ -26,6 +26,10 @@ def test_create_policy(client: TestClient) -> None:
     assert len(policy["permissions"]) == 1
     assert policy["permissions"][0]["mcp_name"] == "pol-mcp"
 
+    resp = client.get(f"/api/admin/policies/{policy['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "test-policy"
+
 
 def test_list_policies(client: TestClient) -> None:
     bootstrap_and_login(client)
@@ -39,18 +43,6 @@ def test_list_policies(client: TestClient) -> None:
     names = [p["name"] for p in resp.json()]
     assert "pol-a" in names
     assert "pol-b" in names
-
-
-def test_get_policy(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "get-pol-ws")
-    mcp = create_mcp(client, "get-pol-mcp", ws["id"])
-    policy = create_policy(
-        client, "get-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
-    )
-    resp = client.get(f"/api/admin/policies/{policy['id']}")
-    assert resp.status_code == 200
-    assert resp.json()["name"] == "get-pol"
 
 
 def test_update_policy_permissions(client: TestClient) -> None:
@@ -71,6 +63,14 @@ def test_update_policy_permissions(client: TestClient) -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["permissions"][0]["tool_name"] == "add"
+
+    # The dedicated permissions sub-resource replaces them again.
+    resp = client.put(
+        f"/api/admin/policies/{policy['id']}/permissions",
+        json=[{"mcp_id": mcp["id"], "tool_name": "echo"}],
+    )
+    assert resp.status_code == 200
+    assert resp.json()["permissions"][0]["tool_name"] == "echo"
 
 
 def test_mixed_hitl_permissions_round_trip_on_update(client: TestClient) -> None:
@@ -123,18 +123,3 @@ def test_cross_workspace_permission_rejection(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 400
-
-
-def test_permissions_endpoint(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "perm-ws")
-    mcp = create_mcp(client, "perm-mcp", ws["id"])
-    policy = create_policy(
-        client, "perm-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
-    )
-    resp = client.put(
-        f"/api/admin/policies/{policy['id']}/permissions",
-        json=[{"mcp_id": mcp["id"], "tool_name": "add"}],
-    )
-    assert resp.status_code == 200
-    assert resp.json()["permissions"][0]["tool_name"] == "add"

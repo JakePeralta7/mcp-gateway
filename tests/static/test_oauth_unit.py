@@ -1,0 +1,538 @@
+"""Service-free OAuth unit tests: JWT validation, discovery, AS facade handlers.
+
+Relocated from tests/e2e/test_oauth.py (validator/discovery layer) and
+tests/e2e/test_oauth_facade.py (handler tests). The single _StaticDiscovery
+stub below serves both groups.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from urllib.parse import parse_qs, urlencode, urlparse
+
+import httpx
+import pytest
+from joserfc.jwk import KeySet, RSAKey
+from joserfc.jwt import encode
+from starlette.requests import Request
+
+from mcp_gateway.auth.oidc_discovery import OidcDiscoveryDoc
+from mcp_gateway.auth.oidc_proxy import (
+    authorize_endpoint,
+    callback_endpoint,
+    dcr_endpoint,
+    token_endpoint,
+    valid_redirect_uri,
+)
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+_RSA_PRIVATE = RSAKey.generate_key(2048)
+
+_FACADE_ISSUER = "https://idp.example.com"
+
+
+class _StaticDiscovery:
+    """Discovery stub with non-Keycloak endpoint paths (validator + facade)."""
+
+    def __init__(
+        self,
+        *,
+        issuer: str = _FACADE_ISSUER,
+        jwks_uri: str | None = None,
+    ) -> None:
+        resolved_jwks = jwks_uri or f"{issuer}/.well-known/jwks.json"
+        self.doc = OidcDiscoveryDoc(
+            issuer=issuer,
+            authorization_endpoint=f"{issuer}/authorize",
+            token_endpoint=f"{issuer}/api/oidc/token",
+            jwks_uri=resolved_jwks,
+            metadata={
+                "issuer": issuer,
+                "authorization_endpoint": f"{issuer}/authorize",
+                "token_endpoint": f"{issuer}/api/oidc/token",
+                "jwks_uri": resolved_jwks,
+            },
+        )
+
+    async def get(self) -> OidcDiscoveryDoc:
+        return self.doc
+
+
+def _mint_jwt(
+    *,
+    sub: str = "user-1",
+    iss: str = "https://keycloak.test/realms/test",
+    aud: str | None = "mcp-gateway",
+    exp: int | None = None,
+    nbf: int | None = None,
+    roles: list[str] | None = None,
+    extra: dict | None = None,
+    omit: tuple[str, ...] = (),
+) -> str:
+    """Build a signed JWT with Keycloak-style realm_access.
+
+    ``aud=None`` drops the claim entirely; ``omit`` removes arbitrary claims
+    (so fail-closed required-claim checks can be exercised); ``extra`` merges
+    over the defaults (e.g. a future ``iat``).
+    """
+    now = int(time.time())
+    claims: dict = {
+        "sub": sub,
+        "iss": iss,
+        "iat": now,
+        "exp": exp if exp is not None else now + 3600,
+    }
+    if aud is not None:
+        claims["aud"] = aud
+    if nbf is not None:
+        claims["nbf"] = nbf
+    if roles is not None:
+        claims["realm_access"] = {"roles": roles}
+    if extra:
+        claims.update(extra)
+    for claim in omit:
+        claims.pop(claim, None)
+    return encode({"alg": "RS256", "typ": "JWT"}, claims, _RSA_PRIVATE)
+
+
+# ---------------------------------------------------------------------------
+# Discovery loading
+# ---------------------------------------------------------------------------
+
+
+class TestOidcDiscovery:
+    """The issuer discovery document supplies all provider endpoint URLs."""
+
+    _ISSUER = "https://idp.test"
+    _DOC = {
+        "issuer": _ISSUER,
+        "authorization_endpoint": f"{_ISSUER}/authorize",
+        "token_endpoint": f"{_ISSUER}/api/oidc/token",
+        "jwks_uri": f"{_ISSUER}/.well-known/jwks.json",
+    }
+
+    async def test_loads_well_known_document_and_caches(self) -> None:
+        from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            return httpx.Response(200, json=self._DOC)
+
+        loader = OidcDiscovery(self._ISSUER)
+        loader._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            first = await loader.get()
+            second = await loader.get()
+            assert first is second
+            assert first.jwks_uri == f"{self._ISSUER}/.well-known/jwks.json"
+            assert first.authorization_endpoint == f"{self._ISSUER}/authorize"
+            assert first.token_endpoint == f"{self._ISSUER}/api/oidc/token"
+            assert calls == [f"{self._ISSUER}/.well-known/openid-configuration"]
+        finally:
+            await loader.close()
+
+
+class TestJwtValidatorDiscovery:
+    """JWT validation fetches JWKS from the discovered URI, not a Keycloak path."""
+
+    _ISSUER = "https://idp.test"
+    _JWKS_URL = f"{_ISSUER}/.well-known/jwks.json"
+
+    async def test_uses_discovered_jwks_uri(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        public = _RSA_PRIVATE.as_dict(is_private=False)
+        public.update({"kid": "test-key", "use": "sig", "alg": "RS256"})
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            return httpx.Response(200, json={"keys": [public]})
+
+        original_client = httpx.AsyncClient
+
+        def client_factory(*args, **kwargs):
+            kwargs.pop("verify", None)
+            return original_client(transport=httpx.MockTransport(handler))
+
+        monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=_StaticDiscovery(issuer=self._ISSUER, jwks_uri=self._JWKS_URL),
+        )
+        claims = await validator.validate(_mint_jwt(iss=self._ISSUER))
+        assert claims["sub"] == "user-1"
+        assert calls == [self._JWKS_URL]
+        await validator.close()
+
+    async def test_discovery_failure_is_reported(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
+        from mcp_gateway.auth.oidc_discovery import DiscoveryError
+
+        class FailingDiscovery:
+            async def get(self):
+                raise DiscoveryError("boom")
+
+        validator = JWTValidator(
+            issuer_url=self._ISSUER,
+            audience="mcp-gateway",
+            discovery=FailingDiscovery(),
+        )
+        try:
+            with pytest.raises(InvalidTokenError, match="discovery"):
+                await validator.validate(_mint_jwt(iss=self._ISSUER))
+        finally:
+            await validator.close()
+
+
+class TestJWTValidator:
+    """Fail-closed claim validation (RFC 8725) for the resource-server JWT path."""
+
+    @staticmethod
+    def _validator(audience: str = "mcp-gateway"):
+        """Validator with the JWKS pre-populated so no network is needed."""
+        from mcp_gateway.auth.jwt_validator import JWTValidator
+
+        validator = JWTValidator(
+            issuer_url="https://keycloak.test/realms/test", audience=audience
+        )
+        public = _RSA_PRIVATE.as_dict(is_private=False)
+        public.update({"kid": "test-key", "use": "sig", "alg": "RS256"})
+        validator._jwks = KeySet.import_key_set({"keys": [public]})
+        validator._jwks_fetched_at = time.monotonic()
+        return validator
+
+    @staticmethod
+    def _validate(validator, token: str) -> dict:
+        try:
+            return asyncio.run(validator.validate(token))
+        finally:
+            asyncio.run(validator.close())
+
+    def test_valid_token_returns_claims(self) -> None:
+        claims = self._validate(self._validator(), _mint_jwt(roles=["admin"]))
+        assert claims["sub"] == "user-1"
+        assert claims["realm_access"]["roles"] == ["admin"]
+
+    @pytest.mark.parametrize("aud", [None, "some-other-service"])
+    def test_audience_is_rejected(self, aud: str | None) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(aud=aud)
+        with pytest.raises(InvalidTokenError, match="audience"):
+            self._validate(self._validator(), token)
+
+    def test_missing_exp_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(omit=("exp",))
+        with pytest.raises(InvalidTokenError, match="expiration"):
+            self._validate(self._validator(), token)
+
+    def test_expired_token_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(exp=int(time.time()) - 3600)
+        with pytest.raises(InvalidTokenError):
+            self._validate(self._validator(), token)
+
+    def test_missing_sub_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(omit=("sub",))
+        with pytest.raises(InvalidTokenError, match="subject"):
+            self._validate(self._validator(), token)
+
+    def test_wrong_issuer_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(iss="https://evil.test/realms/test")
+        with pytest.raises(InvalidTokenError, match="issuer"):
+            self._validate(self._validator(), token)
+
+    def test_future_nbf_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(nbf=int(time.time()) + 3600)
+        with pytest.raises(InvalidTokenError, match="not yet valid"):
+            self._validate(self._validator(), token)
+
+    def test_future_iat_is_rejected(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        token = _mint_jwt(extra={"iat": int(time.time()) + 3600})
+        with pytest.raises(InvalidTokenError, match="future"):
+            self._validate(self._validator(), token)
+
+    def test_unconfigured_audience_rejects_everything(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        with pytest.raises(InvalidTokenError, match="No audience configured"):
+            self._validate(self._validator(audience=""), _mint_jwt())
+
+
+# ---------------------------------------------------------------------------
+# AS facade handlers
+# ---------------------------------------------------------------------------
+
+_REDIRECT = "http://127.0.0.1:19876/callback"
+_UPSTREAM_REDIRECT = "https://gateway.example.com/oauth/callback"
+_GATEWAY_BASE = "https://gateway.example.com"
+_AUTHORIZE_URL = f"{_FACADE_ISSUER}/authorize"
+_TOKEN_URL = f"{_FACADE_ISSUER}/api/oidc/token"
+_CLIENT = "mcp-gateway"
+_VERIFIER = "v" * 43
+_CHALLENGE = "c" * 43
+
+
+def _request(
+    *,
+    query: dict[str, str] | None = None,
+    json_body: dict | None = None,
+    form_body: dict[str, str] | None = None,
+    method: str = "GET",
+) -> Request:
+    if json_body is not None:
+        body = json.dumps(json_body).encode()
+        content_type = "application/json"
+    elif form_body is not None:
+        body = urlencode(form_body).encode()
+        content_type = "application/x-www-form-urlencoded"
+    else:
+        body = b""
+        content_type = ""
+
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": "/oauth/test",
+        "query_string": urlencode(query or {}).encode(),
+        "headers": [(b"content-type", content_type.encode())],
+        "scheme": "https",
+        "server": ("testserver", 443),
+    }
+    received = False
+
+    async def receive() -> dict:
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return Request(scope, receive)
+
+
+def test_redirect_uri_validation() -> None:
+    assert valid_redirect_uri(_REDIRECT, _REDIRECT)
+    assert valid_redirect_uri("http://localhost:8000/cb", "http://localhost:8000/cb")
+    assert not valid_redirect_uri("http://evil.example.com/cb", "http://evil.example.com/cb")
+    assert not valid_redirect_uri(_REDIRECT + "?next=https://evil", _REDIRECT)
+    assert not valid_redirect_uri("https://other.example.com/cb", _REDIRECT)
+    assert not valid_redirect_uri("", _REDIRECT)
+
+
+async def test_dcr_never_reflects_client_redirects() -> None:
+    handler = dcr_endpoint(_CLIENT, _REDIRECT)
+
+    rejected = await handler(
+        _request(method="POST", json_body={"redirect_uris": ["https://evil.example.com/cb"]})
+    )
+    assert rejected.status_code == 400
+
+    accepted = await handler(
+        _request(
+            method="POST",
+            json_body={
+                "client_name": "attacker",
+                "redirect_uris": [_REDIRECT],
+            },
+        )
+    )
+    assert accepted.status_code == 201
+    payload = json.loads(accepted.body)
+    assert payload["client_id"] == _CLIENT
+    assert payload["redirect_uris"] == [_REDIRECT]
+    assert payload["code_challenge_methods_supported"] == ["S256"]
+
+
+async def test_authorize_requires_exact_redirect_state_and_pkce() -> None:
+    handler = authorize_endpoint(
+        _FACADE_ISSUER,
+        _CLIENT,
+        _REDIRECT,
+        upstream_redirect_uri=_UPSTREAM_REDIRECT,
+        discovery=_StaticDiscovery(),
+    )
+    valid = {
+        "response_type": "code",
+        "redirect_uri": _REDIRECT,
+        "state": "browser-state",
+        "code_challenge": _CHALLENGE,
+        "code_challenge_method": "S256",
+    }
+
+    ok = await handler(_request(query=valid))
+    assert ok.status_code == 302
+    assert ok.headers["location"].startswith(_AUTHORIZE_URL)
+    forwarded = parse_qs(urlparse(ok.headers["location"]).query)
+    assert forwarded["client_id"] == [_CLIENT]
+    assert forwarded["redirect_uri"] == [_UPSTREAM_REDIRECT]
+    assert forwarded["state"] == ["browser-state"]
+    assert forwarded["code_challenge_method"] == ["S256"]
+
+    for missing in ("redirect_uri", "state", "code_challenge"):
+        bad = dict(valid)
+        bad.pop(missing)
+        assert (await handler(_request(query=bad))).status_code == 400
+
+    wrong_redirect = {**valid, "redirect_uri": "https://evil.example.com/cb"}
+    assert (await handler(_request(query=wrong_redirect))).status_code == 400
+
+    wrong_method = {**valid, "code_challenge_method": "plain"}
+    assert (await handler(_request(query=wrong_method))).status_code == 400
+
+
+async def test_token_proxy_rejects_unknown_client_and_missing_pkce() -> None:
+    handler = token_endpoint(
+        _FACADE_ISSUER,
+        _REDIRECT,
+        client_id=_CLIENT,
+        client_secret="secret",
+        redirect_uri=_REDIRECT,
+        ssl_verify=False,
+        discovery=_StaticDiscovery(),
+        upstream_redirect_uri=_UPSTREAM_REDIRECT,
+    )
+    base = {
+        "grant_type": "authorization_code",
+        "code": "code-from-keycloak",
+        "redirect_uri": _REDIRECT,
+        "code_verifier": _VERIFIER,
+    }
+
+    wrong_client = {**base, "client_id": "other-client"}
+    assert (
+        await handler(_request(method="POST", form_body=wrong_client))
+    ).status_code == 401
+
+    missing_verifier = dict(base)
+    missing_verifier.pop("code_verifier")
+    assert (
+        await handler(_request(method="POST", form_body=missing_verifier))
+    ).status_code == 400
+
+    wrong_redirect = {**base, "redirect_uri": "https://evil.example.com/cb"}
+    assert (
+        await handler(_request(method="POST", form_body=wrong_redirect))
+    ).status_code == 400
+
+
+async def test_token_proxy_forwards_valid_pkce_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+
+    class _Response:
+        content = b'{"access_token":"token"}'
+        status_code = 200
+        headers = {"content-type": "application/json"}
+
+    class _Client:
+        def __init__(self, **kwargs: object) -> None:
+            captured["kwargs"] = kwargs
+
+        async def __aenter__(self) -> _Client:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, *, content: bytes, headers: dict) -> _Response:
+            captured["url"] = url
+            captured["content"] = content
+            captured["headers"] = headers
+            return _Response()
+
+    monkeypatch.setattr("mcp_gateway.auth.oidc_proxy.httpx.AsyncClient", _Client)
+    handler = token_endpoint(
+        _FACADE_ISSUER,
+        _REDIRECT,
+        client_id=_CLIENT,
+        client_secret="secret",
+        redirect_uri=_REDIRECT,
+        ssl_verify=False,
+        discovery=_StaticDiscovery(),
+        upstream_redirect_uri=_UPSTREAM_REDIRECT,
+    )
+    resp = await handler(
+        _request(
+            method="POST",
+            form_body={
+                "grant_type": "authorization_code",
+                "code": "code",
+                "redirect_uri": _REDIRECT,
+                "code_verifier": _VERIFIER,
+                "client_secret": "client-supplied-secret",
+            },
+        )
+    )
+    assert resp.status_code == 200
+    assert captured["url"] == _TOKEN_URL
+    forwarded = parse_qs(captured["content"].decode())
+    assert forwarded["client_id"] == [_CLIENT]
+    assert forwarded["client_secret"] == ["secret"]
+    assert forwarded["code_verifier"] == [_VERIFIER]
+    assert forwarded["redirect_uri"] == [_UPSTREAM_REDIRECT]
+
+
+async def test_as_metadata_rewrites_discovered_document() -> None:
+    from mcp_gateway.auth.oidc_proxy import as_metadata_endpoint
+
+    handler = as_metadata_endpoint(
+        _FACADE_ISSUER, "https://gateway.example.com", discovery=_StaticDiscovery()
+    )
+    resp = await handler(_request())
+    assert resp.status_code == 200
+    body = json.loads(resp.body)
+    assert body["issuer"] == "https://gateway.example.com"
+    assert body["authorization_endpoint"] == "https://gateway.example.com/oauth/authorize"
+    assert body["token_endpoint"] == "https://gateway.example.com/oauth/token"
+    assert body["registration_endpoint"] == "https://gateway.example.com/oauth/register"
+    assert body["authorization_response_iss_parameter_supported"] is True
+
+
+async def test_gateway_callback_rewrites_issuer_to_facade() -> None:
+    handler = callback_endpoint(_FACADE_ISSUER, _REDIRECT, _GATEWAY_BASE)
+
+    ok = await handler(
+        _request(
+            query={
+                "code": "code-from-provider",
+                "state": "browser-state",
+                "scope": "openid profile email",
+                "iss": _FACADE_ISSUER,
+            }
+        )
+    )
+    assert ok.status_code == 302
+    assert ok.headers["location"].startswith(f"{_REDIRECT}?")
+    forwarded = parse_qs(urlparse(ok.headers["location"]).query)
+    assert forwarded["code"] == ["code-from-provider"]
+    assert forwarded["state"] == ["browser-state"]
+    assert forwarded["iss"] == [_GATEWAY_BASE]
+
+    wrong_issuer = await handler(_request(query={"code": "c", "iss": "https://evil.example"}))
+    assert wrong_issuer.status_code == 400
+
+    error = await handler(_request(query={"error": "access_denied", "state": "s"}))
+    assert error.status_code == 302
+    assert parse_qs(urlparse(error.headers["location"]).query)["error"] == ["access_denied"]

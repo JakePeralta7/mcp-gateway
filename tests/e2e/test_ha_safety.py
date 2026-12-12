@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +19,12 @@ from mcp_gateway.db import session as db_session
 from mcp_gateway.db.revisioned import CATALOG_RESOURCE, CONFIG_RESOURCE
 from mcp_gateway.mcps import leases
 from mcp_gateway.mcps.catalog_store import catalog_store
-from tests.e2e.conftest import bootstrap_and_login, create_mcp, get_workspace
+from tests.e2e.conftest import (
+    _clickhouse_target,
+    bootstrap_and_login,
+    create_mcp,
+    get_workspace,
+)
 
 
 def test_runtime_leases_are_exclusive_and_expiring(client: TestClient) -> None:
@@ -107,9 +113,10 @@ async def test_spool_replays_remainder_and_recovers_inflight(tmp_path: Path) -> 
 async def test_spool_recreates_client_after_database_disappears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    host, port, database = _clickhouse_target()
     writer = ClickHouseAuditWriter(
-        url="http://127.0.0.1:8123",
-        database="gateway_test",
+        url=f"http://{host}:{port}",
+        database=database,
         spool_path=tmp_path / "spool.jsonl",
     )
     writer._spool.write(
@@ -142,74 +149,135 @@ async def test_spool_recreates_client_after_database_disappears(
     healthy = _HealthyClient()
     writer._client = _BrokenClient()  # type: ignore[assignment]
     writer._schema_ready = True
-    create_calls = 0
 
     async def _create_client() -> None:
-        nonlocal create_calls
-        create_calls += 1
         writer._client = healthy  # type: ignore[assignment]
         writer._schema_ready = True
 
     monkeypatch.setattr(writer, "_create_client", _create_client)
 
+    # First drain against the broken client inserts nothing and keeps the row
+    # spooled; the next drain recreates a healthy client and inserts it.
     await writer.drain_spool()
-    assert writer._client is None
-    assert writer._schema_ready is False
-    assert create_calls == 0
+    assert len(healthy.rows) == 0
+    assert writer._spool.size() == 1
 
     await writer.drain_spool()
-    assert create_calls == 1
-    assert writer._client is healthy
     assert len(healthy.rows) == 1
     assert writer._spool.size() == 0
 
 
-async def test_config_notifier_converges_on_remote_update() -> None:
-    from mcp_gateway.db.session import engine
-
-    assert engine is not None
-    assert db_session.session_factory is not None
-    store = ConfigStore.instance()
-    await store.start(db_session.session_factory)
-    baseline = store.revision
-    seen: list[int] = []
-    event = asyncio.Event()
-
-    async def callback(revision: int) -> None:
-        seen.append(revision)
-        if revision > baseline:
-            event.set()
-
-    notifier = ResourceNotifier(
-        CONFIG_RESOURCE.channel, "test-config", CONFIG_RESOURCE.revision_sql
+def _clickhouse_writer(spool_path: Path) -> ClickHouseAuditWriter:
+    host, port, database = _clickhouse_target()
+    return ClickHouseAuditWriter(
+        url=f"http://{host}:{port}",
+        database=database,
+        spool_path=spool_path,
     )
-    notifier.subscribe(callback)
-    await notifier.start(engine)
+
+
+def _ch_count_for_id(row_id: str) -> int:
+    """Count real ClickHouse audit rows with this id (sync test client)."""
+    import clickhouse_connect
+
+    host, port, database = _clickhouse_target()
+    ch = clickhouse_connect.get_client(host=host, port=port, database=database)
     try:
-        new_revision = await store.update(
-            {"app_name": "HA Gateway"}, expected_revision=baseline, actor="ha-test"
+        result = ch.query(
+            "SELECT count() FROM audit_logs WHERE id = {id:UUID}",
+            parameters={"id": row_id},
         )
-        await asyncio.wait_for(event.wait(), timeout=10)
-        assert new_revision == baseline + 1
-        assert new_revision in seen
+        return int(result.result_rows[0][0])
     finally:
-        await notifier.stop()
+        ch.close()
 
 
-async def test_catalog_notifier_converges_on_remote_update() -> None:
+def _spooled_tool_call_row() -> dict:
+    return ClickHouseAuditWriter._build_row(
+        actor_type="agent",
+        actor_id="7",
+        actor_name="ha-agent",
+        operation="tool_call",
+        status="ok",
+        reason=None,
+        details={"tool": "echo", "message": "ha"},
+        workspace_id=None,
+        ip="127.0.0.1",
+        user_agent="ha-test",
+    )
+
+
+async def test_each_replica_spool_drains_to_real_clickhouse(
+    fresh_db, tmp_path: Path
+) -> None:
+    # Every replica drains its own spool file into the real audit_logs table.
+    for replica in ("replica-a", "replica-b"):
+        writer = _clickhouse_writer(
+            tmp_path / f"mcp_gateway_audit_spool-{replica}.jsonl"
+        )
+        try:
+            await writer.init()
+            row = _spooled_tool_call_row()
+            assert writer._spool.write(row)
+            await writer.drain_spool()
+            assert writer._spool.size() == 0
+            assert _ch_count_for_id(str(row["id"])) == 1
+        finally:
+            await writer.close()
+
+
+async def test_spool_replay_is_idempotent_against_real_clickhouse(
+    fresh_db, tmp_path: Path
+) -> None:
+    # Replaying the same spooled row after a crash must not duplicate it:
+    # drain twice and assert exactly one ClickHouse row for the id.
+    writer = _clickhouse_writer(tmp_path / "spool.jsonl")
+    try:
+        await writer.init()
+        row = _spooled_tool_call_row()
+        row_id = str(row["id"])
+
+        assert writer._spool.write(row)
+        await writer.drain_spool()
+        assert writer._spool.size() == 0
+        assert _ch_count_for_id(row_id) == 1
+
+        # Simulate a crash after the insert committed but before the spool
+        # checkpoint landed: the same row is spooled and replayed again.
+        assert writer._spool.write(row)
+        await writer.drain_spool()
+        assert writer._spool.size() == 0
+        assert _ch_count_for_id(row_id) == 1
+
+        await writer.drain_spool()
+        assert _ch_count_for_id(row_id) == 1
+    finally:
+        await writer.close()
+
+
+@pytest.mark.parametrize("resource_name", ["config", "catalog"])
+async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str) -> None:
     from mcp_gateway.db.session import engine
 
     assert engine is not None
     assert db_session.session_factory is not None
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO catalog_state (id, revision) VALUES (1, 1) "
-                "ON CONFLICT (id) DO NOTHING"
+    resource = CONFIG_RESOURCE if resource_name == "config" else CATALOG_RESOURCE
+    store: ConfigStore | None = None
+    if resource_name == "config":
+        store = ConfigStore.instance()
+        await store.start(db_session.session_factory)
+        baseline = store.revision
+    else:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO catalog_state (id, revision) VALUES (1, 1) "
+                    "ON CONFLICT (id) DO NOTHING"
+                )
             )
-        )
-    await catalog_store.start(db_session.session_factory)
-    baseline = catalog_store.revision
+        await catalog_store.start(db_session.session_factory)
+        baseline = catalog_store.revision
+
     seen: list[int] = []
     event = asyncio.Event()
 
@@ -219,36 +287,43 @@ async def test_catalog_notifier_converges_on_remote_update() -> None:
             event.set()
 
     notifier = ResourceNotifier(
-        CATALOG_RESOURCE.channel, "test-catalog", CATALOG_RESOURCE.revision_sql
+        resource.channel, f"test-{resource_name}", resource.revision_sql
     )
     notifier.subscribe(callback)
     await notifier.start(engine)
     try:
-        await catalog_store.create(
-            {
-                "key": "ha-notifier-test",
-                "name": "HA notifier test",
-                "description": "Temporary catalog entry",
-                "image": "example.invalid/test:latest",
-                "command": [],
-                "env": [],
-                "persistent": False,
-                "tool_annotations": {},
-                "transport": "stdio",
-                "path": "/mcp",
-                "publish": True,
-                "headers": {},
-            },
-            actor="ha-test",
-            expected_revision=baseline,
-        )
+        if resource_name == "config":
+            assert store is not None
+            new_revision = await store.update(
+                {"app_name": "HA Gateway"}, expected_revision=baseline, actor="ha-test"
+            )
+            assert new_revision == baseline + 1
+        else:
+            await catalog_store.create(
+                {
+                    "key": f"ha-notifier-{uuid4().hex[:8]}",
+                    "name": "HA notifier test",
+                    "description": "Temporary catalog entry",
+                    "image": "example.invalid/test:latest",
+                    "command": [],
+                    "env": [],
+                    "persistent": False,
+                    "tool_annotations": {},
+                    "transport": "stdio",
+                    "path": "/mcp",
+                    "publish": True,
+                    "headers": {},
+                },
+                actor="ha-test",
+                expected_revision=baseline,
+            )
         await asyncio.wait_for(event.wait(), timeout=10)
         assert baseline + 1 in seen
     finally:
         await notifier.stop()
 
 
-async def test_notifier_dispatches_notifications_and_polls() -> None:
+async def test_notifier_dispatches_notifications_and_polls(fresh_db) -> None:
     from mcp_gateway.db.session import engine
 
     assert engine is not None

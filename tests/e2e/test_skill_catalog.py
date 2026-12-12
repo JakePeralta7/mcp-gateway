@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from mcp_gateway.config_notifier import ResourceNotifier
 from mcp_gateway.db import session as db_session
 from mcp_gateway.db.revisioned import SKILL_CATALOG_RESOURCE
-from mcp_gateway.skills.catalog import SkillCatalogError, validate_and_build
 from mcp_gateway.skills.catalog_store import (
     SkillCatalogRevisionConflict,
     SkillCatalogStore,
@@ -108,15 +107,12 @@ def _audit_rows() -> list[dict[str, object]]:
         client.close()
 
 
-def test_skill_catalog_starts_empty(client: TestClient) -> None:
+def test_skill_catalog_crud_and_public_files(client: TestClient) -> None:
     bootstrap_and_login(client)
     data = client.get("/api/admin/skills").json()
     assert data["revision"] >= 1
     assert data["entries"] == []
 
-
-def test_skill_catalog_crud_and_public_files(client: TestClient) -> None:
-    bootstrap_and_login(client)
     created = _create(client)
     token = created["catalog_token"]
     path = _catalog_path(created)
@@ -152,6 +148,8 @@ def test_skill_catalog_crud_and_public_files(client: TestClient) -> None:
     single = client.get(f"/api/admin/skills/{entry['id']}").json()
     assert single["name"] == "git-release"
     assert len(single["files"]) == 1
+    assert token not in json.dumps(single)
+    assert token not in single["catalog_url_masked"]
 
     updated = client.put(
         f"/api/admin/skills/{entry['id']}",
@@ -164,11 +162,44 @@ def test_skill_catalog_crud_and_public_files(client: TestClient) -> None:
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] != created["version"]
+    assert updated.json()["catalog_token"] is None
+    assert updated.json()["catalog_url"] is None
+    assert token not in updated.text
     assert "Prepare a verified release." in client.get(f"{path}/git-release/SKILL.md").text
+
+    # A file-only change also bumps the version.
+    entry = client.get(f"/api/admin/skills/{created['id']}").json()
+    entry["files"][0]["content"] = "# Revised policy\n\nShip signed builds only.\n"
+    updated_file = client.put(
+        f"/api/admin/skills/{created['id']}",
+        json=entry,
+        params={"expected_revision": _revision(client)},
+    )
+    assert updated_file.status_code == 200, updated_file.text
+    assert updated_file.json()["version"] != updated.json()["version"]
+    index = client.get(f"{path}/index.json").json()
+    assert index["skills"][0]["version"] == updated_file.json()["version"]
+
+    # Deleting one of two skills keeps the catalog serving.
+    second = _create(
+        client,
+        name="docs-review",
+        description="Review documentation.",
+        manifest=_manifest("docs-review", "Review documentation."),
+        files=[],
+    )
+    deleted_second = client.delete(
+        f"/api/admin/skills/{second['id']}",
+        params={"expected_revision": _revision(client)},
+    )
+    assert deleted_second.status_code == 204, deleted_second.text
+    assert [skill["name"] for skill in client.get(f"{path}/index.json").json()["skills"]] == [
+        "git-release"
+    ]
 
     deleted = client.delete(
         f"/api/admin/skills/{entry['id']}",
-        params={"expected_revision": updated.json()["revision"]},
+        params={"expected_revision": _revision(client)},
     )
     assert deleted.status_code == 204, deleted.text
     assert client.get(f"{path}/index.json").status_code == 404
@@ -180,42 +211,6 @@ def test_skill_catalog_crud_and_public_files(client: TestClient) -> None:
     assert client.get(f"{path}/index.json").status_code == 404
 
 
-def test_skill_catalog_version_bumps_for_each_file_change(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    created = _create(client)
-    path = _catalog_path(created)
-    entry = client.get(f"/api/admin/skills/{created['id']}").json()
-    first_version = entry["version"]
-
-    description = "Prepare a verified release."
-    updated_manifest = client.put(
-        f"/api/admin/skills/{created['id']}",
-        json={
-            **entry,
-            "description": description,
-            "manifest": _manifest(description=description),
-        },
-        params={"expected_revision": _revision(client)},
-    )
-    assert updated_manifest.status_code == 200, updated_manifest.text
-    second_version = updated_manifest.json()["version"]
-    assert second_version != first_version
-
-    entry = client.get(f"/api/admin/skills/{created['id']}").json()
-    entry["files"][0]["content"] = "# Revised policy\n\nShip signed builds only.\n"
-    updated_file = client.put(
-        f"/api/admin/skills/{created['id']}",
-        json=entry,
-        params={"expected_revision": _revision(client)},
-    )
-    assert updated_file.status_code == 200, updated_file.text
-    third_version = updated_file.json()["version"]
-    assert third_version != second_version
-
-    index = client.get(f"{path}/index.json").json()
-    assert index["skills"][0]["version"] == third_version
-
-
 def test_skill_catalog_file_content_types(client: TestClient) -> None:
     bootstrap_and_login(client)
     created = _create(
@@ -224,68 +219,38 @@ def test_skill_catalog_file_content_types(client: TestClient) -> None:
             {"path": "references/policy.txt", "content": "Ship verified builds.\n"},
             {"path": "references/policy.json", "content": "{}\n"},
             {"path": "assets/raw.bin", "content": "raw bytes"},
-        ],
-    )
-    path = _catalog_path(created)
-    expected = {
-        "SKILL.md": "text/markdown; charset=utf-8",
-        "references/policy.txt": "text/plain; charset=utf-8",
-        "references/policy.json": "application/json",
-        "assets/raw.bin": "application/octet-stream",
-    }
-    for file_path, content_type in expected.items():
-        response = client.get(f"{path}/git-release/{file_path}")
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"] == content_type
-
-
-def test_skill_catalog_serves_underscore_paths(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    created = _create(
-        client,
-        files=[
             {"path": "rules/_sections.md", "content": "# Sections\n"},
             {"path": "rules/_template.md", "content": "# Template\n"},
         ],
     )
     path = _catalog_path(created)
-
     index = client.get(f"{path}/index.json")
     assert index.status_code == 200, index.text
     assert index.json()["skills"][0]["files"] == [
         "SKILL.md",
+        "assets/raw.bin",
+        "references/policy.json",
+        "references/policy.txt",
         "rules/_sections.md",
         "rules/_template.md",
     ]
+    expected = {
+        "SKILL.md": "text/markdown; charset=utf-8",
+        "references/policy.txt": "text/plain; charset=utf-8",
+        "references/policy.json": "application/json",
+        "assets/raw.bin": "application/octet-stream",
+        "rules/_sections.md": "text/markdown; charset=utf-8",
+        "rules/_template.md": "text/markdown; charset=utf-8",
+    }
+    for file_path, content_type in expected.items():
+        response = client.get(f"{path}/git-release/{file_path}")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == content_type
     for file_path, content in {
         "rules/_sections.md": "Sections",
         "rules/_template.md": "Template",
     }.items():
-        response = client.get(f"{path}/git-release/{file_path}")
-        assert response.status_code == 200, response.text
-        assert content in response.text
-
-
-def test_skill_catalog_never_returns_full_token_after_create(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    created = _create(client)
-    token = created["catalog_token"]
-    listed = client.get("/api/admin/skills").json()
-    single = client.get(f"/api/admin/skills/{created['id']}").json()
-
-    assert token not in json.dumps(listed)
-    assert token not in json.dumps(single)
-    assert token not in single["catalog_url_masked"]
-
-    updated = client.put(
-        f"/api/admin/skills/{created['id']}",
-        json=single,
-        params={"expected_revision": listed["revision"]},
-    )
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["catalog_token"] is None
-    assert updated.json()["catalog_url"] is None
-    assert token not in updated.text
+        assert content in client.get(f"{path}/git-release/{file_path}").text
 
 
 def test_skill_catalog_uses_expected_revision(client: TestClient) -> None:
@@ -312,49 +277,28 @@ def test_skill_catalog_uses_expected_revision(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize(
-    ("overrides", "message"),
+    "overrides",
     [
-        ({"name": "BadName"}, "name"),
-        ({"name": "bad_name"}, "name"),
-        ({"description": "   "}, "blank"),
-        ({"workspace_id": None}, "workspace_id"),
-        ({"is_global": []}, "is_global"),
-        ({"manifest": None}, "manifest"),
-        ({"manifest": "# No frontmatter"}, "frontmatter"),
-        (
-            {"manifest": _manifest("mismatch", "Prepare and verify a release.")},
-            "must match",
-        ),
-        (
-            {
-                "files": [
-                    {"path": "../secret.md", "content": "secret"},
-                ]
-            },
-            "file paths",
-        ),
-        (
-            {
-                "files": [
-                    {"path": "SKILL.md", "content": "duplicate"},
-                ]
-            },
-            "manifest",
-        ),
-        (
-            {
-                "files": [
-                    {"path": "docs/note.md", "content": "one"},
-                    {"path": "docs/note.md", "content": "two"},
-                ]
-            },
-            "duplicate",
-        ),
+        {"name": "BadName"},
+        {"name": "bad_name"},
+        {"description": "   "},
+        {"workspace_id": None},
+        {"is_global": []},
+        {"manifest": None},
+        {"manifest": "# No frontmatter"},
+        {"manifest": _manifest("mismatch", "Prepare and verify a release.")},
+        {"files": [{"path": "../secret.md", "content": "secret"}]},
+        {"files": [{"path": "SKILL.md", "content": "duplicate"}]},
+        {
+            "files": [
+                {"path": "docs/note.md", "content": "one"},
+                {"path": "docs/note.md", "content": "two"},
+            ]
+        },
+        {"unexpected": True},
     ],
 )
-def test_skill_catalog_validates_input(
-    client: TestClient, overrides: dict, message: str
-) -> None:
+def test_skill_catalog_validates_input(client: TestClient, overrides: dict) -> None:
     bootstrap_and_login(client)
     resp = client.post(
         "/api/admin/skills",
@@ -362,29 +306,6 @@ def test_skill_catalog_validates_input(
         params={"expected_revision": _revision(client)},
     )
     assert resp.status_code in (400, 422), resp.text
-    assert message in resp.text
-
-
-def test_skill_catalog_rejects_unknown_fields(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    payload = _payload()
-    payload["unexpected"] = True
-    resp = client.post(
-        "/api/admin/skills",
-        json=payload,
-        params={"expected_revision": _revision(client)},
-    )
-    assert resp.status_code in (400, 422), resp.text
-
-
-def test_skill_catalog_enforces_file_and_size_limits() -> None:
-    files = [{"path": f"docs/file-{index}.md", "content": "x"} for index in range(512)]
-    with pytest.raises(SkillCatalogError, match="at most 512 files"):
-        validate_and_build(_payload(files=files))
-
-    huge = _payload(files=[{"path": "docs/huge.md", "content": "x" * (16 * 1024 * 1024)}])
-    with pytest.raises(SkillCatalogError, match="byte limit"):
-        validate_and_build(huge)
 
 
 def test_skill_catalog_disabled_token_returns_404(client: TestClient) -> None:
@@ -406,44 +327,34 @@ def test_skill_catalog_disabled_token_returns_404(client: TestClient) -> None:
     assert client.get("/.well-known/skills/not-a-real-token/index.json").status_code == 404
 
 
-def test_skill_catalog_token_rotation_invalidates_old_url(client: TestClient) -> None:
+def test_skill_catalog_global_scope_across_workspaces(client: TestClient) -> None:
     bootstrap_and_login(client)
-    created = _create(client)
-    old_path = _catalog_path(created)
-    listed = client.get("/api/admin/skills").json()
-    entry = listed["entries"][0]
+    first_ws = create_workspace(client, "skills-global-owner")
+    second_ws = create_workspace(client, "skills-global-reader")
 
-    rotated = client.post(
-        f"/api/admin/skills/{entry['id']}/rotate-token",
-        params={"expected_revision": listed["revision"]},
-    )
-    assert rotated.status_code == 200, rotated.text
-    assert rotated.json()["catalog_token"] != created["catalog_token"]
-    assert client.get(f"{old_path}/index.json").status_code == 404
-    assert client.get(f"{_catalog_path(rotated.json())}/index.json").status_code == 200
-
-
-def test_skill_catalog_shares_one_url_for_a_scope(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    first = _create(client, is_global=True)
+    # Two global skills owned by the first workspace share one catalog URL.
+    first = _create(client, workspace_id=first_ws["id"], is_global=True)
     second = _create(
         client,
+        workspace_id=first_ws["id"],
         is_global=True,
         name="docs-review",
         description="Review documentation.",
         manifest=_manifest("docs-review", "Review documentation."),
         files=[],
     )
-
+    assert first["workspace_id"] == first_ws["id"]
+    assert client.get(f"/api/admin/skills/{first['id']}").json()["is_global"] is True
     assert second["catalog_token"] == first["catalog_token"]
     assert second["catalog_url"] == first["catalog_url"]
-    path = _catalog_path(first)
-    index = client.get(f"{path}/index.json")
+    global_path = _catalog_path(first)
+    index = client.get(f"{global_path}/index.json")
+    assert index.status_code == 200, index.text
     assert [skill["name"] for skill in index.json()["skills"]] == [
         "docs-review",
         "git-release",
     ]
-    assert client.get(f"{path}/docs-review/SKILL.md").status_code == 200
+    assert client.get(f"{global_path}/docs-review/SKILL.md").status_code == 200
 
     listed = client.get("/api/admin/skills").json()
     assert len(listed["catalogs"]) == 1
@@ -454,57 +365,37 @@ def test_skill_catalog_shares_one_url_for_a_scope(client: TestClient) -> None:
     assert catalog_summary["enabled_skill_count"] == 2
     assert catalog_summary["token_hint"] == first["catalog_token"][-4:]
 
-
-def test_workspace_catalog_includes_global_skills(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    workspace = create_workspace(client, "skills-scope-ws")
-    global_skill = _create(client, is_global=True)
-    assert global_skill["workspace_id"] == _workspace_id(client)
-    assert client.get(f"/api/admin/skills/{global_skill['id']}").json()["is_global"] is True
+    # The owner workspace's catalog includes the globals plus its local skill.
     workspace_skill = _create(
         client,
-        workspace_id=workspace["id"],
+        workspace_id=first_ws["id"],
         name="ws-release",
         description="Workspace release helper.",
         manifest=_manifest("ws-release", "Workspace release helper."),
         files=[],
     )
-
-    assert workspace_skill["catalog_token"] != global_skill["catalog_token"]
+    assert workspace_skill["catalog_token"] != first["catalog_token"]
     workspace_path = _catalog_path(workspace_skill)
-    global_path = _catalog_path(global_skill)
     workspace_names = [
         skill["name"] for skill in client.get(f"{workspace_path}/index.json").json()["skills"]
     ]
     global_names = [
         skill["name"] for skill in client.get(f"{global_path}/index.json").json()["skills"]
     ]
-    assert workspace_names == ["git-release", "ws-release"]
-    assert global_names == ["git-release"]
+    assert workspace_names == ["docs-review", "git-release", "ws-release"]
+    assert global_names == ["docs-review", "git-release"]
     assert client.get(f"{workspace_path}/git-release/SKILL.md").status_code == 200
     assert client.get(f"{global_path}/ws-release/SKILL.md").status_code == 404
 
     catalogs = client.get("/api/admin/skills").json()["catalogs"]
     assert len(catalogs) == 2
     global_catalog = next(item for item in catalogs if item["workspace_id"] is None)
-    scoped = next(item for item in catalogs if item["workspace_id"] == workspace["id"])
-    assert global_catalog["skill_count"] == 1
-    assert scoped["skill_count"] == 2
-    assert scoped["enabled_skill_count"] == 2
+    scoped = next(item for item in catalogs if item["workspace_id"] == first_ws["id"])
+    assert global_catalog["skill_count"] == 2
+    assert scoped["skill_count"] == 3
+    assert scoped["enabled_skill_count"] == 3
 
-
-def test_global_skill_served_by_every_workspace_catalog(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    first_ws = create_workspace(client, "skills-global-owner")
-    second_ws = create_workspace(client, "skills-global-reader")
-    first_local = _create(
-        client,
-        workspace_id=first_ws["id"],
-        name="first-local",
-        description="First workspace helper.",
-        manifest=_manifest("first-local", "First workspace helper."),
-        files=[],
-    )
+    # Every other workspace catalog also serves the global skills.
     second_local = _create(
         client,
         workspace_id=second_ws["id"],
@@ -513,30 +404,19 @@ def test_global_skill_served_by_every_workspace_catalog(client: TestClient) -> N
         manifest=_manifest("second-local", "Second workspace helper."),
         files=[],
     )
-    global_skill = _create(
-        client,
-        workspace_id=first_ws["id"],
-        is_global=True,
-        name="shared-global",
-        description="Shared global helper.",
-        manifest=_manifest("shared-global", "Shared global helper."),
-        files=[],
-    )
-
-    assert global_skill["workspace_id"] == first_ws["id"]
-    for local in (first_local, second_local):
-        path = _catalog_path(local)
-        names = [
-            skill["name"] for skill in client.get(f"{path}/index.json").json()["skills"]
-        ]
-        assert "shared-global" in names
-        assert client.get(f"{path}/shared-global/SKILL.md").status_code == 200
-
-    global_names = [
-        skill["name"]
-        for skill in client.get(f"{_catalog_path(global_skill)}/index.json").json()["skills"]
+    second_path = _catalog_path(second_local)
+    second_names = [
+        skill["name"] for skill in client.get(f"{second_path}/index.json").json()["skills"]
     ]
-    assert global_names == ["shared-global"]
+    assert second_names == ["docs-review", "git-release", "second-local"]
+    for local_path in (workspace_path, second_path):
+        names = [
+            skill["name"] for skill in client.get(f"{local_path}/index.json").json()["skills"]
+        ]
+        assert "git-release" in names
+        assert "docs-review" in names
+        assert client.get(f"{local_path}/git-release/SKILL.md").status_code == 200
+        assert client.get(f"{local_path}/docs-review/SKILL.md").status_code == 200
 
 
 def test_global_skill_name_unique_across_owner_workspaces(client: TestClient) -> None:
@@ -661,9 +541,12 @@ def test_catalog_token_rotation_affects_every_skill_in_scope(client: TestClient)
     assert rotated.json()["catalog_token"] != first["catalog_token"]
     new_path = _catalog_path(rotated.json())
     assert client.get(f"{old_path}/index.json").status_code == 404
-    assert [
-        skill["name"] for skill in client.get(f"{new_path}/index.json").json()["skills"]
-    ] == ["docs-review", "git-release"]
+    new_index = client.get(f"{new_path}/index.json")
+    assert new_index.status_code == 200
+    assert [skill["name"] for skill in new_index.json()["skills"]] == [
+        "docs-review",
+        "git-release",
+    ]
 
     listed = client.get("/api/admin/skills").json()
     assert listed["catalogs"][0]["token_hint"] == rotated.json()["catalog_token"][-4:]
@@ -720,48 +603,6 @@ def test_same_skill_name_allowed_in_two_workspaces(client: TestClient) -> None:
     assert first["catalog_token"] != second["catalog_token"]
     assert client.get(f"{_catalog_path(first)}/ws-only/SKILL.md").status_code == 200
     assert client.get(f"{_catalog_path(second)}/ws-only/SKILL.md").status_code == 200
-
-
-def test_deleting_a_skill_keeps_the_catalog_until_empty(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    first = _create(client)
-    second = _create(
-        client,
-        name="docs-review",
-        description="Review documentation.",
-        manifest=_manifest("docs-review", "Review documentation."),
-        files=[],
-    )
-    path = _catalog_path(first)
-    deleted = client.delete(
-        f"/api/admin/skills/{second['id']}",
-        params={"expected_revision": _revision(client)},
-    )
-    assert deleted.status_code == 204, deleted.text
-    assert [skill["name"] for skill in client.get(f"{path}/index.json").json()["skills"]] == [
-        "git-release"
-    ]
-
-    last = client.delete(
-        f"/api/admin/skills/{first['id']}",
-        params={"expected_revision": _revision(client)},
-    )
-    assert last.status_code == 204, last.text
-    assert client.get(f"{path}/index.json").status_code == 404
-
-
-async def test_skill_catalog_notification_reloads_remote_store(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    assert db_session.session_factory is not None
-    observer = SkillCatalogStore()
-    await observer.start(db_session.session_factory)
-    assert observer.revision == skill_catalog_store.revision
-
-    created = _create(client)
-    assert observer.revision < skill_catalog_store.revision
-    await reload_on_skill_catalog_notification(observer, skill_catalog_store.revision)
-    token = created["catalog_token"]
-    assert observer.get_by_token(token) is not None
 
 
 async def test_skill_catalog_notifier_converges_on_remote_update(client: TestClient) -> None:

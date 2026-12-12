@@ -14,27 +14,17 @@ from tests.e2e.conftest import (
 )
 
 
-def test_create_agent(client: TestClient) -> None:
+def test_agent_crud_lifecycle(client: TestClient) -> None:
     bootstrap_and_login(client)
     ws = create_workspace(client, "agent-ws")
     mcp = create_mcp(client, "agent-mcp", ws["id"])
     policy = create_policy(
         client, "agent-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
     )
-    agent = create_agent(client, "test-agent", [policy["id"]], ws["id"])
-    assert agent["name"] == "test-agent"
+    agent = create_agent(client, "agent-a", [policy["id"]], ws["id"])
+    assert agent["name"] == "agent-a"
     assert agent["api_key"].startswith("mcpk_")
     assert len(agent["policies"]) == 1
-
-
-def test_list_agents(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "list-ag-ws")
-    mcp = create_mcp(client, "list-ag-mcp", ws["id"])
-    policy = create_policy(
-        client, "list-ag-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
-    )
-    create_agent(client, "agent-a", [policy["id"]], ws["id"])
     create_agent(client, "agent-b", [policy["id"]], ws["id"])
 
     resp = client.get(f"/api/admin/agents?workspace_id={ws['id']}")
@@ -43,30 +33,19 @@ def test_list_agents(client: TestClient) -> None:
     assert "agent-a" in names
     assert "agent-b" in names
 
-
-def test_get_agent(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "get-ag-ws")
-    mcp = create_mcp(client, "get-ag-mcp", ws["id"])
-    policy = create_policy(
-        client, "get-ag-pol", [{"mcp_id": mcp["id"], "tool_name": "echo"}], ws["id"]
-    )
-    agent = create_agent(client, "get-agent", [policy["id"]], ws["id"])
     resp = client.get(f"/api/admin/agents/{agent['id']}")
     assert resp.status_code == 200
-    assert resp.json()["name"] == "get-agent"
+    assert resp.json()["name"] == "agent-a"
 
-
-def test_update_agent_disable(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "upd-ag-ws")
-    agent = create_agent(client, "upd-agent", [], ws["id"])
     resp = client.put(
         f"/api/admin/agents/{agent['id']}",
-        json={"name": "upd-agent", "workspace_id": ws["id"], "enabled": False},
+        json={"name": "agent-a", "workspace_id": ws["id"], "enabled": False},
     )
     assert resp.status_code == 200
     assert resp.json()["enabled"] is False
+
+    resp = client.delete(f"/api/admin/agents/{agent['id']}")
+    assert resp.status_code == 204
 
 
 def test_full_payload_toggle_preserves_oidc_owner_and_exposure(client: TestClient) -> None:
@@ -141,14 +120,6 @@ def test_tool_preview(client: TestClient) -> None:
     assert len(tools) > 0
     all_tool_names = [t for p in tools for t in p["tools"]]
     assert any("echo" in t for t in all_tool_names)
-
-
-def test_delete_agent(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    ws = create_workspace(client, "del-ag-ws")
-    agent = create_agent(client, "del-agent", [], ws["id"])
-    resp = client.delete(f"/api/admin/agents/{agent['id']}")
-    assert resp.status_code == 204
 
 
 def test_duplicate_agent_name_conflict(client: TestClient) -> None:

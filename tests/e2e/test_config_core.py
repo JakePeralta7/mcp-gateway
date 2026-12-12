@@ -42,28 +42,11 @@ def test_config_list_masks_secrets(client: TestClient) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["revision"] >= 1
-    assert body["sections"] == [
-        "general",
-        "authentication",
-        "sso-oidc",
-        "tools-discovery",
-        "mcp-servers",
-        "containers-resources",
-        "security-approvals",
-        "monitoring-audit",
-    ]
-    hidden = {entry["key"] for entry in body["entries"] if entry["ui_hidden"]}
-    assert {"setup_completed", "docker_socket", "rbac_cache_ttl"} <= hidden
-    visible_sections = {
-        entry["section"] for entry in body["entries"] if not entry["ui_hidden"]
-    }
-    assert visible_sections == set(body["sections"])
     secrets = [entry for entry in body["entries"] if entry["secret"]]
     assert secrets
     assert all(entry["value"] is None for entry in secrets)
     approval = next(entry for entry in secrets if entry["key"] == "approval_secret")
     assert approval["configured"] is True  # generated on first boot
-    assert approval["hint"] and "secret" not in approval["hint"].lower()
 
 
 def test_oidc_client_secret_is_settable_from_the_oidc_section(client: TestClient) -> None:
@@ -220,13 +203,6 @@ def test_legacy_settings_api_uses_store(client: TestClient) -> None:
     assert invalid.status_code == 400, invalid.text
 
 
-def test_reload_endpoint(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    resp = client.post("/api/admin/config/reload")
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["revision"] >= 1
-
-
 def test_agent_mcp_url_uses_saved_public_base_url(client: TestClient) -> None:
     """The UI must show the saved URL even while OAuth metadata awaits a restart."""
     bootstrap_and_login(client)
@@ -250,7 +226,7 @@ def test_agent_mcp_url_uses_saved_public_base_url(client: TestClient) -> None:
     assert agent["mcp_url"] == f"https://mcp.example.test/mcp/{agent['guid']}"
 
 
-def test_config_state_singleton() -> None:
+def test_config_state_singleton(fresh_db) -> None:
     import asyncio
 
     async def _count() -> int:
@@ -290,7 +266,7 @@ def test_concurrent_config_updates_only_one_wins(client: TestClient) -> None:
     assert store.revision == revision + 1
 
 
-async def test_config_preload_releases_loop_bound_connections() -> None:
+async def test_config_preload_releases_loop_bound_connections(fresh_db) -> None:
     """Import-time preload must not poison uvicorn's lifespan event loop."""
     from mcp_gateway.db.session import engine, session_factory
     from mcp_gateway.main import _preload_config

@@ -7,6 +7,8 @@ import json
 import os
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,18 @@ _TEST_DB_URL = os.environ.get(
     "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test",
 )
 _TEST_CH_URL = os.environ.get("GATEWAY_TEST_CLICKHOUSE_URL", "http://127.0.0.1:8123")
-_TEST_SPOOL_DIR = str(Path(tempfile.gettempdir()) / "mcp_gateway_audit_spool_test")
+_TEST_SPOOL_DIR = str(
+    Path(tempfile.gettempdir()) / f"mcp_gateway_audit_spool_test-{os.getpid()}"
+)
+
+
+def _clickhouse_target() -> tuple[str, int, str]:
+    """(host, port, database) parsed from GATEWAY_TEST_CLICKHOUSE_URL."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(_TEST_CH_URL)
+    database = parsed.path.strip("/") or "gateway_test"
+    return parsed.hostname or "127.0.0.1", parsed.port or 8123, database
 
 # The suite uses the real bootstrap contract: a TOML file with the test DSN and
 # a fixed master key. No GATEWAY_* application env vars exist any more.
@@ -67,15 +80,16 @@ async def _reset_clickhouse() -> None:
     """Truncate the ClickHouse audit_logs table for a clean test state."""
     import clickhouse_connect
 
+    host, port, database = _clickhouse_target()
     try:
         # The database must exist before a client can bind to it (client init
         # validates it), so bootstrap with an unbound client first.
-        bootstrap = await clickhouse_connect.get_async_client(host="127.0.0.1", port=8123)
-        await bootstrap.command("CREATE DATABASE IF NOT EXISTS gateway_test")
+        bootstrap = await clickhouse_connect.get_async_client(host=host, port=port)
+        await bootstrap.command(f"CREATE DATABASE IF NOT EXISTS {database}")
         await bootstrap.close()
 
         client = await clickhouse_connect.get_async_client(
-            host="127.0.0.1", port=8123, database="gateway_test"
+            host=host, port=port, database=database
         )
         # Use the production DDL so the test table can never drift from the
         # columns the writer inserts.
@@ -175,8 +189,12 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.e2e)
 
 
-@pytest.fixture(autouse=True)
-def _fresh_db():
+@pytest.fixture
+def fresh_db():
+    """Reset Postgres + ClickHouse + spool. Requested transitively via
+    ``client``/``app``, or directly by tests that use the DB without the app
+    (lease/notifier/migration tests). Not autouse: service-free tests live in
+    tests/static and must not pay for a reset they never use."""
     configure_engine(_TEST_DB_URL, poolclass=NullPool)
     asyncio.run(_reset_db())
     asyncio.run(_reset_clickhouse())
@@ -184,7 +202,7 @@ def _fresh_db():
 
 
 @pytest.fixture
-def app():
+def app(fresh_db):
     return create_app(container_runtime=DockerContainerRuntime())
 
 
@@ -198,9 +216,8 @@ def audit_rows_from_clickhouse() -> list[tuple[str, str, str | None]]:
     """Query ClickHouse for audit rows ordered by ts (for test assertions)."""
     import clickhouse_connect
 
-    client = clickhouse_connect.get_client(
-        host="127.0.0.1", port=8123, database="gateway_test"
-    )
+    host, port, database = _clickhouse_target()
+    client = clickhouse_connect.get_client(host=host, port=port, database=database)
     result = client.query(
         "SELECT operation, actor_type, actor_id FROM audit_logs ORDER BY ts"
     )
@@ -355,6 +372,75 @@ def login_oidc_user(client: TestClient, user_id: int) -> None:
     client.cookies.set(settings.session_cookie_name, raw)
 
 
+def add_workspace_member(
+    client: TestClient, workspace_id: int, username: str, role: str = "admin"
+) -> dict:
+    """Create an OIDC user and add them to a workspace with ``role``."""
+    user = create_oidc_user(client, username)
+    added = client.post(
+        f"/api/workspaces/{workspace_id}/members",
+        json={"user_id": user["id"], "role": role},
+    )
+    assert added.status_code == 201, added.text
+    return user
+
+
+@contextmanager
+def as_user(client: TestClient, user_id: int) -> Iterator[None]:
+    """Run the block authenticated as ``user_id``, restoring cookies after."""
+    saved = dict(client.cookies)
+    try:
+        login_oidc_user(client, user_id)
+        yield
+    finally:
+        client.cookies.clear()
+        client.cookies.update(saved)
+
+
+@pytest.fixture
+def make_agent_stack(client: TestClient):
+    """Factory: bootstrap + workspace + connected MCP + policy + agent."""
+
+    def _make(
+        *,
+        catalog_key: str = "everything",
+        ws_name: str = "e2e-ws",
+        mcp_name: str = "e2e-everything",
+        agent_name: str = "e2e-agent",
+        policy_name: str = "e2e-policy",
+        tool: str = "echo",
+        exposure_mode: str | None = None,
+        wait: bool = True,
+    ) -> dict:
+        bootstrap_and_login(client)
+        ws = create_workspace(client, ws_name)
+        mcp = create_mcp(client, mcp_name, ws["id"], catalog_key=catalog_key)
+        if wait:
+            wait_mcp_status(client, mcp["id"], "connected")
+        policy = create_policy(
+            client, policy_name, [{"mcp_id": mcp["id"], "tool_name": tool}], ws["id"]
+        )
+        agent = create_agent(
+            client,
+            agent_name,
+            [policy["id"]],
+            ws["id"],
+            tool_exposure_mode=exposure_mode,
+        )
+        return {
+            "client": client,
+            "workspace": ws,
+            "mcp": mcp,
+            "policy": policy,
+            "agent": agent,
+            "api_key": agent["api_key"],
+            "guid": agent["guid"],
+            "mcp_client": McpClient(client, agent["api_key"], agent["guid"]),
+        }
+
+    return _make
+
+
 class McpClient:
     """Minimal JSON-RPC client over the gateway's /mcp/{guid} Streamable HTTP endpoint."""
 
@@ -427,6 +513,14 @@ class McpClient:
             headers=self._headers(),
         )
         assert resp.status_code == 202, resp.text
+
+    def post_raw(self, payload: dict, headers: dict[str, str] | None = None):
+        """POST a JSON-RPC payload without the client's auth/session headers.
+
+        For exercising middleware rejections (missing/invalid bearer token,
+        disabled agent) that happen before any session exists.
+        """
+        return self.client.post(self._mcp_url, json=payload, headers=headers or {})
 
     def request(self, method: str, params: dict) -> tuple[dict, int]:
         self._request_id += 1

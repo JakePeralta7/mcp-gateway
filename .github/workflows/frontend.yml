@@ -29,6 +29,11 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+      - name: Run shared UI component tests
+        working-directory: web/ui-components
+        run: |
+          npm ci
+          npm test
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm check:api

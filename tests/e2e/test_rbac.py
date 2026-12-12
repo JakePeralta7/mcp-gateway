@@ -76,3 +76,14 @@ def test_specific_permission_only_grants_named_tool(client: TestClient) -> None:
     tool_names = [t["name"] for t in result["result"]["tools"]]
     assert any(n.endswith("__echo") for n in tool_names)
     assert not any(n.endswith("__add") for n in tool_names)
+
+    # Absence from tools/list is not enough: a direct call to the denied
+    # namespaced tool must be rejected by the gatekeeper too.
+    echo_name = next(n for n in tool_names if n.endswith("__echo"))
+    denied_name = echo_name.removesuffix("echo") + "add"
+    call_result, _ = mcp_client.request(
+        "tools/call",
+        {"name": denied_name, "arguments": {"a": 1, "b": 2}},
+    )
+    assert call_result["result"].get("isError") is True
+    assert "tool not allowed" in call_result["result"]["content"][0]["text"]

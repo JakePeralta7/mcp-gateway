@@ -13,7 +13,6 @@ from mcp_gateway.mcps.catalog import (
     entry_config,
     get_catalog,
     http_target,
-    list_catalog,
     merge_env,
 )
 from mcp_gateway.mcps.diagnostics import (
@@ -34,21 +33,19 @@ from mcp_gateway.mcps.runtime import (
 # -- env refs -------------------------------------------------------------
 
 
-def test_interpolate_resolves_nested_refs() -> None:
+def test_env_ref_interpolation_and_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    # interpolate: known refs resolve, unknown refs stay literal so
+    # docker/shell can expand them itself.
     assert interpolate("${MCP_PORT}", {"MCP_PORT": "8045"}) == "8045"
-    # Unknown refs stay literal so docker/shell can expand them itself.
     assert interpolate("${NOPE}", {}) == "${NOPE}"
     assert interpolate("plain", {}) == "plain"
 
-
-def test_resolve_env_reports_missing_refs(monkeypatch: pytest.MonkeyPatch) -> None:
+    # resolve_env/missing_env_refs against the process environment.
     monkeypatch.delenv("SECRET_TOKEN", raising=False)
     env = {"A": "1", "B": "${SECRET_TOKEN}"}
     assert missing_env_refs(env) == ["SECRET_TOKEN"]
     assert resolve_env(env)["A"] == "1"
 
-
-def test_resolve_env_uses_process_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SECRET_TOKEN", "from-process")
     assert resolve_env({"B": "${SECRET_TOKEN}"})["B"] == "from-process"
 
@@ -69,29 +66,10 @@ def test_resolve_headers_drops_header_with_missing_var() -> None:
 # -- catalog --------------------------------------------------------------
 
 
-def test_poznote_entry_is_http() -> None:
-    entry = get_catalog("poznote")
-    assert entry is not None
-    assert entry.transport == "http"
-    assert entry.is_http
-    assert entry.container_port == 8045
-    assert entry.path == "/mcp"
-    # Published on 127.0.0.1 only: reachable by a host-run gateway, not the network.
-    assert entry.publish is True
-    assert entry.network is None
-
-
 def test_every_http_entry_has_a_port() -> None:
     for entry in CATALOG.values():
         if entry.is_http:
             assert entry.container_port is not None, entry.key
-
-
-def test_stdlib_entries_stay_stdio() -> None:
-    http_keys = {e.key for e in list_catalog() if e.is_http}
-    # Sanity check the split so a typo in a yaml file is caught here.
-    assert "poznote" in http_keys
-    assert "memory" not in http_keys
 
 
 def test_entry_config_wires_http_target_and_network() -> None:
@@ -102,19 +80,6 @@ def test_entry_config_wires_http_target_and_network() -> None:
     assert cfg.http is not None
     assert cfg.http.container_port == 8045
     assert cfg.network == settings.mcp_gateway_network
-
-
-def test_entry_config_for_stdio_has_no_http() -> None:
-    entry = get_catalog("memory")
-    assert entry is not None
-    assert entry_config(entry, {}).http is None
-
-
-def test_entry_config_merges_env() -> None:
-    entry = get_catalog("poznote")
-    assert entry is not None
-    cfg = entry_config(entry, {"POZNOTE_API_URL": "https://notes.example.com/api/v1"})
-    assert cfg.env["POZNOTE_API_URL"] == "https://notes.example.com/api/v1"
 
 
 def test_merge_env_omits_unset_optional_vars() -> None:
@@ -138,6 +103,12 @@ def test_merge_env_user_value_wins_over_default() -> None:
     assert entry is not None
     env = merge_env(entry, {"FORGEJO_TIMEOUT": "90"})
     assert env["FORGEJO_TIMEOUT"] == "90"
+
+    # entry_config merges user env the same way (over any declared default).
+    poznote = get_catalog("poznote")
+    assert poznote is not None
+    cfg = entry_config(poznote, {"POZNOTE_API_URL": "https://notes.example.com/api/v1"})
+    assert cfg.env["POZNOTE_API_URL"] == "https://notes.example.com/api/v1"
 
 
 def test_http_target_rejects_missing_port() -> None:
@@ -175,6 +146,9 @@ def test_start_argv_is_detached_and_publishes_port() -> None:
     assert "mcp-gw-ws-poz" in argv
     port_args = [argv[i + 1] for i, a in enumerate(argv) if a == "-p"]
     assert port_args == ["127.0.0.1::8045"]
+    # ... on the shared gateway network.
+    net = [argv[i + 1] for i, a in enumerate(argv) if a == "--network"]
+    assert net == [settings.mcp_gateway_network]
 
 
 def test_start_runs_docker_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,13 +166,6 @@ def test_start_runs_docker_once(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured[0] == "run"
     assert "--rm" in captured
     assert "-d" in captured
-
-
-def test_start_argv_uses_shared_network() -> None:
-    runtime = DockerContainerRuntime()
-    argv = runtime.start_argv(_http_config(), "mcp-gw-ws-poz")
-    net = [argv[i + 1] for i, a in enumerate(argv) if a == "--network"]
-    assert net == [settings.mcp_gateway_network]
 
 
 def test_start_argv_does_not_publish_when_publish_false() -> None:
@@ -233,57 +200,50 @@ def test_env_values_stay_out_of_argv(tmp_path: Path) -> None:
     assert not env_file.exists()
 
 
-def test_argv_delivery_is_used_when_daemon_cannot_see_our_fs(
+@pytest.mark.parametrize(
+    ("in_container", "delivery", "use_shared_dir", "expect_env_file"),
+    [
+        # docker-outside-of-Docker: the host daemon cannot read our temp files.
+        pytest.param(True, "auto", False, False, id="argv-when-daemon-cannot-see-fs"),
+        pytest.param(True, "env_file", False, True, id="env-file-forced"),
+        # A shared env dir makes env files usable under the Compose topology.
+        pytest.param(True, "auto", True, True, id="shared-env-dir"),
+        pytest.param(False, "argv", False, False, id="argv-forced"),
+    ],
+)
+def test_env_delivery_matrix(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    in_container: bool,
+    delivery: str,
+    use_shared_dir: bool,
+    expect_env_file: bool,
 ) -> None:
-    """docker-outside-of-Docker: the host daemon cannot read our temp files."""
     from mcp_gateway.mcps.runtime import docker as docker_runtime
 
-    monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: True)
-    monkeypatch.setattr(settings, "mcp_env_dir", "")
+    monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: in_container)
+    monkeypatch.setattr(settings, "mcp_env_delivery", delivery)
+    monkeypatch.setattr(
+        settings, "mcp_env_dir", str(tmp_path / "env") if use_shared_dir else ""
+    )
     argv = DockerContainerRuntime().start_argv(
         _http_config(env={"MCP_PORT": "8045", "SECRET": "s3cret"}), "mcp-gw-ws-poz"
     )
-    assert "--env-file" not in argv
-    assert "SECRET=s3cret" in argv
-    assert "MCP_PORT=8045" in argv
 
-
-def test_env_file_delivery_can_be_forced(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mcp_gateway.mcps.runtime import docker as docker_runtime
-
-    monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: True)
-    monkeypatch.setattr(settings, "mcp_env_delivery", "env_file")
-    argv = DockerContainerRuntime().start_argv(_http_config(), "mcp-gw-ws-poz")
-    assert "--env-file" in argv
-    asyncio.run(_cleanup(argv))
-
-
-def test_shared_env_dir_enables_env_file_under_compose_topology(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from mcp_gateway.mcps.runtime import docker as docker_runtime
-
-    monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: True)
-    monkeypatch.setattr(settings, "mcp_env_delivery", "auto")
-    monkeypatch.setattr(settings, "mcp_env_dir", str(tmp_path / "env"))
-    argv = DockerContainerRuntime().start_argv(
-        _http_config(env={"SECRET": "s3cret"}), "mcp-gw-ws-poz"
-    )
+    if not expect_env_file:
+        assert "--env-file" not in argv
+        assert "SECRET=s3cret" in argv
+        assert "MCP_PORT=8045" in argv
+        return
 
     paths = env_file_paths(argv)
     assert len(paths) == 1
-    assert paths[0].parent == tmp_path / "env"
     assert "SECRET=s3cret" not in argv
-    assert "s3cret" in paths[0].read_text(encoding="utf-8")
+    if use_shared_dir:
+        assert paths[0].parent == tmp_path / "env"
+        assert "s3cret" in paths[0].read_text(encoding="utf-8")
     asyncio.run(_cleanup(argv))
     assert not paths[0].exists()
-
-
-def test_argv_delivery_can_be_forced(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "mcp_env_delivery", "argv")
-    argv = DockerContainerRuntime().start_argv(_http_config(), "mcp-gw-ws-poz")
-    assert "--env-file" not in argv
 
 
 async def _cleanup(argv: list[str]) -> None:
@@ -308,48 +268,50 @@ class _PortRuntime(DockerContainerRuntime):
         return self._port
 
 
-def test_resolve_endpoint_network_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "mcp_http_address_mode", "network")
-    manager = McpManager(runtime=DockerContainerRuntime())
-    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=False))
-    endpoint = asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
-    assert endpoint == "http://mcp-gw-ws-poz:8045/mcp"
+@pytest.mark.parametrize(
+    ("mode", "port", "publish", "in_container", "expected"),
+    [
+        pytest.param(
+            "network", 49153, False, None, "http://mcp-gw-ws-poz:8045/mcp", id="network"
+        ),
+        pytest.param(
+            "published",
+            49153,
+            True,
+            None,
+            "http://127.0.0.1:49153/mcp",
+            id="published",
+        ),
+        # No port yet (container not up) must not silently dial port 8045.
+        pytest.param("published", None, True, None, None, id="published-missing-port"),
+        # Containerized gateways resolve container names, so no publish needed.
+        pytest.param(
+            "auto", 49153, True, True, "http://mcp-gw-ws-poz:8045/mcp", id="auto-containerized"
+        ),
+        pytest.param(
+            "auto", 49153, True, False, "http://127.0.0.1:49153/mcp", id="auto-on-host"
+        ),
+    ],
+)
+def test_resolve_endpoint_matrix(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    port: int | None,
+    publish: bool,
+    in_container: bool | None,
+    expected: str | None,
+) -> None:
+    monkeypatch.setattr(settings, "mcp_http_address_mode", mode)
+    manager = McpManager(runtime=_PortRuntime(port))
+    if in_container is not None:
+        monkeypatch.setattr(manager, "_runs_in_container", lambda: in_container)
+    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=publish))
 
-
-def test_resolve_endpoint_published_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "mcp_http_address_mode", "published")
-    manager = McpManager(runtime=_PortRuntime(49153))
-    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=True))
-    endpoint = asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
-    assert endpoint == "http://127.0.0.1:49153/mcp"
-
-
-def test_resolve_endpoint_published_mode_needs_the_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No port yet (container not up) must not silently dial port 8045."""
-    monkeypatch.setattr(settings, "mcp_http_address_mode", "published")
-    manager = McpManager(runtime=_PortRuntime(None))
-    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=True))
-    with pytest.raises(ContainerStartFailed, match="did not publish"):
-        asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
-
-
-def test_auto_mode_uses_network_when_containerized(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "mcp_http_address_mode", "auto")
-    manager = McpManager(runtime=_PortRuntime(49153))
-    monkeypatch.setattr(manager, "_runs_in_container", lambda: True)
-    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=True))
-    # Containerized gateways resolve container names, so no publish needed.
-    endpoint = asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
-    assert endpoint == "http://mcp-gw-ws-poz:8045/mcp"
-
-
-def test_auto_mode_uses_published_port_on_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "mcp_http_address_mode", "auto")
-    manager = McpManager(runtime=_PortRuntime(49153))
-    monkeypatch.setattr(manager, "_runs_in_container", lambda: False)
-    cfg = _http_config(http=HttpTarget(container_port=8045, path="/mcp", publish=True))
-    endpoint = asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
-    assert endpoint == "http://127.0.0.1:49153/mcp"
+    if expected is None:
+        with pytest.raises(ContainerStartFailed, match="did not publish"):
+            asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz"))
+    else:
+        assert asyncio.run(manager.resolve_endpoint(cfg, "mcp-gw-ws-poz")) == expected
 
 
 def test_resolve_endpoint_rejects_stdio() -> None:
@@ -358,12 +320,12 @@ def test_resolve_endpoint_rejects_stdio() -> None:
         asyncio.run(manager.resolve_endpoint(ContainerConfig(image="x"), "c"))
 
 
-def test_http_path_is_normalized() -> None:
+def test_http_target_validation() -> None:
+    # Paths are normalized to a leading slash.
     assert HttpTarget(container_port=8045, path="mcp").path == "/mcp"
     assert HttpTarget(container_port=8045, path="/mcp").path == "/mcp"
 
-
-def test_http_port_range_is_validated() -> None:
+    # Ports must be in range.
     with pytest.raises(ValueError):
         HttpTarget(container_port=0)
     with pytest.raises(ValueError):

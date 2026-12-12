@@ -33,7 +33,7 @@ def _config() -> ContainerConfig:
     return ContainerConfig(image="echo", env={"MCP_SECRET": "do-not-duplicate"})
 
 
-async def test_concurrent_launches_clean_only_their_own_secret_file(
+async def test_sibling_launch_env_file_survives_cleanup(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = tmp_path / "first.env"

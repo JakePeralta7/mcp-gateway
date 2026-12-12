@@ -10,36 +10,6 @@ from fastapi.testclient import TestClient
 from tests.e2e.conftest import ADMIN_PASS, ADMIN_USER, bootstrap_and_login
 
 
-def test_bootstrap_creates_first_admin(client: TestClient) -> None:
-    resp = client.get("/api/admin/bootstrap-status")
-    assert resp.status_code == 200
-    assert resp.json()["needs_bootstrap"] is True
-
-    resp = client.post(
-        "/api/admin/bootstrap",
-        json={"username": ADMIN_USER, "password": ADMIN_PASS},
-    )
-    assert resp.status_code == 201
-    data = resp.json()
-    assert data["username"] == ADMIN_USER
-
-
-def test_second_bootstrap_returns_409(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    resp = client.post(
-        "/api/admin/bootstrap",
-        json={"username": "other", "password": "password123"},
-    )
-    assert resp.status_code == 409
-
-
-def test_login_correct_credentials(client: TestClient) -> None:
-    bootstrap_and_login(client)
-    resp = client.get("/api/me")
-    assert resp.status_code == 200
-    assert resp.json()["username"] == ADMIN_USER
-
-
 def test_login_wrong_password(client: TestClient) -> None:
     client.post(
         "/api/admin/bootstrap",
@@ -66,6 +36,10 @@ def test_me_without_session_returns_401(client: TestClient) -> None:
 
 def test_logout_invalidates_session(client: TestClient) -> None:
     bootstrap_and_login(client)
+    resp = client.get("/api/me")
+    assert resp.status_code == 200
+    assert resp.json()["username"] == ADMIN_USER
+
     resp = client.post("/api/auth/logout")
     assert resp.status_code == 204
 
