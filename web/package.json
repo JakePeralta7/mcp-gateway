@@ -11,6 +11,8 @@
     "typecheck": "tsc -b --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "check:api": "node scripts/check-api.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:icons": "node scripts/check-icons.mjs",
@@ -43,13 +45,17 @@
     "@biomejs/biome": "^2.6.10",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "4.3.5",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "jsdom": "^31.2.0",
     "tailwindcss": "4.3.5",
     "tw-animate-css": "^1.4.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
