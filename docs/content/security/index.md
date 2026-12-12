@@ -15,14 +15,24 @@ order: 13
   rejected outright when `public_base_url` uses `https://` while
   `session_cookie_secure` is `false`.
 - The first login bootstraps the admin user; the bootstrap and login endpoints
-  are rate-limited to 5 requests per 60 seconds per client.
+  (plus `/oauth/register` and `/oauth/token`) are rate-limited to 5 requests
+  per 60 seconds per client. Counts live in Postgres (`rate_limit_counters`),
+  so the limit is shared across replicas and survives restarts.
 
 ## RBAC
 
 - Workspaces contain MCPs, agents, policies, and memberships.
 - Policies grant `(mcp_id, tool_name)` permissions to agents.
 - `tools/list` is filtered per agent and `tools/call` is enforced server-side.
-- Grant caches are invalidated when roles, policies, or agents change.
+- Grant caches are invalidated when roles, policies, or agents change — locally
+  and on every other replica via Postgres `NOTIFY`
+  (`mcp_gateway_policy_grants`). The cache TTL (`rbac_cache_ttl`, default 30s)
+  is only a backstop if a notification is missed.
+- Per-agent quotas: `agent_tool_calls_per_minute` (default 0 = unlimited)
+  caps each agent's permitted tool calls per minute, counted in the same
+  Postgres counters. The check runs after RBAC/IP resolution and before
+  HITL/cache; over-limit calls are denied and audited as `tool_call_denied`
+  with reason `quota_exceeded`.
 
 Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 
@@ -33,7 +43,7 @@ Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 | Trace ID | Attaches a request trace ID for logs and audits |
 | Transport security | Enforces HTTPS/header policy in production |
 | Request size limit | Rejects bodies over `max_request_size_mb` |
-| Rate limit | Throttles login, bootstrap, `/oauth/register` and `/oauth/token` |
+| Rate limit | Throttles login, bootstrap, `/oauth/register` and `/oauth/token` (Postgres-backed, shared across replicas) |
 | Metrics | Counts requests/latency with bounded labels (no body/PII) |
 
 Order, rate-limit rules, and metrics exclusions are declared in

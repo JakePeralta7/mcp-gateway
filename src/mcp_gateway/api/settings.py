@@ -39,7 +39,7 @@ class SettingIn(BaseModel):
 
 # Keys are kept for backwards compatibility with the original settings page.
 RUNTIME_SETTINGS: dict[str, tuple[str, str]] = {
-    "rbac_cache_ttl": ("Grant cache TTL in seconds", "300"),
+    "rbac_cache_ttl": ("Grant cache TTL in seconds", "30"),
     "db_retry_max_attempts": ("Max retry attempts for transient DB errors", "3"),
     "db_retry_base_delay_ms": ("Base DB retry backoff in milliseconds", "100"),
     "db_retry_max_delay_ms": ("Maximum DB retry backoff in milliseconds", "5000"),

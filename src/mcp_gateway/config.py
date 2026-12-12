@@ -350,7 +350,10 @@ class Settings(BaseSettings):
     # legacy Settings overlay. Declaring them here makes registry/Settings parity
     # checkable and removes the silent hasattr() skip in ConfigStore.
     setup_completed: bool = False
-    rbac_cache_ttl: int = 300
+    rbac_cache_ttl: int = 30
+    # Per-agent tool-call quota (0 = unlimited); enforced in the gatekeeper
+    # against the shared Postgres counters, hot-reloadable via ConfigStore.
+    agent_tool_calls_per_minute: int = 0
     db_retry_max_attempts: int = 3
     db_retry_base_delay_ms: int = 100
     db_retry_max_delay_ms: int = 5000

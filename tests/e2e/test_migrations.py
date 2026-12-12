@@ -559,6 +559,70 @@ def test_upgrade_preserves_data_0001_to_head(fresh_db) -> None:
     assert after["app_secrets"][0]["ciphertext"] == "encrypted-preserve"
 
 
+def _downgrade(sync_conn, target: str = "0001") -> None:
+    from alembic import command
+
+    cfg = alembic_config()
+    cfg.attributes["connection"] = sync_conn
+    command.downgrade(cfg, target)
+
+
+def test_rate_limit_counters_migration_round_trip(fresh_db) -> None:
+    """0002 creates rate_limit_counters, round-trips a row, and downgrades cleanly.
+
+    The preservation fixture above stays untouched on purpose: its snapshot
+    enumerates seeded tables explicitly, so the new (empty at upgrade time)
+    counter table needs no fixture change — this test covers 0002 directly.
+    """
+
+    async def run() -> tuple[int, int, int]:
+        await _drop_schema()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        assert db_session.session_factory is not None
+        async with db_session.session_factory() as db:
+            db.add(
+                models.RateLimitCounter(
+                    scope="agent_tool_calls",
+                    key="42",
+                    window_start=1765500000,
+                    count=3,
+                    expires_at=datetime(2030, 1, 1, tzinfo=UTC),
+                )
+            )
+            await db.commit()
+        async with db_session.session_factory() as db:
+            row = await db.get(models.RateLimitCounter, ("agent_tool_calls", "42", 1765500000))
+            assert row is not None
+            inserted_count = row.count
+        async with _eng().connect() as conn:
+            await conn.run_sync(_downgrade, "0001")
+            tables_at_0001 = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename = 'rate_limit_counters'"
+                    )
+                )
+            ).scalar_one()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+            tables_at_head = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename = 'rate_limit_counters'"
+                    )
+                )
+            ).scalar_one()
+            rows_at_head = (
+                await conn.execute(text("SELECT count(*) FROM rate_limit_counters"))
+            ).scalar_one()
+        return int(inserted_count), int(tables_at_0001), int(tables_at_head) + int(rows_at_head)
+
+    assert asyncio.run(run()) == (3, 0, 1)
+
+
 def test_all_enum_labels_usable_after_empty_to_head(fresh_db) -> None:
     """Every native-enum label exists post-migration and round-trips via ORM.
 

@@ -105,7 +105,9 @@ def resolve_middleware_class(class_path: str) -> type[Any]:
     return getattr(import_module(module_name), attr)
 
 
-def apply_middlewares(app: FastAPI, *, max_request_size_bytes: int) -> None:
+def apply_middlewares(
+    app: FastAPI, *, max_request_size_bytes: int, db_factory: Any = None
+) -> None:
     """Add every registered middleware in Starlette's reversed wrap order."""
     validate_rate_limit_policy()
     kwargs_by_name: dict[str, dict[str, Any]] = {
@@ -115,6 +117,8 @@ def apply_middlewares(app: FastAPI, *, max_request_size_bytes: int) -> None:
         middleware_class = resolve_middleware_class(spec.class_path)
         if spec.name == "rate_limit":
             for config in rate_limit_configs():
-                app.add_middleware(cast(Any, middleware_class), **config)
+                app.add_middleware(
+                    cast(Any, middleware_class), db_factory=db_factory, **config
+                )
             continue
         app.add_middleware(cast(Any, middleware_class), **kwargs_by_name.get(spec.name, {}))

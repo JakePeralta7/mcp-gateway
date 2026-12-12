@@ -23,6 +23,10 @@ class ProxySettings:
     tool_search_always_visible: str = ""
     tool_search_result_format: str = "json"
     hitl_timeout_seconds: float = 300.0
+    # Startup snapshot fallback for the per-agent quota; at runtime the
+    # gatekeeper prefers the hot-reloaded DB value when the config store is
+    # loaded (the key is restart_required=False).
+    agent_tool_calls_per_minute: int = 0
 
 
 def resolve_proxy_settings(base: ProxySettings | None, **legacy: Any) -> ProxySettings:

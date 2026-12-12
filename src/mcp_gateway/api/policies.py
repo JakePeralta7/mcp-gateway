@@ -19,7 +19,10 @@ from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import details, record_audit
-from mcp_gateway.proxy.rbac import invalidate_grant_cache_for_agents
+from mcp_gateway.proxy.rbac import (
+    invalidate_grant_cache_for_agents,
+    notify_grant_cache_invalidated,
+)
 from mcp_gateway.security.ssrf import check_webhook_url
 
 router = APIRouter(
@@ -193,8 +196,11 @@ async def create_policy(
             permissions=_permissions_payload(policy),
         ),
     )
-    # Invalidate grant cache for all agents with this policy (post-commit).
-    await invalidate_grant_cache_for_agents([a.id for a in policy.agents])
+    # Invalidate grant cache for all agents with this policy (post-commit),
+    # locally and on every other replica via NOTIFY.
+    agent_ids = [a.id for a in policy.agents]
+    await invalidate_grant_cache_for_agents(agent_ids)
+    await notify_grant_cache_invalidated(db, agent_ids)
     mcps = await load_mcps(db, policy.workspace_id)
     return policy_out(policy, mcps)
 
@@ -267,6 +273,7 @@ async def update_policy(
     # from the policy would otherwise keep their old grants until the TTL (M1).
     new_agent_ids = {a.id for a in policy.agents}
     await invalidate_grant_cache_for_agents(previous_agent_ids | new_agent_ids)
+    await notify_grant_cache_invalidated(db, previous_agent_ids | new_agent_ids)
     return policy_out(policy, await load_mcps(db, policy.workspace_id))
 
 
@@ -300,8 +307,11 @@ async def update_permissions(
             permissions=_permissions_payload(policy),
         ),
     )
-    # Invalidate grant cache for all agents with this policy (post-commit).
-    await invalidate_grant_cache_for_agents([a.id for a in policy.agents])
+    # Invalidate grant cache for all agents with this policy (post-commit),
+    # locally and on every other replica via NOTIFY.
+    permission_agent_ids = [a.id for a in policy.agents]
+    await invalidate_grant_cache_for_agents(permission_agent_ids)
+    await notify_grant_cache_invalidated(db, permission_agent_ids)
     return policy_out(policy, await load_mcps(db, policy.workspace_id))
 
 
@@ -321,6 +331,7 @@ async def delete_policy(
     await db.delete(policy)
     await db.commit()
     await invalidate_grant_cache_for_agents(agent_ids)
+    await notify_grant_cache_invalidated(db, agent_ids)
 
     await record_audit(
         operation="policy_deleted",

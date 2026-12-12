@@ -5,11 +5,13 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Table,
@@ -704,6 +706,29 @@ class ConfigState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class RateLimitCounter(Base):
+    """Postgres-backed fixed-window rate-limit counters (shared across replicas).
+
+    One row per (scope, key, window_start): ``scope`` names the policy (an auth
+    endpoint path, or ``agent_tool_calls``), ``key`` is the client IP or the
+    agent's DB id as a string, and ``window_start`` is the aligned window epoch
+    in seconds. Increments are a single atomic upsert, so every replica counts
+    against the same budget and counters survive restarts. ``expires_at`` marks
+    the end of the window; expired rows are deleted opportunistically on upsert.
+    """
+
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (
+        Index("ix_rate_limit_counters_scope_expires_at", "scope", "expires_at"),
+    )
+
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    window_start: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TrustedCA(Base):

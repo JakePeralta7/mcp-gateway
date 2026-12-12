@@ -169,6 +169,7 @@ export const AUDIT_REASON_LABELS: Record<string, string> = {
   no_permission: "no permission",
   mcp_unavailable: "MCP not connected",
   unauthenticated: "unauthenticated",
+  quota_exceeded: "quota exceeded",
   invalid_credentials: "invalid credentials",
   exception: "spawn exception",
 };

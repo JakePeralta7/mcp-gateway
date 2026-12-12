@@ -46,6 +46,7 @@ from mcp_gateway.proxy.approval_notifier import notifier
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gateway_server import build_gateway_server
 from mcp_gateway.proxy.http_transport import AgentAuthMiddleware
+from mcp_gateway.proxy.rbac import grant_notifier
 from mcp_gateway.proxy.settings import ProxySettings
 from mcp_gateway.runtime_identity import REPLICA_ID
 from mcp_gateway.skills.catalog_store import (
@@ -136,6 +137,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         tool_search_always_visible=settings.tool_search_always_visible,
         tool_search_result_format=settings.tool_search_result_format,
         hitl_timeout_seconds=settings.hitl_timeout_seconds,
+        agent_tool_calls_per_minute=settings.agent_tool_calls_per_minute,
     )
     gateway_server = build_gateway_server(
         manager, session_factory, cache=tool_cache, settings=proxy_settings
@@ -298,6 +300,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         for resource_notifier in resource_notifiers.values():
             await resource_notifier.start(engine)
         await notifier.start(engine)
+        await grant_notifier.start(engine)
 
         # Initialise ClickHouse audit writer (fail-open: app starts even if CH is down).
         import tempfile
@@ -369,6 +372,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             for resource_notifier in resource_notifiers.values():
                 await resource_notifier.stop()
             await notifier.stop()
+            await grant_notifier.stop()
 
     # Swagger/ReDoc are moved off /docs, which now serves the project docs.
     app = FastAPI(
@@ -383,7 +387,12 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     app.state.jwt_validator = jwt_validator
 
     # Security middleware: order, rate limits, and exclusions come from the registry.
-    apply_middlewares(app, max_request_size_bytes=settings.max_request_size_mb * 1024 * 1024)
+    # The rate limiter counts in Postgres via this app's session factory.
+    apply_middlewares(
+        app,
+        max_request_size_bytes=settings.max_request_size_mb * 1024 * 1024,
+        db_factory=session_factory,
+    )
 
     # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
     # Using FastMCP's built-in http_app() with Streamable HTTP transport.

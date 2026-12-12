@@ -19,7 +19,11 @@ from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from mcp_gateway.db.models import Agent, Policy, Workspace
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import details, record_audit
-from mcp_gateway.proxy.rbac import invalidate_grant_cache, resolve_grant
+from mcp_gateway.proxy.rbac import (
+    invalidate_grant_cache,
+    notify_grant_cache_invalidated,
+    resolve_grant,
+)
 
 router = APIRouter(
     prefix="/api/admin/agents", tags=["admin-agents"], dependencies=[Depends(require_admin)]
@@ -114,8 +118,9 @@ async def create_agent(
         auth_type=loaded_agent.auth_type,
         ),
     )
-    # Invalidate grant cache for the new agent
+    # Invalidate grant cache for the new agent (locally + cross-replica NOTIFY)
     await invalidate_grant_cache(loaded_agent.id)
+    await notify_grant_cache_invalidated(db, [loaded_agent.id])
     out = _agent_out(loaded_agent)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
@@ -178,8 +183,9 @@ async def update_agent(
             policy_names=policy_names,
         ),
     )
-    # Invalidate grant cache for the updated agent
+    # Invalidate grant cache for the updated agent (locally + cross-replica NOTIFY)
     await invalidate_grant_cache(agent.id)
+    await notify_grant_cache_invalidated(db, [agent.id])
     return _agent_out(agent)
 
 
@@ -197,8 +203,9 @@ async def delete_agent(
     workspace_id = agent.workspace_id
     await db.delete(agent)
     await db.commit()
-    # Invalidate grant cache for the deleted agent
+    # Invalidate grant cache for the deleted agent (locally + cross-replica NOTIFY)
     await invalidate_grant_cache(agent_id)
+    await notify_grant_cache_invalidated(db, [agent_id])
 
     await record_audit(
         operation="agent_deleted",

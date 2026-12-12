@@ -43,6 +43,12 @@ from mcp_gateway.proxy.tool_search import (
 )
 from mcp_gateway.proxy.webhook import send_approval_request
 from mcp_gateway.security.approval_tokens import sign_approval_token
+from mcp_gateway.security.rate_limit import (
+    AGENT_TOOL_CALLS_SCOPE,
+    AGENT_TOOL_CALLS_WINDOW_SECONDS,
+    RateLimitDecision,
+    increment_fixed_window,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +160,7 @@ class Gatekeeper:
             cfg.tool_exposure_mode if cfg.tool_exposure_mode in {"full", "search"} else "full"
         )
         self.tool_search_min_tools = max(0, cfg.tool_search_min_tools)
+        self.agent_tool_calls_per_minute = max(0, cfg.agent_tool_calls_per_minute)
         self.tool_search_pinned = {
             name.strip() for name in cfg.tool_search_always_visible.split(",") if name.strip()
         }
@@ -196,6 +203,57 @@ class Gatekeeper:
                         )
                     )
         return agent, tools
+
+    def _agent_tool_calls_per_minute(self) -> int:
+        """Effective per-agent quota, preferring the hot-reloaded DB value.
+
+        The key is ``restart_required=False``: when the config store is loaded
+        its value wins, so a Settings change applies without a restart.
+        Otherwise (direct construction in tests, store not configured yet)
+        fall back to the ProxySettings snapshot.
+        """
+        try:
+            from mcp_gateway.config_store import ConfigStore
+
+            store = ConfigStore.instance()
+        except RuntimeError:
+            return self.agent_tool_calls_per_minute
+        if not store.loaded:
+            return self.agent_tool_calls_per_minute
+        value = store.get_effective(
+            "agent_tool_calls_per_minute", self.agent_tool_calls_per_minute
+        )
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return self.agent_tool_calls_per_minute
+
+    async def _check_agent_quota(self, agent_id: int) -> RateLimitDecision | None:
+        """Record one tool call against the agent's shared quota window.
+
+        Returns ``None`` when the quota is disabled (0 = unlimited) or when
+        the counter store is unavailable (fail-open: the call path already
+        required Postgres to load the agent, so a counter failure here is a
+        transient blip rather than a dead database).
+        """
+        limit = self._agent_tool_calls_per_minute()
+        if limit <= 0:
+            return None
+        try:
+            return await increment_fixed_window(
+                self.db_factory,
+                scope=AGENT_TOOL_CALLS_SCOPE,
+                key=str(agent_id),
+                limit=limit,
+                window_seconds=AGENT_TOOL_CALLS_WINDOW_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - fail open, see docstring
+            logger.warning(
+                "agent quota counter unavailable; allowing tool call",
+                extra={"agent_id": agent_id, "quota_limit_per_minute": limit},
+                exc_info=True,
+            )
+            return None
 
     def _effective_exposure_mode(self, agent: Any) -> str:
         mode = getattr(agent, "tool_exposure_mode", None) or self.default_exposure_mode
@@ -328,6 +386,33 @@ class Gatekeeper:
                     },
                 )
                 return ctx.denied(f"tool not allowed from this IP: {name}", reason="ip_restricted")
+
+            # Per-agent quota: counted in Postgres across all replicas, after
+            # RBAC/IP resolution but before HITL/cache, so every permitted call
+            # (including cache hits and HITL-gated calls) spends budget and an
+            # over-quota call never reaches approval or execution. Unauthorized
+            # attempts above do not consume quota. 0 = unlimited (no DB hit).
+            quota_decision = await self._check_agent_quota(agent.id)
+            if quota_decision is not None and not quota_decision.allowed:
+                logger.warning(
+                    "tool_call_denied",
+                    extra={
+                        "agent_id": principal.agent_id,
+                        "agent_name": principal.agent_name,
+                        "workspace_id": principal.workspace_id,
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "tool": name,
+                        "reason": "quota_exceeded",
+                        "quota_limit_per_minute": quota_decision.limit,
+                        "quota_count": quota_decision.count,
+                    },
+                )
+                return ctx.denied(
+                    "tool call denied: agent tool-call quota exceeded "
+                    f"({quota_decision.limit} calls per minute): {name}",
+                    reason="quota_exceeded",
+                )
 
             # HITL check - grant.requires_hitl() covers wildcard (whole-MCP)
             # permissions: a (mcp_id, "*") hitl entry must match any tool on

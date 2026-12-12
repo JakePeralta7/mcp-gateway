@@ -48,7 +48,8 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "oidc_client_secret": "",
     "tool_cache_ttl_seconds": 3600,
     "tool_cache_max_entries": 10_000,
-    "rbac_cache_ttl": 300,
+    "rbac_cache_ttl": 30,
+    "agent_tool_calls_per_minute": 0,
     "tool_exposure_mode": "full",
     "tool_search_strategy": "bm25",
     "tool_search_max_results": 5,
@@ -457,9 +458,21 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "rbac_cache_ttl",
         "int",
         "tools-discovery",
-        "Grant cache TTL in seconds.",
-        default=300,
+        "Grant cache TTL in seconds. Policy/agent changes invalidate other "
+        "replicas immediately via NOTIFY; this TTL is the backstop if a "
+        "notification is missed.",
+        default=30,
         minimum=1,
+        restart_required=False,
+    ),
+    "agent_tool_calls_per_minute": _spec(
+        "agent_tool_calls_per_minute",
+        "int",
+        "security-approvals",
+        "Maximum tool calls per agent per minute, counted in Postgres across "
+        "all replicas (0 = unlimited). Over-limit calls are denied before "
+        "HITL/cache and audited as tool_call_denied (reason quota_exceeded).",
+        minimum=0,
         restart_required=False,
     ),
     # --- Tool exposure -----------------------------------------------------

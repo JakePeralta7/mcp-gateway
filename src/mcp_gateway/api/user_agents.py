@@ -25,7 +25,7 @@ from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from mcp_gateway.db.models import Agent, Policy, Workspace
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import details, record_audit
-from mcp_gateway.proxy.rbac import invalidate_grant_cache
+from mcp_gateway.proxy.rbac import invalidate_grant_cache, notify_grant_cache_invalidated
 
 router = APIRouter(prefix="/api/user/agents", tags=["user-agents"])
 
@@ -143,6 +143,7 @@ async def create_my_agent(
     db.add(agent)
     await db.commit()
     await invalidate_grant_cache(agent.id)
+    await notify_grant_cache_invalidated(db, [agent.id])
 
     stmt = (
         select(Agent)
@@ -217,6 +218,7 @@ async def update_my_agent(
         agent.policies = await load_policies(db, body.policy_ids, agent.workspace_id)
     await db.commit()
     await invalidate_grant_cache(agent_id)
+    await notify_grant_cache_invalidated(db, [agent_id])
     agent = await _load_agent_for_user(db, agent_id, auth.user.id)
     assert agent is not None
 
@@ -256,6 +258,7 @@ async def delete_my_agent(
     await db.delete(agent)
     await db.commit()
     await invalidate_grant_cache(agent_id)
+    await notify_grant_cache_invalidated(db, [agent_id])
 
     await record_audit(
         operation="agent_deleted",

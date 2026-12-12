@@ -126,6 +126,7 @@ and Podman backends share one `ContainerRuntime` protocol.
 | `allowed_hosts` | local dev hosts | Comma-separated allowed `Host` headers |
 | `trusted_proxies` | `""` | Comma-separated CIDRs for `X-Forwarded-For` |
 | `hitl_timeout_seconds` | `300` | Approval waiting timeout (5 min) |
+| `agent_tool_calls_per_minute` | `0` | Max tool calls per agent per minute across all replicas (0 = unlimited); over-limit calls are denied before HITL/cache and audited (`tool_call_denied`, reason `quota_exceeded`) |
 | `approval_retention_days` | `0` | Days after a decided approval before its stored arguments are purged to `{}` (0 = keep indefinitely); pending approvals are never purged, row metadata is kept |
 | `approval_secret` | *generated* | HMAC key for HITL approve/reject links (write-only) |
 | `webhook_secret` | `""` | HMAC key for outbound HITL webhooks (write-only) |
@@ -134,11 +135,15 @@ Approvers may be served by any replica. Decisions are broadcast over Postgres
 `NOTIFY`; a 1-second fallback poll still runs, so no extra configuration is
 needed for multi-replica deployments.
 
-`POST /api/auth/login` and `POST /api/admin/bootstrap` are limited to **5 requests
-per 60 seconds per client IP**. The limiter is in-process, so the effective limit
-is multiplied by the number of gateway replicas. When running more than one
-replica, terminate TLS and enforce a shared rate limit at the load balancer or
-reverse proxy.
+`POST /api/auth/login`, `POST /api/admin/bootstrap`, `POST /oauth/register`, and
+`POST /oauth/token` are limited to **5 requests per 60 seconds per client IP**.
+The limiter counts in Postgres (`rate_limit_counters`, fixed windows with an
+atomic upsert per hit), so the budget is shared by every replica and survives
+restarts — no external limiter service is needed. Expired windows are deleted
+opportunistically on each hit. The same counters enforce
+`agent_tool_calls_per_minute` per agent. (Deployments that stored an explicit
+`rbac_cache_ttl` before this changed keep their stored value; new installs
+default to 30 seconds.)
 
 ## Settings → Monitoring & audit
 
@@ -190,7 +195,7 @@ recreate.
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
 | `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL) |
 | `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
-| `rbac_cache_ttl` | `300` | Grant cache TTL (legacy settings API compatibility) |
+| `rbac_cache_ttl` | `30` | Grant cache TTL backstop in seconds (policy/agent changes also invalidate other replicas immediately via Postgres `NOTIFY` on channel `mcp_gateway_policy_grants`) |
 | `db_retry_max_attempts` | `3` | Transient DB retry count |
 | `db_retry_base_delay_ms` | `100` | Base retry backoff |
 | `db_retry_max_delay_ms` | `5000` | Maximum retry backoff |

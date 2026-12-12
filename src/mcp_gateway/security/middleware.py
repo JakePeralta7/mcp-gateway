@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import math
-import time
-from collections import OrderedDict
+import logging
 from collections.abc import Callable
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -14,6 +12,9 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp_gateway.security.client_ip import client_ip_from_request
+from mcp_gateway.security.rate_limit import increment_fixed_window
+
+logger = logging.getLogger(__name__)
 
 _BODY_METHODS = ("POST", "PUT", "PATCH")
 
@@ -120,15 +121,19 @@ class RequestSizeLimitMiddleware:
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """In-memory, per-IP rate limiter for authentication endpoints.
+    """Postgres-backed fixed-window rate limiter for authentication endpoints.
 
-    Bounded: at most ``max_tracked_ips`` source IPs are remembered (LRU
-    eviction when full) and expired entries are pruned on access plus a coarse
-    periodic sweep, so many distinct source IPs can no longer grow the table
-    without limit (H5).  Endpoints are matched exactly (no ``startswith``
-    over-matching) and the IP is the trusted-proxy-resolved client IP (H3).
+    Every replica increments the same ``rate_limit_counters`` rows (one per
+    endpoint + client IP + aligned window), so the budget is shared across
+    replicas and survives restarts — there is no per-process in-memory state.
+    Endpoints are matched exactly (no ``startswith`` over-matching) and the IP
+    is the trusted-proxy-resolved client IP (H3). Externally visible behaviour
+    is unchanged: 429 with the same error body and a ``Retry-After`` header
+    (seconds until the current window ends).
 
-    Suitable for a single instance; use a shared store (Redis) in production.
+    Fail-open: if the counter store is unavailable the request proceeds (and
+    the failure is logged), matching the gateway's degraded-boot posture; the
+    auth endpoints themselves still require Postgres to do any work.
     """
 
     def __init__(
@@ -138,26 +143,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         requests_per_window: int = 5,
         window_seconds: int = 60,
         endpoints: list[str] | None = None,
-        max_tracked_ips: int = 10_000,
+        db_factory=None,
     ) -> None:
         super().__init__(app)
         self.requests_per_window = requests_per_window
         self.window_seconds = window_seconds
         self.endpoints = frozenset(endpoints or ["/api/auth/login", "/api/admin/bootstrap"])
-        self.max_tracked_ips = max_tracked_ips
-        # {ip: [(timestamp, endpoint), ...]} ordered LRU (least recently used first)
-        self.request_log: OrderedDict[str, list[tuple[float, str]]] = OrderedDict()
-        self._last_sweep = time.time()
-
-    def _sweep(self, now: float) -> None:
-        self._last_sweep = now
-        dead = [
-            ip
-            for ip, entries in self.request_log.items()
-            if not any(now - ts < self.window_seconds for ts, _ in entries)
-        ]
-        for ip in dead:
-            del self.request_log[ip]
+        self.db_factory = db_factory
 
     async def dispatch(
         self, request: Request, call_next: Callable
@@ -165,26 +157,28 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path not in self.endpoints:
             return await call_next(request)
 
+        if self.db_factory is None:
+            return await call_next(request)
+
         client_ip = client_ip_from_request(request) or "unknown"
         endpoint = request.url.path
-        now = time.time()
+        try:
+            decision = await increment_fixed_window(
+                self.db_factory,
+                scope=endpoint,
+                key=client_ip,
+                limit=self.requests_per_window,
+                window_seconds=self.window_seconds,
+            )
+        except Exception:  # noqa: BLE001 - fail open; endpoints still need the DB
+            logger.warning(
+                "rate-limit counter unavailable; allowing request",
+                extra={"endpoint": endpoint, "client_ip": client_ip},
+                exc_info=True,
+            )
+            return await call_next(request)
 
-        if now - self._last_sweep >= self.window_seconds:
-            self._sweep(now)
-
-        entries = [
-            (ts, ep)
-            for ts, ep in self.request_log.pop(client_ip, [])
-            if now - ts < self.window_seconds
-        ]
-
-        endpoint_requests = sum(1 for _, ep in entries if ep == endpoint)
-        if endpoint_requests >= self.requests_per_window:
-            retry_after = self.window_seconds
-            if entries:
-                oldest = min(ts for ts, _ in entries)
-                retry_after = max(1, math.ceil(self.window_seconds - (now - oldest)))
-                self.request_log[client_ip] = entries
+        if not decision.allowed:
             detail = (
                 f"Too many requests. Maximum {self.requests_per_window} "
                 f"requests per {self.window_seconds} seconds."
@@ -192,12 +186,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 {"error": "rate_limit_exceeded", "detail": detail},
                 status_code=429,
-                headers={"Retry-After": str(retry_after)},
+                headers={"Retry-After": str(decision.retry_after_seconds)},
             )
-
-        entries.append((now, endpoint))
-        self.request_log[client_ip] = entries
-        if len(self.request_log) > self.max_tracked_ips:
-            self.request_log.popitem(last=False)
 
         return await call_next(request)

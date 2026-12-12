@@ -149,7 +149,14 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   Local sockets (`unix://`/`npipe://`) still work bare-metal; `preflight` skips the on-disk check
   for `tcp://`/`http(s)://` endpoints.
 - Security middleware: request-size limit (`max_request_size_mb`) and rate limit on
-  `/api/auth/login` + `/api/admin/bootstrap` (5/60s).
+  `/api/auth/login` + `/api/admin/bootstrap` + `/oauth/register` + `/oauth/token`
+  (5/60s). Auth limits and the per-agent tool quota (`agent_tool_calls_per_minute`,
+  0 = unlimited) share Postgres fixed-window counters (`rate_limit_counters`,
+  alembic `0002`; atomic upsert via `security/rate_limit.py`, opportunistic
+  expiry cleanup on hit) — no per-process limiter state. Grant-cache changes
+  broadcast on `mcp_gateway_policy_grants` NOTIFY (`proxy/rbac.py`
+  `notify_grant_cache_invalidated` + `GrantCacheNotifier` LISTENer);
+  `rbac_cache_ttl` (default 30s) is the backstop when NOTIFY is missed.
 - Admin UI state/a11y: shared `DataTable`/`ResourceCard`/`StatCard` (from the `ui-components`
   submodule via `@ui`) accept `error`/`onRetry`; `Field` auto-wires label/id/`aria-describedby`;
   list and stat surfaces distinguish loading, empty, error, and populated states; tables carry
