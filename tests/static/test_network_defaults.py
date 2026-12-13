@@ -23,6 +23,7 @@ LOCAL_STDIO_KEYS = ("everything", "memory", "sequential-thinking", "time")
 # endpoint) and therefore opt into the gateway network explicitly.
 EGRESS_STDIO_KEYS = (
     "clickhouse",
+    "dispatch",
     "duckduckgo",
     "fetch",
     "forgejo",

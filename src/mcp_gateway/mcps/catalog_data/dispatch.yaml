@@ -1,0 +1,33 @@
+key: dispatch
+name: Dispatch
+description: "Dispatch task boards access: workspaces, projects, boards, statuses, tasks, comments, tags, search, inbox, and saved filters."
+# Digest-pinned local image: no image is published to a registry for
+# Dispatch, so this image is built locally
+# (docker build -t dispatch-mcp:local .) and never pulled.
+# The gateway launches by this ref as-is; with pull_policy "missing" (the
+# default) a locally present image is used without any pull. Rebuild the
+# image and refresh this digest after every dispatch-mcp code change.
+image: dispatch-mcp:local@sha256:0e7e397ebaab7e3f32970d4157d021ed2a7019ed03b91854be094dec4cdcee6b
+# Opts into the gateway network: DISPATCH_URL points at an operator-run
+# Dispatch instance.
+network: mcp-gateway-net
+# stdio is the only transport this image supports; no command override or
+# persistent volume is needed. DISPATCH_READ_ONLY defaults to "true" here
+# (unlike the server's own false default): the gateway-facing preset is
+# read-only unless the operator explicitly opts into write tools.
+env:
+  - name: DISPATCH_URL
+    description: "Dispatch instance base URL reachable from the MCP container (e.g., http://host.docker.internal:8888 — host.docker.internal reaches the host-published Dispatch port; the Dispatch compose default port is 8080, this host publishes 8888 via DISPATCH_PORT)"
+    required: true
+  - name: DISPATCH_API_TOKEN
+    description: "Dispatch API token, sent as a Bearer header (mint one in the Dispatch UI via POST /auth/tokens; use a dedicated token for this server)"
+    required: true
+    secret: true
+  - name: DISPATCH_READ_ONLY
+    description: "true registers read tools only; false additionally registers write tools (destructive tools still require confirm=true)"
+    required: false
+    default: "true"
+  - name: DISPATCH_TIMEOUT
+    description: "HTTP request timeout in seconds"
+    required: false
+    default: "30"
