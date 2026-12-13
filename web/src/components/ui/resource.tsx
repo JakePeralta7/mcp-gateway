@@ -57,6 +57,7 @@ export function DeleteDialog<T extends { id: number }>({
   useEffect(() => setError(null), [target]);
   if (!target) return null;
   const row = target;
+  const resolvedTitle = typeof title === "function" ? title(row) : title;
   return (
     <ConfirmDialog
       open
@@ -66,7 +67,8 @@ export function DeleteDialog<T extends { id: number }>({
           onClose();
         }
       }}
-      title={typeof title === "function" ? title(row) : title}
+      title={resolvedTitle}
+      confirmLabel={typeof resolvedTitle === "string" ? resolvedTitle.replace(/\s*\?$/, "") : "Delete item"}
       description={typeof description === "function" ? description(row) : description}
       error={error ? <ApiErrorView error={error} title="Delete failed" /> : undefined}
       loading={mutation.isPending}
