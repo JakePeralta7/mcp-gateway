@@ -15,13 +15,16 @@ request/response contract.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/admin/bootstrap-status` | `{needs_bootstrap, needs_admin, setup_completed}`; safe unauthenticated routing info |
-| GET | `/api/setup/status` | Admin-only setup state including config revision |
-| POST | `/api/admin/bootstrap` | Atomically create the first admin; returns a session |
-| POST | `/api/setup/complete` | Mark setup complete; requires `expected_revision` |
+| GET | `/api/admin/bootstrap-status` | `{needs_bootstrap, setup_completed, token_required}`; safe unauthenticated routing info (`token_required` is true exactly while `needs_bootstrap`) |
+| GET | `/api/setup/status` | `{needs_admin, setup_completed}`; safe unauthenticated setup state |
+| POST | `/api/admin/bootstrap` | Atomically create the first admin; requires the per-boot `setup_token` (see below); returns a session |
+| POST | `/api/setup/complete` | Mark setup complete; admin-only; requires `expected_revision` |
 
 Bootstrap is atomic: two racing requests cannot both create the first admin.
-Conflicts return `409`.
+Conflicts return `409`. Bootstrap also requires the setup token minted at
+the latest startup while no admin exists (logged once as `setup_token=` in
+the server log; see the getting-started bootstrap guide): a missing, wrong,
+or exhausted token (10-attempt budget) returns `403`.
 
 ## Configuration
 
