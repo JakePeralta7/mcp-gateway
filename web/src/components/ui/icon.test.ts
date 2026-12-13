@@ -54,4 +54,48 @@ describe("prepareSvg", () => {
     expect(output).toContain("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
     expect(output).toContain('width="100%"');
   });
+
+  // Regression: CDATA/comment nodes survived the XML walk verbatim, and the HTML
+  // parser (the real dangerouslySetInnerHTML path) treats them as a breakout
+  // from the SVG context — string checks on the serialized form miss this, so
+  // assert on the re-parsed DOM.
+  it("strips CDATA so the innerHTML reparse cannot break out of the svg (mXSS)", () => {
+    const payload =
+      '<svg xmlns="http://www.w3.org/2000/svg"><span><![CDATA[</span><img src=x onerror="alert(1)">]]></span></svg>';
+
+    const container = document.createElement("div");
+    container.innerHTML = prepareSvg(payload);
+
+    expect(container.querySelector("svg")).not.toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    const withHandlers = Array.from(container.querySelectorAll("*")).filter((el) =>
+      Array.from(el.attributes).some((attr) => attr.name.toLowerCase().startsWith("on")),
+    );
+    expect(withHandlers).toHaveLength(0);
+    // The HTML parser may pop the inert <span> out of the svg; whatever lands
+    // outside it must carry no attributes (no src/onerror/etc.).
+    for (const el of container.querySelectorAll(":scope > :not(svg)")) {
+      expect(el.attributes.length).toBe(0);
+    }
+  });
+
+  it("strips comments so the innerHTML reparse cannot break out of the svg (mXSS)", () => {
+    const payload =
+      '<svg xmlns="http://www.w3.org/2000/svg"><!--><img src=x onerror="alert(1)">--><path d="M0 0h24v24H0z" /></svg>';
+
+    const container = document.createElement("div");
+    container.innerHTML = prepareSvg(payload);
+
+    expect(container.querySelector("svg")).not.toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    const withHandlers = Array.from(container.querySelectorAll("*")).filter((el) =>
+      Array.from(el.attributes).some((attr) => attr.name.toLowerCase().startsWith("on")),
+    );
+    expect(withHandlers).toHaveLength(0);
+    for (const el of container.querySelectorAll(":scope > :not(svg)")) {
+      expect(el.attributes.length).toBe(0);
+    }
+  });
 });

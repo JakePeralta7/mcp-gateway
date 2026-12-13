@@ -86,8 +86,10 @@ function isDangerousUrl(value: string): boolean {
 function sanitizeSvgDocument(doc: Document): void {
   const visit = (node: Node): void => {
     for (const child of Array.from(node.childNodes)) {
-      // Processing instructions (e.g. `xml-stylesheet`) have no place in an icon.
-      if (child.nodeType === 7) {
+      // PIs (7), CDATA sections (4) and comments (8) have no place in an icon;
+      // removing them also closes the XML→HTML reparse mXSS where the serializer
+      // emits them raw and the HTML parser breaks out of the SVG context.
+      if (child.nodeType === 4 || child.nodeType === 7 || child.nodeType === 8) {
         child.remove();
         continue;
       }
