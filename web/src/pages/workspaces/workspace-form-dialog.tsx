@@ -2,9 +2,9 @@ import { Button } from "@ui/ui/Button";
 import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useCreateWorkspace, useUpdateWorkspace } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
 
@@ -17,7 +17,6 @@ export function WorkspaceFormDialog({
   onOpenChange: (open: boolean) => void;
   workspace?: WorkspaceOut;
 }) {
-  const { toast } = useToast();
   const { setWorkspace } = useWorkspace();
   const createWorkspace = useCreateWorkspace();
   const updateWorkspace = useUpdateWorkspace();
@@ -51,14 +50,14 @@ export function WorkspaceFormDialog({
           id: workspace.id,
           body: { name: name.trim(), description },
         });
-        toast("success", "Workspace updated");
+        toast.success("Workspace updated");
       } else {
         const created = await createWorkspace.mutateAsync({
           name: name.trim(),
           description,
         });
         setWorkspace(created.id);
-        toast("success", "Workspace created");
+        toast.success("Workspace created");
       }
       onOpenChange(false);
     } catch (err) {

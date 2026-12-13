@@ -6,9 +6,9 @@ import { Dialog } from "@ui/ui/Dialog";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
+import { toast } from "sonner";
 import { errorDetail } from "../../lib/utils";
 import { DeleteDialog } from "./resource";
-import { useToast } from "./toast";
 
 /** Minimal mutation shape shared by TanStack mutations and local adapters. */
 export interface ResourceMutation<TVars> {
@@ -39,7 +39,8 @@ export interface ResourceFileUpload {
   accept: string;
   ariaLabel: string;
   validate: (content: string) => boolean;
-  invalidToast: { title: string; detail: string };
+  /** Inline validation message shown in the dialog when validate rejects a file (never toasted). */
+  invalidMessage: string;
   /** Return the name to use after a file is selected (empty keeps the typed name). */
   deriveName: (file: File, values: Record<string, string>) => string;
 }
@@ -78,7 +79,7 @@ export interface ResourceManagerDescriptor<T extends { id: number }, TCreate, TD
   };
   remove?: {
     useDelete: () => ResourceMutation<number>;
-    title: ReactNode | ((row: { id: number; name: string }) => ReactNode);
+    title: string | ((row: { id: number; name: string }) => string);
     description: ReactNode | ((row: { id: number; name: string }) => ReactNode);
     successMessage: string;
     target: (row: T) => { id: number; name: string };
@@ -102,7 +103,6 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
 }: {
   descriptor: ResourceManagerDescriptor<T, TCreate, TDetail>;
 }) {
-  const { toast } = useToast();
   const list = descriptor.list.useList();
   const deleteMutation = descriptor.remove?.useDelete();
   const [addOpen, setAddOpen] = useState(false);
@@ -114,7 +114,7 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
     try {
       setViewing(await descriptor.detail.fetch(id));
     } catch (err) {
-      toast("error", descriptor.detail.failureToast, errorDetail(err));
+      toast.error(descriptor.detail.failureToast, { description: errorDetail(err) });
     }
   };
 
@@ -217,12 +217,12 @@ function ResourceCreateDialog<TCreate>({
   refetch: () => Promise<unknown> | unknown;
   onClose: () => void;
 }) {
-  const { toast } = useToast();
   const mutation = spec.useCreate();
   const fileRef = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(spec.fields.map((field) => [field.id, ""])),
   );
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const setValue = (id: string, value: string) =>
     setValues((current) => ({ ...current, [id]: value }));
@@ -232,9 +232,11 @@ function ResourceCreateDialog<TCreate>({
     if (!file || !spec.fileUpload) return;
     const content = await file.text();
     if (!spec.fileUpload.validate(content)) {
-      toast("error", spec.fileUpload.invalidToast.title, spec.fileUpload.invalidToast.detail);
+      // Client-side validation stays inline in the dialog; it is not an action result.
+      setFileError(spec.fileUpload.invalidMessage);
       return;
     }
+    setFileError(null);
     const name = spec.fileUpload.deriveName(file, values);
     setValues((current) => ({ ...current, ...(name ? { name } : {}), content }));
   };
@@ -242,11 +244,11 @@ function ResourceCreateDialog<TCreate>({
   const submit = async () => {
     try {
       await mutation.mutateAsync(spec.toInput(values));
-      toast("success", spec.successToast);
+      toast.success(spec.successToast);
       void refetch();
       onClose();
     } catch (err) {
-      toast("error", spec.failureToast, errorDetail(err));
+      toast.error(spec.failureToast, { description: errorDetail(err) });
     }
   };
 
@@ -287,18 +289,25 @@ function ResourceCreateDialog<TCreate>({
           </Field>
         ))}
         {spec.fileUpload ? (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" type="button" onClick={() => fileRef.current?.click()}>
-              {spec.fileUpload.label}
-            </Button>
-            <Input
-              ref={fileRef}
-              type="file"
-              accept={spec.fileUpload.accept}
-              className="hidden"
-              aria-label={spec.fileUpload.ariaLabel}
-              onChange={(event) => void handleFile(event)}
-            />
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" type="button" onClick={() => fileRef.current?.click()}>
+                {spec.fileUpload.label}
+              </Button>
+              <Input
+                ref={fileRef}
+                type="file"
+                accept={spec.fileUpload.accept}
+                className="hidden"
+                aria-label={spec.fileUpload.ariaLabel}
+                onChange={(event) => void handleFile(event)}
+              />
+            </div>
+            {fileError ? (
+              <p role="alert" className="text-xs text-danger-700">
+                {fileError}
+              </p>
+            ) : null}
           </div>
         ) : null}
         <div className="flex justify-end gap-2">

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
-import { ToastProvider } from "./components/ui/toast";
 import { router } from "./router";
 
 const queryClient = new QueryClient({
@@ -21,9 +21,8 @@ export function App() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          <RouterProvider router={router} />
-        </ToastProvider>
+        <RouterProvider router={router} />
+        <ThemedToaster position="bottom-right" storageKey="mcp-gateway:theme" />
       </QueryClientProvider>
     </ErrorBoundary>
   );

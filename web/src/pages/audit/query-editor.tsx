@@ -22,9 +22,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { getAuditColumns } from "../../api/endpoints";
 import { QUERY_KEYS } from "../../api/query-keys";
-import { useToast } from "../../components/ui/toast";
 import { useIsDark } from "../../lib/theme";
 import { applyTimeBounds, stripLimitOffset, TIME_RANGES, type TimeRangeValue } from "./audit-range";
 import { isDefaultSavedQuery, useSavedQueries } from "./saved-queries";
@@ -46,7 +46,6 @@ export function QueryEditor({
   onPresetChange: (value: TimeRangeValue) => void;
   onPresetOnlyChange: (value: TimeRangeValue) => void;
 }) {
-  const { toast } = useToast();
   const dark = useIsDark();
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -165,7 +164,7 @@ export function QueryEditor({
     saveQuery(name, query);
     setSaveName("");
     setSaveOpen(false);
-    toast("success", "Query saved", name);
+    toast.success("Query saved", { description: name });
   };
 
   const handleSelectSaved = (savedQuery: string) => {
@@ -372,7 +371,7 @@ export function QueryEditor({
                   type="button"
                   onClick={() => insertAtCursor(column.name)}
                   title={`${column.type} — ${column.description}`}
-                  className="focus-ring rounded border border-border-default bg-bg-muted px-2 py-0.5 font-mono text-[11px] text-fg hover:border-border-strong"
+                  className="focus-ring rounded border border-border-default bg-bg-muted px-2 py-0.5 font-mono text-caption text-fg hover:border-border-strong"
                 >
                   {column.name}
                 </button>

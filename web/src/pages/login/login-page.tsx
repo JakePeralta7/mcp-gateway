@@ -2,14 +2,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui/ui/Button";
 import { Field, Input } from "@ui/ui/FormField";
 import { useState } from "react";
+import { toast } from "sonner";
 import { useLogin, useOIDCConfig } from "../../api/hooks";
 import { AuthLayout } from "../../components/layout/auth-layout";
-import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const login = useLogin();
   const oidcConfig = useOIDCConfig();
   const [loginField, setLoginField] = useState("");
@@ -23,7 +22,7 @@ export function LoginPage() {
     setError(null);
     try {
       await login.mutateAsync({ login: loginField.trim(), password });
-      toast("success", "Signed in");
+      toast.success("Signed in");
       navigate({ to: "/" });
     } catch (err) {
       setError(errorDetail(err));

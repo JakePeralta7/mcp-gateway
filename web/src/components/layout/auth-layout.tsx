@@ -3,7 +3,6 @@ import { Card, CardBody } from "@ui/ui/Card";
 import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { type ReactNode, useEffect } from "react";
 import { Icon } from "../ui/icon";
-import { ToastViewport } from "../ui/toast";
 
 export function AuthLayout({
   title,
@@ -41,7 +40,6 @@ export function AuthLayout({
           </Card>
         </main>
       </div>
-      <ToastViewport />
     </div>
   );
 }

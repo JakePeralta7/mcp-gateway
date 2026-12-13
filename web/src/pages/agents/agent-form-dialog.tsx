@@ -3,9 +3,9 @@ import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useAuthRole, useCreateAgent, useUpdateAgent, useUsers } from "../../api/hooks";
 import type { AgentOut } from "../../api/types";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
 
@@ -20,7 +20,6 @@ export function AgentFormDialog({
   agent?: AgentOut;
   onSaved: (apiKey?: string) => void;
 }) {
-  const { toast } = useToast();
   const { workspace } = useWorkspace();
   const createAgent = useCreateAgent();
   const updateAgent = useUpdateAgent();
@@ -74,7 +73,7 @@ export function AgentFormDialog({
             tool_exposure_mode: toolExposure,
           },
         });
-        toast("success", "Agent updated");
+        toast.success("Agent updated");
         onSaved();
       } else {
         const created = await createAgent.mutateAsync({
@@ -85,7 +84,9 @@ export function AgentFormDialog({
           owner_user_id: authType === "oidc" ? (ownerUserId as number) : null,
           tool_exposure_mode: toolExposure,
         });
-        toast("success", "Agent created", "Store the API key — it will not be shown again.");
+        toast.success("Agent created", {
+          description: "Store the API key — it will not be shown again.",
+        });
         onSaved(created.api_key);
       }
       onOpenChange(false);

@@ -1,9 +1,11 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { AppLayout } from "@ui/layout/AppLayout";
 import type { NavFooterLink, NavItem, NavSubItem } from "@ui/layout/Nav";
+import { Button } from "@ui/ui/Button";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
 import { type ComponentType, type ReactNode, useCallback, useEffect } from "react";
+import { toast } from "sonner";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import type { ConfigListOut } from "../../api/types";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
@@ -15,7 +17,6 @@ import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
 import { isWorkspaceScopedPath } from "../../lib/workspace-routes";
 import { Icon } from "../ui/icon";
-import { ToastViewport, useToast } from "../ui/toast";
 import { WorkspaceSelector } from "./workspace-selector";
 
 type NavIconProps = { className?: string; size?: number };
@@ -132,19 +133,18 @@ const FOOTER_LINKS: NavFooterLink[] = [
 
 function useSignOut() {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const logout = useLogout();
 
   return useCallback(async () => {
     try {
       await logout.mutateAsync();
       navigate({ to: "/login" });
-      toast("success", "Signed out");
+      toast.success("Signed out");
     } catch (err) {
       const { message } = formatApiError(err);
-      toast("error", "Could not sign out", message);
+      toast.error("Could not sign out", { description: message });
     }
-  }, [logout, navigate, toast]);
+  }, [logout, navigate]);
 }
 
 /** Workspace switcher and theme toggle; the shared Nav owns user/sign-out. */
@@ -159,15 +159,16 @@ function Header() {
         {isWorkspaceScopedPath(location.pathname) ? <WorkspaceSelector /> : null}
       </div>
       <div className="flex items-center gap-2">
-        <button
+        <Button
+          variant="ghost"
+          size="icon"
           type="button"
           onClick={toggleTheme}
-          className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
           title={dark ? "Switch to light theme" : "Switch to dark theme"}
           aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
         >
-          {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+          {dark ? <Sun size={18} /> : <Moon size={18} />}
+        </Button>
       </div>
     </header>
   );
@@ -205,7 +206,6 @@ export function GatewayAppLayout({ children }: { children: ReactNode }) {
         storageKey="mcp-gateway:sidebar-collapsed"
         footerLinks={FOOTER_LINKS}
         header={<Header />}
-        toaster={<ToastViewport />}
       >
         {children}
       </AppLayout>

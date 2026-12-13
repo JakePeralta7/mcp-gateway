@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import type { ConfigListOut } from "../../api/types";
-import { ToastProvider } from "../../components/ui/toast";
 import { SetupPage } from "./setup-page";
 
 const mocks = vi.hoisted(() => ({
@@ -70,9 +69,7 @@ function renderSetupPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>
-        <SetupPage />
-      </ToastProvider>
+      <SetupPage />
     </QueryClientProvider>,
   );
 }

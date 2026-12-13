@@ -5,15 +5,14 @@ import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
 import { StatCard } from "@ui/ui/StatCard";
 import { Activity, Zap } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
 
 export function CachePage() {
   const { workspace } = useWorkspace();
   const { isAdmin } = useWorkspaceRole(workspace?.id);
-  const { toast } = useToast();
   const cache = useCacheStats(workspace?.id);
   const flush = useFlushCache(workspace?.id);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -21,10 +20,10 @@ export function CachePage() {
   const onFlush = async () => {
     try {
       const res = await flush.mutateAsync();
-      toast("success", "Cache flushed", `${res.cleared} entries flushed`);
+      toast.success("Cache flushed", { description: `${res.cleared} entries flushed` });
       setConfirmOpen(false);
     } catch (err) {
-      toast("error", "Flush failed", errorDetail(err));
+      toast.error("Flush failed", { description: errorDetail(err) });
     }
   };
 

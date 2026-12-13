@@ -8,6 +8,7 @@ import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input, Select } from "@ui/ui/FormField";
 import { Plus, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import {
   useAddGroupMember,
   useCreateGroup,
@@ -20,7 +21,6 @@ import {
 } from "../../api/hooks";
 import type { GroupOut, UserOut } from "../../api/types";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { useToast } from "../../components/ui/toast";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
 export function GroupsPage() {
@@ -92,6 +92,7 @@ export function GroupsPage() {
     >
       <div className="flex flex-col gap-6">
         <ResourceCard
+          density="compact"
           caption="Groups"
           countLabel={groups.isError ? "—" : countLabel(groups.data?.length ?? 0, "group")}
           columns={columns}
@@ -179,7 +180,6 @@ export function GroupsPage() {
 }
 
 function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () => void }) {
-  const { toast } = useToast();
   const members = useGroupMembers(group.id);
   const users = useUsers();
   const addMember = useAddGroupMember();
@@ -211,10 +211,10 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
                 groupId: group.id,
                 body: { user_id: Number(selectedUser), role: selectedRole },
               });
-              toast("success", "Member added");
+              toast.success("Member added");
               setSelectedUser("");
             } catch (err) {
-              toast("error", "Failed to add member", errorDetail(err));
+              toast.error("Failed to add member", { description: errorDetail(err) });
             }
           }}
         >
@@ -293,9 +293,9 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
                           userId: m.user_id,
                           body: { role: e.target.value as "owner" | "member" },
                         });
-                        toast("success", "Role updated");
+                        toast.success("Role updated");
                       } catch (err) {
-                        toast("error", "Failed to update role", errorDetail(err));
+                        toast.error("Failed to update role", { description: errorDetail(err) });
                       }
                     }}
                   >
@@ -309,9 +309,9 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
                     onClick={async () => {
                       try {
                         await removeMember.mutateAsync({ groupId: group.id, userId: m.user_id });
-                        toast("success", "Member removed");
+                        toast.success("Member removed");
                       } catch (err) {
-                        toast("error", "Failed to remove member", errorDetail(err));
+                        toast.error("Failed to remove member", { description: errorDetail(err) });
                       }
                     }}
                   >
@@ -326,6 +326,8 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
           loading={members.isLoading}
           error={members.error}
           onRetry={() => members.refetch()}
+          density="compact"
+          containerClassName="max-h-80 overflow-y-auto"
           caption={`${group.name} members`}
           emptyState={
             <EmptyState title="No members" description="Add users to this group above." />

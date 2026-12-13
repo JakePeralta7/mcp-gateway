@@ -21,6 +21,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { useWorkspaces } from "../../api/hooks";
 import {
   type SkillCatalogEntryIn,
@@ -35,7 +36,6 @@ import {
   useUpdateSkillCatalogEntry,
 } from "../../api/skills";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail, isConflict, isNotFound, truncateMiddle } from "../../lib/utils";
 import { SkillFormDialog } from "./skill-form-dialog";
@@ -75,7 +75,6 @@ function catalogLabel(workspaceId: number | null, names: Map<number, string>): s
 }
 
 export function SkillManager() {
-  const { toast } = useToast();
   const catalog = useSkillCatalog();
   const workspaces = useWorkspaces();
   const { workspace } = useWorkspace();
@@ -132,13 +131,15 @@ export function SkillManager() {
           entry: null,
           revealed: result,
         });
-        toast("success", "Skill created", "Copy the catalog URL before leaving this page.");
+        toast.success("Skill created", {
+          description: "Copy the catalog URL before leaving this page.",
+        });
       } else if (editing && typeof editing !== "string") {
         await update.mutateAsync({ id: editing.id, body, expectedRevision: revision });
         await refreshCatalog();
         setEditing(null);
         setConflictNotice(null);
-        toast("success", "Skill updated");
+        toast.success("Skill updated");
       }
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
@@ -159,11 +160,9 @@ export function SkillManager() {
       setImporting(false);
       setConflictNotice(null);
       setSetupDialog({ label: catalogLabel(scope, workspaceNames), entry: null, revealed: result });
-      toast(
-        "success",
-        "Skill imported",
-        `${body.files.length + 1} files. Copy the catalog URL before leaving this page.`,
-      );
+      toast.success("Skill imported", {
+        description: `${body.files.length + 1} files. Copy the catalog URL before leaving this page.`,
+      });
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
         await recoverFromConflict();
@@ -179,7 +178,7 @@ export function SkillManager() {
     try {
       await remove.mutateAsync({ id: deleting.id, expectedRevision: revision });
       await refreshCatalog();
-      toast("success", "Skill deleted");
+      toast.success("Skill deleted");
       setDeleting(null);
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
@@ -187,7 +186,7 @@ export function SkillManager() {
         setDeleting(null);
         return;
       }
-      toast("error", "Could not delete skill", errorDetail(err));
+      toast.error("Could not delete skill", { description: errorDetail(err) });
     }
   };
 
@@ -204,14 +203,16 @@ export function SkillManager() {
       setRotating(null);
       setConflictNotice(null);
       setSetupDialog({ label, entry, revealed: result });
-      toast("success", "Catalog token rotated", "Update every client config with the new URL.");
+      toast.success("Catalog token rotated", {
+        description: "Update every client config with the new URL.",
+      });
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
         await recoverFromConflict();
         setRotating(null);
         return;
       }
-      toast("error", "Could not rotate catalog token", errorDetail(err));
+      toast.error("Could not rotate catalog token", { description: errorDetail(err) });
     }
   };
 
@@ -329,9 +330,9 @@ export function SkillManager() {
                 try {
                   await reload.mutateAsync();
                   await catalog.refetch();
-                  toast("success", "Skills reloaded");
+                  toast.success("Skills reloaded");
                 } catch (err) {
-                  toast("error", "Reload failed", errorDetail(err));
+                  toast.error("Reload failed", { description: errorDetail(err) });
                 }
               }}
             >

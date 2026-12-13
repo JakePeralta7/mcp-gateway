@@ -10,6 +10,7 @@ import { Field, Input } from "@ui/ui/FormField";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { ApiError } from "../../api/client";
 import {
   QUERY_KEYS,
@@ -24,7 +25,6 @@ import {
 } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import { ConfigField, validateConfigValue } from "../../components/config/config-field";
-import { ToastViewport, useToast } from "../../components/ui/toast";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
 type Step = 0 | 1 | 2;
@@ -104,24 +104,20 @@ function SetupShell({
   }, [title]);
 
   return (
-    <>
-      <FirstRunShell
-        appName="mcp-gateway"
-        title={title}
-        footerMeta={footerMeta}
-        errorRegion={<ErrorSummary errors={errors} documentTitle={title} />}
-      >
-        {children}
-      </FirstRunShell>
-      <ToastViewport />
-    </>
+    <FirstRunShell
+      appName="mcp-gateway"
+      title={title}
+      footerMeta={footerMeta}
+      errorRegion={<ErrorSummary errors={errors} documentTitle={title} />}
+    >
+      {children}
+    </FirstRunShell>
   );
 }
 
 export function SetupPage() {
   const navigate = useNavigate();
   const client = useQueryClient();
-  const { toast } = useToast();
   const [reviewStep, setReviewStep] = useState<Step | null>(null);
   const [revision, setRevision] = useState<number | null>(null);
   const status = useSetupStatus();
@@ -257,7 +253,7 @@ export function SetupPage() {
         password,
         setup_token: tokenRequired ? setupToken.trim() : undefined,
       });
-      toast("success", "Admin account created");
+      toast.success("Admin account created");
       // Bootstrap issues an admin session, so the next step can save config.
       setReviewStep(1);
     } catch (err) {
@@ -357,7 +353,7 @@ export function SetupPage() {
     setFinishErrors([]);
     try {
       await complete.mutateAsync({ expected_revision: revision ?? 0 });
-      toast("success", "Setup complete");
+      toast.success("Setup complete");
       client.invalidateQueries({ queryKey: QUERY_KEYS.setupStatus });
       navigate({ to: "/" });
     } catch (err) {

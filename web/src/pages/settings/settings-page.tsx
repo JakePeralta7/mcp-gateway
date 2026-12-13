@@ -11,6 +11,7 @@ import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
   useClearConfigSecret,
   useConfig,
@@ -24,7 +25,6 @@ import {
   SecretConfigRow,
   validateConfigValue,
 } from "../../components/config/config-field";
-import { useToast } from "../../components/ui/toast";
 import { canonicalSection, formatSectionLabel } from "../../lib/settings-sections";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
@@ -54,7 +54,6 @@ export function SettingsIndexRoute() {
 }
 
 export function SettingsPage() {
-  const { toast } = useToast();
   const config = useConfig();
   const update = useUpdateConfig();
   const clearSecret = useClearConfigSecret();
@@ -176,7 +175,7 @@ export function SettingsPage() {
       setRevision(result.revision);
       setDirty(new Set());
       await config.refetch();
-      toast("success", "Settings saved");
+      toast.success("Settings saved");
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
         await reseedAfterConflict();
@@ -203,9 +202,9 @@ export function SettingsPage() {
               const result = await reload.mutateAsync();
               setRevision(result.revision);
               await config.refetch();
-              toast("success", "Configuration reloaded");
+              toast.success("Configuration reloaded");
             } catch (err) {
-              toast("error", "Reload failed", errorDetail(err));
+              toast.error("Reload failed", { description: errorDetail(err) });
             }
           }}
         >
@@ -309,7 +308,7 @@ export function SettingsPage() {
               setRevision(nextRevision);
               setRotating(null);
               void config.refetch();
-              toast("success", `${rotating.key} updated`);
+              toast.success(`${rotating.key} updated`);
             }}
           />
         ) : null}
@@ -329,7 +328,7 @@ export function SettingsPage() {
                 setRevision(result.revision);
                 setClearing(null);
                 void config.refetch();
-                toast("success", `${clearing.key} cleared`);
+                toast.success(`${clearing.key} cleared`);
               })
               .catch(async (err) => {
                 if (isConflict(err) || isNotFound(err)) {
@@ -339,7 +338,7 @@ export function SettingsPage() {
                   );
                   return;
                 }
-                toast("error", "Failed to clear secret", errorDetail(err));
+                toast.error("Failed to clear secret", { description: errorDetail(err) });
               });
           }}
         />

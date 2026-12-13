@@ -24,6 +24,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   useAuthRole,
   useContainerLogs,
@@ -48,7 +49,6 @@ import {
 import { Icon } from "../../components/ui/icon";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { getMcpIcon } from "../../lib/mcp-icons";
 import { countLabel, errorDetail, formatEpochSec, formatRelative } from "../../lib/utils";
@@ -139,7 +139,6 @@ function healthSummary(mcp: McpOut): { text: string; tone: "danger" | "warn" | "
 }
 
 export function ConfiguredPage() {
-  const { toast } = useToast();
   const { workspace } = useWorkspace();
   const { isAdmin: canManageMcps } = useAuthRole();
   const mcps = useMcps(workspace?.id ?? 0);
@@ -253,9 +252,9 @@ export function ConfiguredPage() {
           enabled,
         },
       });
-      toast("success", `${mcp.name} ${enabled ? "enabled" : "disabled"}`);
+      toast.success(`${mcp.name} ${enabled ? "enabled" : "disabled"}`);
     } catch (err) {
-      toast("error", "Failed to update MCP", errorDetail(err));
+      toast.error("Failed to update MCP", { description: errorDetail(err) });
     } finally {
       setBusyFlag(mcp.id, "toggle", false);
     }
@@ -288,13 +287,13 @@ export function ConfiguredPage() {
           : `Preflight failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
         detail,
       });
-      toast(
-        res.ok ? "success" : "error",
-        `${mcp.name}: ${res.ok ? "preflight OK" : "preflight failed"}`,
-        detail,
-      );
+      if (res.ok) {
+        toast.success(`${mcp.name}: preflight OK`, { description: detail });
+      } else {
+        toast.error(`${mcp.name}: preflight failed`, { description: detail });
+      }
     } catch (err) {
-      toast("error", "Preflight failed", errorDetail(err));
+      toast.error("Preflight failed", { description: errorDetail(err) });
     } finally {
       setBusyFlag(mcp.id, "preflight", false);
     }
@@ -314,13 +313,15 @@ export function ConfiguredPage() {
           : `Test failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
         detail,
       });
-      toast(
-        res.ok ? "success" : "error",
-        `${mcp.name}: ${res.ok ? "connection OK" : "test failed"}`,
-        res.ok ? `${res.tools.length} tools available` : detail,
-      );
+      if (res.ok) {
+        toast.success(`${mcp.name}: connection OK`, {
+          description: `${res.tools.length} tools available`,
+        });
+      } else {
+        toast.error(`${mcp.name}: test failed`, { description: detail });
+      }
     } catch (err) {
-      toast("error", "Test failed", errorDetail(err));
+      toast.error("Test failed", { description: errorDetail(err) });
     } finally {
       setBusyFlag(mcp.id, "test", false);
     }
@@ -336,9 +337,9 @@ export function ConfiguredPage() {
         at: Date.now(),
         summary: `Image pulled: ${res.image}`,
       });
-      toast("success", `${mcp.name}: image pulled`, res.image);
+      toast.success(`${mcp.name}: image pulled`, { description: res.image });
     } catch (err) {
-      toast("error", "Pull failed", errorDetail(err));
+      toast.error("Pull failed", { description: errorDetail(err) });
     } finally {
       setBusyFlag(mcp.id, "pull", false);
     }
@@ -354,9 +355,9 @@ export function ConfiguredPage() {
         at: Date.now(),
         summary: `Reconnect requested (status: ${res.status})`,
       });
-      toast("success", `${mcp.name}: reconnect requested`, `Status: ${res.status}`);
+      toast.success(`${mcp.name}: reconnect requested`, { description: `Status: ${res.status}` });
     } catch (err) {
-      toast("error", "Reconnect failed", errorDetail(err));
+      toast.error("Reconnect failed", { description: errorDetail(err) });
     } finally {
       setBusyFlag(mcp.id, "reconnect", false);
     }
@@ -505,7 +506,7 @@ export function ConfiguredPage() {
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <p className="font-medium text-fg">{p.name}</p>
                 {p.catalog_key ? (
-                  <span className="rounded bg-bg-muted px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
+                  <span className="rounded bg-bg-muted px-1.5 py-0.5 font-mono text-caption text-fg-muted">
                     {p.catalog_key}
                   </span>
                 ) : null}
@@ -517,7 +518,7 @@ export function ConfiguredPage() {
                 </p>
               ) : null}
               {endpoint ? (
-                <p className="truncate font-mono text-[11px] text-fg-faint" title={endpoint}>
+                <p className="truncate font-mono text-caption text-fg-faint" title={endpoint}>
                   {endpoint}
                 </p>
               ) : null}
@@ -553,13 +554,13 @@ export function ConfiguredPage() {
             </div>
             <span className="text-xs text-fg-muted">Phase: {p.phase ?? "—"}</span>
             {p.diagnostic?.code ? (
-              <span className="font-mono text-[11px] text-fg-faint" title={p.diagnostic.code}>
+              <span className="font-mono text-caption text-fg-faint" title={p.diagnostic.code}>
                 {p.diagnostic.code}
               </span>
             ) : null}
             {op ? (
               <span
-                className={op.ok ? "text-[11px] text-fg-muted" : "text-[11px] text-danger-700"}
+                className={op.ok ? "text-caption text-fg-muted" : "text-caption text-danger-700"}
                 title={op.detail ? `${op.summary} — ${op.detail}` : op.summary}
               >
                 {op.summary}
@@ -586,7 +587,7 @@ export function ConfiguredPage() {
             </span>
           ) : null}
           {p.last_attempt_at ? (
-            <span className="text-[11px] text-fg-faint">
+            <span className="text-caption text-fg-faint">
               Last attempt {formatRelative(p.last_attempt_at)}
             </span>
           ) : null}
@@ -847,7 +848,7 @@ export function ConfiguredPage() {
                 {
                   label: "Endpoint",
                   value: endpoint ? (
-                    <span className="font-mono text-[11px]" title={endpoint}>
+                    <span className="font-mono text-caption" title={endpoint}>
                       {endpoint}
                     </span>
                   ) : (

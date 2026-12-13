@@ -98,10 +98,7 @@ export function TrustedCAsPage() {
             accept: ".pem,.crt,.cer",
             ariaLabel: "Upload CA certificate file",
             validate: (content) => content.includes("-----BEGIN CERTIFICATE-----"),
-            invalidToast: {
-              title: "Invalid file",
-              detail: "File does not appear to be a PEM certificate",
-            },
+            invalidMessage: "Invalid file: file does not appear to be a PEM certificate",
             deriveName: (file, values) => values.name || file.name.replace(/\.(pem|crt|cer)$/i, ""),
           },
           toInput: (values) => ({ name: values.name ?? "", content: values.content ?? "" }),

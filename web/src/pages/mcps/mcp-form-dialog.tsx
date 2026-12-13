@@ -5,9 +5,9 @@ import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";
 import type { McpIn, McpOut } from "../../api/types";
-import { useToast } from "../../components/ui/toast";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
 
@@ -30,7 +30,6 @@ export function McpFormDialog({
   initialCatalogKey?: string;
   onSaved: () => void;
 }) {
-  const { toast } = useToast();
   const { workspace } = useWorkspace();
   const catalog = useMcpCatalog();
   const createMcp = useCreateMcp();
@@ -130,10 +129,10 @@ export function McpFormDialog({
     try {
       if (isEdit && mcp) {
         await updateMcp.mutateAsync({ id: mcp.id, body });
-        toast("success", "MCP updated");
+        toast.success("MCP updated");
       } else {
         await createMcp.mutateAsync(body);
-        toast("success", "MCP created");
+        toast.success("MCP created");
       }
       onSaved();
       onOpenChange(false);

@@ -9,14 +9,13 @@ import { Field, Input } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { useDeleteUser, useUpdateUser, useUser, useUsers } from "../../api/hooks";
 import type { UserOut } from "../../api/types";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { useToast } from "../../components/ui/toast";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
 export function UsersPage() {
-  const { toast } = useToast();
   const users = useUsers();
   const deleteUser = useDeleteUser();
   const [editing, setEditing] = useState<UserOut | null>(null);
@@ -78,6 +77,7 @@ export function UsersPage() {
     <PageLayout title="Users" subtitle="Manage OIDC-authenticated users and their access">
       <div className="flex flex-col gap-6">
         <ResourceCard
+          density="compact"
           caption="Users"
           countLabel={
             users.isError
@@ -104,7 +104,7 @@ export function UsersPage() {
             userId={editing.id}
             onClose={() => setEditing(null)}
             onSaved={() => {
-              toast("success", "User updated");
+              toast.success("User updated");
               setEditing(null);
             }}
           />
@@ -132,7 +132,6 @@ function EditUserDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { toast } = useToast();
   const user = useUser(userId);
   const updateUser = useUpdateUser();
   const [enabled, setEnabled] = useState(user.data?.enabled ?? true);
@@ -183,7 +182,7 @@ function EditUserDialog({
             });
             onSaved();
           } catch (err) {
-            toast("error", "Update failed", errorDetail(err));
+            toast.error("Update failed", { description: errorDetail(err) });
           }
         }}
       >

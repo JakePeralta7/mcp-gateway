@@ -4,8 +4,8 @@ import { type Column, DataTable } from "@ui/ui/DataTable";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { errorDetail } from "../../lib/utils";
-import { useToast } from "./toast";
 
 /** Runs an async action with consistent success/error toasts and a pending flag. */
 export function useAsyncAction<A extends unknown[], R>(
@@ -13,23 +13,22 @@ export function useAsyncAction<A extends unknown[], R>(
   success: string | ((...args: A) => string),
   failure = "Action failed",
 ) {
-  const { toast } = useToast();
   const [pending, setPending] = useState(false);
   const run = useCallback(
     async (...args: A): Promise<R | undefined> => {
       setPending(true);
       try {
         const result = await action(...args);
-        toast("success", typeof success === "function" ? success(...args) : success);
+        toast.success(typeof success === "function" ? success(...args) : success);
         return result;
       } catch (err) {
-        toast("error", failure, errorDetail(err));
+        toast.error(failure, { description: errorDetail(err) });
         return undefined;
       } finally {
         setPending(false);
       }
     },
-    [action, failure, success, toast],
+    [action, failure, success],
   );
   return { run, pending };
 }
@@ -47,17 +46,17 @@ export function DeleteDialog<T extends { id: number }>({
   target: T | null;
   onClose: () => void;
   mutation: { mutateAsync: (id: number) => Promise<unknown>; isPending: boolean };
-  title: ReactNode | ((row: T) => ReactNode);
+  title: string | ((row: T) => string);
   description: ReactNode | ((row: T) => ReactNode);
   successMessage?: string;
   onDeleted?: () => void;
 }) {
-  const { toast } = useToast();
   const [error, setError] = useState<unknown>(null);
   useEffect(() => setError(null), [target]);
   if (!target) return null;
   const row = target;
   const resolvedTitle = typeof title === "function" ? title(row) : title;
+  const confirmText = resolvedTitle.replace(/\s*\?$/, "").trim();
   return (
     <ConfirmDialog
       open
@@ -68,19 +67,19 @@ export function DeleteDialog<T extends { id: number }>({
         }
       }}
       title={resolvedTitle}
-      confirmLabel={typeof resolvedTitle === "string" ? resolvedTitle.replace(/\s*\?$/, "") : "Delete item"}
+      confirmLabel={confirmText || "Delete item"}
       description={typeof description === "function" ? description(row) : description}
       error={error ? <ApiErrorView error={error} title="Delete failed" /> : undefined}
       loading={mutation.isPending}
       onConfirm={async () => {
         try {
           await mutation.mutateAsync(row.id);
-          toast("success", successMessage);
+          toast.success(successMessage);
           onDeleted?.();
           onClose();
         } catch (err) {
           setError(err);
-          toast("error", "Delete failed", errorDetail(err));
+          toast.error("Delete failed", { description: errorDetail(err) });
         }
       }}
     />
@@ -103,6 +102,8 @@ export function ResourceCard<T>({
   isRowExpanded,
   renderExpandedRow,
   renderCard,
+  density,
+  containerClassName,
 }: {
   /** Optional; omit when the page H1 already names the resource. */
   title?: string;
@@ -119,6 +120,8 @@ export function ResourceCard<T>({
   isRowExpanded?: (row: T) => boolean;
   renderExpandedRow?: (row: T) => ReactNode;
   renderCard?: (row: T) => ReactNode;
+  density?: "comfortable" | "compact";
+  containerClassName?: string;
 }) {
   return (
     <Card>
@@ -136,6 +139,8 @@ export function ResourceCard<T>({
           isRowExpanded={isRowExpanded}
           renderExpandedRow={renderExpandedRow}
           renderCard={renderCard}
+          density={density}
+          containerClassName={containerClassName}
         />
       </CardBody>
     </Card>

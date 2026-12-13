@@ -8,6 +8,7 @@ import { Field, Select } from "@ui/ui/FormField";
 import { TabItem, TabList, TabPanel, Tabs } from "@ui/ui/Tabs";
 import { Trash2, Users, UsersRound } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import {
   useAddWorkspaceMember,
   useInvitableGroups,
@@ -21,7 +22,6 @@ import {
   useWorkspaceRole,
 } from "../../api/hooks";
 import type { WorkspaceMemberOut, WorkspaceOut } from "../../api/types";
-import { useToast } from "../../components/ui/toast";
 import { errorDetail } from "../../lib/utils";
 
 type Tab = "members" | "groups";
@@ -62,7 +62,6 @@ export function WorkspaceSharingDialog({
 }
 
 function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
-  const { toast } = useToast();
   const members = useWorkspaceMembers(workspace.id);
   const users = useInvitableUsers(workspace.id);
   const { isAdmin, role: myRole } = useWorkspaceRole(workspace.id);
@@ -130,9 +129,9 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
                       userId: m.user_id,
                       body: { role: e.target.value as "owner" | "admin" | "member" },
                     });
-                    toast("success", "Role updated");
+                    toast.success("Role updated");
                   } catch (err) {
-                    toast("error", "Failed to update role", errorDetail(err));
+                    toast.error("Failed to update role", { description: errorDetail(err) });
                   }
                 }}
               >
@@ -154,9 +153,9 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
                       workspaceId: workspace.id,
                       userId: m.user_id,
                     });
-                    toast("success", "Member removed");
+                    toast.success("Member removed");
                   } catch (err) {
-                    toast("error", "Failed to remove member", errorDetail(err));
+                    toast.error("Failed to remove member", { description: errorDetail(err) });
                   }
                 }}
               >
@@ -181,10 +180,10 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
               workspaceId: workspace.id,
               body: { user_id: Number(selectedUser), role: selectedRole },
             });
-            toast("success", "Member added");
+            toast.success("Member added");
             setSelectedUser("");
           } catch (err) {
-            toast("error", "Failed to add member", errorDetail(err));
+            toast.error("Failed to add member", { description: errorDetail(err) });
           }
         }}
       >
@@ -236,6 +235,8 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
         loading={members.isLoading}
         error={members.error}
         onRetry={() => members.refetch()}
+        density="compact"
+        containerClassName="max-h-80 overflow-y-auto"
         caption={`Members of ${workspace.name}`}
         emptyState={
           <EmptyState
@@ -250,7 +251,6 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
 }
 
 function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
-  const { toast } = useToast();
   const groups = useInvitableGroups(workspace.id);
   const shared = useWorkspaceGroups(workspace.id);
   const { isAdmin, role: myRole } = useWorkspaceRole(workspace.id);
@@ -276,10 +276,10 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
               workspaceId: workspace.id,
               body: { group_id: Number(selectedGroup), role: selectedRole },
             });
-            toast("success", "Group shared");
+            toast.success("Group shared");
             setSelectedGroup("");
           } catch (err) {
-            toast("error", "Failed to share group", errorDetail(err));
+            toast.error("Failed to share group", { description: errorDetail(err) });
           }
         }}
       >
@@ -348,9 +348,9 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
                 onClick={async () => {
                   try {
                     await unshare.mutateAsync({ workspaceId: workspace.id, groupId: g.id });
-                    toast("success", "Group unshared");
+                    toast.success("Group unshared");
                   } catch (err) {
-                    toast("error", "Failed to unshare group", errorDetail(err));
+                    toast.error("Failed to unshare group", { description: errorDetail(err) });
                   }
                 }}
               >
@@ -364,6 +364,8 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
         loading={shared.isLoading}
         error={shared.error}
         onRetry={() => shared.refetch()}
+        density="compact"
+        containerClassName="max-h-80 overflow-y-auto"
         caption={`Groups shared with ${workspace.name}`}
         emptyState={
           <EmptyState
