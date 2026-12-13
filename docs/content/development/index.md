@@ -39,6 +39,7 @@ pnpm check:icons:coverage
 pnpm check:resources
 pnpm check:routes
 pnpm check:tokens
+pnpm check:contrast
 pnpm build        # web/dist
 ```
 

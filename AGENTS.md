@@ -25,7 +25,7 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - frontend (in `web/`): `pnpm install`, `pnpm dev` (:5173), `pnpm typecheck`, `pnpm lint`, `pnpm format`, `pnpm test`,
   `pnpm check:api`, `pnpm check:docs`, `pnpm check:icons`,
   `pnpm check:icons:coverage`, `pnpm check:resources`, `pnpm check:routes`,
-  `pnpm check:tokens`, `pnpm build` → `web/dist`
+  `pnpm check:tokens`, `pnpm check:contrast`, `pnpm build` → `web/dist`
 - full stack: `docker compose up -d --build` (UI on host :8001)
 
 ## Tests

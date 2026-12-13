@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "check:api": "node scripts/check-api.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
+    "check:contrast": "node ui-components/scripts/check-contrast.mjs src/accent.css",
     "check:docs": "node scripts/check-docs.mjs",
     "check:icons": "node scripts/check-icons.mjs",
     "check:icons:coverage": "node scripts/check-icons-coverage.mjs",
@@ -41,6 +42,7 @@
     "rehype-highlight": "^7.0.2",
     "rehype-slug": "^6.0.0",
     "remark-gfm": "^4.0.1",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
@@ -53,6 +55,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "axe-core": "^4.14.1",
     "jsdom": "^31.2.0",
     "tailwindcss": "4.3.5",
     "tw-animate-css": "^1.4.0",

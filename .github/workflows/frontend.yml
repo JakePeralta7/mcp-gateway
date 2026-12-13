@@ -41,6 +41,7 @@ jobs:
       - run: pnpm check:resources
       - run: pnpm check:routes
       - run: pnpm check:tokens
+      - run: pnpm check:contrast
 
       # ui-components pins pnpm 11.10.0 (web pins 12.21.0 above). This setup
       # must come after the web steps: pnpm/action-setup puts its pnpm first

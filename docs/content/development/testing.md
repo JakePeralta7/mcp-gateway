@@ -37,6 +37,7 @@ pnpm check:icons:coverage # file/registry/catalog alias symmetry
 pnpm check:resources      # CRUD descriptor or reviewed opt-out
 pnpm check:routes         # route manifest vs router, sidebar, workspace scope
 pnpm check:tokens         # shared UI token usage
+pnpm check:contrast       # accent contrast gate (light + dark)
 pnpm build
 ```
 

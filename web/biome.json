@@ -29,7 +29,12 @@
         "useKeyWithClickEvents": "error",
         "useButtonType": "error",
         "noLabelWithoutControl": "error",
-        "useSemanticElements": "warn"
+        "noSvgWithoutTitle": "error",
+        "noNoninteractiveTabindex": "error",
+        "noNoninteractiveElementToInteractiveRole": "error",
+        "useAriaPropsSupportedByRole": "error",
+        "useFocusableInteractive": "error",
+        "useSemanticElements": "error"
       },
       "security": {
         "noDangerouslySetInnerHtml": "error"
