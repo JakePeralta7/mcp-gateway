@@ -11,6 +11,7 @@ def test_bootstrap_status_starts_unfinished(client: TestClient) -> None:
     status = client.get("/api/admin/bootstrap-status").json()
     assert status["needs_bootstrap"] is True
     assert status["setup_completed"] is False
+    assert status["token_required"] is True
 
     setup = client.get("/api/setup/status").json()
     assert setup["needs_admin"] is True
@@ -18,6 +19,9 @@ def test_bootstrap_status_starts_unfinished(client: TestClient) -> None:
 
 
 def test_bootstrap_is_atomic_and_issues_session(client: TestClient) -> None:
+    from tests.e2e.conftest import seed_setup_token
+
+    token = seed_setup_token()
     results: list[int] = []
     barrier = threading.Barrier(2)
 
@@ -25,7 +29,11 @@ def test_bootstrap_is_atomic_and_issues_session(client: TestClient) -> None:
         barrier.wait()
         resp = client.post(
             "/api/admin/bootstrap",
-            json={"username": username, "password": "strong-password"},
+            json={
+                "username": username,
+                "password": "correct-horse-battery",
+                "setup_token": token,
+            },
         )
         results.append(resp.status_code)
 
@@ -39,6 +47,7 @@ def test_bootstrap_is_atomic_and_issues_session(client: TestClient) -> None:
 
     status = client.get("/api/admin/bootstrap-status").json()
     assert status["needs_bootstrap"] is False
+    assert status["token_required"] is False
     # The successful bootstrap issued a session cookie, so /api/me works.
     assert client.get("/api/me").status_code == 200
 

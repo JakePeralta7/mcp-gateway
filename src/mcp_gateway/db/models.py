@@ -169,6 +169,32 @@ class AdminUser(Base):
     )
 
 
+class SetupState(Base):
+    """Singleton row (id=1) holding the first-admin setup-token state.
+
+    Only the SHA-256 hash of the single-use setup token is stored (never
+    the plaintext). ``attempts`` counts consecutive failed bootstrap token
+    presentations under the global budget; reaching the budget clears
+    ``token_hash`` so the next app start re-mints. A successful first-admin
+    creation (API or operator CLI) also clears both fields, closing the
+    setup path permanently.
+    """
+
+    __tablename__ = "setup_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class AdminSession(Base):
     __tablename__ = "admin_sessions"
 

@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from mcp_gateway.auth.passwords import MIN_ADMIN_PASSWORD_LENGTH, validate_new_admin_password
+
 
 class LoginIn(BaseModel):
     login: str = Field(min_length=1)
@@ -15,7 +17,10 @@ class LoginIn(BaseModel):
 
 class BootstrapIn(BaseModel):
     username: str = Field(min_length=2, max_length=120)
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=MIN_ADMIN_PASSWORD_LENGTH, max_length=200)
+    # None (omitted) is a token rejection (403), not a schema error: the
+    # handler counts missing-token presentations against the attempt budget.
+    setup_token: str | None = None
 
     @field_validator("username")
     @classmethod
@@ -24,10 +29,18 @@ class BootstrapIn(BaseModel):
             raise ValueError("username must not be empty or contain spaces")
         return v.strip()
 
+    @field_validator("password")
+    @classmethod
+    def password_allowed(cls, v: str) -> str:
+        validate_new_admin_password(v)
+        return v
+
 
 class BootstrapStatusOut(BaseModel):
     needs_bootstrap: bool
     setup_completed: bool = False
+    # True iff a setup token is required to bootstrap (needs_bootstrap).
+    token_required: bool = False
 
 
 class AdminUserOut(BaseModel):

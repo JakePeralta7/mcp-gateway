@@ -45,6 +45,8 @@ _EXPLICIT_ACTOR_MODULES = {
     "api/admin_auth.py",
     "api/approvals.py",
     "auth/oidc_auth.py",
+    # Operator CLI first-admin creation audits as the system bootstrap actor.
+    "cli.py",
     "skills/http_catalog.py",
 }
 

@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter, set_writer
+from mcp_gateway.auth.bootstrap import ensure_setup_token_minted
 from mcp_gateway.auth.sessions import purge_expired_sessions
 from mcp_gateway.catalog_registry import CATALOG_DOMAINS
 from mcp_gateway.config import settings
@@ -411,6 +412,15 @@ def build_lifespan(
                 raise RuntimeError("session_factory is not configured")
 
         await start_catalog_stores(active_factory)
+
+        # Mint the DB-backed first-admin setup token when bootstrap is
+        # pending and no live token exists (hash null). This is the only
+        # mint site: the serving preload does not mint, so the plaintext
+        # ``setup_token=`` line is logged exactly once per token, here,
+        # before the server accepts requests. Minting shares the bootstrap
+        # advisory lock, so replicas cannot double-mint.
+        async with active_factory() as db:
+            await ensure_setup_token_minted(db)
 
         resource_reloaders = build_resource_reloaders(
             config_store=store, manager=manager

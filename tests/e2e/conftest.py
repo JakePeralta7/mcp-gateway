@@ -53,7 +53,11 @@ from mcp_gateway.main import create_app
 from mcp_gateway.mcps.runtime import DockerContainerRuntime
 
 ADMIN_USER = "admin"
-ADMIN_PASS = "password123"
+ADMIN_PASS = "correct-horse-battery-staple-42"
+# Known plaintext seeded into setup_state by seed_setup_token() so tests can
+# bootstrap through the real token gate without scraping the minted log line.
+SETUP_TOKEN = "test-setup-token-do-not-use-in-production"
+STRONG_PASSWORD = "correct-horse-battery-staple-42"
 
 
 def _native_enum_types() -> dict[str, Any]:
@@ -226,13 +230,92 @@ def audit_rows_from_clickhouse() -> list[tuple[str, str, str | None]]:
     return [(row[0], row[1], row[2]) for row in result.result_rows]
 
 
+def _run_coroutine(coro_factory) -> object:
+    """Run ``coro_factory()`` to completion from sync or async test code.
+
+    ``asyncio.run`` refuses to nest inside a running loop (async tests call
+    ``bootstrap_and_login``), so offload to a helper thread with its own
+    loop in that case.
+    """
+    import asyncio
+    import threading
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro_factory())
+
+    outcome: dict[str, object] = {}
+
+    def _target() -> None:
+        try:
+            outcome["value"] = asyncio.run(coro_factory())
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller thread
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_target, daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in outcome:
+        raise outcome["error"]  # type: ignore[misc]
+    return outcome.get("value")
+
+
+def seed_setup_token(token: str = SETUP_TOKEN, *, attempts: int = 0) -> str:
+    """Store ``token``'s hash in the setup_state singleton; return the token."""
+    from mcp_gateway.auth.bootstrap import SETUP_STATE_ID, hash_setup_token
+    from mcp_gateway.db.models import SetupState
+    from mcp_gateway.db.session import session_factory
+
+    async def _seed() -> None:
+        assert session_factory is not None
+        async with session_factory() as db:
+            state = await db.get(SetupState, SETUP_STATE_ID)
+            if state is None:
+                db.add(
+                    SetupState(
+                        id=SETUP_STATE_ID,
+                        token_hash=hash_setup_token(token),
+                        attempts=attempts,
+                    )
+                )
+            else:
+                state.token_hash = hash_setup_token(token)
+                state.attempts = attempts
+            await db.commit()
+
+    _run_coroutine(_seed)
+    return token
+
+
+def read_setup_state() -> tuple[str | None, int] | None:
+    """Return ``(token_hash, attempts)`` from setup_state, or None if no row."""
+    from mcp_gateway.auth.bootstrap import SETUP_STATE_ID
+    from mcp_gateway.db.models import SetupState
+    from mcp_gateway.db.session import session_factory
+
+    async def _read() -> tuple[str | None, int] | None:
+        assert session_factory is not None
+        async with session_factory() as db:
+            state = await db.get(SetupState, SETUP_STATE_ID)
+            return None if state is None else (state.token_hash, state.attempts)
+
+    result = _run_coroutine(_read)
+    return result  # type: ignore[return-value]
+
+
 def bootstrap_and_login(
     client: TestClient, username: str = ADMIN_USER, password: str = ADMIN_PASS
 ) -> None:
     status = client.get("/api/admin/bootstrap-status").json()
     if status["needs_bootstrap"]:
         resp = client.post(
-            "/api/admin/bootstrap", json={"username": username, "password": password}
+            "/api/admin/bootstrap",
+            json={
+                "username": username,
+                "password": password,
+                "setup_token": seed_setup_token(),
+            },
         )
         assert resp.status_code == 201, resp.text
     resp = client.post("/api/auth/login", json={"login": username, "password": password})

@@ -7,14 +7,28 @@ import json
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.e2e.conftest import ADMIN_PASS, ADMIN_USER, bootstrap_and_login
+from tests.e2e.conftest import (
+    ADMIN_PASS,
+    ADMIN_USER,
+    bootstrap_and_login,
+    seed_setup_token,
+)
+
+
+def _bootstrap(client: TestClient) -> None:
+    resp = client.post(
+        "/api/admin/bootstrap",
+        json={
+            "username": ADMIN_USER,
+            "password": ADMIN_PASS,
+            "setup_token": seed_setup_token(),
+        },
+    )
+    assert resp.status_code == 201, resp.text
 
 
 def test_login_wrong_password(client: TestClient) -> None:
-    client.post(
-        "/api/admin/bootstrap",
-        json={"username": ADMIN_USER, "password": ADMIN_PASS},
-    )
+    _bootstrap(client)
     resp = client.post(
         "/api/auth/login",
         json={"login": ADMIN_USER, "password": "wrong"},
@@ -23,10 +37,7 @@ def test_login_wrong_password(client: TestClient) -> None:
 
 
 def test_me_without_session_returns_401(client: TestClient) -> None:
-    client.post(
-        "/api/admin/bootstrap",
-        json={"username": ADMIN_USER, "password": ADMIN_PASS},
-    )
+    _bootstrap(client)
     # Bootstrap issues a session so the wizard can immediately save config.
     # Clear it to exercise the anonymous path.
     client.cookies.clear()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.auth import (
@@ -17,8 +17,13 @@ from mcp_gateway.api.schemas.auth import (
     UserUpdateIn,
     UserWorkspaceMembership,
 )
+from mcp_gateway.auth.bootstrap import (
+    AlreadyBootstrappedError,
+    InvalidSetupTokenError,
+    create_first_admin,
+)
 from mcp_gateway.auth.dependencies import AuthenticatedUser, current_user_or_admin, require_admin
-from mcp_gateway.auth.passwords import hash_password, verify_password
+from mcp_gateway.auth.passwords import verify_password
 from mcp_gateway.auth.sessions import (
     create_admin_session,
     revoke_admin_session,
@@ -34,10 +39,10 @@ from mcp_gateway.security.client_ip import client_ip_from_request
 
 router = APIRouter(prefix="/api", tags=["admin-auth"])
 
-# First-admin creation must be atomic: two concurrent /api/admin/bootstrap
-# requests must never both create an admin. A transaction-scoped advisory lock
-# works across every replica without needing a singleton row in Postgres.
-_BOOTSTRAP_LOCK_KEY = 0x4D43505F424F4F54  # "MCP_BOOT" (fits in int64)
+# First-admin creation is delegated to auth.bootstrap.create_first_admin:
+# the claim (and the setup-token mint at startup) run under one shared
+# transaction-scoped advisory lock, so two concurrent bootstrap requests
+# can never both create an admin.
 
 
 def _set_session_cookie(response: Response, raw_token: str) -> None:
@@ -72,7 +77,12 @@ def _setup_completed() -> bool:
 @router.get("/admin/bootstrap-status", response_model=BootstrapStatusOut)
 async def bootstrap_status(db: AsyncSession = Depends(get_session)) -> BootstrapStatusOut:
     count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
-    return BootstrapStatusOut(needs_bootstrap=count == 0, setup_completed=_setup_completed())
+    needs_bootstrap = count == 0
+    return BootstrapStatusOut(
+        needs_bootstrap=needs_bootstrap,
+        setup_completed=_setup_completed(),
+        token_required=needs_bootstrap,
+    )
 
 
 @router.post("/admin/bootstrap", status_code=201)
@@ -82,20 +92,36 @@ async def bootstrap(
     response: Response,
     db: AsyncSession = Depends(get_session),
 ) -> AdminUserOut:
-    # Serialize the check-then-insert across replicas. The lock is released by
-    # the transaction rollback when we raise 409, and by commit on success.
-    async with db.begin():
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": _BOOTSTRAP_LOCK_KEY}
+    # The service owns the advisory-lock claim, the setup-token check and
+    # attempt budget; this handler only maps outcomes to HTTP and audits.
+    try:
+        user = await create_first_admin(
+            db,
+            username=body.username,
+            password=body.password,
+            setup_token=body.setup_token,
         )
-        count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
-        if count > 0:
-            raise HTTPException(status_code=409, detail="already_bootstrapped")
-
-        user = AdminUser(username=body.username, password_hash=hash_password(body.password))
-        db.add(user)
-        await db.flush()
-        await db.refresh(user)
+    except AlreadyBootstrappedError:
+        raise HTTPException(status_code=409, detail="already_bootstrapped") from None
+    except InvalidSetupTokenError as exc:
+        await record_audit(
+            actor_type="system",
+            actor_id=None,
+            operation="admin_bootstrap_failed",
+            status="error",
+            reason="invalid_setup_token",
+            details=details(
+                username=body.username,
+                method="api",
+                attempts=exc.attempts,
+                exhausted=exc.exhausted,
+            ),
+        )
+        raise HTTPException(status_code=403, detail="invalid_setup_token") from None
+    except ValueError as exc:
+        # Password/username policy defense in depth (the schema normally
+        # rejects first with 422).
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
     # Issue a session so the setup wizard can continue as admin without an
     # extra login round-trip.
@@ -111,7 +137,7 @@ async def bootstrap(
         actor_type="system",
         actor_id=None,
         operation="admin_bootstrapped",
-        details=details(username=user.username),
+        details=details(username=user.username, method="api"),
     )
     return AdminUserOut.model_validate(user)
 

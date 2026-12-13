@@ -74,6 +74,9 @@ DATASETS: dict[str, EventSpec] = {
     "admin_bootstrapped": EventSpec(
         "authentication", "authentication", "bootstrap", "admin_user"
     ),
+    "admin_bootstrap_failed": EventSpec(
+        "authentication", "authentication", "bootstrap_failed", "admin_user"
+    ),
     "user_login": EventSpec("authentication", "authentication", "login", "user"),
     "user_login_failed": EventSpec("authentication", "authentication", "login", "user"),
     "user_logout": EventSpec("authentication", "authentication", "logout", "user"),
@@ -207,6 +210,9 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "admin_logout": SummarySpec(kind="login", subject="admin user", verb="logged out"),
     "admin_bootstrapped": SummarySpec(
         kind="login", subject="admin user", verb="bootstrap complete"
+    ),
+    "admin_bootstrap_failed": SummarySpec(
+        kind="login", subject="admin user", verb="failed bootstrap"
     ),
     "user_login": SummarySpec(kind="login", subject="user", verb="logged in"),
     "user_login_failed": SummarySpec(kind="login", subject="user", verb="failed login"),
