@@ -62,14 +62,16 @@ export function AuditPage() {
     [runSqlText, query],
   );
 
-  // Run the seeded query once on mount so results (and field discovery) populate.
+  // Run the seeded query once as soon as the admin SQL editor is available, so
+  // results (and field discovery) populate. The parent layout already spins
+  // while `me` loads, so `isAdmin` is known at mount today; listing the real
+  // deps keeps this correct (and single-shot via `didInit`) if that gate moves.
   const didInit = useRef(false);
   useEffect(() => {
     if (!isAdmin || didInit.current) return;
     didInit.current = true;
     runSqlText(query);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isAdmin, query, runSqlText]);
 
   // Field discovery clicks edit the SQL directly — no separate selection state.
   const handleSelectField = useCallback(

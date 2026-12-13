@@ -138,9 +138,26 @@ export function TimelineSparkline({
           </Bar>
         </BarChart>
       </ResponsiveContainer>
+      {onBucketClick ? (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {buckets.map((bucket) => (
+            <button
+              key={bucket.timestamp}
+              type="button"
+              onClick={() => handleBarClick(bucket)}
+              aria-label={`Filter to events at ${bucket.time}, ${bucket.count} ${
+                bucket.count === 1 ? "event" : "events"
+              }`}
+              className="focus-ring rounded border border-border-default bg-bg-inset px-1.5 py-0.5 text-[11px] text-fg-muted hover:bg-bg-muted hover:text-fg"
+            >
+              {bucket.time} · {bucket.count}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <p className="mt-1 text-center text-xs text-fg-muted">
         {items.length} loaded events
-        {onBucketClick ? " · Click a bar to filter to that interval" : ""}
+        {onBucketClick ? " · Click a bar or use the interval buttons to filter" : ""}
       </p>
     </div>
   );

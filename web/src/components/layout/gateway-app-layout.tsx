@@ -3,7 +3,7 @@ import { AppLayout } from "@ui/layout/AppLayout";
 import type { NavFooterLink, NavItem, NavSubItem } from "@ui/layout/Nav";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
-import { type ReactNode, useCallback, useEffect } from "react";
+import { type ComponentType, type ReactNode, useCallback, useEffect } from "react";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import type { ConfigListOut } from "../../api/types";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
@@ -18,12 +18,29 @@ import { Icon } from "../ui/icon";
 import { ToastViewport, useToast } from "../ui/toast";
 import { WorkspaceSelector } from "./workspace-selector";
 
-function uiIcon(name: UiIconName) {
-  function UiIcon({ className, size = 16 }: { className?: string; size?: number }) {
-    return <Icon name={name} size={size} className={className} />;
-  }
-  return UiIcon;
+type NavIconProps = { className?: string; size?: number };
+
+function UiNavIcon({ name, className, size = 16 }: NavIconProps & { name: UiIconName }) {
+  return <Icon name={name} size={size} className={className} />;
 }
+
+/**
+ * One stable component per first-party UI icon, defined once at module level.
+ * Defining these inside a factory or render would give each call a new
+ * component identity and remount the icon subtree (losing its loaded SVG).
+ */
+const UI_NAV_ICONS: Record<UiIconName, ComponentType<NavIconProps>> = {
+  agent: (props) => <UiNavIcon name="agent" {...props} />,
+  audit: (props) => <UiNavIcon name="audit" {...props} />,
+  cache: (props) => <UiNavIcon name="cache" {...props} />,
+  database: (props) => <UiNavIcon name="database" {...props} />,
+  lock: (props) => <UiNavIcon name="lock" {...props} />,
+  policy: (props) => <UiNavIcon name="policy" {...props} />,
+  server: (props) => <UiNavIcon name="server" {...props} />,
+  shield: (props) => <UiNavIcon name="shield" {...props} />,
+  tool: (props) => <UiNavIcon name="tool" {...props} />,
+  workspace: (props) => <UiNavIcon name="workspace" {...props} />,
+};
 
 interface NavLike {
   path: string;
@@ -49,7 +66,7 @@ function navIconComponent(name: NavIcon | undefined) {
     case "docs":
       return BookOpen;
     default:
-      return uiIcon(name);
+      return UI_NAV_ICONS[name];
   }
 }
 
@@ -75,7 +92,7 @@ function toNavItem(def: NavLike, config: SettingsConfig): NavItem {
   return {
     path: def.path,
     label: def.label,
-    icon: navIconComponent(def.icon) ?? uiIcon("tool"),
+    icon: navIconComponent(def.icon) ?? UI_NAV_ICONS.tool,
     ...(sub.length ? { sub } : {}),
   };
 }

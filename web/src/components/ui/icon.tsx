@@ -41,13 +41,95 @@ function loadSvg(url: string): Promise<string> {
 }
 
 /**
- * Normalize a fetched SVG: sizing is delegated to the wrapper so `size` and any
- * width/height class agree, and the artwork follows `currentColor`.
+ * Elements that must never survive into inline markup: they can execute script,
+ * load external/raster content, animate attributes (including `href`), or inject
+ * page-level styles. No first-party ui/brand icon uses them (checked against
+ * `web/icons`); the multi-color mcp set that uses `<style>` etc. renders via
+ * `<img>`, never through `prepareSvg`.
  */
-function prepareSvg(raw: string): string {
+const DANGEROUS_SVG_ELEMENTS = new Set([
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "base",
+  "embed",
+  "foreignobject",
+  "form",
+  "iframe",
+  "image",
+  "link",
+  "meta",
+  "object",
+  "script",
+  "set",
+  "style",
+]);
+
+function isDangerousUrl(value: string): boolean {
+  // Browsers strip ASCII whitespace/control characters (including tabs/newlines
+  // embedded in the scheme) before resolving a URL, so mirror that first.
+  // `data:` is banned too: the inlined ui/brand icons are pure vector shapes
+  // and never need it. Fragment references (`#gradient`) are preserved.
+  let normalized = "";
+  for (const char of value) {
+    if ((char.codePointAt(0) ?? 0) > 0x20) normalized += char;
+  }
+  normalized = normalized.toLowerCase();
+  return (
+    normalized.startsWith("javascript:") ||
+    normalized.startsWith("vbscript:") ||
+    normalized.startsWith("data:")
+  );
+}
+
+/** Strip script-bearing elements, event handlers and dangerous URLs from a parsed SVG. */
+function sanitizeSvgDocument(doc: Document): void {
+  const visit = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      // Processing instructions (e.g. `xml-stylesheet`) have no place in an icon.
+      if (child.nodeType === 7) {
+        child.remove();
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const element = child as Element;
+      const tag = (element.localName ?? element.nodeName).toLowerCase();
+      if (DANGEROUS_SVG_ELEMENTS.has(tag)) {
+        element.remove();
+        continue;
+      }
+      for (const attr of Array.from(element.attributes)) {
+        const name = attr.name.toLowerCase();
+        const localName = (attr.localName ?? attr.name).toLowerCase();
+        if (
+          name.startsWith("on") ||
+          ((localName === "href" ||
+            localName === "src" ||
+            localName === "action" ||
+            localName === "formaction") &&
+            isDangerousUrl(attr.value)) ||
+          (localName === "style" && /javascript:|expression\s*\(|-moz-binding/i.test(attr.value))
+        ) {
+          element.removeAttribute(attr.name);
+        }
+      }
+      visit(element);
+    }
+  };
+  visit(doc);
+}
+
+/**
+ * Normalize a fetched SVG: strip dangerous content, delegate sizing to the
+ * wrapper so `size` and any width/height class agree, and make the artwork
+ * follow `currentColor`.
+ */
+export function prepareSvg(raw: string): string {
   const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
   const svg = doc.documentElement;
   if (svg.nodeName.toLowerCase() !== "svg") throw new Error("Not an SVG document");
+
+  sanitizeSvgDocument(doc);
 
   svg.setAttribute("width", "100%");
   svg.setAttribute("height", "100%");
@@ -189,6 +271,7 @@ function InlineIcon({
         className,
       )}
       style={{ width: size, height: size, lineHeight: 1, ...style }}
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: `html` is prepareSvg output from the first-party ui/brand icon set only (web/icons), with scripts, event handlers and dangerous URLs stripped before injection
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

@@ -32,7 +32,7 @@
         "useSemanticElements": "warn"
       },
       "security": {
-        "noDangerouslySetInnerHtml": "warn"
+        "noDangerouslySetInnerHtml": "error"
       },
       "correctness": {
         "useExhaustiveDependencies": "warn",
