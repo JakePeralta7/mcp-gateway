@@ -50,11 +50,26 @@ are rejected.
 
 1. Start Postgres (the app runs `alembic upgrade head` on boot).
 2. Open the admin UI. `GET /api/admin/bootstrap-status` reports
-   `needs_bootstrap`; `GET /api/setup/status` reports the wizard state and
-   routes you to `/setup` when no admin exists.
+   `needs_bootstrap` and `token_required` (true exactly while bootstrap is
+   needed); `GET /api/setup/status` reports the wizard state and routes you
+   to `/setup` when no admin exists.
 3. Create the first admin account via `POST /api/admin/bootstrap`. The API
    takes an advisory lock so two simultaneous first-admin attempts cannot both
    succeed, and issues a session so the wizard can continue.
+
+Creating the first admin is gated by a single-use setup token: there is no
+unauthenticated first-admin window. While no admin exists, the server mints a
+token at startup, stores only its hash in Postgres, and logs one
+`setup_token=` line. Retrieve it from the server logs, for example
+`docker compose logs app | grep setup_token=` (bare metal: the process's
+startup output), and paste it into the wizard's **Setup token** field. A
+missing or wrong token is rejected with `403` and counts against a budget of
+10 failed attempts; at 10 the token is invalidated — restart the gateway to
+mint a new one and read the new `setup_token=` line. A successful bootstrap
+(or the CLI below) clears the token permanently. The first-admin password
+must be at least 15 characters and must not be a common or blocklisted
+password (the policy applies to first-admin creation only, not login).
+
 4. Choose authentication/audit settings. Every value is saved to
    `app_config` / `app_secrets`; secret values are never read back.
 5. Click **Finish setup** (`POST /api/setup/complete`). The expected config
@@ -62,7 +77,21 @@ are rejected.
 
 If another admin was created first, the wizard detects the conflict and resumes
 at configuration instead of dead-ending. Refreshing also resumes at the
-server-derived step.
+server-derived step. Deleting users or configuration never reopens setup.
+
+## Recovery: create the first admin from the CLI
+
+If the setup token is lost, or you prefer host-level recovery, an operator
+with shell access to the gateway host can create the first admin directly —
+host access is the authorization, so the command bypasses the setup token:
+
+```bash
+python -m mcp_gateway.cli create-admin --username <name> --password <password>
+```
+
+(Omit the flags to be prompted.) The command refuses when an admin already
+exists, applies the same 15-character password policy, is audit-logged, and
+closes the UI bootstrap path. There is no environment-variable preseeding.
 
 ## Secret handling
 

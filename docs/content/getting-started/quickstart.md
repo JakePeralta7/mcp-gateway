@@ -21,7 +21,9 @@ uv run python -m mcp_gateway.bootstrap --generate  # paste into master_key
 `bootstrap.toml` contains only the Postgres DSN and the master encryption key.
 Everything else — including ClickHouse, OIDC, auth mode and secrets — is
 configured in the admin UI: the first-run wizard creates the admin account
-(signing you in) and then walks through the core settings.
+(signing you in) and then walks through the core settings. Creating that
+first admin requires the single-use setup token printed in the server logs
+at startup (see step 2 below).
 
 For local development you can choose `api_key` mode in
 **Settings → Authentication** instead of configuring OIDC.
@@ -56,7 +58,20 @@ service to report `healthy`.)
 ### 2. Bootstrap the admin user
 
 Open <http://localhost:8001>. You'll be redirected to the bootstrap page.
-Enter a username and password. This creates the first admin user.
+First retrieve the single-use setup token from the server logs:
+
+```bash
+docker compose logs app | grep setup_token=
+```
+
+Paste that `setup_token=` value into the wizard's **Setup token** field,
+then enter a username and a password of at least 15 characters (common or
+blocklisted passwords are rejected). This creates the first admin user and
+signs you in. Wrong tokens count against a budget of 10 attempts; if the
+budget is exhausted, restart the gateway (`docker compose restart app`) to
+mint a new token and read the new log line. As a host-level recovery,
+`python -m mcp_gateway.cli create-admin` creates the first admin without
+the token — see [Bootstrap & first-run setup](bootstrap.md).
 
 ### 3. Configure the deployment in the UI
 

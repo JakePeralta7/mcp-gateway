@@ -17,6 +17,7 @@ export interface SessionUserOut {
 export interface BootstrapStatusOut {
   needs_bootstrap: boolean;
   setup_completed: boolean;
+  token_required: boolean;
 }
 
 export interface SetupStatusOut {

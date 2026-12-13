@@ -65,10 +65,14 @@ export async function completeSetup(body: CompleteSetupIn): Promise<CompleteSetu
   });
 }
 
-export async function bootstrap(username: string, password: string): Promise<AdminUserOut> {
+export async function bootstrap(
+  username: string,
+  password: string,
+  setupToken?: string,
+): Promise<AdminUserOut> {
   return apiFetch("/api/admin/bootstrap", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, setup_token: setupToken }),
   });
 }
 

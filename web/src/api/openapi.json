@@ -530,9 +530,20 @@
         "properties": {
           "password": {
             "maxLength": 200,
-            "minLength": 8,
+            "minLength": 15,
             "title": "Password",
             "type": "string"
+          },
+          "setup_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Token"
           },
           "username": {
             "maxLength": 120,
@@ -557,6 +568,11 @@
           "setup_completed": {
             "default": false,
             "title": "Setup Completed",
+            "type": "boolean"
+          },
+          "token_required": {
+            "default": false,
+            "title": "Token Required",
             "type": "boolean"
           }
         },

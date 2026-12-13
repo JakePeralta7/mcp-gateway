@@ -549,8 +549,8 @@ export function useLogin() {
 export function useBootstrap() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (params: { username: string; password: string }) =>
-      api.bootstrap(params.username, params.password),
+    mutationFn: (params: { username: string; password: string; setup_token?: string }) =>
+      api.bootstrap(params.username, params.password, params.setup_token),
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: QUERY_KEYS.bootstrapStatus }),
