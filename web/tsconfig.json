@@ -22,5 +22,5 @@
       "@ui/*": ["./ui-components/src/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "vite.config.ts", "tooling.d.ts"]
 }
