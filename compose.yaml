@@ -85,7 +85,7 @@ services:
 
   app:
     build: .
-    image: mcp-gateway:latest
+    image: mcp-gateway:local
     # Without a fixed hostname, Compose assigns a new container hash on every
     # recreate and the gateway's audit spool / HA lease identity changes with
     # it, orphaning spool files. Multi-replica deployments must give each
