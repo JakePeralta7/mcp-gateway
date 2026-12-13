@@ -175,7 +175,9 @@ class SetupState(Base):
     Only the SHA-256 hash of the single-use setup token is stored (never
     the plaintext). ``attempts`` counts consecutive failed bootstrap token
     presentations under the global budget; reaching the budget clears
-    ``token_hash`` so the next app start re-mints. A successful first-admin
+    ``token_hash``. Every app start while no admin exists rotates in a
+    fresh token (replacing any live hash and resetting ``attempts``), so
+    a restarted gateway re-mints regardless. A successful first-admin
     creation (API or operator CLI) also clears both fields, closing the
     setup path permanently.
     """

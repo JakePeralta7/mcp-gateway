@@ -191,17 +191,29 @@ def test_attempt_budget_spends_down_at_service_level(fresh_db) -> None:
     assert read_setup_state() == (None, SETUP_TOKEN_MAX_ATTEMPTS + 1)
 
 
-def test_mint_is_idempotent_and_logs_token_once(fresh_db, caplog) -> None:
+def test_mint_rotates_on_every_startup_and_logs_once_per_mint(fresh_db, caplog) -> None:
+    """Per-boot rotation: a second mint replaces the hash, resets attempts,
+    and logs its own plaintext exactly once (previous semantics minted only
+    on a null hash and never re-minted over a live token)."""
     from mcp_gateway.auth.bootstrap import (
+        SETUP_STATE_ID,
         ensure_setup_token_minted,
         hash_setup_token,
     )
+    from mcp_gateway.db.models import SetupState
     from mcp_gateway.db.session import session_factory
 
     async def run() -> tuple[str | None, str | None]:
         assert session_factory is not None
         async with session_factory() as db:
             first = await ensure_setup_token_minted(db)
+        # Simulate failed attempts against the first token before the
+        # simulated restart, so the reset is observable.
+        async with session_factory() as db:
+            state = await db.get(SetupState, SETUP_STATE_ID)
+            assert state is not None
+            state.attempts = 3
+            await db.commit()
         async with session_factory() as db:
             second = await ensure_setup_token_minted(db)
         return first, second
@@ -210,11 +222,52 @@ def test_mint_is_idempotent_and_logs_token_once(fresh_db, caplog) -> None:
         first, second = asyncio.run(run())
 
     assert first is not None and len(first) >= 32
-    assert second is None
+    assert second is not None and len(second) >= 32
+    assert second != first
     token_lines = [r for r in caplog.records if "setup_token=" in r.getMessage()]
-    assert len(token_lines) == 1
+    assert len(token_lines) == 2
     assert f"setup_token={first}" in token_lines[0].getMessage()
-    assert read_setup_state() == (hash_setup_token(first), 0)
+    assert f"setup_token={second}" in token_lines[1].getMessage()
+    # Hash replaced and attempts reset by the rotation.
+    assert read_setup_state() == (hash_setup_token(second), 0)
+
+
+def test_restart_rotation_invalidates_old_token(client: TestClient) -> None:
+    """Mint → mint again (simulated restart): the old token is 403-counted,
+    the new token bootstraps."""
+    from mcp_gateway.auth.bootstrap import (
+        ensure_setup_token_minted,
+        hash_setup_token,
+    )
+    from mcp_gateway.db.session import session_factory
+
+    old_token = seed_setup_token(attempts=0)
+
+    async def _rotate() -> str | None:
+        assert session_factory is not None
+        async with session_factory() as db:
+            return await ensure_setup_token_minted(db)
+
+    new_token = asyncio.run(_rotate())
+    assert new_token is not None and new_token != old_token
+    assert read_setup_state() == (hash_setup_token(new_token), 0)
+
+    # Old (previous-boot) token: rejected and the attempt is counted.
+    resp = client.post(
+        "/api/admin/bootstrap", json=_bootstrap_payload(token=old_token)
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == "invalid_setup_token"
+    state = read_setup_state()
+    assert state is not None
+    assert state == (hash_setup_token(new_token), 1)
+
+    # New (latest-boot) token works and spends the state atomically.
+    resp = client.post(
+        "/api/admin/bootstrap", json=_bootstrap_payload(token=new_token)
+    )
+    assert resp.status_code == 201, resp.text
+    assert read_setup_state() == (None, 0)
 
 
 def test_mint_re_mints_after_exhaustion_and_never_after_admin(fresh_db) -> None:

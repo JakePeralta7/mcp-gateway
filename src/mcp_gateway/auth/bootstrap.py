@@ -12,8 +12,10 @@ semantics exist exactly once:
   its SHA-256 hash in the ``setup_state`` singleton (fast hash is acceptable
   for a high-entropy secret) and verified in constant time;
 * failed presentations increment ``setup_state.attempts`` to a global budget
-  of :data:`SETUP_TOKEN_MAX_ATTEMPTS`; reaching the budget clears the hash
-  so the next startup re-mints. The increment is committed in its own
+  of :data:`SETUP_TOKEN_MAX_ATTEMPTS`; reaching the budget clears the hash.
+  Every startup also rotates the token while bootstrap is pending (see
+  :func:`ensure_setup_token_minted`), so a restart always mints fresh and
+  resets the budget. The increment is committed in its own
   transaction *before* the caller fails the request — raising inside the
   claim transaction would roll the increment back and the budget would
   never spend down. Success clears hash and attempts atomically in the
@@ -38,10 +40,11 @@ from mcp_gateway.db.models import AdminUser, SetupState
 
 logger = logging.getLogger(__name__)
 
-# First-admin mint/claim must be atomic across replicas: two concurrent
-# attempts must never both mint or both create an admin. A
-# transaction-scoped advisory lock serializes both without needing a
-# row lock on a possibly-absent singleton.
+# First-admin mint/claim must be atomic across replicas: concurrent
+# attempts must never interleave a mint with a claim, or both create an
+# admin. A transaction-scoped advisory lock serializes both without
+# needing a row lock on a possibly-absent singleton. (Minting still
+# rotates on every boot — see ensure_setup_token_minted.)
 BOOTSTRAP_LOCK_KEY = 0x4D43505F424F4F54  # "MCP_BOOT" (fits in int64)
 
 SETUP_TOKEN_MAX_ATTEMPTS = 10
@@ -80,15 +83,15 @@ async def _acquire_bootstrap_lock(db: AsyncSession) -> None:
 
 
 async def ensure_setup_token_minted(db: AsyncSession) -> str | None:
-    """Mint a setup token when bootstrap is pending and none is live.
+    """Rotate-mint a fresh setup token on every startup while pending.
 
-    Returns the plaintext token only when this call minted it (the caller
-    has already logged it); returns ``None`` when an admin exists or a
-    token is already live. A live token is never re-minted over on restart
-    — only a null hash mints. That deliberately diverges from per-boot
-    in-memory tokens (e.g. Ampy3): the DB-hashed singleton keeps one valid
-    token across restarts and replicas, so operators do not race a token
-    that changes every boot, and the plaintext is logged exactly once.
+    Returns the plaintext token only when this call minted it (logged
+    below, after commit); returns ``None`` when an admin already exists.
+    While no admin exists every call generates a fresh token, replaces
+    the stored hash, and resets ``attempts`` to 0 — so a token from a
+    previous boot is dead after a restart and the ``setup_token=`` line
+    from the *latest* boot is the authoritative one. Logs from earlier
+    boots must not be reused.
 
     The session must not be in a transaction; this function owns it.
     """
@@ -98,9 +101,12 @@ async def ensure_setup_token_minted(db: AsyncSession) -> str | None:
         count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
         if count > 0:
             return None
+        # Multi-replica caveat: each replica boot rotates the token under
+        # the advisory lock (no further cross-replica coordination), so
+        # the last boot's log line wins and earlier replicas' tokens die.
+        # Single-instance is the supported topology for first-admin
+        # setup; operators must read the token from the newest boot.
         state = await db.get(SetupState, SETUP_STATE_ID)
-        if state is not None and state.token_hash is not None:
-            return None
         minted = generate_setup_token()
         if state is None:
             db.add(

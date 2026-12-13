@@ -67,7 +67,10 @@ docker compose logs app | grep setup_token=
 Paste that `setup_token=` value into the wizard's **Setup token** field,
 then enter a username and a password of at least 15 characters (common or
 blocklisted passwords are rejected). This creates the first admin user and
-signs you in. Wrong tokens count against a budget of 10 attempts; if the
+signs you in. The token rotates on every startup while no admin exists —
+each restart mints a fresh one (resetting the attempt budget) and kills
+tokens from previous boots, so always use the `setup_token=` line from the
+**latest** boot. Wrong tokens count against a budget of 10 attempts; if the
 budget is exhausted, restart the gateway (`docker compose restart app`) to
 mint a new token and read the new log line. As a host-level recovery,
 `python -m mcp_gateway.cli create-admin` creates the first admin without

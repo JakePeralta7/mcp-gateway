@@ -413,12 +413,16 @@ def build_lifespan(
 
         await start_catalog_stores(active_factory)
 
-        # Mint the DB-backed first-admin setup token when bootstrap is
-        # pending and no live token exists (hash null). This is the only
-        # mint site: the serving preload does not mint, so the plaintext
-        # ``setup_token=`` line is logged exactly once per token, here,
-        # before the server accepts requests. Minting shares the bootstrap
-        # advisory lock, so replicas cannot double-mint.
+        # Rotate-mint the DB-backed first-admin setup token on every
+        # startup while bootstrap is pending (no admin exists): each boot
+        # replaces the hash and resets the attempt budget, so tokens from
+        # previous boots are dead and the latest boot's log line wins.
+        # This is the only mint site: the serving preload does not mint,
+        # so the plaintext ``setup_token=`` line is logged exactly once
+        # per boot, here, before the server accepts requests. Minting
+        # shares the bootstrap advisory lock; with multiple replicas each
+        # boot still rotates (last boot wins) — single-instance is the
+        # supported topology for first-admin setup.
         async with active_factory() as db:
             await ensure_setup_token_minted(db)
 

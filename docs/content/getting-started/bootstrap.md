@@ -59,13 +59,17 @@ are rejected.
 
 Creating the first admin is gated by a single-use setup token: there is no
 unauthenticated first-admin window. While no admin exists, the server mints a
-token at startup, stores only its hash in Postgres, and logs one
-`setup_token=` line. Retrieve it from the server logs, for example
-`docker compose logs app | grep setup_token=` (bare metal: the process's
-startup output), and paste it into the wizard's **Setup token** field. A
-missing or wrong token is rejected with `403` and counts against a budget of
-10 failed attempts; at 10 the token is invalidated — restart the gateway to
-mint a new one and read the new `setup_token=` line. A successful bootstrap
+fresh token on **every startup** (per-boot rotation: each restart replaces
+the stored hash and resets the attempt budget), stores only its hash in
+Postgres, and logs one `setup_token=` line. Tokens from previous boots are
+dead after a restart — the `setup_token=` line from the **latest** boot is
+the only authoritative one; do not reuse earlier log lines. Retrieve it from
+the server logs, for example `docker compose logs app | grep setup_token=`
+(bare metal: the process's startup output), and paste it into the wizard's
+**Setup token** field. A missing or wrong token is rejected with `403` and
+counts against a budget of 10 failed attempts; at 10 the token is
+invalidated — restart the gateway to mint a new one and read the new
+`setup_token=` line. A successful bootstrap
 (or the CLI below) clears the token permanently. The first-admin password
 must be at least 15 characters and must not be a common or blocklisted
 password (the policy applies to first-admin creation only, not login).
