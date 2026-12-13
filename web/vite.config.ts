@@ -22,7 +22,11 @@ export default defineConfig({
   ],
   publicDir: false,
   resolve: {
-    dedupe: peerResolve.dedupe,
+    // "sonner" is added host-side: the library PEER_DEDUPE omits it, and the
+    // submodule's own node_modules/sonner would otherwise bundle as a second
+    // copy beside the host's (library Toaster and host toast.* must share one
+    // store). Tracked for an upstream PEER_DEDUPE fix in a later library wave.
+    dedupe: ["sonner", ...peerResolve.dedupe],
     // Merge the peer-dedupe aliases with the host's @ui alias (prefix form, so
     // '@ui/...' subpath imports keep resolving into the submodule source).
     alias: [...peerResolve.alias, { find: "@ui", replacement: uiRoot }],
