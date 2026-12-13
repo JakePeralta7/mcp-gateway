@@ -1,4 +1,5 @@
 import { Badge } from "@ui/ui/Badge";
+import { Button } from "@ui/ui/Button";
 import { Field, Input, Select } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import type { ConfigEntryOut } from "../../api/types";
@@ -151,21 +152,29 @@ export function SecretConfigRow({ entry, onRotate, onClear }: SecretConfigRowPro
         <p className="mt-0.5 text-xs text-fg-muted">{entry.description}</p>
       </div>
       <div className="flex items-center gap-2">
-        <button
+        <Button
+          variant="ghost"
+          size="xs"
           type="button"
-          className="text-sm font-medium text-accent-600 hover:underline"
+          aria-label={
+            entry.configured ? `Rotate secret ${entry.label}` : `Set secret ${entry.label}`
+          }
           onClick={onRotate}
         >
-          {entry.configured ? "Rotate" : "Set"}
-        </button>
+          <span className="text-accent-600 hover:text-accent-700">
+            {entry.configured ? "Rotate" : "Set"}
+          </span>
+        </Button>
         {entry.configured && onClear ? (
-          <button
+          <Button
+            variant="ghost"
+            size="xs"
             type="button"
-            className="text-sm font-medium text-danger-700 hover:underline"
+            aria-label={`Clear secret ${entry.label}`}
             onClick={onClear}
           >
-            Clear
-          </button>
+            <span className="text-danger-700">Clear</span>
+          </Button>
         ) : null}
       </div>
     </div>

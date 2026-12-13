@@ -144,8 +144,9 @@ export function PoliciesPage() {
                         <button
                           key={policy.id}
                           type="button"
+                          aria-label={policy.name}
                           onClick={() => setSelected(policy)}
-                          className={`w-full px-4 py-3 text-left transition-colors hover:bg-bg-muted ${
+                          className={`focus-ring w-full px-4 py-3 text-left transition-colors hover:bg-bg-muted ${
                             selected?.id === policy.id
                               ? "bg-accent-50 border-l-2 border-accent-600"
                               : ""
@@ -261,6 +262,8 @@ export function PoliciesPage() {
                             data={selected.allowed_ips}
                             columns={ipColumns}
                             keyExtractor={(ip) => ip.cidr}
+                            density="compact"
+                            containerClassName="max-h-64 overflow-y-auto"
                             caption={`Allowed IP ranges for ${selected.name}`}
                           />
                         </div>
@@ -284,7 +287,7 @@ export function PoliciesPage() {
                             >
                               {a.name}
                               {!a.enabled && (
-                                <span className="text-[10px] text-fg-muted">(disabled)</span>
+                                <span className="text-caption text-fg-muted">(disabled)</span>
                               )}
                             </span>
                           ))}

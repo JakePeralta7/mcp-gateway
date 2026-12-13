@@ -243,7 +243,8 @@ function FieldSection({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted hover:text-fg"
+        aria-expanded={open}
+        className="focus-ring flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-muted hover:text-fg"
       >
         <span>{meta?.label ?? field}</span>
         {open ? (
@@ -262,7 +263,7 @@ function FieldSection({
                 key={value}
                 type="button"
                 onClick={() => onSelect(field, value)}
-                className="group flex w-full items-center gap-2 px-3 py-1 text-left text-xs transition-colors hover:bg-bg-muted"
+                className="focus-ring group flex w-full items-center gap-2 px-3 py-1 text-left text-xs transition-colors hover:bg-bg-muted"
                 title={`Add ${meta?.label ?? field} = ${value} to the query`}
               >
                 <span
@@ -290,7 +291,8 @@ function FieldSection({
             <button
               type="button"
               onClick={() => setShowAll((v) => !v)}
-              className="w-full px-3 py-1 text-left text-xs text-fg-muted hover:text-fg"
+              aria-expanded={showAll}
+              className="focus-ring w-full px-3 py-1 text-left text-xs text-fg-muted hover:text-fg"
             >
               {showAll ? "Show less" : `${hiddenCount} more…`}
             </button>

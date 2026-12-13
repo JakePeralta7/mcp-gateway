@@ -103,6 +103,7 @@ export function WorkspacesPage() {
     >
       <div className="flex flex-col gap-6">
         <ResourceCard
+          density="compact"
           caption="Workspaces"
           countLabel={
             workspaces.isError ? "—" : countLabel(workspaces.data?.length ?? 0, "workspace")

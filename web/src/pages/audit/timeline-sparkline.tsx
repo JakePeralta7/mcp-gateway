@@ -92,9 +92,8 @@ export function TimelineSparkline({
   const { accent, danger, surface, border, fg, fgMuted, grid } = colors;
 
   return (
-    <div
-      className="rounded-md border border-border-default bg-bg-surface p-3"
-      role="group"
+    <fieldset
+      className="min-w-0 rounded-md border border-border-default bg-bg-surface p-3"
       aria-label={`Event timeline. ${items.length} loaded events across ${buckets.length} intervals, busiest interval has ${busiest} events.`}
     >
       <ResponsiveContainer width="100%" height={50}>
@@ -148,7 +147,7 @@ export function TimelineSparkline({
               aria-label={`Filter to events at ${bucket.time}, ${bucket.count} ${
                 bucket.count === 1 ? "event" : "events"
               }`}
-              className="focus-ring rounded border border-border-default bg-bg-inset px-1.5 py-0.5 text-[11px] text-fg-muted hover:bg-bg-muted hover:text-fg"
+              className="focus-ring rounded border border-border-default bg-bg-inset px-1.5 py-0.5 text-caption text-fg-muted hover:bg-bg-muted hover:text-fg"
             >
               {bucket.time} · {bucket.count}
             </button>
@@ -159,6 +158,6 @@ export function TimelineSparkline({
         {items.length} loaded events
         {onBucketClick ? " · Click a bar or use the interval buttons to filter" : ""}
       </p>
-    </div>
+    </fieldset>
   );
 }

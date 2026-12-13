@@ -1,4 +1,5 @@
 import { Link, useLocation } from "@tanstack/react-router";
+import { Button } from "@ui/ui/Button";
 import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { BookOpen, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
@@ -26,15 +27,16 @@ export function PublicDocsShell({ children }: { children: ReactNode }) {
         </Link>
 
         <div className="flex items-center gap-2">
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
             type="button"
             onClick={toggleTheme}
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
             title={dark ? "Switch to light theme" : "Switch to dark theme"}
             aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
           >
-            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </Button>
           <Link
             to="/login"
             className="focus-ring rounded-md px-3 py-1.5 text-sm font-medium text-accent-600 hover:bg-bg-muted"

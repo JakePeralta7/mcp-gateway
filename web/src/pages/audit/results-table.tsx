@@ -148,7 +148,7 @@ export function ResultsTable({
         </div>
       </CardHeader>
 
-      <CardBody className="overflow-auto p-0">
+      <CardBody className="max-h-160 overflow-auto p-0">
         {error ? (
           <div role="alert" className="flex flex-col items-start gap-2 px-5 py-8">
             <p className="text-sm font-medium text-danger-700">Could not load audit results</p>
@@ -187,7 +187,7 @@ export function ResultsTable({
             <caption className="sr-only">
               Audit log results, currently sorted by {sortKey} {sortDir}ending
             </caption>
-            <thead className="sticky top-0 z-10 border-b border-border-default bg-bg-muted text-left text-xs uppercase tracking-wide text-fg-muted">
+            <thead className="sticky top-0 z-sticky border-b border-border-default bg-bg-muted text-left text-xs uppercase tracking-wide text-fg-muted">
               <tr>
                 <th scope="col" className="w-10 px-2 py-2">
                   <span className="sr-only">Details</span>
@@ -335,7 +335,7 @@ function FragmentRow({
         <td className="px-3 py-2 align-top text-xs text-fg-muted">
           <span className="block">{entry.actor_type}</span>
           {entry.actor_id ? (
-            <span className="block max-w-48 truncate font-mono text-[11px] text-fg-faint">
+            <span className="block max-w-48 truncate font-mono text-caption text-fg-faint">
               {entry.actor_id}
             </span>
           ) : null}

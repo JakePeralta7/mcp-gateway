@@ -411,6 +411,7 @@ export function PolicyFormDialog({
                   <button
                     key={agent.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() =>
                       patch({
                         agentIds: selected
@@ -419,7 +420,7 @@ export function PolicyFormDialog({
                       })
                     }
                     className={cn(
-                      "flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
+                      "focus-ring flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
                       selected ? "bg-accent-50 text-accent-700" : "text-fg hover:bg-bg-muted",
                     )}
                   >
@@ -435,7 +436,7 @@ export function PolicyFormDialog({
                     </span>
                     <span className="truncate">{agent.name}</span>
                     {!agent.enabled ? (
-                      <span className="ml-auto text-[10px] text-fg-muted">disabled</span>
+                      <span className="ml-auto text-caption text-fg-muted">disabled</span>
                     ) : null}
                   </button>
                 );

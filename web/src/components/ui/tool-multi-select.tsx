@@ -69,7 +69,7 @@ export function ToolMultiSelect({
           sideOffset={6}
           className="z-modal min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
         >
-          <div className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted">
+          <div className="rounded-md px-2.5 py-2 hover:bg-bg-muted">
             <CheckboxField
               id={`${checkboxId}-all`}
               label="All tools (*)"
@@ -85,7 +85,7 @@ export function ToolMultiSelect({
           {tools.length > 0 ? (
             <div className="max-h-56 overflow-y-auto border-t border-border-default pt-1">
               {tools.map((tool) => (
-                <div key={tool} className="rounded-md px-2.5 py-2 outline-none hover:bg-bg-muted">
+                <div key={tool} className="rounded-md px-2.5 py-2 hover:bg-bg-muted">
                   <CheckboxField
                     id={`${checkboxId}-${tool}`}
                     label={tool}

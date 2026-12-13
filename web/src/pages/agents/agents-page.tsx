@@ -212,6 +212,7 @@ export function AgentsPage() {
     >
       <div className="flex flex-col gap-6">
         <ResourceCard
+          density="compact"
           caption="Agents"
           countLabel={agents.isError ? "—" : countLabel(agents.data?.length ?? 0, "agent")}
           columns={columns}
