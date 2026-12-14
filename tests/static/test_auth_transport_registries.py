@@ -20,6 +20,7 @@ from mcp_gateway.mcps.connection import (
     HttpMcpConnection,
     McpConnection,
     StdioMcpConnection,
+    make_http_connection,
 )
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import registry as runtime_registry
@@ -175,6 +176,26 @@ def test_manager_boot_fails_on_broken_transport_adapter(
     )
     with pytest.raises(RuntimeError, match="transport adapter 'broken' failed to resolve"):
         _manager()
+
+
+def test_http_without_target_fails_fast_via_manager() -> None:
+    # Regression: an http spec with no HTTP target must be rejected at
+    # construction (before any image ensure/run), with the specific
+    # pre-launch message, not after _ensure_image inside connect().
+    manager = _manager()
+    with pytest.raises(
+        ValueError, match="declares transport 'http' but its launch spec has no HTTP target"
+    ):
+        manager._create_connection(
+            SimpleNamespace(transport="http"), _stdio_config(), "mcp-a", "ws"  # type: ignore[arg-type]
+        )
+
+
+def test_http_without_target_fails_fast_in_factory() -> None:
+    with pytest.raises(
+        ValueError, match="declares transport 'http' but its launch spec has no HTTP target"
+    ):
+        make_http_connection(DockerContainerRuntime(), _stdio_config(), "mcp-a")
 
 
 def test_manager_has_no_transport_branch() -> None:

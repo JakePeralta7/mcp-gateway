@@ -661,11 +661,11 @@ class McpManager:
     # forces a reconnect) resolves through ``TRANSPORT_ADAPTERS`` in
     # ``mcps/runtime/registry.py``: no transport branch lives here. Each
     # adapter wraps its connection class in ``mcps/connection.py`` (stdio
-    # is the default; http's own hook rejects a spec with no HTTP target).
+    # is the default; http's adapter rejects a spec with no HTTP target).
 
     def _validate_transport(self, mcp: Mcp, cfg: ContainerConfig) -> None:
         """Fail fast on an unregistered transport, listing registered names."""
-        del cfg  # transport-specific targets are validated by the connection
+        del cfg  # transport-specific targets are validated by the adapter factory
         resolve_transport_adapter(mcp.transport)
 
     def _create_connection(

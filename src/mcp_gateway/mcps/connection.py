@@ -586,7 +586,18 @@ def make_http_connection(
     address_mode: str = "auto",
     in_container: bool | None = None,
 ) -> HttpMcpConnection:
-    """Build an HTTP connection with the endpoint-resolution options."""
+    """Build an HTTP connection with the endpoint-resolution options.
+
+    Fails fast at construction when the launch spec has no HTTP target,
+    so an invalid http spec is rejected before any image ensure/run
+    (the connection's own ``_validate_transport`` hook remains as a
+    backstop for direct construction).
+    """
+    if cfg.http is None:
+        raise ValueError(
+            f"connection {name!r} declares transport 'http' but its launch spec "
+            "has no HTTP target"
+        )
     return HttpMcpConnection(
         runtime,
         cfg,
