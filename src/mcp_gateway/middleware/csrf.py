@@ -26,9 +26,10 @@ cookie (the route handler remains the authority in every case):
   to abuse (bearer/public/session-establishing callers land here), and
   the route auth layer answers 401/403 itself.
 
-WebSocket scopes pass through: the only WS route is the dev-mode Vite
-HMR proxy in ``frontend.py``, which is not cookie-authenticated and
-carries no gateway authority. Rejections are 403 ``{"detail":
+WebSocket scopes pass through: the only WS route is the Vite dev
+proxy in ``frontend.py``, registered only when ``_use_vite()`` holds
+(dev mode; in dist mode no WebSocket route exists) and not
+cookie-authenticated, so it carries no gateway authority. Rejections are 403 ``{"detail":
 "csrf_invalid"}`` (the gateway house shape) carrying a freshly minted
 CSRF cookie bound to the presented session, so the next attempt with
 the refreshed cookie succeeds -- the SPA surfaces a 403 as a normal API

@@ -126,7 +126,6 @@ async def serve_web(path: str, request: Request) -> Response:
     return HTMLResponse(_MISSING_FRONTEND, status_code=503)
 
 
-@router.websocket("/{path:path}")
 async def ws_proxy(websocket: WebSocket, path: str) -> None:
     base = (
         settings.vite_dev_url.replace("http://", "ws://").replace("https://", "wss://").rstrip("/")
@@ -168,3 +167,10 @@ async def ws_proxy(websocket: WebSocket, path: str) -> None:
         pass
     except Exception:  # noqa: BLE001  (upstream Vite not running)
         await websocket.close()
+
+
+# Registered only in Vite dev mode, mirroring serve_web's request-time
+# `_use_vite()` gate: dist/production builds get no WebSocket route at
+# all (the proxy would otherwise be reachable unauthenticated there).
+if _use_vite():
+    router.websocket("/{path:path}")(ws_proxy)

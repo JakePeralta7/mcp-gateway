@@ -211,28 +211,24 @@ def app(fresh_db):
 def client(app):
     with TestClient(app) as c:
         # Mirror the SPA's D6 double-submit: mutating requests echo the
-        # mcp_csrf cookie (set by login/bootstrap responses, or minted
-        # here for fixtures that plant a bare session cookie) as the
-        # X-CSRF-Token header. Requests without a session cookie (bearer
-        # MCP, public, session-establishing) are untouched.
+        # mcp_csrf cookie as the X-CSRF-Token header. The helper works
+        # headers-direct (httpx bakes the Cookie header before hooks run)
+        # so fixtures that plant a bare session cookie also pass; see
+        # tests/e2e/csrf_hook.py. Requests without a session cookie
+        # (bearer MCP, public, session-establishing) are untouched.
         import httpx
 
-        def _attach_csrf(request: httpx.Request) -> None:
-            if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
-                return
-            if "X-CSRF-Token" in request.headers:
-                return
-            from mcp_gateway.auth.csrf import mint_for_session
-            from mcp_gateway.config import settings as gw_settings
+        from mcp_gateway.auth.csrf import mint_for_session
+        from mcp_gateway.config import settings as gw_settings
+        from tests.e2e.csrf_hook import attach_csrf_header
 
-            session = c.cookies.get(gw_settings.session_cookie_name)
-            if not session:
-                return
-            token = c.cookies.get("mcp_csrf")
-            if not token:
-                token = mint_for_session(session)
-                c.cookies.set("mcp_csrf", token)
-            request.headers["X-CSRF-Token"] = token
+        def _attach_csrf(request: httpx.Request) -> None:
+            attach_csrf_header(
+                request,
+                c.cookies,
+                session_cookie_name=gw_settings.session_cookie_name,
+                mint=mint_for_session,
+            )
 
         c.event_hooks = {"request": [_attach_csrf]}
         yield c

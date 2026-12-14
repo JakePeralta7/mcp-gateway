@@ -7,6 +7,7 @@ signed-token approvals, OAuth protocol, bearer MCP, probes).
 
 from __future__ import annotations
 
+import httpx
 import pytest
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
@@ -266,3 +267,103 @@ def test_enforcement_independent_of_secure_flag(monkeypatch: pytest.MonkeyPatch)
         resp = client.post("/api/admin/mcps", json={})
         assert resp.status_code == 403, secure
         assert resp.json() == {"detail": "csrf_invalid"}
+
+
+# ---------------------------------------------------------------------------
+# E2E TestClient hook (tests/e2e/csrf_hook.py) simulated without a stack:
+# httpx bakes the request Cookie header before hooks run, so the helper
+# must rewrite the in-flight header and keep the jar duplicate-free.
+# ---------------------------------------------------------------------------
+
+
+def _jar_with_session() -> httpx.Cookies:
+    jar = httpx.Cookies()
+    jar.set(settings.session_cookie_name, _SESSION_A, domain="testserver", path="/")
+    return jar
+
+
+def _baked_request(jar: httpx.Cookies, method: str = "POST") -> httpx.Request:
+    header = "; ".join(f"{c.name}={c.value}" for c in jar.jar)
+    return httpx.Request(method, "http://testserver/api/admin/mcps", headers={"cookie": header})
+
+
+def _jar_values(jar: httpx.Cookies, name: str) -> list[str]:
+    return [c.value for c in jar.jar if c.name == name]
+
+
+def test_hook_bare_session_first_mutation_reaches_server() -> None:
+    from tests.e2e.csrf_hook import attach_csrf_header, cookie_value
+
+    jar = _jar_with_session()
+    request = _baked_request(jar)
+    attach_csrf_header(
+        request, jar, session_cookie_name=settings.session_cookie_name, mint=mint_for_session
+    )
+    token = request.headers[CSRF_HEADER]
+    # The minted pair is in the in-flight Cookie header, not only the jar.
+    assert cookie_value(request.headers["cookie"], CSRF_COOKIE) == token
+    assert validate_csrf_token(session_binding(_SESSION_A), token)
+    assert _jar_values(jar, CSRF_COOKIE) == [token]
+
+
+def test_hook_second_mutation_after_response_cookie_no_conflict() -> None:
+    from tests.e2e.csrf_hook import attach_csrf_header, cookie_value
+
+    jar = _jar_with_session()
+    attach_csrf_header(
+        _baked_request(jar),
+        jar,
+        session_cookie_name=settings.session_cookie_name,
+        mint=mint_for_session,
+    )
+    # Simulate the server response Set-Cookie landing in the jar.
+    jar.set(CSRF_COOKIE, "response-issued-token", domain="testserver", path="/")
+    request = _baked_request(jar)
+    attach_csrf_header(
+        request, jar, session_cookie_name=settings.session_cookie_name, mint=mint_for_session
+    )
+    token = request.headers[CSRF_HEADER]
+    assert cookie_value(request.headers["cookie"], CSRF_COOKIE) == token
+    assert validate_csrf_token(session_binding(_SESSION_A), token)
+    assert _jar_values(jar, CSRF_COOKIE) == [token]
+
+
+def test_hook_preduplicated_jar_is_cleaned_without_conflict() -> None:
+    from tests.e2e.csrf_hook import attach_csrf_header
+
+    jar = _jar_with_session()
+    jar.set(CSRF_COOKIE, "stale-empty-domain")
+    jar.set(CSRF_COOKIE, "stale-server-token", domain="testserver", path="/")
+    assert len(_jar_values(jar, CSRF_COOKIE)) == 2
+    request = _baked_request(jar)
+    attach_csrf_header(
+        request, jar, session_cookie_name=settings.session_cookie_name, mint=mint_for_session
+    )
+    assert _jar_values(jar, CSRF_COOKIE) == [request.headers[CSRF_HEADER]]
+
+
+def test_hook_leaves_safe_and_anonymous_requests_untouched() -> None:
+    from tests.e2e.csrf_hook import attach_csrf_header
+
+    jar = _jar_with_session()
+    get_request = _baked_request(jar, method="GET")
+    attach_csrf_header(
+        get_request, jar, session_cookie_name=settings.session_cookie_name, mint=mint_for_session
+    )
+    assert CSRF_HEADER not in get_request.headers
+
+    bare = httpx.Request("POST", "http://testserver/api/auth/login")
+    attach_csrf_header(
+        bare,
+        httpx.Cookies(),
+        session_cookie_name=settings.session_cookie_name,
+        mint=mint_for_session,
+    )
+    assert CSRF_HEADER not in bare.headers
+
+    preset = _baked_request(jar)
+    preset.headers[CSRF_HEADER] = "caller-token"
+    attach_csrf_header(
+        preset, jar, session_cookie_name=settings.session_cookie_name, mint=mint_for_session
+    )
+    assert preset.headers[CSRF_HEADER] == "caller-token"
