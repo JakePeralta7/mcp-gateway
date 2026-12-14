@@ -144,6 +144,45 @@ def test_clickhouse_image_is_version_tag_digest_pinned() -> None:
     )
 
 
+def test_github_catalog_toolsets_default_is_the_explicit_t16_list() -> None:
+    # T16/D2: the explicit expansion of the upstream v2.3.0 default
+    # toolsets plus actions (50 agent-visible tools). Spelling the list
+    # out pins the surface: a future upstream `default` expansion must
+    # not silently enable new toolsets here. See the header comment in
+    # catalog_data/github.yaml and docs/content/security/index.md.
+    entry = get_catalog("github")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "GITHUB_TOOLSETS")
+    assert spec.required is False
+    assert spec.secret is False
+    assert spec.default == "context,repos,issues,pull_requests,users,copilot,actions"
+    assert merge_env(entry, {})["GITHUB_TOOLSETS"] == (
+        "context,repos,issues,pull_requests,users,copilot,actions"
+    )
+
+
+def test_github_catalog_token_description_targets_fine_grained_pat() -> None:
+    entry = get_catalog("github")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "GITHUB_PERSONAL_ACCESS_TOKEN")
+    assert spec.required is True
+    assert spec.secret is True
+    assert spec.default is None
+    assert "fine-grained" in spec.description.lower()
+    assert "classic" in spec.description.lower()
+    assert "deprecated" in spec.description.lower()
+
+
+def test_github_image_remains_digest_pinned_v230() -> None:
+    entry = get_catalog("github")
+    assert entry is not None
+    assert ":latest" not in entry.image
+    assert entry.image == (
+        "ghcr.io/github/github-mcp-server:v2.3.0@sha256:"
+        "f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"
+    )
+
+
 def test_s3_catalog_read_only_is_visible_and_defaults_false() -> None:
     entry = get_catalog("s3")
     assert entry is not None

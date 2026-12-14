@@ -73,6 +73,248 @@ container.
 
 Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 
+## GitHub MCP credential prep (D2): toolsets, fine-grained PAT, grant split
+
+Status: **in-repo preparation only (T16).** Nothing in this section has
+changed a live credential, a live policy row, or a running MCP. The live
+GitHub MCP still uses the classic PAT (scopes repo, read:org, read:user)
+and the live sole policy still grants GitHub through a NULL tool_name
+whole-MCP row (permission id 42 in the live DB, not in git). Until the
+approval-gated live swap below happens, that classic PAT plus wildcard
+remain the live risk, tracked by D2: the classic token reaches every
+repository its owner can access, and the wildcard row reaches every tool
+the GitHub server enables, present and future. The user creates/rotates
+the replacement credential live; agents prepare catalog, grants, and
+toolsets in-repo only.
+
+### Toolset decision (catalog)
+
+GITHUB_TOOLSETS in catalog_data/github.yaml is now the explicit list
+context,repos,issues,pull_requests,users,copilot,actions (50
+agent-visible tools on ghcr.io/github/github-mcp-server:v2.3.0,
+digest-pinned, image unchanged). This is the upstream v2.3.0 default
+toolset expansion plus actions, spelled out. Two upstream facts behind
+the count, both from the v2.3.0 source rather than the README prose:
+
+- The inventory builder derives the default toolsets from the
+  Default: true flags in pkg/github/tools.go, which include copilot.
+  The README tool-configuration sections list only five default
+  toolsets (context, repos, issues, pull_requests, users) and omit
+  copilot; the source metadata wins. The 50 count also only reconciles
+  with copilot included (runbook step 3 re-verifies the live count).
+- Not counted in the 50: ui_get (context toolset, but app-only
+  visibility metadata, omitted for clients without MCP Apps UI
+  support), and the feature-flagged-off tools: get_file_blame,
+  issue_dependency_read/write, issue_artifact_read/write,
+  find_duplicate, pull_request_artifact_read/write, and the granular
+  issue/PR variants that replace the consolidated tools only when
+  their feature flags are on. No feature flags are enabled in the
+  catalog, so none of those are in the current surface.
+
+Retained toolsets, one justification each (also in the YAML header):
+
+| Toolset | Tools | Why retained |
+| --- | --- | --- |
+| context | 3 | get_me/get_teams/get_team_members identity context; upstream default |
+| repos | 20 | Repository and search families behind the renamed tools; upstream default |
+| issues | 10 | Issue family behind the renamed tools (issue_read, issue_write, get_label via this toolset); upstream default |
+| pull_requests | 10 | Pull-request family behind the renamed tools (pull_request_read, pull_request_review_write); upstream default |
+| users | 1 | search_users; upstream default, usage unknown (retained: unknown is not unused) |
+| copilot | 2 | assign_copilot_to_issue, request_copilot_review; upstream default in source, usage unknown (retained, same reason) |
+| actions | 4 | CI verification after landings: actions_list, actions_get, actions_run_trigger, get_job_logs |
+
+Excluded toolsets (16): git, orgs, governance, code_quality,
+code_security, secret_protection, dependabot, notifications,
+discussions, gists, security_advisories, projects, stargazers, labels,
+copilot_automations, copilot_issue_intents. None is in the current
+default set and no in-repo evidence of ecosystem use was found for any
+of them, so excluding them changes nothing today; spelling the retained
+list out stops a future upstream release that adds a toolset to default
+from silently expanding this MCP at the next image bump. Note labels:
+get_label stays available through the issues toolset; only the labels
+toolset's own tools (label_write, list_label, its get_label variant) are
+out. Usage evidence itself is thin by construction: agents call GitHub
+through the gateway, so in-repo evidence covers the renamed-tool
+families (repos/issues/pull_requests/search) and Actions (CI checks
+after landings). Usage of context, users, and copilot tools is labeled
+unknown in the T16 report, not unused, and no currently-enabled toolset
+was dropped on that basis.
+
+### Fine-grained PAT target (catalog guidance)
+
+The GITHUB_PERSONAL_ACCESS_TOKEN catalog description now targets a
+repository-scoped fine-grained PAT (required: true, secret: true, no
+default; classic PATs marked deprecated/to-be-replaced per D2).
+Repository access: only the allowlisted JakePeralta7 ecosystem repos
+the workspace uses, selected explicitly. Never select All repositories.
+
+Repository permissions, derived per enabled toolset family from the
+upstream per-tool scope declarations (classic scopes upstream; the
+fine-grained names below are the derived target set, to be confirmed
+at the live swap):
+
+| Toolset family | Fine-grained repository permissions | Basis |
+| --- | --- | --- |
+| (base, all repos) | Metadata: read | Always-on base permission for repository tokens |
+| repos | Contents: read+write | Files, branches, commits, tags, releases, collaborators read; file/branch writes |
+| issues | Issues: read+write | issue_read/issue_write, comments, sub-issues, labels (get_label), issue types/fields reads |
+| pull_requests | Pull requests: read+write | PR read/create/update/merge, review write incl. submit, replies, pending-review comments |
+| actions | Actions: read+write | actions_list/get, get_job_logs, actions_run_trigger (run/rerun/cancel/delete logs) |
+| copilot | (no separate permission in base set) | assign_copilot_to_issue rides on Issues write; request_copilot_review on Pull requests write (both upstream classic scope repo) |
+| context, users | (no repository permission in base set) | get_me needs no scope upstream. get_teams/get_team_members are classic read:org tools with no repo-permission equivalent for user-owned repos, and search_users (upstream public-read repo scope) searches users, not repo contents. They may return limited data under a repo-scoped token; do not widen the token to org membership for them |
+
+Conditional and deliberately not in the base set:
+
+- Workflows: write. Required only when create_or_update_file,
+  push_files, or delete_file touches a path under .github/workflows/
+  (upstream raises a dynamic classic workflow-scope challenge for
+  those paths). Grant it in the PAT, or accept those paths fail at the
+  GitHub API while all other paths work.
+- Administration: not granted. delete_repository needs the classic
+  delete_repo scope upstream (fine-grained Administration write), and
+  create_repository/fork_repository create repositories outside any
+  repo allowlist. Administration write on allowlisted repos is a
+  separate, deliberate decision; without it those tools fail closed at
+  the GitHub API and the rest of the repos toolset is unaffected.
+  Whether create_repository works at all under a repo-scoped
+  fine-grained token is unverified and must not be assumed.
+
+Expiry (D9): set an expiration date on the PAT and a rotation reminder
+when minting. A token with no expiry needs an explicit, recorded
+acceptance by the operator instead of a reminder.
+
+### Grant-split plan: replacing the NULL-tool wildcard (target only)
+
+**No rows change in T16.** The live policy keeps its NULL tool_name row
+(permission id 42). The target structure below is the exact input for
+the approval-gated live migration and for the class-HITL code support
+in T17 (D5): replace the single wildcard row, in the same policy and
+for the same agents, with 50 explicit tool_name rows on the GitHub MCP,
+grouped by class. Classification evidence: upstream ReadOnlyHint
+(true = read), DestructiveHint where present, and tool/method names
+for consolidated tools whose methods include a destructive operation
+(merge_pull_request has no destructive hint upstream but merges code;
+pull_request_review_write can submit_pending and delete_pending; both
+are destructive class here).
+
+Read class, 29 rows (requires_hitl: false):
+
+- context: get_me, get_teams, get_team_members
+- repos: get_commit, list_commits, list_branches, get_file_contents,
+  list_tags, get_tag, list_releases, get_latest_release,
+  get_release_by_tag, list_repository_collaborators,
+  search_repositories, search_code, search_commits
+- issues: issue_read, search_issues, list_issues, list_issue_types,
+  list_issue_fields, get_label
+- pull_requests: pull_request_read, list_pull_requests,
+  search_pull_requests
+- users: search_users
+- actions: actions_list, actions_get, get_job_logs
+
+Write class, 16 rows (requires_hitl: false):
+
+- repos: create_or_update_file, create_repository, fork_repository,
+  create_branch, push_files
+- issues: issue_write, add_issue_comment, update_issue_comment,
+  sub_issue_write
+- pull_requests: create_pull_request, update_pull_request,
+  update_pull_request_branch, add_reply_to_pull_request_comment,
+  add_comment_to_pending_review
+- copilot: assign_copilot_to_issue, request_copilot_review
+
+Destructive class, 5 rows (requires_hitl: true, target):
+
+- repos: delete_file, delete_repository
+- pull_requests: merge_pull_request, pull_request_review_write
+- actions: actions_run_trigger
+
+HITL target under D5 (HITL-when-configured, implemented by T17): only
+the destructive class gets requires_hitl: true. When the policy has a
+hitl_webhook_url configured, those five calls pause for a human
+decision (see [HITL approvals](approvals.md)). When no webhook is configured, D5
+fails open to its own confirmation instead of blocking: the
+accepted cost is that destructive tools work without human approval
+until a webhook is set up. Read and write rows keep requires_hitl:
+false either way. Per-tool rows are the unit: if a future toolset
+change adds a tool, it is ungranted until a row is added here deliberately.
+
+Migration order (each step approval-gated live; verify before the next):
+
+1. Toolsets first. Apply the explicit toolsets list to the live GitHub
+   MCP instance (catalog default is already updated in-repo). This is
+   expected to be a no-op in tools: same 50 names. Verify tools/list
+   count and names against the snapshot from runbook step 0.
+2. PAT swap second, under user approval. Create the fine-grained PAT
+   and set it on the live instance (runbook steps 1-3). Verify one
+   read call and the audit row.
+3. Grant rows last, via the admin API (or DB under approval at the
+   operator discretion). Add the 50 explicit rows to the policy,
+   verify tools/list per agent is unchanged, spot-check the
+   destructive-class requires_hitl flag is stored as intended, then
+   remove the NULL tool_name row (permission id 42). Removal is the
+   point of no wildcard return; rollback restores it (runbook).
+
+### Live-swap runbook (user-gated; not executed by T16)
+
+Blast radius until the swap: the classic PAT (repo scope over every
+repository the owner can access) plus the NULL-tool wildcard grant
+remain live. Nothing below reduces that risk until step 2 completes;
+step 4 removes the wildcard half. Tracked by D2.
+
+0. Snapshot before touching anything (read-only): record the live
+   GitHub MCP instance env (GITHUB_TOOLSETS value; for the PAT record
+   only that a classic PAT is set, never its value in docs or tickets),
+   the tools/list count and full name list an agent sees (expected:
+   50 names matching the grant-split lists above), and the live policy
+   permission rows incl. the NULL tool_name row id 42. Export via the
+   admin API where available.
+1. Create the fine-grained PAT (user, in GitHub settings; this step is
+   never done by agents): resource owner JakePeralta7; repository
+   access = the explicitly selected allowlisted ecosystem repos (for
+   example master, ui-components, Icons, Plogger, Ampy3, mcp-gateway,
+   Dispatch, forgejo-mcp, clickhouse-mcp, truenas-mcp, huggingface-mcp,
+   s3-mcp; confirm against the workspace actual repo set before
+   minting, and never choose All repositories); repository permissions
+   per the table above (Metadata read; Contents, Issues, Pull
+   requests, Actions read+write; Workflows write only if workflow-file
+   edits must work; no Administration in the base set); set an expiry
+   and a rotation reminder (D9).
+2. Set credentials on the live instance (approval-gated admin action,
+   not done here): put the new PAT in the live GitHub MCP instance
+   GITHUB_PERSONAL_ACCESS_TOKEN env value (secret, entered in the
+   admin UI/API; catalog values are never committed), set
+   GITHUB_TOOLSETS to the explicit list if the instance overrides the
+   catalog default, and reconnect/reconcile the MCP so the new env
+   takes effect.
+3. Verify: tools/list count is still 50 and the names match the
+   step-0 snapshot and the grant-split lists (if the pre-swap count
+   was not 50, stop and reconcile against the taxonomy notes above
+   before proceeding; in particular the copilot toolset inclusion is
+   the known docs-versus-source discrepancy). Then make one read call
+   on an allowlisted repo (for example get_me, or list_issues on an
+   allowlisted repo) and confirm success plus its audit row. Do not
+   smoke-test a destructive tool for verification.
+4. Grant rows last (approval-gated): add the 50 explicit rows per the
+   grant-split lists (destructive class requires_hitl: true as the T17
+   target), verify per-agent tools/list is unchanged, then remove the
+   NULL tool_name row. If T17 class-HITL support is not yet live, the
+   requires_hitl flag is stored intent for it; do not remove the
+   wildcard before the explicit rows verify.
+5. Close out: revoke the superseded classic PAT in GitHub settings
+   once the fine-grained token is verified (user action), and record
+   the expiry/rotation-reminder date with the change record.
+
+Rollback, at any step: restore the prior PAT env value on the live
+instance and the prior toolsets string (pre-T16 catalog default:
+default,actions; earlier history also has the mcp/github image pin),
+reconnect the MCP, and re-verify the tools/list count and one read
+call. For the grant step, rollback is adding the NULL tool_name row
+back and removing the explicit rows. Rollback authority and timing are
+the same approval as the step being rolled back; partial rollback (new
+PAT with old toolsets, or explicit rows with the wildcard still
+present) is safe and preferable to leaving a half-swapped instance
+unreconciled.
+
 ## Middlewares
 
 | Middleware | Effect |

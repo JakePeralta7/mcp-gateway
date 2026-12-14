@@ -3,13 +3,42 @@ name: GitHub
 description: "GitHub API access: issues, PRs, repos, and more."
 # Migrated 2026-12-14 from the archived Docker mcp/github image (26 tools,
 # no Actions) to the official ghcr.io/github/github-mcp-server v2.3.0
-# digest-pinned (50 tools with GITHUB_TOOLSETS=default,actions below).
+# digest-pinned.
 # Renames vs the old 26 (9): create_issue/update_issue -> issue_write,
 # get_issue -> issue_read, get_pull_request{,_comments,_files,_reviews,_status}
 # -> pull_request_read, create_pull_request_review -> pull_request_review_write.
-# The sole policy grants this MCP via a NULL tool_name row, so no policy
-# rows are name-keyed and nothing breaks on rename. Rollback: restore the
-# mcp/github digest pin in git history (sha256:89fd71b6...).
+# The live sole policy still grants this MCP via a NULL tool_name row
+# (permission id 42 in the live DB, not in git); the exact per-tool grant
+# split that replaces it is documented in docs/content/security/index.md
+# (GitHub credential prep, D2). No live policy rows change in T16.
+# Rollback: restore the mcp/github digest pin in git history
+# (sha256:89fd71b6...).
+# Toolsets (T16/D2, 2026-12-15): GITHUB_TOOLSETS below is the explicit
+# expansion of the upstream v2.3.0 default (context, repos, issues,
+# pull_requests, users, copilot -- the toolsets whose metadata carries
+# Default: true in pkg/github/tools.go) plus actions: 50 agent-visible
+# tools. Not counted in the 50: ui_get (context toolset, but app-only
+# _meta.ui visibility, omitted for clients without MCP Apps UI support)
+# and the feature-flagged-off tools (get_file_blame, issue_dependency_*,
+# issue_artifact_*, find_duplicate, pull_request_artifact_*, and the
+# granular issue/PR variants that replace the consolidated tools only
+# when their flags are on). Spelling the list out prevents a future
+# upstream release that adds a toolset to `default` from silently
+# expanding this MCP's surface at the next image bump.
+# Retained, with the justification for each: context (get_me/get_teams/
+# get_team_members identity context; upstream default), repos, issues,
+# pull_requests and users (the renamed-tool families plus search_*;
+# upstream default), copilot (assign_copilot_to_issue,
+# request_copilot_review; upstream default in source -- usage unknown,
+# and unknown is not unused, so retained), actions (CI verification
+# after landings: actions_list/get, actions_run_trigger, get_job_logs).
+# Excluded (not in the current default set; no ecosystem usage evidence
+# found in-repo): git, orgs, governance, code_quality, code_security,
+# secret_protection, dependabot, notifications, discussions, gists,
+# security_advisories, projects, stargazers, labels (get_label remains
+# available via the issues toolset), copilot_automations,
+# copilot_issue_intents. Rollback for the toolsets string alone:
+# GITHUB_TOOLSETS=default,actions (the pre-T16 catalog default).
 image: ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6
 # Opts into the gateway network: the GitHub API (api.github.com) needs egress.
 network: mcp-gateway-net
@@ -18,10 +47,10 @@ network: mcp-gateway-net
 # mark write tools cacheable. Without hints nothing is cached.
 env:
   - name: GITHUB_PERSONAL_ACCESS_TOKEN
-    description: "GitHub personal access token (repo, read:org, read:user scope)"
+    description: "Fine-grained PAT, repository access limited to the allowlisted JakePeralta7 ecosystem repos only; classic PATs are deprecated and to be replaced (D2). Repository permissions: Metadata read, Contents read+write, Issues read+write, Pull requests read+write, Actions read+write (Workflows write only for .github/workflows edits). Set an expiry with a rotation reminder (D9)."
     required: true
     secret: true
   - name: GITHUB_TOOLSETS
-    description: "Toolsets to enable; default,actions adds Actions tools (actions_list/get/run_trigger, get_job_logs)"
+    description: "Explicit toolset allowlist: upstream v2.3.0 default (context,repos,issues,pull_requests,users,copilot) plus actions, 50 agent-visible tools; see header comment"
     required: false
-    default: "default,actions"
+    default: "context,repos,issues,pull_requests,users,copilot,actions"
