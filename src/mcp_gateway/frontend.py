@@ -1,7 +1,10 @@
 """Frontend serving: built static files (prod) or reverse-proxy to Vite (dev).
 
-The backend is the single entry point. `/api/*`, `/mcp`, and `/healthz` are
-handled by their own routers; every other path is served here.
+The backend is the single entry point. `/api/*`, `/mcp`, `/healthz`, and
+`/readyz` are handled by their own routers; unknown API-space and
+probe-shaped paths reaching this catch-all get a JSON 404 (never the SPA
+shell, which a prober would read as false-healthy); every other path is
+served here, SPA deep links included.
 """
 
 from __future__ import annotations
@@ -12,11 +15,26 @@ from pathlib import Path
 import httpx
 import websockets
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from mcp_gateway.config import settings
 
 router = APIRouter(tags=["web"])
+
+# Paths that must never be answered with the SPA shell: unknown paths in
+# the API space and probe-shaped paths are machine endpoints, so a 200
+# HTML deep-link fallback would read as false-healthy to a prober. The
+# canonical probe routes (/healthz, /readyz) are registered by the health
+# router ahead of this catch-all, so anything probe-shaped that reaches
+# serve_web is unregistered by definition.
+_PROBE_SEGMENTS = frozenset({"health", "healthz", "ready", "readyz", "livez", "healthcheck"})
+
+
+def _is_machine_path(path: str) -> bool:
+    """True for unknown API-space or probe-shaped paths (JSON 404, never SPA)."""
+    if path == "api" or path.startswith("api/"):
+        return True
+    return path.split("/", 1)[0] in _PROBE_SEGMENTS
 
 _MISSING_FRONTEND = """<!doctype html><html><body style="font-family:system-ui;margin:3rem">
 <h1>Frontend not built</h1>
@@ -98,6 +116,8 @@ def _media_type(suffix: str) -> str:
 async def serve_web(path: str, request: Request) -> Response:
     if path.startswith(".well-known/"):
         return Response("Not found", status_code=404)
+    if _is_machine_path(path):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
     if _use_vite():
         return await _proxy_http(request, path)
     if _dist_dir() is not None:

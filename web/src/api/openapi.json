@@ -9333,7 +9333,7 @@
     },
     "/readyz": {
       "get": {
-        "description": "Unauthenticated readiness probe: DB ping + manager started.\n\nReturns 503 with a ``reason`` when not ready (``database_unavailable``\nor ``manager_not_started``) so a load balancer can drain this replica\nwithout killing the process (liveness stays green via /healthz).",
+        "description": "Unauthenticated readiness probe: DB ping + manager started.\n\nReturns 200 ``{\"status\":\"ready\",\"checks\":{...}}`` when every leg is\n``ok`` and 503 with ``{\"status\":\"not_ready\",\"reason\":...,\"checks\":{...}}``\notherwise (``database_unavailable`` takes precedence over\n``manager_not_started``, preserving the historical ``reason`` values).\nThe database ping is bounded at 2s; the handler never raises, so a load\nbalancer can drain this replica without killing the process (liveness\nstays green via /healthz).",
         "operationId": "readyz_readyz_get",
         "responses": {
           "200": {

@@ -51,9 +51,10 @@ docker compose up -d --build
 ```
 
 Wait for the app itself to answer: `curl http://localhost:8001/healthz`.
-(Only `db` and `clickhouse` define healthchecks in `compose.yaml`; the app
-boots fail-open while ClickHouse is still starting, so do not wait for every
-service to report `healthy`.)
+(`db`, `clickhouse`, and the app define healthchecks in `compose.yaml`; the
+app's probes liveness (`/healthz`) only and boots fail-open while
+ClickHouse is still starting, so do not wait for every service — or for
+`/readyz` — to report ready during boot.)
 
 ### 2. Bootstrap the admin user
 

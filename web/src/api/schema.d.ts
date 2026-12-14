@@ -1540,9 +1540,13 @@ export interface paths {
          * Readyz
          * @description Unauthenticated readiness probe: DB ping + manager started.
          *
-         *     Returns 503 with a ``reason`` when not ready (``database_unavailable``
-         *     or ``manager_not_started``) so a load balancer can drain this replica
-         *     without killing the process (liveness stays green via /healthz).
+         *     Returns 200 ``{"status":"ready","checks":{...}}`` when every leg is
+         *     ``ok`` and 503 with ``{"status":"not_ready","reason":...,"checks":{...}}``
+         *     otherwise (``database_unavailable`` takes precedence over
+         *     ``manager_not_started``, preserving the historical ``reason`` values).
+         *     The database ping is bounded at 2s; the handler never raises, so a load
+         *     balancer can drain this replica without killing the process (liveness
+         *     stays green via /healthz).
          */
         get: operations["readyz_readyz_get"];
         put?: never;

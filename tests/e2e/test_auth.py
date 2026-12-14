@@ -67,7 +67,11 @@ def test_healthz_is_public(client: TestClient) -> None:
 def test_readyz_is_public_and_ready_when_db_and_manager_up(client: TestClient) -> None:
     resp = client.get("/readyz")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ready"}
+    assert resp.json() == {
+        "status": "ready",
+        "checks": {"database": "ok", "manager": "ok"},
+    }
+    assert resp.headers["cache-control"] == "no-store"
 
 
 def test_readyz_503_when_manager_not_started(
@@ -76,7 +80,12 @@ def test_readyz_503_when_manager_not_started(
     monkeypatch.setattr(app.state.manager, "_started", False)
     resp = client.get("/readyz")
     assert resp.status_code == 503
-    assert resp.json() == {"status": "not_ready", "reason": "manager_not_started"}
+    assert resp.json() == {
+        "status": "not_ready",
+        "reason": "manager_not_started",
+        "checks": {"database": "ok", "manager": "unavailable"},
+    }
+    assert resp.headers["cache-control"] == "no-store"
     # Liveness is unaffected: /healthz stays 200 so the process is not restarted.
     assert client.get("/healthz").status_code == 200
 
