@@ -1,15 +1,16 @@
 key: github
 name: GitHub
 description: "GitHub API access: issues, PRs, repos, and more."
-# Docker's packaged GitHub server (archived upstream; the official standalone
-# image is ghcr.io/github/github-mcp-server). Digest-pinned supply-chain
-# freeze (2026-12). The ghcr replacement was evaluated live: it starts and
-# initializes fine (v2.3.0, 46 tools) but renames/removes 9 of the 26 tool
-# names (create_issue -> issue_write, get_pull_request* -> pull_request_read,
-# update_pull_request dropped), which would silently break name-keyed
-# RBAC/HITL policies. Keep mcp/github, digest-pinned, until that rename is
-# migrated deliberately.
-image: mcp/github:latest@sha256:89fd71b6f2dd098de0d7517c1899b7fe90590d3193e253991d61a800b041bfd4
+# Migrated 2026-12-14 from the archived Docker mcp/github image (26 tools,
+# no Actions) to the official ghcr.io/github/github-mcp-server v2.3.0
+# digest-pinned (50 tools with GITHUB_TOOLSETS=default,actions below).
+# Renames vs the old 26 (9): create_issue/update_issue -> issue_write,
+# get_issue -> issue_read, get_pull_request{,_comments,_files,_reviews,_status}
+# -> pull_request_read, create_pull_request_review -> pull_request_review_write.
+# The sole policy grants this MCP via a NULL tool_name row, so no policy
+# rows are name-keyed and nothing breaks on rename. Rollback: restore the
+# mcp/github digest pin in git history (sha256:89fd71b6...).
+image: ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6
 # Opts into the gateway network: the GitHub API (api.github.com) needs egress.
 network: mcp-gateway-net
 # No default readOnlyHint: this server mixes read-only tools (get_*, list_*,
@@ -20,3 +21,7 @@ env:
     description: "GitHub personal access token (repo, read:org, read:user scope)"
     required: true
     secret: true
+  - name: GITHUB_TOOLSETS
+    description: "Toolsets to enable; default,actions adds Actions tools (actions_list/get/run_trigger, get_job_logs)"
+    required: false
+    default: "default,actions"
