@@ -72,7 +72,10 @@ class McpHandle:
     container_status: str | None = None
     _task: asyncio.Task[Any] | None = None
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
-    desired_key: str = ""
+    # SHA-256 of the canonical desired-state string (see
+    # ``McpManager._desired_key``); never the plaintext config, whose env
+    # values include decrypted secrets, so keep it out of ``repr`` too.
+    desired_key: str = field(default="", repr=False)
 
     @property
     def connected(self) -> bool:

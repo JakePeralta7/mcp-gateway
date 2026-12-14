@@ -239,6 +239,29 @@ def test_non_owner_hint_checks_the_requested_mcp(monkeypatch: pytest.MonkeyPatch
     assert asyncio.run(non_owner_hint(None, 1, "replica-a")) is None
 
 
+def test_desired_key_is_hashed_and_hides_env_secrets() -> None:
+    mcp, name, _ = _model()
+    manager = McpManager(runtime=_Runtime())
+    secret = "super-secret-env-value"
+    mcp.env = {"API_TOKEN": secret}
+
+    key = manager._desired_key(mcp)
+    assert len(key) == 64
+    assert all(char in "0123456789abcdef" for char in key)
+    assert secret not in key
+
+    handle = _handle(manager, mcp, name)
+    assert handle.desired_key == key
+    assert secret not in repr(handle)
+    assert key not in repr(handle)
+
+    rotated = "rotated-secret-env-value"
+    mcp.env = {"API_TOKEN": rotated}
+    rotated_key = manager._desired_key(mcp)
+    assert rotated_key != key
+    assert rotated not in rotated_key
+
+
 def test_json_tool_name_is_replayed_to_the_app() -> None:
     from mcp_gateway.proxy.http_transport import _json_tool_name
 

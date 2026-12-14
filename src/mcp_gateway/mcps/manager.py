@@ -226,6 +226,14 @@ class McpManager:
         return mcp.persistent, mcp.data_path
 
     def _desired_key(self, mcp: Mcp) -> str:
+        """SHA-256 of the canonical desired-state string for one MCP.
+
+        The canonical string embeds the resolved launch config, whose env
+        values include decrypted secrets. Only its digest is stored on the
+        handle (``repr=False`` there too), so a secret value can never surface
+        through the handle's repr/debugger paths. Comparison semantics are
+        unchanged: equal keys mean equal desired state.
+        """
         cfg = self._catalog_config(mcp)
         if cfg is not None:
             cfg_json = json.dumps(cfg.model_dump(), sort_keys=True, default=str)
@@ -238,10 +246,11 @@ class McpManager:
         # namespace and container name and is immutable on rename. MCP renames
         # still change identity, so they go through the reconnect/reconcile path.
         ws_slug = mcp.workspace.slug if mcp.workspace else ""
-        return (
+        canonical = (
             f"{mcp.transport}|{mcp.workspace_id}|{ws_slug}|{mcp.name}|"
             f"{persistent}|{data_path}|{cfg_json}"
         )
+        return hashlib.sha256(canonical.encode()).hexdigest()
 
     def _names(self, mcp: Mcp) -> tuple[str, str, str, str]:
         """Return ``(ws_slug, mcp_slug, container_name, volume_name)``."""

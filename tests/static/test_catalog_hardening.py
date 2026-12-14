@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from mcp_gateway.api.schemas.catalog import CatalogEntryIn
 from mcp_gateway.config import settings
-from mcp_gateway.mcps.catalog import CatalogEntryModel, load_catalog
+from mcp_gateway.mcps.catalog import CatalogEntryModel, get_catalog, load_catalog, merge_env
 from mcp_gateway.mcps.catalog_store import CatalogError, validate_and_build
 from mcp_gateway.mcps.diagnostics import resolve_env
 from mcp_gateway.mcps.runtime import (
@@ -102,6 +102,20 @@ def test_shipped_yaml_with_host_network_is_skipped(tmp_path: Path) -> None:
     catalog = load_catalog(tmp_path)
     assert set(catalog) == {"goodnet"}
     assert catalog["goodnet"].network == "none"
+
+
+# -- shipped read-only defaults ------------------------------------------
+
+
+def test_forgejo_catalog_defaults_to_read_only() -> None:
+    entry = get_catalog("forgejo")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "FORGEJO_READ_ONLY")
+    assert spec.required is False
+    assert spec.default == "true"
+    assert spec.secret is False
+    assert merge_env(entry, {})["FORGEJO_READ_ONLY"] == "true"
+    assert merge_env(entry, {"FORGEJO_READ_ONLY": "false"})["FORGEJO_READ_ONLY"] == "false"
 
 
 # -- env interpolation scrub -----------------------------------------------

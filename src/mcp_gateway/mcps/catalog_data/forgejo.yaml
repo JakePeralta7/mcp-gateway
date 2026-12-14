@@ -15,6 +15,10 @@ env:
     description: "Personal access token with appropriate scopes (create at Settings → Applications → Access Tokens)"
     required: true
     secret: true
+  - name: FORGEJO_READ_ONLY
+    description: "true registers read tools only; false additionally registers write tools (destructive tools still require confirm=true)"
+    required: false
+    default: "true"
   - name: FORGEJO_TIMEOUT
     description: "HTTP request timeout in seconds"
     required: false

@@ -159,6 +159,7 @@ def test_member_mcp_view_redacts_all_env_values_and_headers(client: TestClient) 
         assert member_forgejo["redacted_env"] == [
             "EXTRA_UNDECLARED",
             "FORGEJO_ACCESS_TOKEN",
+            "FORGEJO_READ_ONLY",
             "FORGEJO_TIMEOUT",
             "FORGEJO_TLS_INSECURE",
             "FORGEJO_URL",
