@@ -26,6 +26,25 @@ function pendingUntilAbort(init?: RequestInit): Promise<Response> {
   });
 }
 
+// Headers resolve immediately; the body read stays pending until the signal
+// aborts, rejecting with the signal reason like a real response body stream.
+function responseWithPendingBody(init?: RequestInit): Response {
+  const signal = init?.signal;
+  return {
+    status: 200,
+    ok: true,
+    text: () =>
+      new Promise<string>((_resolve, reject) => {
+        if (!signal) return;
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+  } as unknown as Response;
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -116,6 +135,58 @@ describe("apiFetch", () => {
     expect(apiError.status).toBe(0);
     expect(apiError.detail).toBe("timeout_error");
     expect((apiError.cause as { name?: unknown })?.name).toBe("AbortError");
+  });
+
+  test("timeout during body read is classified as timeout_error, not a raw abort", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(responseWithPendingBody(init)),
+    );
+
+    const captured = apiFetch("/api/me").catch((caught: unknown) => caught);
+    // Let the headers settle and the body read start before time advances.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(API_FETCH_TIMEOUT_MS);
+    const error = await captured;
+
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(0);
+    expect(apiError.detail).toBe("timeout_error");
+    expect((apiError.cause as { name?: unknown })?.name).toBe("AbortError");
+  });
+
+  test("network failure during body read is classified as network_error with cause", async () => {
+    const failure = new TypeError("body stream failed");
+    fetchMock.mockResolvedValue({
+      status: 200,
+      ok: true,
+      text: () => Promise.reject(failure),
+    } as unknown as Response);
+
+    const error = await apiFetch("/api/me").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(0);
+    expect(apiError.detail).toBe("network_error");
+    expect(apiError.cause).toBe(failure);
+  });
+
+  test("caller abort during body read rethrows the caller reason", async () => {
+    const caller = new AbortController();
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(responseWithPendingBody(init)),
+    );
+
+    const reason = new Error("cancelled while reading body");
+    const request = apiFetch("/api/me", { signal: caller.signal });
+    // Let the headers settle and the body read start before aborting.
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 0);
+    });
+    caller.abort(reason);
+
+    await expect(request).rejects.toBe(reason);
   });
 });
 

@@ -53,6 +53,20 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     controller.abort();
   }, API_FETCH_TIMEOUT_MS);
 
+  // One classification for failures at either stage (fetch settlement or
+  // body read while the timer is still armed): timeouts and network
+  // failures become status-0 ApiErrors carrying the original error as
+  // cause; caller cancellations rethrow the caller's reason unchanged.
+  function throwClassified(error: unknown): never {
+    if (timedOut) {
+      throw new ApiError(0, "timeout_error", undefined, error);
+    }
+    if (callerSignal?.aborted) {
+      throw error;
+    }
+    throw new ApiError(0, "network_error", undefined, error);
+  }
+
   try {
     let resp: Response;
     try {
@@ -63,15 +77,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
         signal: controller.signal,
       });
     } catch (error) {
-      if (timedOut) {
-        throw new ApiError(0, "timeout_error", undefined, error);
-      }
-      if (callerSignal?.aborted) {
-        // Caller cancellation (e.g. TanStack Query aborting a superseded
-        // query): surface the original reason, not a network ApiError.
-        throw error;
-      }
-      throw new ApiError(0, "network_error", undefined, error);
+      throwClassified(error);
     }
 
     if (resp.status === 204) {
@@ -79,7 +85,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     }
 
     let body: unknown = null;
-    const text = await resp.text();
+    let text: string;
+    try {
+      text = await resp.text();
+    } catch (error) {
+      throwClassified(error);
+    }
     if (text) {
       try {
         body = JSON.parse(text);
