@@ -172,6 +172,13 @@ class Settings(BaseSettings):
     # links (they are rejected, never accepted unsigned).
     approval_secret: str = ""
 
+    # HMAC key for session-bound double-submit CSRF tokens (D6). Like
+    # approval_secret, an empty value is generated once by ConfigStore
+    # seeding and persisted encrypted in app_secrets, so every replica
+    # shares it. Rotating it (effective on restart) invalidates
+    # outstanding CSRF tokens; never log this value.
+    csrf_secret: str = ""
+
     # Comma-separated CIDRs of reverse proxies whose X-Forwarded-For header is
     # trusted when resolving the real client IP (rate limiter, audit, session
     # IPs, allowed_ips RBAC).  Empty (default) = trust nobody: the direct

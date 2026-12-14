@@ -52,6 +52,7 @@ MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
         400,
         stream_safe=True,
     ),
+    MiddlewareSpec("csrf", "mcp_gateway.middleware.csrf.CsrfMiddleware", 350, True),
     MiddlewareSpec(
         "transport_security",
         "mcp_gateway.security.transport_security.TransportSecurityMiddleware",

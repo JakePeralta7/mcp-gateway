@@ -101,6 +101,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "trusted_proxies": "",
     "hitl_timeout_seconds": 300.0,
     "approval_secret": "",
+    "csrf_secret": "",
     "webhook_secret": "",
     "clickhouse_url": "http://clickhouse:8123",
     "clickhouse_database": "gateway",
@@ -769,6 +770,14 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "string",
         "security-approvals",
         "HMAC key for one-time HITL approval decision links. Generated if empty.",
+        secret=True,
+    ),
+    "csrf_secret": _spec(
+        "csrf_secret",
+        "string",
+        "authentication",
+        "HMAC key for session-bound CSRF tokens. Generated if empty; rotating it "
+        "invalidates outstanding CSRF tokens.",
         secret=True,
     ),
     "webhook_secret": _spec(

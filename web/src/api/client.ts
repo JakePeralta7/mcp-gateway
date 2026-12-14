@@ -38,6 +38,23 @@ export function shouldRetryQuery(failureCount: number, error: Error): boolean {
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
+/** Signed double-submit CSRF (D6): mutating cookie-authenticated calls echo
+ * the `mcp_csrf` cookie (set at login/bootstrap/OIDC completion) as the
+ * `X-CSRF-Token` header. A 403 `csrf_invalid` surfaces as a normal ApiError
+ * -- deliberately no silent retry; the server mints a fresh cookie on that
+ * response, so the next user-initiated call can succeed. */
+export const CSRF_COOKIE = "mcp_csrf";
+export const CSRF_HEADER = "X-CSRF-Token";
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** The current CSRF cookie value, or null when absent (e.g. pre-login). */
+export function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${CSRF_COOKIE}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const callerSignal = init?.signal ?? undefined;
   const controller = new AbortController();
@@ -67,13 +84,25 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     throw new ApiError(0, "network_error", undefined, error);
   }
 
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (MUTATING_METHODS.has(method) && !headers.has(CSRF_HEADER)) {
+    const csrfToken = readCsrfToken();
+    if (csrfToken) {
+      headers.set(CSRF_HEADER, csrfToken);
+    }
+  }
+
   try {
     let resp: Response;
     try {
       resp = await fetch(`${API_BASE}${path}`, {
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
         ...init,
+        headers,
         signal: controller.signal,
       });
     } catch (error) {

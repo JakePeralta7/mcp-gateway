@@ -1,4 +1,9 @@
-"""FastAPI dependencies for session auth (admin + OIDC user)."""
+"""FastAPI dependencies for session auth (admin + OIDC user).
+
+CSRF on cookie-authenticated mutations is enforced earlier, by the
+CsrfMiddleware (double-submit, D6); these dependencies only resolve the
+session cookie to a user.
+"""
 
 from __future__ import annotations
 

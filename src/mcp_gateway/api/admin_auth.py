@@ -24,6 +24,7 @@ from mcp_gateway.auth.bootstrap import (
     InvalidSetupTokenError,
     create_first_admin,
 )
+from mcp_gateway.auth.csrf import clear_csrf_cookie, set_csrf_cookie
 from mcp_gateway.auth.dependencies import AuthenticatedUser, current_user_or_admin, require_admin
 from mcp_gateway.auth.passwords import verify_password
 from mcp_gateway.auth.sessions import (
@@ -59,6 +60,8 @@ def _set_session_cookie(response: Response, raw_token: str) -> None:
         samesite="strict",
         path="/",
     )
+    # The SPA-readable half of the double-submit pair, bound to this session.
+    set_csrf_cookie(response, raw_token)
 
 
 def _clear_session_cookie(response: Response) -> None:
@@ -71,6 +74,7 @@ def _clear_session_cookie(response: Response) -> None:
         samesite="strict",
         path="/",
     )
+    clear_csrf_cookie(response)
 
 
 def _setup_completed() -> bool:

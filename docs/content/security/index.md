@@ -19,8 +19,55 @@ order: 13
   per 60 seconds per client. Counts live in Postgres (`rate_limit_counters`),
   so the limit is shared across replicas and survives restarts.
 
-## LAN-direct deployment (decision D1)
+## CSRF protection (D6)
 
+Cookie-authenticated writes are protected by a signed, session-bound
+double-submit token -- SameSite is no longer the control, only a
+defense-in-depth layer.
+
+- At login, first-admin bootstrap, and OIDC callback completion the
+  gateway sets the `mcp_csrf` cookie next to the session cookie. It is
+  deliberately not HttpOnly (the SPA must read it), and otherwise follows
+  the session cookie posture: `Path=/`, `SameSite=strict`, and `Secure`
+  exactly when `session_cookie_secure_effective` is set. On the
+  LAN-direct HTTP posture (see below) neither cookie is `Secure`; the
+  double-submit check still applies in full. When `public_base_url` is
+  HTTPS, configuration with `session_cookie_secure=false` is rejected
+  outright, CSRF cookie included.
+- The token is `nonce.expiry.mac`: an HMAC-SHA256 over the token version,
+  the SHA-256 binding of the raw session cookie, a random nonce, and an
+  embedded expiry (lifetime follows `session_ttl_hours`, so a token dies
+  with its session). A token minted for one session is invalid for any
+  other, and expiry is checked server-side. The signing key is the
+  `csrf_secret` setting: generated once at first boot, stored encrypted
+  in `app_secrets`, shared by all replicas, never logged. Rotating it
+  (effective on restart) invalidates outstanding CSRF tokens.
+- Every state-changing request (POST/PUT/PATCH/DELETE) that carries the
+  session cookie must echo the cookie value in the `X-CSRF-Token`
+  header; the server compares cookie and header in constant time and
+  validates the HMAC against the presented session. Missing, mismatched,
+  tampered, expired, or wrong-session tokens get
+  `403 {"detail": "csrf_invalid"}` -- with a freshly minted `mcp_csrf`
+  cookie on the response, so the next attempt can succeed. The SPA
+  surfaces that 403 as a normal API error and never silently retries.
+  Safe methods and safe `/api` reads also re-mint a missing/expired
+  CSRF cookie, so a cleared cookie recovers without re-login.
+- Exemptions (the route's own auth still applies in every case):
+  session-establishing endpoints (`/api/auth/login`,
+  `/api/admin/bootstrap`; OIDC authorize/callback are safe GETs),
+  `/healthz`, `/readyz`, `/metrics`, the bearer-authenticated MCP
+  endpoint (`/mcp/*`, API keys / OAuth JWTs -- no ambient cookie
+  credential), the OAuth/AS-facade and public skill-catalog protocol
+  endpoints (`/oauth/*`, `/.well-known/*`), the HMAC-signed HITL
+  approval callbacks (`/api/approvals/*`), and any request that carries
+  no session cookie at all.
+- Behind a reverse proxy, the proxy must pass both cookies through
+  untouched (they are host-only `Set-Cookie` values on `Path=/`; do not
+  strip or rewrite them). Terminating TLS at the proxy means setting
+  `public_base_url` to the HTTPS origin and `session_cookie_secure=true`
+  as described under LAN-direct deployment below.
+
+## LAN-direct deployment (decision D1)
 The shipped compose stack publishes the app port on **all host interfaces**
 (`8001:8000`, no loopback bind) by deliberate operator decision: LAN clients
 and agents reach the gateway directly over plain HTTP. Treat the LAN as the

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { API_FETCH_TIMEOUT_MS, ApiError, apiFetch, shouldRetryQuery } from "./client";
+import {
+  API_FETCH_TIMEOUT_MS,
+  ApiError,
+  apiFetch,
+  CSRF_HEADER,
+  readCsrfToken,
+  shouldRetryQuery,
+} from "./client";
 import { createQueryClient } from "./query-client";
 
 const fetchMock = vi.fn();
@@ -187,6 +194,78 @@ describe("apiFetch", () => {
     caller.abort(reason);
 
     await expect(request).rejects.toBe(reason);
+  });
+});
+
+describe("apiFetch CSRF header (D6)", () => {
+  function clearCsrfCookie() {
+    // biome-ignore lint/suspicious/noDocumentCookie: tests need the real cookie jar
+    document.cookie = "mcp_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+  }
+
+  function sentHeaders(): Headers {
+    const init = fetchMock.mock.calls.at(-1)?.[1] as RequestInit;
+    return init.headers as Headers;
+  }
+
+  beforeEach(() => {
+    clearCsrfCookie();
+  });
+
+  afterEach(() => {
+    clearCsrfCookie();
+  });
+
+  test("mutating requests echo the mcp_csrf cookie as X-CSRF-Token", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: tests need the real cookie jar
+    document.cookie = "mcp_csrf=tok-123";
+    fetchMock.mockResolvedValue(fakeResponse(200, JSON.stringify({ ok: true })));
+    expect(readCsrfToken()).toBe("tok-123");
+
+    await apiFetch("/api/admin/mcps", { method: "POST", body: "{}" });
+    expect(sentHeaders().get(CSRF_HEADER)).toBe("tok-123");
+    expect(sentHeaders().get("Content-Type")).toBe("application/json");
+  });
+
+  test("safe methods do not attach the CSRF header", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: tests need the real cookie jar
+    document.cookie = "mcp_csrf=tok-123";
+    fetchMock.mockResolvedValue(fakeResponse(200, JSON.stringify({ ok: true })));
+
+    await apiFetch("/api/me");
+    expect(sentHeaders().has(CSRF_HEADER)).toBe(false);
+  });
+
+  test("no CSRF cookie means no header (and readCsrfToken is null)", async () => {
+    fetchMock.mockResolvedValue(fakeResponse(200, JSON.stringify({ ok: true })));
+    expect(readCsrfToken()).toBeNull();
+
+    await apiFetch("/api/admin/mcps", { method: "DELETE" });
+    expect(sentHeaders().has(CSRF_HEADER)).toBe(false);
+  });
+
+  test("a caller-provided CSRF header wins over the cookie", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: tests need the real cookie jar
+    document.cookie = "mcp_csrf=cookie-tok";
+    fetchMock.mockResolvedValue(fakeResponse(200, JSON.stringify({ ok: true })));
+
+    await apiFetch("/api/admin/mcps", {
+      method: "POST",
+      headers: { [CSRF_HEADER]: "caller-tok" },
+    });
+    expect(sentHeaders().get(CSRF_HEADER)).toBe("caller-tok");
+  });
+
+  test("a 403 csrf_invalid surfaces as an ApiError with no retry", async () => {
+    fetchMock.mockResolvedValue(fakeResponse(403, JSON.stringify({ detail: "csrf_invalid" })));
+
+    const error = await apiFetch("/api/admin/mcps", { method: "POST" }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
+    expect((error as ApiError).detail).toBe("csrf_invalid");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

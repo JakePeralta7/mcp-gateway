@@ -363,9 +363,9 @@ class ConfigStore:
                     else:
                         seed = getattr(settings, key, "") or ""
                         if not seed:
-                            if key == "approval_secret":
-                                # A signing key is required for HITL decision links;
-                                # generate one once and keep it encrypted in DB.
+                            if key in ("approval_secret", "csrf_secret"):
+                                # Signing keys are required (HITL decision links,
+                                # CSRF tokens); generate once, keep encrypted in DB.
                                 seed = pysecrets.token_urlsafe(32)
                             else:
                                 continue  # no row until an operator sets the secret
