@@ -26,6 +26,15 @@ Each architecture checker has a deliberately failing synthetic probe in
 gate. Pre-commit hooks are deliberately not used; the same commands gate every
 push/PR in CI, so run them locally before committing.
 
+`uv run python tools/verify.py` runs every CI step locally in CI order
+(backend and frontend workflows), stopping at the first failure;
+`tests/static/test_ci_parity.py` fails when the workflows and
+`tools/verify.py` drift apart. The Alembic migration suite
+(`tests/e2e/test_migrations.py`) runs in CI as its own job against a real
+Postgres service container; locally, `tools/verify.py` provisions a
+throwaway digest-pinned Postgres for that step unless
+`GATEWAY_TEST_DATABASE_URL` is set.
+
 Frontend gates run from `web/` without a browser or backend service:
 
 ```bash
