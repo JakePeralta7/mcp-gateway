@@ -25,7 +25,7 @@ from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.tool_annotations import annotation_value
+from mcp_gateway.mcps.tool_annotations import annotation_value, classify_tool_class
 from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
 from mcp_gateway.proxy.audit import current_audit_context, details, hash_args, record_audit
@@ -33,6 +33,7 @@ from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.rbac import (
     AgentPrincipal,
     get_agent_with_grants,
+    permission_matches,
     resolve_grant,
 )
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
@@ -77,6 +78,8 @@ class ToolCallOutcome:
     args_hash: str | None = None
     reason: str | None = None
     policy_version: str | None = None
+    tool_class: str | None = None
+    hitl_confirm_fallback: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,8 @@ class ToolCallContext:
     tool: str | None
     args_hash: str | None = None
     policy_version: str | None = None
+    tool_class: str | None = None
+    hitl_confirm_fallback: bool = False
 
     def outcome(
         self,
@@ -99,6 +104,7 @@ class ToolCallContext:
         *,
         reason: str | None = None,
         cached: bool = False,
+        hitl_confirm_fallback: bool | None = None,
     ) -> ToolCallOutcome:
         return ToolCallOutcome(
             result,
@@ -109,13 +115,33 @@ class ToolCallContext:
             args_hash=self.args_hash,
             reason=reason,
             policy_version=self.policy_version,
+            tool_class=self.tool_class,
+            hitl_confirm_fallback=(
+                self.hitl_confirm_fallback
+                if hitl_confirm_fallback is None
+                else hitl_confirm_fallback
+            ),
         )
 
-    def denied(self, message: str, *, reason: str | None = None) -> ToolCallOutcome:
-        return self.outcome(_error_result(message), "denied", reason=reason)
+    def denied(
+        self, message: str, *, reason: str | None = None, hitl_confirm_fallback: bool | None = None
+    ) -> ToolCallOutcome:
+        return self.outcome(
+            _error_result(message),
+            "denied",
+            reason=reason,
+            hitl_confirm_fallback=hitl_confirm_fallback,
+        )
 
-    def error(self, message: str, *, reason: str | None = None) -> ToolCallOutcome:
-        return self.outcome(_error_result(message), "error", reason=reason)
+    def error(
+        self, message: str, *, reason: str | None = None, hitl_confirm_fallback: bool | None = None
+    ) -> ToolCallOutcome:
+        return self.outcome(
+            _error_result(message),
+            "error",
+            reason=reason,
+            hitl_confirm_fallback=hitl_confirm_fallback,
+        )
 
     def unavailable(self, message: str) -> ToolCallOutcome:
         return self.outcome(_error_result(message), "unavailable", reason="mcp_unavailable")
@@ -194,7 +220,7 @@ class Gatekeeper:
             if handle.mcp.workspace_id != principal.workspace_id:
                 continue
             for tool in handle.tools:
-                if grant.allows(handle.mcp.id, tool.name):
+                if grant.allows(handle.mcp.id, tool.name, classify_tool_class(tool)):
                     tools.append(self._namespaced_tool(handle.ws_slug, handle.slug, tool))
         return agent, tools
 
@@ -345,6 +371,9 @@ class Gatekeeper:
 
         hitl_approval_id: int | None = None
         hitl_data: dict[str, Any] | None = None
+        tool_class = classify_tool_class(native)
+        hitl_confirm_fallback = False
+        forward_arguments = arguments
 
         async with self.db_factory() as db:
             agent = await get_agent_with_grants(db, principal.agent_id)
@@ -354,9 +383,13 @@ class Gatekeeper:
                 )
             grant = await resolve_grant(db, agent)
             ctx = ToolCallContext(
-                handle.mcp.id, native.name, hash_args(arguments), grant.policy_version
+                handle.mcp.id,
+                native.name,
+                hash_args(arguments),
+                grant.policy_version,
+                tool_class=tool_class,
             )
-            if not grant.allows(handle.mcp.id, native.name):
+            if not grant.allows(handle.mcp.id, native.name, tool_class):
                 logger.warning(
                     "tool_call_denied",
                     extra={
@@ -422,7 +455,7 @@ class Gatekeeper:
             hitl_webhook_url = None
             hitl_policy_id = None
             hitl_policy_name = None
-            if grant.requires_hitl(handle.mcp.id, native.name):
+            if grant.requires_hitl(handle.mcp.id, native.name, tool_class):
                 # Find the policy with the webhook URL
                 for policy in agent.policies:
                     if policy.workspace_id != agent.workspace_id:
@@ -430,9 +463,8 @@ class Gatekeeper:
                     if not policy.hitl_webhook_url:
                         continue
                     for perm in policy.permissions:
-                        if perm.requires_hitl and (
-                            perm.mcp_id == handle.mcp.id
-                            and (perm.tool_name is None or perm.tool_name == native.name)
+                        if perm.requires_hitl and permission_matches(
+                            perm, handle.mcp.id, native.name, tool_class
                         ):
                             hitl_webhook_url = policy.hitl_webhook_url
                             hitl_policy_id = policy.id
@@ -441,26 +473,47 @@ class Gatekeeper:
                     if hitl_webhook_url:
                         break
                 if not hitl_webhook_url or not hitl_policy_id:
-                    # Fail closed: approval is required but no policy with a
-                    # webhook covers this tool, so the call could never be
-                    # approved. Deny instead of executing it unapproved.
-                    logger.warning(
-                        "tool_call_denied",
-                        extra={
-                            "agent_id": principal.agent_id,
-                            "agent_name": principal.agent_name,
-                            "workspace_id": principal.workspace_id,
-                            "mcp_id": handle.mcp.id,
-                            "mcp_name": handle.mcp.name,
-                            "tool": name,
-                            "reason": "hitl_no_webhook",
-                        },
-                    )
-                    return ctx.denied(
-                        "tool call denied: human approval required but no HITL "
-                        f"webhook is configured: {name}",
-                        reason="hitl_no_webhook",
-                    )
+                    # HITL-when-configured (D5): no covering webhook, so the
+                    # call proceeds only on an explicit top-level confirm=true.
+                    # confirm is stripped before forwarding (upstream tools
+                    # must not see the unknown arg) and the fallback is
+                    # recorded on the outcome for the audit trail. Anything
+                    # else denies coded.
+                    if arguments.get("confirm") is True:
+                        hitl_confirm_fallback = True
+                        forward_arguments = {
+                            key: value for key, value in arguments.items() if key != "confirm"
+                        }
+                        logger.info(
+                            "hitl_confirm_fallback",
+                            extra={
+                                "agent_id": principal.agent_id,
+                                "agent_name": principal.agent_name,
+                                "workspace_id": principal.workspace_id,
+                                "mcp_id": handle.mcp.id,
+                                "mcp_name": handle.mcp.name,
+                                "tool": native.name,
+                                "tool_class": tool_class,
+                            },
+                        )
+                    else:
+                        logger.warning(
+                            "tool_call_denied",
+                            extra={
+                                "agent_id": principal.agent_id,
+                                "agent_name": principal.agent_name,
+                                "workspace_id": principal.workspace_id,
+                                "mcp_id": handle.mcp.id,
+                                "mcp_name": handle.mcp.name,
+                                "tool": name,
+                                "reason": "hitl_confirm_required",
+                            },
+                        )
+                        return ctx.denied(
+                            "tool call denied: human approval required but no HITL "
+                            f"webhook is configured; pass confirm=true to proceed: {name}",
+                            reason="hitl_confirm_required",
+                        )
 
             if hitl_webhook_url and hitl_policy_id:
                 logger.info(
@@ -513,7 +566,10 @@ class Gatekeeper:
             return ctx.unavailable(f"mcp '{handle.mcp.name}' is not connected")
 
         args_hash = ctx.args_hash
-        cacheable = self._cacheable(native) and self.cache_ttl_seconds > 0
+        # Confirm-gated calls are never served from (or stored to) the cache.
+        cacheable = (
+            self._cacheable(native) and self.cache_ttl_seconds > 0 and not hitl_confirm_fallback
+        )
         key = (principal.agent_id, handle.mcp.id, native.name, args_hash)
         if cacheable:
             cached = await self.cache.get(key, scope=principal.workspace_id)
@@ -542,7 +598,7 @@ class Gatekeeper:
                 )
 
         try:
-            result = await self.manager.call_tool(handle, native.name, arguments)
+            result = await self.manager.call_tool(handle, native.name, forward_arguments)
         except Exception as exc:  # noqa: BLE001  (errors surface to the agent as tool errors)
             logger.error(
                 "tool_call_error",
@@ -554,7 +610,9 @@ class Gatekeeper:
                     "error": str(exc),
                 },
             )
-            return ctx.error(f"tool call failed: {exc}")
+            return ctx.error(
+                f"tool call failed: {exc}", hitl_confirm_fallback=hitl_confirm_fallback
+            )
 
         status = "error" if isinstance(result, CallToolResult) and result.is_error else "ok"
         if cacheable and status == "ok":
@@ -580,7 +638,7 @@ class Gatekeeper:
                 "cached": False,
             },
         )
-        return ctx.outcome(result, status)
+        return ctx.outcome(result, status, hitl_confirm_fallback=hitl_confirm_fallback)
 
     async def _create_hitl_approval(
         self,

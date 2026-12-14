@@ -20,7 +20,10 @@ from mcp_gateway.api.schemas.policies import (
 from mcp_gateway.api.services import load_mcps, policy_out
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
+from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.catalog import load_catalog
+from mcp_gateway.mcps.tool_annotations import TOOL_CLASSES
 from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.rbac import (
     invalidate_grant_cache_for_agents,
@@ -83,7 +86,12 @@ async def _load_agents(db: AsyncSession, agent_ids: list[int], workspace_id: int
 
 def _permissions_payload(policy: Policy) -> list[dict]:
     return [
-        {"mcp_id": p.mcp_id, "tool_name": p.tool_name, "requires_hitl": p.requires_hitl}
+        {
+            "mcp_id": p.mcp_id,
+            "tool_name": p.tool_name,
+            "tool_class": getattr(p, "tool_class", None),
+            "requires_hitl": p.requires_hitl,
+        }
         for p in policy.permissions
     ]
 
@@ -154,6 +162,33 @@ async def _validate_permissions(db: AsyncSession, workspace_id: int, perms: list
             status_code=400,
             detail="one or more MCPs not found or not in this workspace",
         )
+    _validate_tool_classes(perms)
+    if any(_is_whole_mcp_wildcard(p) for p in perms):
+        keys = {
+            mcp_id: catalog_key
+            for mcp_id, catalog_key in (
+                await db.execute(select(Mcp.id, Mcp.catalog_key).where(Mcp.id.in_(mcp_ids)))
+            ).all()
+        }
+        catalog_keys = {key for key in keys.values() if key}
+        db_high = set()
+        if catalog_keys:
+            db_high = set(
+                (
+                    await db.execute(
+                        select(CatalogEntryRow.key).where(
+                            CatalogEntryRow.key.in_(catalog_keys),
+                            CatalogEntryRow.deleted.is_(False),
+                            CatalogEntryRow.high_privilege.is_(True),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        high_keys = db_high | set(_shipped_high_privilege_keys_cached())
+        high_privilege_mcp_ids = {mcp_id for mcp_id, key in keys.items() if key in high_keys}
+        _reject_high_privilege_wildcards(perms, high_privilege_mcp_ids)
 
 
 def _apply_permissions(db: AsyncSession, policy: Policy, perms: list[dict]) -> None:
@@ -162,6 +197,7 @@ def _apply_permissions(db: AsyncSession, policy: Policy, perms: list[dict]) -> N
             policy_id=policy.id,
             mcp_id=p["mcp_id"],
             tool_name=p["tool_name"],
+            tool_class=p.get("tool_class"),
             requires_hitl=p.get("requires_hitl", False),
         )
         for p in perms
@@ -173,17 +209,56 @@ def _validate_allowed_ips(ips: list[dict]) -> None:
         _validate_cidr(entry["cidr"])
 
 
-def _validate_hitl_webhook_requirement(perms: list[dict], webhook_url: str | None) -> None:
-    """A permission requiring HITL needs a webhook to approve through.
+_VALID_TOOL_CLASSES = frozenset(TOOL_CLASSES)
+_shipped_high_privilege_keys: frozenset[str] | None = None
 
-    Without one the gatekeeper fails closed and denies every gated call, so
-    reject the configuration at write time instead of stranding the agent.
+
+def _validate_tool_classes(perms: list[dict]) -> None:
+    """tool_class, when set, must be read|write|destructive (400)."""
+    for perm in perms:
+        tool_class = perm.get("tool_class")
+        if tool_class is not None and tool_class not in _VALID_TOOL_CLASSES:
+            raise HTTPException(
+                status_code=400,
+                detail="tool_class must be one of 'read', 'write', 'destructive' or omitted",
+            )
+
+
+def _is_whole_mcp_wildcard(perm: dict) -> bool:
+    # tool_name NULL + tool_class NULL is the legacy whole-MCP wildcard;
+    # '*' is its legacy spelling. A class grant (tool_class set) is not.
+    return perm.get("tool_name") in (None, "", "*") and not perm.get("tool_class")
+
+
+def _reject_high_privilege_wildcards(perms: list[dict], high_privilege_mcp_ids: set[int]) -> None:
+    """D5 guardrail: no whole-MCP wildcard rows for high-privilege MCPs.
+
+    Write-time only: legacy rows already in the DB are untouched and keep
+    matching (see proxy.rbac.permission_matches case (c)/(d)).
     """
-    if any(p.get("requires_hitl") for p in perms) and not webhook_url:
-        raise HTTPException(
-            status_code=400,
-            detail="hitl_webhook_url is required when any permission requires_hitl",
+    for perm in perms:
+        if perm.get("mcp_id") in high_privilege_mcp_ids and _is_whole_mcp_wildcard(perm):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "whole-MCP wildcard grants are not allowed for this "
+                    "high-privilege MCP: set tool_name for an exact grant "
+                    "or tool_class (read|write|destructive) for a class grant"
+                ),
+            )
+
+
+def _shipped_high_privilege_keys_cached() -> frozenset[str]:
+    # Shipped YAML flags act as a floor: rows seeded before the
+    # high_privilege column existed carry the migration default (false),
+    # so the DB row alone would miss github/clickhouse/truenas/s3 until
+    # the catalog row is re-saved.
+    global _shipped_high_privilege_keys
+    if _shipped_high_privilege_keys is None:
+        _shipped_high_privilege_keys = frozenset(
+            key for key, entry in load_catalog().items() if entry.high_privilege
         )
+    return _shipped_high_privilege_keys
 
 
 @router.get("", response_model=list[PolicyOut])
@@ -219,8 +294,6 @@ async def create_policy(
 
     allowed_ips = [ip.model_dump() for ip in body.allowed_ips]
     _validate_allowed_ips(allowed_ips)
-    _validate_hitl_webhook_requirement(perms, body.hitl_webhook_url)
-
     if body.hitl_webhook_url:
         _validate_webhook_url(body.hitl_webhook_url)
 
@@ -294,8 +367,6 @@ async def update_policy(
 
     allowed_ips = [ip.model_dump() for ip in body.allowed_ips]
     _validate_allowed_ips(allowed_ips)
-    _validate_hitl_webhook_requirement(perms, body.hitl_webhook_url)
-
     if body.hitl_webhook_url:
         _validate_webhook_url(body.hitl_webhook_url)
 
@@ -342,7 +413,6 @@ async def update_permissions(
 
     perms = [p.model_dump() for p in permissions]
     await _validate_permissions(db, policy.workspace_id, perms)
-    _validate_hitl_webhook_requirement(perms, policy.hitl_webhook_url)
 
     policy_name = policy.name
     _apply_permissions(db, policy, perms)

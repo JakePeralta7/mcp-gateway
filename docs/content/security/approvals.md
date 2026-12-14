@@ -29,6 +29,18 @@ to an external approval system, and waits for an approve/reject response.
    gets an error. Timeout (`hitl_timeout_seconds`, default 300s) →
    approval expires, call fails.
 
+## No webhook configured: confirm fallback (D5)
+
+`requires_hitl` rows are accepted without a `hitl_webhook_url`. When no
+covering policy webhook is configured, the call proceeds only if the
+top-level argument `confirm` is exactly `true`; the gateway strips
+`confirm` before forwarding (upstream tools never see it) and records
+`hitl_confirm_fallback: true` and `tool_class` in the tool-call audit
+details. Without an exact `confirm: true` the call is denied with
+reason `hitl_confirm_required`. Confirm-fallback calls bypass the
+response cache entirely. When a webhook IS configured the approval
+flow above applies unchanged and `confirm` is not stripped.
+
 ## Scaling and latency
 
 Waiting calls never hold a database session. Decisions are broadcast with
@@ -133,6 +145,7 @@ The request and every HITL decision are audited in ClickHouse:
 | `tool_approval_requested` | `approval_id`, `agent_id`, `mcp_id`, `tool_name`, `policy_id`, `args_hash` |
 | `tool_approval_approved` | `approved_by` |
 | `tool_approval_rejected` | `rejected_by`, `rejection_reason` |
+| `tool_call` (confirm fallback) | `hitl_confirm_fallback: true`, `tool_class` |
 
 The request row is written as soon as the pending approval exists, so a call
 that is never decided still appears in the audit log. All three operations

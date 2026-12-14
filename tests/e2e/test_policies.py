@@ -108,8 +108,8 @@ def test_mixed_hitl_permissions_round_trip_on_update(client: TestClient) -> None
     assert hitl == {"echo": True, "add": False}
 
 
-def test_create_policy_hitl_without_webhook_rejected(client: TestClient) -> None:
-    """requires_hitl with no webhook can never be approved: reject at write time."""
+def test_create_policy_hitl_without_webhook_accepted(client: TestClient) -> None:
+    """D5: requires_hitl without a webhook degrades to confirm=true at call time."""
     bootstrap_and_login(client)
     ws = create_workspace(client, "hitl-nopw-ws")
     mcp = create_mcp(client, "hitl-nopw-mcp", ws["id"])
@@ -122,10 +122,11 @@ def test_create_policy_hitl_without_webhook_rejected(client: TestClient) -> None
             "permissions": [{"mcp_id": mcp["id"], "tool_name": "echo", "requires_hitl": True}],
         },
     )
-    assert resp.status_code == 400, resp.text
-    assert "hitl_webhook_url" in resp.json()["detail"]
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["permissions"][0]["requires_hitl"] is True
 
-    # Wildcard (whole-MCP) HITL permissions are rejected the same way.
+    # Wildcard (whole-MCP) HITL permissions are accepted the same way on a
+    # non-high-privilege MCP (the everything catalog entry).
     resp = client.post(
         "/api/admin/policies",
         json={
@@ -134,10 +135,10 @@ def test_create_policy_hitl_without_webhook_rejected(client: TestClient) -> None
             "permissions": [{"mcp_id": mcp["id"], "tool_name": None, "requires_hitl": True}],
         },
     )
-    assert resp.status_code == 400, resp.text
+    assert resp.status_code == 201, resp.text
 
 
-def test_update_policy_hitl_without_webhook_rejected(client: TestClient) -> None:
+def test_update_policy_hitl_without_webhook_accepted(client: TestClient) -> None:
     bootstrap_and_login(client)
     ws = create_workspace(client, "hitl-upd-ws")
     mcp = create_mcp(client, "hitl-upd-mcp", ws["id"])
@@ -154,7 +155,8 @@ def test_update_policy_hitl_without_webhook_rejected(client: TestClient) -> None
     )
     assert created.status_code == 201, created.text
 
-    # Dropping the webhook while HITL permissions remain is rejected.
+    # Dropping the webhook while HITL permissions remain is accepted under
+    # D5 (calls then require confirm=true instead of a human decision).
     resp = client.put(
         f"/api/admin/policies/{created.json()['id']}",
         json={
@@ -163,17 +165,16 @@ def test_update_policy_hitl_without_webhook_rejected(client: TestClient) -> None
             "permissions": [hitl_perm],
         },
     )
-    assert resp.status_code == 400, resp.text
-    assert "hitl_webhook_url" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
 
-    # The permissions sub-resource enforces the same rule against the
-    # policy's stored webhook.
+    # The permissions sub-resource likewise accepts HITL rows against a
+    # webhook-less policy.
     plain = create_policy(client, "hitl-upd-plain", [], ws["id"])
     resp = client.put(
         f"/api/admin/policies/{plain['id']}/permissions",
         json=[hitl_perm],
     )
-    assert resp.status_code == 400, resp.text
+    assert resp.status_code == 200, resp.text
 
     # Reads of pre-existing webhook-less HITL policies are unaffected: the
     # stored row still loads and lists normally.

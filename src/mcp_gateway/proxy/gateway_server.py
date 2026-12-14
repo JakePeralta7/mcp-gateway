@@ -139,6 +139,8 @@ class GatewayServer:
                 cached=outcome.cached,
                 result_bytes=(_result_bytes(outcome.result) if operation == "tool_call" else None),
                 policy_version=outcome.policy_version,
+                tool_class=outcome.tool_class,
+                hitl_confirm_fallback=(True if outcome.hitl_confirm_fallback else None),
                 arguments=arguments,
             ),
         )

@@ -84,6 +84,9 @@ class McpCatalogEntry:
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str] = field(default_factory=dict)
+    # High-privilege MCPs (GitHub, ClickHouse, TrueNAS, S3) must not be
+    # granted via a whole-MCP wildcard at policy write time (D5).
+    high_privilege: bool = False
     # Catalog-store metadata. Shipped YAML entries carry a hash so drift from
     # the packaged default can be surfaced in the admin UI.
     source: str = "builtin"
@@ -148,6 +151,7 @@ class _EntryModel(BaseModel):
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str] = {}
+    high_privilege: bool = False
 
     @field_validator("image")
     @classmethod
@@ -231,6 +235,7 @@ def entry_payload(entry: McpCatalogEntry) -> dict[str, Any]:
         "network": entry.network,
         "disable_network": entry.disable_network,
         "headers": dict(entry.headers),
+        "high_privilege": entry.high_privilege,
     }
 
 
@@ -313,6 +318,7 @@ def _load_entry_file(path: Path) -> McpCatalogEntry:
         network=model.network,
         disable_network=model.disable_network,
         headers=dict(model.headers),
+        high_privilege=model.high_privilege,
     )
     return replace(entry, seed_hash=entry_hash(entry))
 

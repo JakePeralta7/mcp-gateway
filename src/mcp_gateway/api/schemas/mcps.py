@@ -85,6 +85,7 @@ class McpCatalogEntryOut(BaseModel):
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str] = Field(default_factory=dict)
+    high_privilege: bool = False
 
 
 class McpDiagnosticOut(BaseModel):

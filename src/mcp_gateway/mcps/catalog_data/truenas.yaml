@@ -3,6 +3,7 @@ name: TrueNAS
 description: "TrueNAS management over the WebSocket JSON-RPC API: pools, datasets, snapshots, VMs, apps, users, shares, disks and system settings."
 # Digest-pinned: high-privilege (NAS write/delete/reboot) MCPs must not float
 # on :latest (supply-chain policy; digest fetched live at pin time).
+high_privilege: true
 image: ghcr.io/jakeperalta7/truenas-mcp:latest@sha256:15c3ad91737b25aae1893059e2e368f9f8700f637265b9551ec2e58232a2dde6
 # Opts into the gateway network: the WebSocket API endpoint is the
 # operator-configured TRUENAS_URL (usually a LAN NAS), unreachable with none.

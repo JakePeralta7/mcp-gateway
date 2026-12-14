@@ -18,6 +18,7 @@ from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from mcp_gateway.db.models import Agent, Policy, Workspace
 from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.tool_annotations import classify_tool_class
 from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.rbac import (
     invalidate_grant_cache,
@@ -274,7 +275,7 @@ async def agent_tools_preview(
         tools = [
             f"{handle.ws_slug}__{handle.slug}__{t.name}"
             for t in handle.tools
-            if grant.allows(handle.mcp.id, t.name)
+            if grant.allows(handle.mcp.id, t.name, classify_tool_class(t))
         ]
         preview.append(
             AgentPermissionPreview(

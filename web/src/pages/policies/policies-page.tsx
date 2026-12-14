@@ -232,8 +232,13 @@ export function PoliciesPage() {
                                     <span className="text-fg-muted">
                                       {perm.tool_name
                                         ? truncate(perm.tool_name, 30)
-                                        : "* (all tools)"}
+                                        : perm.tool_class
+                                          ? `${perm.tool_class} tools`
+                                          : "* (all tools)"}
                                     </span>
+                                    {perm.tool_class && (
+                                      <Badge variant="neutral">{perm.tool_class}</Badge>
+                                    )}
                                     {perm.requires_hitl && (
                                       <Badge variant="danger" className="flex items-center gap-1">
                                         <Icon name="lock" category="ui" size={12} />

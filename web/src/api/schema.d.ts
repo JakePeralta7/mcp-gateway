@@ -1793,6 +1793,11 @@ export interface components {
             headers: {
                 [key: string]: string;
             };
+            /**
+             * High Privilege
+             * @default false
+             */
+            high_privilege: boolean;
             /** Image */
             image: string;
             /** Key */
@@ -1868,6 +1873,11 @@ export interface components {
             headers: {
                 [key: string]: string;
             };
+            /**
+             * High Privilege
+             * @default false
+             */
+            high_privilege: boolean;
             /** Image */
             image: string;
             /** Key */
@@ -2267,6 +2277,11 @@ export interface components {
             headers?: {
                 [key: string]: string;
             };
+            /**
+             * High Privilege
+             * @default false
+             */
+            high_privilege: boolean;
             /** Image */
             image: string;
             /** Key */
@@ -2520,6 +2535,8 @@ export interface components {
              * @default false
              */
             requires_hitl: boolean;
+            /** Tool Class */
+            tool_class?: string | null;
             /** Tool Name */
             tool_name?: string | null;
         };
@@ -2536,6 +2553,8 @@ export interface components {
              * @default false
              */
             requires_hitl: boolean;
+            /** Tool Class */
+            tool_class?: string | null;
             /** Tool Name */
             tool_name?: string | null;
         };

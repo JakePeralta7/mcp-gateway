@@ -95,6 +95,7 @@ def agent_policy_out(policy: Policy) -> PolicyOut:
                 id=p.id,
                 mcp_id=p.mcp_id,
                 tool_name=p.tool_name,
+                tool_class=getattr(p, "tool_class", None),
                 requires_hitl=p.requires_hitl,
             )
             for p in policy.permissions
@@ -117,6 +118,7 @@ def policy_out(policy: Policy, mcps: dict[int, str]) -> PolicyOut:
                 mcp_id=p.mcp_id,
                 mcp_name=mcps.get(p.mcp_id),
                 tool_name=p.tool_name,
+                tool_class=getattr(p, "tool_class", None),
                 requires_hitl=p.requires_hitl,
             )
             for p in policy.permissions

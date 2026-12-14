@@ -26,6 +26,31 @@ logger = logging.getLogger(__name__)
 
 _ALL = "*"
 
+
+def permission_matches(
+    perm: Any, mcp_id: int, tool_name: str, tool_class: str | None = None
+) -> bool:
+    """Whether one PolicyPermission row grants (mcp_id, tool_name) (D5).
+
+    Single matcher shared by grant resolution and the gatekeeper HITL
+    webhook lookup: (a) exact tool_name match (any tool_class), (b)
+    tool_name NULL + tool_class equal to the tool's classified class,
+    (c) legacy tool_name NULL + tool_class NULL (whole-MCP wildcard),
+    (d) legacy '*' tool_name (whole-MCP wildcard).
+    """
+    if getattr(perm, "mcp_id", None) != mcp_id:
+        return False
+    perm_tool_name = getattr(perm, "tool_name", None)
+    if perm_tool_name == _ALL:
+        return True
+    if perm_tool_name:
+        return perm_tool_name == tool_name
+    perm_tool_class = getattr(perm, "tool_class", None)
+    if perm_tool_class is None:
+        return True
+    return tool_class is not None and perm_tool_class == tool_class
+
+
 #: Backstop TTL (seconds) when no config store is available. The registered
 #: default for ``rbac_cache_ttl`` is also 30: policy mutations invalidate
 #: across replicas via NOTIFY (see ``notify_grant_cache_invalidated``), so the
@@ -74,22 +99,30 @@ class AgentPrincipal:
 class Grant:
     """Everything an agent may call: a set of (mcp_id, tool_name) pairs.
 
-    `tool_name == "*"` grants the entire MCP. The effective permission is the
-    union across all of the agent's policies.
+    `tool_name == "*"` grants the entire MCP; allowed_classes / hitl_classes
+    hold (mcp_id, tool_class) class grants (D5) matched against the
+    classified tool class. The effective permission is the union across
+    all of the agent policies.
     """
 
     agent_id: int
     agent_name: str
     allowed: frozenset[tuple[int, str]]
     hitl_tools: frozenset[tuple[int, str]] = field(default_factory=frozenset)
+    allowed_classes: frozenset[tuple[int, str]] = field(default_factory=frozenset)
+    hitl_classes: frozenset[tuple[int, str]] = field(default_factory=frozenset)
     allowed_ips: frozenset[AllowedIPEntry] = field(default_factory=frozenset)
     policy_version: str = ""
 
-    def allows(self, mcp_id: int, tool_name: str) -> bool:
-        return (mcp_id, tool_name) in self.allowed or (mcp_id, _ALL) in self.allowed
+    def allows(self, mcp_id: int, tool_name: str, tool_class: str | None = None) -> bool:
+        if (mcp_id, tool_name) in self.allowed or (mcp_id, _ALL) in self.allowed:
+            return True
+        return tool_class is not None and (mcp_id, tool_class) in self.allowed_classes
 
-    def requires_hitl(self, mcp_id: int, tool_name: str) -> bool:
-        return (mcp_id, tool_name) in self.hitl_tools or (mcp_id, _ALL) in self.hitl_tools
+    def requires_hitl(self, mcp_id: int, tool_name: str, tool_class: str | None = None) -> bool:
+        if (mcp_id, tool_name) in self.hitl_tools or (mcp_id, _ALL) in self.hitl_tools:
+            return True
+        return tool_class is not None and (mcp_id, tool_class) in self.hitl_classes
 
     def check_ip(self, agent_ip: str | None) -> bool:
         """Return True if the agent IP is allowed, or if no IP restrictions exist."""
@@ -138,7 +171,12 @@ def _compute_policy_version(agent: Agent) -> str:
         # Policy identity + permissions + allowed_ips
         perm_keys = tuple(
             sorted(
-                (p.mcp_id, p.tool_name if p.tool_name else _ALL, p.requires_hitl)
+                (
+                    p.mcp_id,
+                    p.tool_name if p.tool_name else _ALL,
+                    getattr(p, "tool_class", None) or "",
+                    p.requires_hitl,
+                )
                 for p in policy.permissions
             )
         )
@@ -229,11 +267,19 @@ async def resolve_grant(db: AsyncSession, agent: Agent, cache: GrantCache | None
     record_grant_cache_miss(str(agent.workspace_id or ""))
     allowed: set[tuple[int, str]] = set()
     hitl_tools: set[tuple[int, str]] = set()
+    allowed_classes: set[tuple[int, str]] = set()
+    hitl_classes: set[tuple[int, str]] = set()
     allowed_ips: set[AllowedIPEntry] = set()
     for policy in agent.policies:
         if policy.workspace_id != agent.workspace_id:
             continue
         for perm in policy.permissions:
+            perm_tool_class = getattr(perm, "tool_class", None)
+            if not perm.tool_name and perm_tool_class is not None:
+                allowed_classes.add((perm.mcp_id, perm_tool_class))
+                if perm.requires_hitl:
+                    hitl_classes.add((perm.mcp_id, perm_tool_class))
+                continue
             key = (perm.mcp_id, perm.tool_name if perm.tool_name else _ALL)
             allowed.add(key)
             if perm.requires_hitl:
@@ -252,6 +298,8 @@ async def resolve_grant(db: AsyncSession, agent: Agent, cache: GrantCache | None
         agent_name=agent.name,
         allowed=frozenset(allowed),
         hitl_tools=frozenset(hitl_tools),
+        allowed_classes=frozenset(allowed_classes),
+        hitl_classes=frozenset(hitl_classes),
         allowed_ips=frozenset(allowed_ips),
         policy_version=policy_version,
     )

@@ -433,12 +433,13 @@ def test_wildcard_hitl_grant_requires_approval_before_execution(
     assert any(op == "tool_approval_requested" for op, _, _ in _audit_rows()), _audit_rows()
 
 
-def test_hitl_without_webhook_is_denied_not_executed(client: TestClient) -> None:
-    """requires_hitl with no resolvable webhook must fail closed (deny).
+def test_hitl_without_webhook_requires_confirm(client: TestClient) -> None:
+    """D5: no covering webhook => confirm=true proceeds, otherwise deny coded.
 
     The permission's HITL flag is flipped directly in the DB (a legacy
-    pre-validation row); the API would reject creating it now — see
-    test_policies.py.
+    pre-validation row). Without confirm the call denies
+    hitl_confirm_required and never executes; with confirm=true it runs
+    (confirm stripped before forwarding) and no approval is requested.
     """
     from mcp_gateway.proxy.rbac import invalidate_grant_cache
 
@@ -453,7 +454,17 @@ def test_hitl_without_webhook_is_denied_not_executed(client: TestClient) -> None
     call_result = result["result"]
     assert call_result.get("isError") is True
     text = call_result["content"][0]["text"]
-    assert "webhook" in text
+    assert "confirm" in text
     assert "noweb-secret" not in text  # the tool never executed
+    assert "tool_call_denied" in _audit_operations_for_reason("hitl_confirm_required")
 
-    assert "tool_call_denied" in _audit_operations_for_reason("hitl_no_webhook")
+    result, _ = stack["mcp_client"].request(
+        "tools/call",
+        {
+            "name": stack["echo_name"],
+            "arguments": {"message": "confirm-secret", "confirm": True},
+        },
+    )
+    call_result = result["result"]
+    assert not call_result.get("isError"), call_result
+    assert "confirm-secret" in call_result["content"][0]["text"]

@@ -655,6 +655,11 @@
             "title": "Headers",
             "type": "object"
           },
+          "high_privilege": {
+            "default": false,
+            "title": "High Privilege",
+            "type": "boolean"
+          },
           "image": {
             "title": "Image",
             "type": "string"
@@ -835,6 +840,11 @@
             },
             "title": "Headers",
             "type": "object"
+          },
+          "high_privilege": {
+            "default": false,
+            "title": "High Privilege",
+            "type": "boolean"
           },
           "image": {
             "title": "Image",
@@ -1835,6 +1845,11 @@
             "title": "Headers",
             "type": "object"
           },
+          "high_privilege": {
+            "default": false,
+            "title": "High Privilege",
+            "type": "boolean"
+          },
           "image": {
             "title": "Image",
             "type": "string"
@@ -2592,6 +2607,17 @@
             "title": "Requires Hitl",
             "type": "boolean"
           },
+          "tool_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Class"
+          },
           "tool_name": {
             "anyOf": [
               {
@@ -2635,6 +2661,17 @@
             "default": false,
             "title": "Requires Hitl",
             "type": "boolean"
+          },
+          "tool_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Class"
           },
           "tool_name": {
             "anyOf": [

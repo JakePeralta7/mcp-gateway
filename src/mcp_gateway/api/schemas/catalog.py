@@ -55,6 +55,7 @@ class CatalogEntryOut(BaseModel):
     network: str | None = None
     disable_network: bool = False
     headers: dict[str, str]
+    high_privilege: bool = False
     source: str
     seed_hash: str | None = None
     drifted: bool = False
@@ -105,6 +106,7 @@ def catalog_entry_out(entry: McpCatalogEntry, *, drifted: bool = False) -> Catal
         network=entry.network,
         disable_network=entry.disable_network,
         headers=dict(entry.headers),
+        high_privilege=getattr(entry, "high_privilege", False),
         source=entry.source,
         seed_hash=entry.seed_hash,
         drifted=drifted,

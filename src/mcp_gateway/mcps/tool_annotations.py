@@ -9,6 +9,8 @@ annotation object.
 
 from __future__ import annotations
 
+from typing import Any
+
 from mcp.types import ToolAnnotations
 
 _FIELD_NAMES: dict[str, str] | None = None
@@ -46,6 +48,28 @@ def annotation_value(annotations: ToolAnnotations | None, key: str) -> bool | No
     if annotations is None:
         return None
     return getattr(annotations, annotation_field_name(key), None)
+
+
+TOOL_CLASSES: tuple[str, ...] = ("read", "write", "destructive")
+
+
+def classify_tool_class(tool: Any | None) -> str:
+    """Classify a native tool into read / write / destructive (D5).
+
+    Annotations live on the tool objects handle.tools carries
+    (types.Tool.annotations, an mcp.types.ToolAnnotations):
+    destructiveHint is True => destructive, else readOnlyHint is True
+    => read, otherwise write. Missing annotations (or a tool without
+    them) classify as write, never read, so an unannotated tool cannot
+    enter a read-class grant. Destructive wins over read when both
+    hints are set.
+    """
+    annotations = getattr(tool, "annotations", None) if tool is not None else None
+    if annotation_value(annotations, "destructiveHint") is True:
+        return "destructive"
+    if annotation_value(annotations, "readOnlyHint") is True:
+        return "read"
+    return "write"
 
 
 def false_to_true_flips(annotations: ToolAnnotations | None, values: dict[str, bool]) -> list[str]:

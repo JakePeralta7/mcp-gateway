@@ -59,7 +59,18 @@ container.
 ## RBAC
 
 - Workspaces contain MCPs, agents, policies, and memberships.
-- Policies grant `(mcp_id, tool_name)` permissions to agents.
+- Policies grant `(mcp_id, tool_name)` permissions to agents. A permission
+  may instead carry `tool_class` (`read|write|destructive`, D5): with
+  `tool_name` NULL it grants every tool in that annotation-derived class
+  (`destructiveHint` => destructive, else `readOnlyHint` => read, else
+  write; missing annotations classify as write). With `tool_name` set the
+  grant is exact and `tool_class` does not affect matching. `tool_name`
+  NULL with `tool_class` NULL (or legacy `"*"`) stays the whole-MCP
+  wildcard for rows already in the database, but policy writes reject
+  that form for high-privilege MCPs (catalog `high_privilege: true`:
+  GitHub, ClickHouse, TrueNAS, S3) with guidance to set `tool_name` or
+  `tool_class`. See HITL approvals for the `requires_hitl` confirm
+  fallback when no webhook is configured.
 - `tools/list` is filtered per agent and `tools/call` is enforced server-side.
 - Grant caches are invalidated when roles, policies, or agents change — locally
   and on every other replica via Postgres `NOTIFY`
@@ -237,6 +248,30 @@ accepted cost is that destructive tools work without human approval
 until a webhook is set up. Read and write rows keep requires_hitl:
 false either way. Per-tool rows are the unit: if a future toolset
 change adds a tool, it is ungranted until a row is added here deliberately.
+
+Implemented gateway semantics (T17, no live rows changed):
+
+- Class grants: a permission with `tool_class` set and `tool_name` NULL
+  matches only tools whose annotations classify into that class
+  (destructiveHint => destructive, else readOnlyHint => read, else
+  write). The destructive-class rows above may therefore be replaced
+  at live-migration time by one `tool_class: destructive` +
+  `requires_hitl: true` row, or kept as the 5 explicit rows; exact-name
+  rows are unaffected by class matching.
+- HITL-when-configured: a matched `requires_hitl` grant with a covering
+  policy webhook follows the unchanged approval flow (any `confirm`
+  argument is left as supplied). Without a webhook the call proceeds
+  only when the top-level argument `confirm` is exactly `true`; the
+  gateway strips `confirm` before forwarding and records
+  `hitl_confirm_fallback: true` plus `tool_class` in the tool-call
+  audit details. Missing/false/non-true `confirm` denies with reason
+  `hitl_confirm_required` (the old `hitl_no_webhook` deny is retired).
+  Confirm-fallback calls are never served from, or stored to, the
+  response cache.
+- Write-time guardrails: bogus `tool_class` values are rejected (400),
+  whole-MCP wildcard rows for high-privilege MCPs are rejected (400;
+  legacy DB rows keep working until the approved live migration), and
+  `requires_hitl` rows no longer need a webhook at write time.
 
 Migration order (each step approval-gated live; verify before the next):
 

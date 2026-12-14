@@ -110,6 +110,7 @@ def entry_from_model(model: CatalogEntryModel, **metadata: Any) -> McpCatalogEnt
         network=model.network,
         disable_network=model.disable_network,
         headers=dict(model.headers),
+        high_privilege=model.high_privilege,
         **metadata,
     )
 
@@ -144,6 +145,7 @@ def entry_from_row(row: CatalogEntryRow) -> McpCatalogEntry:
             "network": row.network,
             "disable_network": row.disable_network,
             "headers": row.headers or {},
+            "high_privilege": getattr(row, "high_privilege", False),
         }
     )
     return entry_from_model(
@@ -177,6 +179,7 @@ def _row_values(
         "network": payload["network"],
         "disable_network": payload["disable_network"],
         "headers": payload["headers"],
+        "high_privilege": payload["high_privilege"],
         "source": source,
         "seed_hash": entry.seed_hash,
         "revision": revision,

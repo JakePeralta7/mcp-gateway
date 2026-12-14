@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Enum,
@@ -286,6 +287,9 @@ class McpCatalogEntry(TimestampMixin, Base):
         Boolean, default=False, server_default=text("false"), nullable=False
     )
     headers: Mapped[dict[str, str]] = mapped_column(JSONB, default=lambda: {}, nullable=False)
+    high_privilege: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
     source: Mapped[str] = mapped_column(String(16), default="custom", nullable=False)
     seed_hash: Mapped[str | None] = mapped_column(String(64))
     deleted: Mapped[bool] = mapped_column(
@@ -550,6 +554,12 @@ agent_policies = Table(
 
 class PolicyPermission(Base):
     __tablename__ = "policy_permissions"
+    __table_args__ = (
+        CheckConstraint(
+            "tool_class IS NULL OR tool_class IN ('read', 'write', 'destructive')",
+            name="ck_policy_permissions_tool_class",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     policy_id: Mapped[int] = mapped_column(
@@ -559,6 +569,10 @@ class PolicyPermission(Base):
         ForeignKey("mcps.id", ondelete="CASCADE"), nullable=False, index=True
     )
     tool_name: Mapped[str | None] = mapped_column(String(200))
+    # NULL = legacy semantics (whole-MCP wildcard when tool_name is also
+    # NULL; exact-match when tool_name is set). Set with tool_name NULL for
+    # a class grant (read|write|destructive). See proxy.rbac.permission_matches.
+    tool_class: Mapped[str | None] = mapped_column(String(20))
     requires_hitl: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )

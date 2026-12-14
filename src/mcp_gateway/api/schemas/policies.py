@@ -22,6 +22,12 @@ class AllowedIPOut(BaseModel):
 class PolicyPermissionIn(BaseModel):
     mcp_id: int
     tool_name: str | None = None
+    # Validated in the policies API (400, not 422) against read|write|
+    # destructive; see api/policies._validate_tool_classes. Semantics:
+    # tool_name set => exact grant (tool_class ignored for matching);
+    # tool_name NULL + tool_class set => class grant; both NULL => legacy
+    # whole-MCP wildcard.
+    tool_class: str | None = None
     requires_hitl: bool = False
 
 
@@ -46,6 +52,7 @@ class PolicyPermissionOut(BaseModel):
     mcp_id: int
     mcp_name: str | None = None
     tool_name: str | None = None
+    tool_class: str | None = None
     requires_hitl: bool = False
 
 
