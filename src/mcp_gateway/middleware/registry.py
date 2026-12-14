@@ -45,7 +45,7 @@ MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
     MiddlewareSpec(
         "metrics", "mcp_gateway.middleware.metrics.MetricsMiddleware", 600, stream_safe=True
     ),
-    MiddlewareSpec("trace", "mcp_gateway.middleware.trace_id.TraceIDMiddleware", 500, False),
+    MiddlewareSpec("trace", "mcp_gateway.middleware.trace_id.TraceIDMiddleware", 500, True),
     MiddlewareSpec(
         "audit_context",
         "mcp_gateway.middleware.audit_context.AuditContextMiddleware",
