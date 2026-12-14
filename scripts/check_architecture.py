@@ -19,13 +19,47 @@ slice lands; no check is registered until it has a real completeness rule.
 from __future__ import annotations
 
 import argparse
+import base64
+import os
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "src"))
+
+# The architecture modules import mcp_gateway.config, which loads
+# bootstrap.toml at import time. In a clean checkout (CI) that git-ignored
+# file does not exist, so point the config loader at a throwaway bootstrap
+# with a dummy master key -- the same pattern as
+# scripts/export_openapi.py. These checks never connect to the database the
+# DSN names, and a real bootstrap (env var or ./bootstrap.toml) is left
+# untouched; production entrypoints still require the real file.
+_BOOTSTRAP_DIR: tempfile.TemporaryDirectory[str] | None = None
+
+
+def _ensure_bootstrap() -> None:
+    global _BOOTSTRAP_DIR
+    current = os.environ.get("MCP_GATEWAY_BOOTSTRAP")
+    if current and Path(current).exists():
+        return
+    if Path("bootstrap.toml").exists():
+        return
+    _BOOTSTRAP_DIR = tempfile.TemporaryDirectory(prefix="mcp-gateway-arch-")
+    path = Path(_BOOTSTRAP_DIR.name) / "bootstrap.toml"
+    master_key = base64.b64encode(b"0" * 32).decode("ascii")
+    path.write_text(
+        "[bootstrap]\n"
+        'database_url = "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"\n'
+        f'master_key = "{master_key}"\n',
+        encoding="utf-8",
+    )
+    os.environ["MCP_GATEWAY_BOOTSTRAP"] = str(path)
+
+
+_ensure_bootstrap()
 
 from scripts.architecture.api import check_api  # noqa: E402
 from scripts.architecture.audit import check_audit  # noqa: E402

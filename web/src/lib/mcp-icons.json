@@ -1,5 +1,6 @@
 {
   "clickhouse": "clickhouse",
+  "dispatch": "generic",
   "duckduckgo": "duckduckgo",
   "everything": "generic",
   "fetch": "generic",
