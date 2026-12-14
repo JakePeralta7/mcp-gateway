@@ -89,9 +89,7 @@ def test_writer_threads_credentials_into_both_clients(
         calls.append(dict(kwargs))
         return _FakeClient()
 
-    monkeypatch.setattr(
-        clickhouse_connect, "get_async_client", _fake_get_async_client
-    )
+    monkeypatch.setattr(clickhouse_connect, "get_async_client", _fake_get_async_client)
     writer = ClickHouseAuditWriter(
         url="http://clickhouse:8123",
         database="gateway",

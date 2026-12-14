@@ -296,9 +296,9 @@ class TestJwtValidatorKeyRotation:
     ) -> None:
         validator, served, calls = self._rotating_validator(monkeypatch)
         try:
-            assert (
-                await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
-            )["sub"] == "user-1"
+            assert (await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old")))[
+                "sub"
+            ] == "user-1"
             assert len(calls) == 1
 
             # Same kid, new key material: signature fails against the cache.
@@ -329,9 +329,9 @@ class TestJwtValidatorKeyRotation:
             assert len(calls) == 2
 
             # The cached keys still validate known-good tokens afterwards.
-            assert (
-                await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old"))
-            )["sub"] == "user-1"
+            assert (await validator.validate(_mint_jwt(iss=self._ISSUER, kid="key-old")))[
+                "sub"
+            ] == "user-1"
             assert len(calls) == 2
         finally:
             await validator.close()
@@ -346,9 +346,7 @@ class TestJwtValidatorKeyRotation:
 
             served["keys"] = [_public_jwk(_RSA_PRIVATE_ROTATED, "key-new")]
             new_token = _mint_jwt(iss=self._ISSUER, kid="key-new", key=_RSA_PRIVATE_ROTATED)
-            results = await asyncio.gather(
-                *(validator.validate(new_token) for _ in range(10))
-            )
+            results = await asyncio.gather(*(validator.validate(new_token) for _ in range(10)))
             assert [claims["sub"] for claims in results] == ["user-1"] * 10
             # One shared refetch, not ten.
             assert len(calls) == 2
@@ -413,9 +411,7 @@ class TestJWTValidator:
         """Validator with the JWKS pre-populated so no network is needed."""
         from mcp_gateway.auth.jwt_validator import JWTValidator
 
-        validator = JWTValidator(
-            issuer_url="https://keycloak.test/realms/test", audience=audience
-        )
+        validator = JWTValidator(issuer_url="https://keycloak.test/realms/test", audience=audience)
         public = _RSA_PRIVATE.as_dict(is_private=False)
         public.update({"kid": "test-key", "use": "sig", "alg": "RS256"})
         validator._jwks = KeySet.import_key_set({"keys": [public]})
@@ -450,9 +446,7 @@ class TestJWTValidator:
         from mcp_gateway.auth.jwt_validator import JWTValidator
 
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
-                200, json={"keys": [_public_jwk(_RSA_PRIVATE, "test-key")]}
-            )
+            return httpx.Response(200, json={"keys": [_public_jwk(_RSA_PRIVATE, "test-key")]})
 
         original_client = httpx.AsyncClient
 
@@ -491,10 +485,7 @@ class TestJWTValidator:
         from mcp_gateway.auth.jwt_validator import InvalidTokenError
 
         token = (
-            _b64u_json({"alg": "none", "typ": "JWT"})
-            + "."
-            + _b64u_json(self._alg_claims())
-            + "."
+            _b64u_json({"alg": "none", "typ": "JWT"}) + "." + _b64u_json(self._alg_claims()) + "."
         )
         with pytest.raises(InvalidTokenError):
             self._validate(self._networked_validator(monkeypatch), token)
@@ -722,20 +713,14 @@ async def test_token_proxy_rejects_unknown_client_and_missing_pkce() -> None:
     }
 
     wrong_client = {**base, "client_id": "other-client"}
-    assert (
-        await handler(_request(method="POST", form_body=wrong_client))
-    ).status_code == 401
+    assert (await handler(_request(method="POST", form_body=wrong_client))).status_code == 401
 
     missing_verifier = dict(base)
     missing_verifier.pop("code_verifier")
-    assert (
-        await handler(_request(method="POST", form_body=missing_verifier))
-    ).status_code == 400
+    assert (await handler(_request(method="POST", form_body=missing_verifier))).status_code == 400
 
     wrong_redirect = {**base, "redirect_uri": "https://evil.example.com/cb"}
-    assert (
-        await handler(_request(method="POST", form_body=wrong_redirect))
-    ).status_code == 400
+    assert (await handler(_request(method="POST", form_body=wrong_redirect))).status_code == 400
 
 
 async def test_token_proxy_forwards_valid_pkce_exchange(

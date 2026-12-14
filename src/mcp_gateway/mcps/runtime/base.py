@@ -30,11 +30,7 @@ def env_file_paths(argv: Iterable[str]) -> list[Path]:
     ``run`` has not read its env file yet.
     """
     args = list(argv)
-    return [
-        Path(args[i + 1])
-        for i, arg in enumerate(args[:-1])
-        if arg == "--env-file"
-    ]
+    return [Path(args[i + 1]) for i, arg in enumerate(args[:-1]) if arg == "--env-file"]
 
 
 def validate_env_vars(env: dict[str, str]) -> None:
@@ -183,8 +179,7 @@ def validate_host_path(value: str, *, label: str) -> str:
     v = value.strip()
     if not (v.startswith("/") or _WINDOWS_DRIVE_RE.match(v)) or "," in v or _has_control_chars(v):
         raise ValueError(
-            f"{label} must be an absolute path without commas or "
-            f"control characters: {value!r}"
+            f"{label} must be an absolute path without commas or control characters: {value!r}"
         )
     return v
 

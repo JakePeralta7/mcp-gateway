@@ -51,8 +51,7 @@ def validate_new_admin_password(password: str) -> None:
     lowered = password.lower()
     if any(term in lowered for term in _BLOCKED_PASSWORD_TERMS):
         raise ValueError(
-            "password is too predictable; avoid common words and "
-            "mcp-gateway-related terms"
+            "password is too predictable; avoid common words and mcp-gateway-related terms"
         )
 
 
@@ -63,5 +62,5 @@ def hash_password(password: str) -> str:
 def verify_password(password_hash: str, password: str) -> bool:
     try:
         return _hasher.verify(password_hash, password)
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
+    except VerifyMismatchError, VerificationError, InvalidHashError:
         return False

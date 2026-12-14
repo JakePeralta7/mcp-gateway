@@ -142,6 +142,7 @@ async def delete_workspace(
 
 # --- Workspace Members ---
 
+
 @router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberOut])
 async def list_workspace_members(
     workspace_id: int,
@@ -183,9 +184,7 @@ async def update_workspace_member(
     if ws is None:
         raise HTTPException(status_code=404, detail="workspace not found")
 
-    member = await db.get(
-        WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id}
-    )
+    member = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
     user = await db.get(User, user_id)
@@ -206,9 +205,7 @@ async def remove_workspace_member(
     if ws is None:
         raise HTTPException(status_code=404, detail="workspace not found")
 
-    member = await db.get(
-        WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id}
-    )
+    member = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
     user = await db.get(User, user_id)

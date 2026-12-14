@@ -59,9 +59,7 @@ def upgrade_to_head(connection: Connection) -> None:
 async def init_schema(engine: AsyncEngine) -> None:
     """Bring the schema up to head, serialised by a session advisory lock."""
     async with engine.connect() as lock_conn:
-        await lock_conn.execute(
-            text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK_KEY}
-        )
+        await lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
         await lock_conn.commit()  # end the startup txn; the session lock persists
         try:
             async with engine.connect() as conn:

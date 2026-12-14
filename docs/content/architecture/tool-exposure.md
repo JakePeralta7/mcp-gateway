@@ -61,7 +61,7 @@ pinned `>=4.2.4,<5`.
 ```python
 # In agent create/update
 {
-  "tool_exposure_mode": "search"  # or "full"
+    "tool_exposure_mode": "search"  # or "full"
 }
 ```
 

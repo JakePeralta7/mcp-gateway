@@ -165,6 +165,7 @@ def get_tracer(name: str | None = None) -> trace.Tracer:
 def get_meter(name: str | None = None):
     """Get a meter for the given name."""
     from opentelemetry.metrics import get_meter_provider
+
     return get_meter_provider().get_meter(name or "mcp-gateway")
 
 

@@ -158,9 +158,7 @@ async def test_spool_recreates_client_after_database_disappears(
         database=database,
         spool_path=tmp_path / "spool.jsonl",
     )
-    writer._spool.write(
-        {"id": "11111111-1111-1111-1111-111111111111", "operation": "tool_call"}
-    )
+    writer._spool.write({"id": "11111111-1111-1111-1111-111111111111", "operation": "tool_call"})
 
     class _Result:
         result_rows = [[0]]
@@ -246,14 +244,10 @@ def _spooled_tool_call_row() -> dict:
     )
 
 
-async def test_each_replica_spool_drains_to_real_clickhouse(
-    fresh_db, tmp_path: Path
-) -> None:
+async def test_each_replica_spool_drains_to_real_clickhouse(fresh_db, tmp_path: Path) -> None:
     # Every replica drains its own spool file into the real audit_logs table.
     for replica in ("replica-a", "replica-b"):
-        writer = _clickhouse_writer(
-            tmp_path / f"mcp_gateway_audit_spool-{replica}.jsonl"
-        )
+        writer = _clickhouse_writer(tmp_path / f"mcp_gateway_audit_spool-{replica}.jsonl")
         try:
             await writer.init()
             row = _spooled_tool_call_row()
@@ -265,9 +259,7 @@ async def test_each_replica_spool_drains_to_real_clickhouse(
             await writer.close()
 
 
-async def test_spool_replay_is_idempotent_against_real_clickhouse(
-    fresh_db, tmp_path: Path
-) -> None:
+async def test_spool_replay_is_idempotent_against_real_clickhouse(fresh_db, tmp_path: Path) -> None:
     # Replaying the same spooled row after a crash must not duplicate it:
     # drain twice and assert exactly one ClickHouse row for the id.
     writer = _clickhouse_writer(tmp_path / "spool.jsonl")
@@ -370,9 +362,7 @@ async def test_spool_dedup_canonicalizes_noncanonical_uuid_real_clickhouse(
         await writer.close()
 
 
-async def test_spool_poison_row_quarantined_real_clickhouse(
-    fresh_db, tmp_path: Path
-) -> None:
+async def test_spool_poison_row_quarantined_real_clickhouse(fresh_db, tmp_path: Path) -> None:
     # A row whose insert always fails (non-numeric workspace_id into an
     # Int64 column) blocks the drain for 4 attempts, is then quarantined to
     # <spool>.dead on the 5th, and the rows behind it drain normally.
@@ -404,9 +394,7 @@ async def test_spool_poison_row_quarantined_real_clickhouse(
         await writer.close()
 
 
-async def test_spool_crash_resume_from_checkpoint_real_clickhouse(
-    fresh_db, tmp_path: Path
-) -> None:
+async def test_spool_crash_resume_from_checkpoint_real_clickhouse(fresh_db, tmp_path: Path) -> None:
     # Simulate a crash mid-drain: two rows already inserted and checkpointed
     # in a leftover .draining file. A fresh relay must resume from the
     # checkpoint offset — only the remaining rows are re-queued — and replay
@@ -482,9 +470,7 @@ async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str)
         if revision > baseline:
             event.set()
 
-    notifier = ResourceNotifier(
-        resource.channel, f"test-{resource_name}", resource.revision_sql
-    )
+    notifier = ResourceNotifier(resource.channel, f"test-{resource_name}", resource.revision_sql)
     notifier.subscribe(callback)
     await notifier.start(engine)
     try:

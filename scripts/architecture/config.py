@@ -122,13 +122,9 @@ def check_config(root: Path | None = None) -> list[str]:
         if spec.visible_when is not None:
             target = spec.visible_when.get("key")
             if target not in CONFIG_SPECS:
-                violations.append(
-                    f"config key {key!r} has visible_when for unknown key {target!r}"
-                )
+                violations.append(f"config key {key!r} has visible_when for unknown key {target!r}")
             elif CONFIG_SPECS[target].secret:
-                violations.append(
-                    f"config key {key!r} cannot depend on secret key {target!r}"
-                )
+                violations.append(f"config key {key!r} cannot depend on secret key {target!r}")
 
     if set(STATIC_DEFAULTS) != set(CONFIG_SPECS):
         violations.append(

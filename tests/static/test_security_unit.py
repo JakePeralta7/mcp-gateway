@@ -46,9 +46,7 @@ class TestClientIPResolution:
 
     def test_resolve_client_ip_all_trusted_chain(self) -> None:
         """All hops in XFF are trusted: use leftmost."""
-        ip = resolve_client_ip(
-            "10.0.0.1", "192.168.1.1, 10.0.0.2", "10.0.0.0/8,192.168.0.0/16"
-        )
+        ip = resolve_client_ip("10.0.0.1", "192.168.1.1, 10.0.0.2", "10.0.0.0/8,192.168.0.0/16")
         assert ip == "192.168.1.1"
 
 

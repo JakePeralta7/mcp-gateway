@@ -388,6 +388,7 @@ class Settings(BaseSettings):
         """Return the effective session cookie secure value with a warning if misconfigured."""
         if not self.session_cookie_secure and self.public_base_url.startswith("https://"):
             import logging
+
             logging.getLogger(__name__).warning(
                 "session_cookie_secure=false but public_base_url uses HTTPS. "
                 "Enable session_cookie_secure in the Settings UI."

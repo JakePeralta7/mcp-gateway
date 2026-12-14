@@ -40,9 +40,7 @@ class Workspace(TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
 
-    mcps: Mapped[list[Mcp]] = relationship(
-        back_populates="workspace", cascade="all, delete-orphan"
-    )
+    mcps: Mapped[list[Mcp]] = relationship(back_populates="workspace", cascade="all, delete-orphan")
     agents: Mapped[list[Agent]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
     )
@@ -380,9 +378,7 @@ class Mcp(TimestampMixin, Base):
     container_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=lambda: {}, nullable=False
     )
-    env: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB, default=lambda: {}, nullable=True
-    )
+    env: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=lambda: {}, nullable=True)
     catalog_key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     persistent: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
@@ -408,9 +404,7 @@ class McpRuntimeLease(Base):
 
     __tablename__ = "mcp_runtime_leases"
 
-    mcp_id: Mapped[int] = mapped_column(
-        ForeignKey("mcps.id", ondelete="CASCADE"), primary_key=True
-    )
+    mcp_id: Mapped[int] = mapped_column(ForeignKey("mcps.id", ondelete="CASCADE"), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -476,7 +470,10 @@ class Agent(TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     guid: Mapped[str] = mapped_column(
-        String(36), unique=True, nullable=False, index=True,
+        String(36),
+        unique=True,
+        nullable=False,
+        index=True,
         default=lambda: str(uuid4()),
     )
     auth_type: Mapped[AuthType] = mapped_column(
@@ -493,7 +490,9 @@ class Agent(TimestampMixin, Base):
         default="api_key",
     )
     owner_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -690,9 +689,7 @@ class RateLimitCounter(Base):
     """
 
     __tablename__ = "rate_limit_counters"
-    __table_args__ = (
-        Index("ix_rate_limit_counters_scope_expires_at", "scope", "expires_at"),
-    )
+    __table_args__ = (Index("ix_rate_limit_counters_scope_expires_at", "scope", "expires_at"),)
 
     scope: Mapped[str] = mapped_column(String(64), primary_key=True)
     key: Mapped[str] = mapped_column(String(255), primary_key=True)

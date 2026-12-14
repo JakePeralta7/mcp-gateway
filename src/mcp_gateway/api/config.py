@@ -47,20 +47,6 @@ router = APIRouter(
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _actor(request: Request) -> str:
     return str(getattr(request.state, "admin_user_id", "admin"))
 
@@ -138,12 +124,8 @@ def _update_out(revision: int, keys: list[str], store: ConfigStore) -> ConfigUpd
 async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
     """List all config keys with current values (secrets masked)."""
     store = ConfigStore.instance()
-    config_rows = {
-        row.key: row for row in (await db.execute(select(AppConfig))).scalars().all()
-    }
-    secret_rows = {
-        row.key: row for row in (await db.execute(select(AppSecret))).scalars().all()
-    }
+    config_rows = {row.key: row for row in (await db.execute(select(AppConfig))).scalars().all()}
+    secret_rows = {row.key: row for row in (await db.execute(select(AppSecret))).scalars().all()}
     entries: list[ConfigEntryOut] = []
     for key, spec in CONFIG_SPECS.items():
         if spec.secret:
@@ -158,9 +140,7 @@ async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
                     config_row,
                     value=store.get(key) if store.loaded else spec.default,
                     effective_value=(
-                        store.get_effective(key, spec.default)
-                        if store.loaded
-                        else spec.default
+                        store.get_effective(key, spec.default) if store.loaded else spec.default
                     ),
                     choices=list(spec.choices) if spec.choices else None,
                 )
@@ -285,9 +265,7 @@ async def clear_secret(
         ) from exc
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _audit(
-        "config_secret_rotated", setting_key=key, configured=False, revision=revision
-    )
+    await _audit("config_secret_rotated", setting_key=key, configured=False, revision=revision)
     return _update_out(revision, [key], store)
 
 

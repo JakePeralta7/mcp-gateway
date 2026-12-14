@@ -53,9 +53,7 @@ def check_catalogs(root: Path | None = None) -> list[str]:
             violations.append(
                 f"catalog {name!r} store {spec.store_module}.{spec.store_attr} is missing"
             )
-        if not _declares_function(
-            _module_path(source_root, spec.store_module), spec.reload_attr
-        ):
+        if not _declares_function(_module_path(source_root, spec.store_module), spec.reload_attr):
             violations.append(
                 f"catalog {name!r} reload {spec.store_module}.{spec.reload_attr} is missing"
             )
@@ -67,9 +65,7 @@ def check_catalogs(root: Path | None = None) -> list[str]:
             if not _declares_router(path):
                 violations.append(f"catalog {name!r} {field} {module!r} has no router")
 
-    registered_routers = {
-        spec.admin_router_module for spec in CATALOG_DOMAINS.values()
-    } | {
+    registered_routers = {spec.admin_router_module for spec in CATALOG_DOMAINS.values()} | {
         spec.public_router_module
         for spec in CATALOG_DOMAINS.values()
         if spec.public_router_module is not None

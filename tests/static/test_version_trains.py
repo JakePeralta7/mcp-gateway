@@ -19,9 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def _dockerfile_versions() -> dict[str, tuple[int, ...]]:
     text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     versions: dict[str, tuple[int, ...]] = {}
-    for match in re.finditer(
-        r"^FROM\s+(python|node):([0-9]+(?:\.[0-9]+)*)", text, re.MULTILINE
-    ):
+    for match in re.finditer(r"^FROM\s+(python|node):([0-9]+(?:\.[0-9]+)*)", text, re.MULTILINE):
         versions[match.group(1)] = tuple(int(part) for part in match.group(2).split("."))
     return versions
 

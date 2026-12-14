@@ -53,9 +53,7 @@ BASE_FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("user_resources", "mcp_gateway.api.user_resources", 260),
     FeatureSpec("cache", "mcp_gateway.api.cache_control", 270),
     FeatureSpec("user_agents", "mcp_gateway.api.user_agents", 280),
-    FeatureSpec(
-        "frontend", "mcp_gateway.frontend", 9999, sentinel=FRONTEND_LAST
-    ),
+    FeatureSpec("frontend", "mcp_gateway.frontend", 9999, sentinel=FRONTEND_LAST),
 )
 
 

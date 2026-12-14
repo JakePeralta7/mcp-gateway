@@ -115,6 +115,7 @@ def build_resource_reloaders(
     function per domain); a domain marked ``reconcile_on_reload`` also ticks
     the manager so existing MCPs pick up launch-spec changes immediately.
     """
+
     async def _reload_config(revision: int) -> None:
         await reload_on_notification(config_store, revision)
 
@@ -177,9 +178,7 @@ def make_owner_hint(
 
     async def _owner_hint(workspace_id: int, tool_name: str | None = None) -> str | None:
         mcp_id = await _mcp_id_for_tool(tool_name, workspace_id)
-        return await non_owner_hint(
-            session_factory, workspace_id, REPLICA_ID, mcp_id=mcp_id
-        )
+        return await non_owner_hint(session_factory, workspace_id, REPLICA_ID, mcp_id=mcp_id)
 
     return _owner_hint
 
@@ -253,9 +252,7 @@ async def _run_retention_sweep(db: AsyncSession) -> None:
 
     await run_retention_sweep(
         db,
-        approval_retention_days=_days(
-            "approval_retention_days", settings.approval_retention_days
-        ),
+        approval_retention_days=_days("approval_retention_days", settings.approval_retention_days),
         connection_event_retention_days=_days(
             "connection_event_retention_days", settings.connection_event_retention_days
         ),
@@ -288,9 +285,7 @@ def _init_audit_writer() -> ClickHouseAuditWriter:
         try:
             spool_path_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
-            logger.exception(
-                "audit_spool_dir_create_failed", extra={"dir": spool_dir}
-            )
+            logger.exception("audit_spool_dir_create_failed", extra={"dir": spool_dir})
             spool_dir = tempfile.gettempdir()
         else:
             if not dir_existed:
@@ -426,9 +421,7 @@ def build_lifespan(
         async with active_factory() as db:
             await ensure_setup_token_minted(db)
 
-        resource_reloaders = build_resource_reloaders(
-            config_store=store, manager=manager
-        )
+        resource_reloaders = build_resource_reloaders(config_store=store, manager=manager)
 
         def _subscribe(name: str) -> Callable[[int], Awaitable[None]]:
             async def handler(revision: int) -> None:

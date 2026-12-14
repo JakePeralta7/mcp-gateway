@@ -16,8 +16,7 @@ MAIN_PY_ALLOWLIST: tuple[dict[str, str], ...] = (
         "call": "app.mount",
         "path": "/mcp",
         "reason": (
-            "MCP transport mount must be registered before every application "
-            "route (MCP_FIRST)"
+            "MCP transport mount must be registered before every application route (MCP_FIRST)"
         ),
     },
 )
@@ -31,7 +30,7 @@ def _module_name(path: Path, root: Path) -> str:
 def _declares_router(path: Path) -> bool:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, SyntaxError):
+    except OSError, SyntaxError:
         return False
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
@@ -49,9 +48,7 @@ def _declares_router(path: Path) -> bool:
 def _check_main_py(root: Path, violations: list[str]) -> None:
     main_path = main_py_path(root)
     if not main_path.exists():
-        violations.append(
-            f"main.py is missing at {main_path}; composition gates cannot run"
-        )
+        violations.append(f"main.py is missing at {main_path}; composition gates cannot run")
         return
     main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
 
@@ -64,8 +61,12 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
             continue
         func = node.func
         called = ast.unparse(func)
-        if called == "include_features" and node.args and isinstance(node.args[0], ast.Name) \
-                and node.args[0].id == "app":
+        if (
+            called == "include_features"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "app"
+        ):
             include_lineno = node.lineno
         if called == "register_http_routes":
             has_http_routes = True
@@ -84,9 +85,7 @@ def _check_main_py(root: Path, violations: list[str]) -> None:
             )
         elif attr == "mount":
             path_arg = (
-                node.args[0].value
-                if node.args and isinstance(node.args[0], ast.Constant)
-                else None
+                node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
             )
             matched = False
             for index, entry in enumerate(MAIN_PY_ALLOWLIST):

@@ -20,9 +20,7 @@ from tests.e2e.conftest import (
 WRONG_TOKEN = "not-the-setup-token"
 
 
-def _bootstrap_payload(
-    *, password: str = STRONG_PASSWORD, token: str | None = WRONG_TOKEN
-) -> dict:
+def _bootstrap_payload(*, password: str = STRONG_PASSWORD, token: str | None = WRONG_TOKEN) -> dict:
     payload: dict = {"username": "root-admin", "password": password}
     if token is not None:
         payload["setup_token"] = token
@@ -52,9 +50,7 @@ def test_bootstrap_wrong_token_is_403_and_counts_attempts(client: TestClient) ->
         assert resp_state[0] is not None  # live hash untouched below budget
     assert read_setup_state() is not None
     # The correct token still works under budget (covered fully below).
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=token)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=token))
     assert resp.status_code == 201, resp.text
 
 
@@ -65,9 +61,7 @@ def test_correct_token_bootstraps_clears_state_and_issues_session(
     failed = client.post("/api/admin/bootstrap", json=_bootstrap_payload())
     assert failed.status_code == 403, failed.text
 
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=token)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=token))
     assert resp.status_code == 201, resp.text
     assert resp.json()["username"] == "root-admin"
 
@@ -90,17 +84,13 @@ def test_budget_exhaustion_clears_hash(client: TestClient) -> None:
 
     # The previously correct token is now dead (hash cleared; a restart
     # re-mints a fresh one).
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=token)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=token))
     assert resp.status_code == 403, resp.text
 
 
 def test_second_bootstrap_is_409(client: TestClient) -> None:
     bootstrap_and_login(client)
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=WRONG_TOKEN)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=WRONG_TOKEN))
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"] == "already_bootstrapped"
 
@@ -253,9 +243,7 @@ def test_restart_rotation_invalidates_old_token(client: TestClient) -> None:
     assert read_setup_state() == (hash_setup_token(new_token), 0)
 
     # Old (previous-boot) token: rejected and the attempt is counted.
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=old_token)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=old_token))
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"] == "invalid_setup_token"
     state = read_setup_state()
@@ -263,9 +251,7 @@ def test_restart_rotation_invalidates_old_token(client: TestClient) -> None:
     assert state == (hash_setup_token(new_token), 1)
 
     # New (latest-boot) token works and spends the state atomically.
-    resp = client.post(
-        "/api/admin/bootstrap", json=_bootstrap_payload(token=new_token)
-    )
+    resp = client.post("/api/admin/bootstrap", json=_bootstrap_payload(token=new_token))
     assert resp.status_code == 201, resp.text
     assert read_setup_state() == (None, 0)
 
@@ -310,9 +296,7 @@ def test_mint_re_mints_after_exhaustion_and_never_after_admin(fresh_db) -> None:
 def test_cli_create_admin_and_refusal(fresh_db) -> None:
     from mcp_gateway.cli import main
 
-    rc = main(
-        ["create-admin", "--username", "cli-admin", "--password", STRONG_PASSWORD]
-    )
+    rc = main(["create-admin", "--username", "cli-admin", "--password", STRONG_PASSWORD])
     assert rc == 0
 
     from mcp_gateway.auth.passwords import verify_password
@@ -333,9 +317,7 @@ def test_cli_create_admin_and_refusal(fresh_db) -> None:
     assert asyncio.run(_read_admin()) == "cli-admin"
 
     # Refuses when an admin already exists (and creates nothing new).
-    rc = main(
-        ["create-admin", "--username", "second-admin", "--password", STRONG_PASSWORD]
-    )
+    rc = main(["create-admin", "--username", "second-admin", "--password", STRONG_PASSWORD])
     assert rc == 1
 
     # The creation was audited as a system bootstrap with method=cli.
@@ -366,8 +348,6 @@ def _admin_count() -> int:
 def test_cli_rejects_blocklisted_password(fresh_db) -> None:
     from mcp_gateway.cli import main
 
-    rc = main(
-        ["create-admin", "--username", "cli-admin", "--password", "password123456789"]
-    )
+    rc = main(["create-admin", "--username", "cli-admin", "--password", "password123456789"])
     assert rc == 2
     assert _admin_count() == 0

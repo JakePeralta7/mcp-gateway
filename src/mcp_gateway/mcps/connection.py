@@ -98,9 +98,7 @@ async def resolve_http_endpoint(
 
     port = await runtime.published_port(name, http.container_port)
     if port is None:
-        raise ContainerStartFailed(
-            f"container {name} did not publish port {http.container_port}"
-        )
+        raise ContainerStartFailed(f"container {name} did not publish port {http.container_port}")
     return f"http://127.0.0.1:{port}{http.path}"
 
 
@@ -178,9 +176,7 @@ class _ScreenedRedirectTransport(httpx.AsyncBaseTransport):
                 return response
             if followed >= self._max_redirects:
                 await response.aclose()
-                raise httpx.TooManyRedirects(
-                    "Exceeded maximum allowed redirects.", request=current
-                )
+                raise httpx.TooManyRedirects("Exceeded maximum allowed redirects.", request=current)
             # Close (without reading) the redirect body: following must not
             # let a hostile server make the gateway consume it.
             await response.aclose()
@@ -541,7 +537,7 @@ class HttpMcpConnection(McpConnection):
                     writer.close()
                     with suppress(OSError):
                         await writer.wait_closed()
-            except (OSError, TimeoutError):
+            except OSError, TimeoutError:
                 head = b""
             if head.startswith(b"HTTP/"):
                 return
@@ -595,8 +591,7 @@ def make_http_connection(
     """
     if cfg.http is None:
         raise ValueError(
-            f"connection {name!r} declares transport 'http' but its launch spec "
-            "has no HTTP target"
+            f"connection {name!r} declares transport 'http' but its launch spec has no HTTP target"
         )
     return HttpMcpConnection(
         runtime,

@@ -187,7 +187,10 @@ def test_http_without_target_fails_fast_via_manager() -> None:
         ValueError, match="declares transport 'http' but its launch spec has no HTTP target"
     ):
         manager._create_connection(
-            SimpleNamespace(transport="http"), _stdio_config(), "mcp-a", "ws"  # type: ignore[arg-type]
+            SimpleNamespace(transport="http"),
+            _stdio_config(),
+            "mcp-a",
+            "ws",  # type: ignore[arg-type]
         )
 
 

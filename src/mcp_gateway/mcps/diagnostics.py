@@ -74,9 +74,7 @@ def missing_env_refs(raw: dict[str, Any] | None) -> list[str]:
     return sorted(missing)
 
 
-def resolve_headers(
-    headers: dict[str, str] | None, env: dict[str, str] | None
-) -> dict[str, str]:
+def resolve_headers(headers: dict[str, str] | None, env: dict[str, str] | None) -> dict[str, str]:
     """Resolve outbound HTTP header templates against an MCP's env.
 
     Header values may reference the MCP's own env vars, e.g.

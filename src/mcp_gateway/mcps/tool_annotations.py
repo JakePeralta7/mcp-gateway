@@ -48,9 +48,7 @@ def annotation_value(annotations: ToolAnnotations | None, key: str) -> bool | No
     return getattr(annotations, annotation_field_name(key), None)
 
 
-def false_to_true_flips(
-    annotations: ToolAnnotations | None, values: dict[str, bool]
-) -> list[str]:
+def false_to_true_flips(annotations: ToolAnnotations | None, values: dict[str, bool]) -> list[str]:
     """Catalog keys that would flip an explicit downstream ``False`` to ``True``.
 
     Only an explicit ``False`` counts: an unset hint (``None``, or no

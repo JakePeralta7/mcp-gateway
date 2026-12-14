@@ -91,7 +91,7 @@ def canonical_uuid(value: object) -> str | None:
     """
     try:
         return str(uuid.UUID(str(value)))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -563,7 +563,7 @@ class SpoolRelay:
                             continue
                         try:
                             parsed = json.loads(raw)
-                        except (ValueError, UnicodeDecodeError):
+                        except ValueError, UnicodeDecodeError:
                             parsed = None
                         if (
                             isinstance(parsed, dict)
@@ -643,9 +643,7 @@ class SpoolRelay:
                                 await writer._do_insert(row)
                             except Exception:  # noqa: BLE001 - failure drives retry/poison handling
                                 key = self._row_key(raw)
-                                attempts = (
-                                    pending_attempts + 1 if pending_key == key else 1
-                                )
+                                attempts = pending_attempts + 1 if pending_key == key else 1
                                 if attempts >= _POISON_MAX_ATTEMPTS:
                                     self._quarantine(raw, row)
                                     quarantined += 1

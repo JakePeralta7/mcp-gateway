@@ -283,8 +283,7 @@ async def list_users(
         uid: count
         for uid, count in (
             await db.execute(
-                select(WorkspaceMember.user_id, func.count())
-                .group_by(WorkspaceMember.user_id)
+                select(WorkspaceMember.user_id, func.count()).group_by(WorkspaceMember.user_id)
             )
         ).all()
     }

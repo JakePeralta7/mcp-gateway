@@ -109,9 +109,7 @@ async def skill_catalog_file(token: str, name: str, file_path: str, request: Req
     )
     if content is None:
         raise HTTPException(status_code=404, detail="skill file not found")
-    await _audit_read(
-        request, entry, "skill_catalog_file_served", file_path=file_path
-    )
+    await _audit_read(request, entry, "skill_catalog_file_served", file_path=file_path)
     return Response(
         content=content,
         media_type=_content_type(file_path),

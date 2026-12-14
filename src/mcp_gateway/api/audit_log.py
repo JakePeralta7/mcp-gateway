@@ -21,8 +21,6 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 
-
-
 async def query_audit(
     workspace_id: int | None = None,
     actor_type: str | None = None,
@@ -114,9 +112,7 @@ async def query_audit(
         # Writer degraded or the query timed out (ClickHouse down/slow).
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     total = int(total_rows[0].get("count()", 0)) if total_rows else 0
-    status_counts = {
-        str(r.get("status") or "unknown"): int(r.get("count", 0)) for r in status_rows
-    }
+    status_counts = {str(r.get("status") or "unknown"): int(r.get("count", 0)) for r in status_rows}
 
     items = []
     for r in rows:
@@ -208,9 +204,7 @@ async def list_audit(
 
 _MAX_QUERY_ROWS = 1000
 _IDENT = r"(?:[A-Za-z_][\w]*|\"[^\"]*\"|`[^`]*`)"
-_TABLE_REF = re.compile(
-    rf"\b(?:from|join)\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)", re.IGNORECASE
-)
+_TABLE_REF = re.compile(rf"\b(?:from|join)\s+({_IDENT}(?:\s*\.\s*{_IDENT})*)", re.IGNORECASE)
 # Only single-quoted strings are literals. Double quotes and backticks delimit
 # identifiers in ClickHouse; blanking them hid qualified table references from
 # the checks below.
@@ -232,8 +226,6 @@ _FORBIDDEN_FUNCTIONS = re.compile(
     r"redis|mongodb)\s*\(",
     re.IGNORECASE,
 )
-
-
 
 
 def _without_string_literals(query: str) -> str:
@@ -339,7 +331,7 @@ def _validated_query(raw: str) -> str:
             detail="LIMIT/OFFSET is set by the gateway; remove it from the query",
         )
     for ref in _TABLE_REF.findall(scan):
-        parts = [part.strip().strip("`\"") for part in ref.split(".")]
+        parts = [part.strip().strip('`"') for part in ref.split(".")]
         if len(parts) != 1 or parts[0].lower() != "audit_logs":
             raise HTTPException(
                 status_code=400,

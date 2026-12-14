@@ -27,7 +27,6 @@ def _fresh_session_factory() -> async_sessionmaker:
     )
 
 
-
 def test_secret_encrypt_decrypt_roundtrip() -> None:
     key = b"k" * 32
     blob = encrypt("super-secret-value", key)
@@ -176,9 +175,7 @@ def test_secret_rotation_is_write_only(client: TestClient) -> None:
 
     async def _read_ciphertext() -> str:
         async with _fresh_session_factory()() as db:
-            result = await db.execute(
-                select(AppSecret).where(AppSecret.key == "webhook_secret")
-            )
+            result = await db.execute(select(AppSecret).where(AppSecret.key == "webhook_secret"))
             return result.scalar_one().ciphertext
 
     blob = asyncio.run(_read_ciphertext())

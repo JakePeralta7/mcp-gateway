@@ -31,9 +31,7 @@ def test_admin_actions_recorded(client: TestClient) -> None:
 
     # Query by operation so the bootstrap row cannot be paginated out of the
     # first page; the envelope assertions below are unconditional.
-    boot_data = client.get(
-        "/api/admin/audit", params={"operation": "admin_bootstrapped"}
-    ).json()
+    boot_data = client.get("/api/admin/audit", params={"operation": "admin_bootstrapped"}).json()
     assert boot_data["total"] >= 1
     boot = next(i for i in boot_data["items"] if i["operation"] == "admin_bootstrapped")
     assert boot["dataset"] == "authentication"
@@ -50,9 +48,7 @@ def test_envelope_derived_for_configuration_events(client: TestClient) -> None:
     ws = create_workspace(client, "audit-envelope-ws")
     mcp = create_mcp(client, "audit-envelope-mcp", ws["id"])
 
-    items = client.get(
-        f"/api/admin/audit?workspace_id={ws['id']}&limit=200"
-    ).json()["items"]
+    items = client.get(f"/api/admin/audit?workspace_id={ws['id']}&limit=200").json()["items"]
 
     ws_row = next(i for i in items if i["operation"] == "workspace_created")
     assert (ws_row["dataset"], ws_row["category"], ws_row["action"]) == (
@@ -119,4 +115,3 @@ def test_tool_call_recorded(client: TestClient) -> None:
     assert "tool" not in row["details"]
     assert "mcp_id" not in row["details"]
     assert row["details"]["arguments"] == {"message": "hi"}
-

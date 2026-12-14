@@ -33,9 +33,7 @@ def test_admin_audit_rows_share_one_request_context(client: TestClient) -> None:
     assert created.status_code == 201, created.text
     workspace_id = created.json()["id"]
 
-    rows = client.get(
-        "/api/admin/audit", params={"operation": "workspace_created"}
-    ).json()["items"]
+    rows = client.get("/api/admin/audit", params={"operation": "workspace_created"}).json()["items"]
     row = next(item for item in rows if item["workspace_id"] == workspace_id)
     assert (row["actor_type"], row["actor_id"]) == ("admin", admin_id)
     assert row["user_agent"] == "audit-context-agent"
@@ -83,11 +81,7 @@ def test_user_agent_mutations_are_audited(client: TestClient) -> None:
             params={"operation": operation, "workspace_id": ws["id"]},
         ).json()["items"]
         row = next(
-            (
-                r
-                for r in rows
-                if r["actor_type"] == "user" and r["actor_id"] == str(user["id"])
-            ),
+            (r for r in rows if r["actor_type"] == "user" and r["actor_id"] == str(user["id"])),
             None,
         )
         assert row is not None, operation
@@ -97,9 +91,7 @@ def test_user_agent_mutations_are_audited(client: TestClient) -> None:
         assert row["details"]["agent_id"] == agent_id
 
 
-def test_trusted_ca_mutations_are_audited(
-    client: TestClient, tmp_path, monkeypatch
-) -> None:
+def test_trusted_ca_mutations_are_audited(client: TestClient, tmp_path, monkeypatch) -> None:
     from mcp_gateway.config import settings
 
     monkeypatch.setattr(settings, "ca_bundle_path", str(tmp_path / "ca-bundle.pem"))
@@ -114,9 +106,7 @@ def test_trusted_ca_mutations_are_audited(
     assert deleted.status_code == 204, deleted.text
 
     for operation in ("trusted_ca_created", "trusted_ca_deleted"):
-        rows = client.get(
-            "/api/admin/audit", params={"operation": operation}
-        ).json()["items"]
+        rows = client.get("/api/admin/audit", params={"operation": operation}).json()["items"]
         row = next((r for r in rows if r["details"].get("ca_id") == ca_id), None)
         assert row is not None, operation
         assert row["actor_type"] == "admin"

@@ -139,9 +139,7 @@ async def test_webhook_post_once_never_reads_body(monkeypatch: pytest.MonkeyPatc
         )
 
     monkeypatch.setattr(webhook, "resolve_webhook_host", fake_resolve)
-    monkeypatch.setattr(
-        webhook, "_PinnedAsyncTransport", lambda ip: httpx.MockTransport(handler)
-    )
+    monkeypatch.setattr(webhook, "_PinnedAsyncTransport", lambda ip: httpx.MockTransport(handler))
 
     status, headers = await webhook._post_once("https://hooks.example.com/x", b"{}", {})
     assert status == 307

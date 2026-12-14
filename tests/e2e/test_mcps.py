@@ -27,9 +27,7 @@ def test_create_mcp_resolves_catalog(client: TestClient) -> None:
     # ...and creating an MCP from it resolves a non-empty image. Disabled:
     # this asserts DB/catalog resolution only, not container behavior.
     ws = create_workspace(client, "mcp-ws")
-    mcp = create_mcp(
-        client, "test-everything", ws["id"], catalog_key="everything", enabled=False
-    )
+    mcp = create_mcp(client, "test-everything", ws["id"], catalog_key="everything", enabled=False)
     assert mcp["name"] == "test-everything"
     assert mcp["catalog_key"] == "everything"
     assert mcp["container"]["image"]

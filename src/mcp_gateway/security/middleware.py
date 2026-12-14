@@ -152,9 +152,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.endpoints = frozenset(endpoints or ["/api/auth/login", "/api/admin/bootstrap"])
         self.db_factory = db_factory
 
-    async def dispatch(
-        self, request: Request, call_next: Callable
-    ) -> JSONResponse:
+    async def dispatch(self, request: Request, call_next: Callable) -> JSONResponse:
         if request.url.path not in self.endpoints:
             return await call_next(request)
 

@@ -206,24 +206,28 @@ def test_group_membership_is_labelled_and_not_individually_editable(client: Test
     bootstrap_and_login(client)
     group = client.post("/api/admin/groups", json={"name": "managed-team"}).json()
     ws = create_workspace(client, "managed-ws")
-    assert client.post(
-        f"/api/workspaces/{ws['id']}/groups",
-        json={"group_id": group["id"], "role": "admin"},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"/api/workspaces/{ws['id']}/groups",
+            json={"group_id": group["id"], "role": "admin"},
+        ).status_code
+        == 201
+    )
     user = create_oidc_user(client, "gina")
-    assert client.post(
-        f"/api/admin/groups/{group['id']}/members",
-        json={"user_id": user["id"]},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"/api/admin/groups/{group['id']}/members",
+            json={"user_id": user["id"]},
+        ).status_code
+        == 201
+    )
 
     members = client.get(f"/api/workspaces/{ws['id']}/members").json()
     member = next(m for m in members if m["user_id"] == user["id"])
     assert member["source_group_id"] == group["id"]
     assert member["source_group_name"] == "managed-team"
 
-    resp = client.patch(
-        f"/api/workspaces/{ws['id']}/members/{user['id']}", json={"role": "member"}
-    )
+    resp = client.patch(f"/api/workspaces/{ws['id']}/members/{user['id']}", json={"role": "member"})
     assert resp.status_code == 400
     assert client.delete(f"/api/workspaces/{ws['id']}/members/{user['id']}").status_code == 400
 
@@ -267,9 +271,12 @@ def test_last_owner_cannot_be_demoted(client: TestClient) -> None:
     # Once a second owner exists, demotion is allowed.
     second = add_workspace_member(client, ws["id"], "second-owner", role="owner")
     assert second["username"] == "second-owner"
-    assert client.patch(
-        f"/api/workspaces/{ws['id']}/members/{owner['id']}", json={"role": "member"}
-    ).status_code == 200
+    assert (
+        client.patch(
+            f"/api/workspaces/{ws['id']}/members/{owner['id']}", json={"role": "member"}
+        ).status_code
+        == 200
+    )
 
 
 # --- Self-service workspace sharing + role enforcement ---

@@ -357,9 +357,7 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
     # Deployment wiring stays in the registry for API compatibility but is
     # hidden from the Settings editor (see UI_HIDDEN_KEYS).
     "host": _spec("host", "string", "general", "Address uvicorn binds to."),
-    "port": _spec(
-        "port", "int", "general", "Port uvicorn binds to.", minimum=1, maximum=65535
-    ),
+    "port": _spec("port", "int", "general", "Port uvicorn binds to.", minimum=1, maximum=65535),
     "frontend_mode": _spec(
         "frontend_mode",
         "enum",

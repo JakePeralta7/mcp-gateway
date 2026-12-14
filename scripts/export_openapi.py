@@ -162,8 +162,7 @@ def main() -> int:
     args.output.write_text(expected_openapi, encoding="utf-8", newline="\n")
     operations_path.write_text(expected_operations, encoding="utf-8", newline="\n")
     print(
-        f"Wrote {args.output} and {operations_path} "
-        f"({build_path_count(expected_openapi)} paths)."
+        f"Wrote {args.output} and {operations_path} ({build_path_count(expected_openapi)} paths)."
     )
     return 0
 

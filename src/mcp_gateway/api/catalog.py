@@ -68,11 +68,7 @@ async def list_catalog_entries(
 ) -> CatalogListOut:
     shipped = load_catalog()
     rows = (
-        (
-            await db.execute(
-                select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
-            )
-        )
+        (await db.execute(select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))))
         .scalars()
         .all()
     )

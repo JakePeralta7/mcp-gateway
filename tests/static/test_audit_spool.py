@@ -54,9 +54,7 @@ def test_size_counter_tracks_appends_and_folds(tmp_path: Path) -> None:
 
 def test_malformed_lines_are_skipped_and_counted(tmp_path: Path) -> None:
     path = tmp_path / "spool.jsonl"
-    path.write_text(
-        '{"id": "one"}\nnot json at all\n{"id": "two"}\n[1, 2]\n', encoding="utf-8"
-    )
+    path.write_text('{"id": "one"}\nnot json at all\n{"id": "two"}\n[1, 2]\n', encoding="utf-8")
     relay = SpoolRelay(path)
     assert relay.size() == 4  # counter counts physical non-blank lines
     writer = _FakeWriter()

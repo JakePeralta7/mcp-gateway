@@ -65,7 +65,7 @@ async def get_retry_config(db: Any | None = None) -> dict[str, Any]:
             "base_delay_ms": int(store.get("db_retry_base_delay_ms", defaults["base_delay_ms"])),
             "max_delay_ms": int(store.get("db_retry_max_delay_ms", defaults["max_delay_ms"])),
         }
-    except (RuntimeError, TypeError, ValueError):
+    except RuntimeError, TypeError, ValueError:
         logger.debug("Config store unavailable, using retry defaults")
         return defaults
 
@@ -111,9 +111,7 @@ async def execute_with_retry[T](
                 logger.debug("Failed to load retry config via db_factory, using defaults")
 
     resolved_max_attempts = max_attempts if max_attempts is not None else config["max_attempts"]
-    resolved_base_delay_ms = (
-        base_delay_ms if base_delay_ms is not None else config["base_delay_ms"]
-    )
+    resolved_base_delay_ms = base_delay_ms if base_delay_ms is not None else config["base_delay_ms"]
     resolved_max_delay_ms = max_delay_ms if max_delay_ms is not None else config["max_delay_ms"]
 
     last_exc: Exception | None = None
@@ -130,7 +128,7 @@ async def execute_with_retry[T](
                 )
                 raise
 
-            delay_ms = min(resolved_base_delay_ms * (2 ** attempt), resolved_max_delay_ms)
+            delay_ms = min(resolved_base_delay_ms * (2**attempt), resolved_max_delay_ms)
             jitter_ms = random.uniform(0, delay_ms * 0.1)
             total_delay_ms = delay_ms + jitter_ms
 

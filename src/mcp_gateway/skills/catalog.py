@@ -11,9 +11,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-PATH_PATTERN = re.compile(
-    r"^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
-)
+PATH_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$")
 FRONTMATTER_PATTERN = re.compile(
     r"\A---[ \t]*\r?\n(?P<front>.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL
 )
@@ -57,8 +55,7 @@ class SkillCatalogModel(BaseModel):
     def validate_name(cls, value: str) -> str:
         if not NAME_PATTERN.fullmatch(value):
             raise ValueError(
-                "name must be 1-64 lowercase letters, digits and single hyphens "
-                "(kebab-case)"
+                "name must be 1-64 lowercase letters, digits and single hyphens (kebab-case)"
             )
         return value
 
@@ -159,9 +156,7 @@ def validate_and_build(payload: object) -> ValidatedSkill:
     if not isinstance(fm_description, str) or not fm_description:
         raise SkillCatalogError("SKILL.md frontmatter description must be a non-empty string")
     if fm_description != model.description:
-        raise SkillCatalogError(
-            "SKILL.md frontmatter description must match the skill description"
-        )
+        raise SkillCatalogError("SKILL.md frontmatter description must match the skill description")
 
     if len(model.files) + 1 > MAX_FILES:
         raise SkillCatalogError(f"a skill may contain at most {MAX_FILES} files including SKILL.md")

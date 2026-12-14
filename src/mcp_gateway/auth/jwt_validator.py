@@ -109,9 +109,10 @@ class JWTValidator:
         return self._fetch_lock
 
     def _fresh_cached_jwks(self) -> KeySet | None:
-        if self._jwks is not None and (
-            time.monotonic() - self._jwks_fetched_at
-        ) < self._jwks_effective_ttl:
+        if (
+            self._jwks is not None
+            and (time.monotonic() - self._jwks_fetched_at) < self._jwks_effective_ttl
+        ):
             return self._jwks
         return None
 

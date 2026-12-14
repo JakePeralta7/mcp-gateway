@@ -251,9 +251,7 @@ def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
     from mcp_gateway.catalog_registry import CATALOG_DOMAINS
 
     spec = CATALOG_DOMAINS["mcp_catalog"]
-    monkeypatch.setitem(
-        CATALOG_DOMAINS, "mcp_catalog", replace(spec, revision="not_a_revision")
-    )
+    monkeypatch.setitem(CATALOG_DOMAINS, "mcp_catalog", replace(spec, revision="not_a_revision"))
     violations = check_catalogs(SOURCE_ROOT)
     assert any("unknown revision" in message for message in violations)
 
@@ -261,9 +259,7 @@ def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
 def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
     import mcp_gateway.composition as composition
 
-    features = tuple(
-        feature for feature in composition.BASE_FEATURES if feature.name != "frontend"
-    )
+    features = tuple(feature for feature in composition.BASE_FEATURES if feature.name != "frontend")
     monkeypatch.setattr(composition, "BASE_FEATURES", features)
     violations = check_composition(SOURCE_ROOT)
     assert any("frontend_last sentinel" in message for message in violations)
@@ -273,9 +269,7 @@ def test_resource_check_rejects_channel_drift(monkeypatch) -> None:
     from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 
     spec = REVISIONED_RESOURCES["config"]
-    monkeypatch.setitem(
-        REVISIONED_RESOURCES, "config", replace(spec, channel="mcp_gateway_wrong")
-    )
+    monkeypatch.setitem(REVISIONED_RESOURCES, "config", replace(spec, channel="mcp_gateway_wrong"))
     violations = check_resources(SOURCE_ROOT)
     assert any("db/channels.py and REVISIONED_RESOURCES disagree" in v for v in violations)
 

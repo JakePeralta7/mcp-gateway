@@ -223,9 +223,7 @@ def record_tool_call(
     gateway_tool_call_duration_seconds.labels(
         workspace=workspace, mcp=mcp, tool=tool, status=status
     ).observe(duration)
-    gateway_tool_call_total.labels(
-        workspace=workspace, mcp=mcp, tool=tool, status=status
-    ).inc()
+    gateway_tool_call_total.labels(workspace=workspace, mcp=mcp, tool=tool, status=status).inc()
 
 
 def record_cache_hit(workspace: str, mcp: str) -> None:
@@ -253,9 +251,7 @@ def set_mcp_status(workspace: str, mcp: str, status: int) -> None:
     gateway_mcp_status.labels(workspace=workspace, mcp=mcp).set(status)
 
 
-def record_mcp_connection_event(
-    workspace: str, mcp: str, event: str, status: str
-) -> None:
+def record_mcp_connection_event(workspace: str, mcp: str, event: str, status: str) -> None:
     """Record an MCP connection lifecycle event."""
     gateway_mcp_connection_events_total.labels(
         workspace=workspace, mcp=mcp, event=event, status=status
@@ -318,19 +314,15 @@ def record_non_owner_response(workspace: str) -> None:
     gateway_mcp_non_owner_responses_total.labels(workspace=workspace).inc()
 
 
-def record_hitl_approval(
-    workspace: str, status: str, duration: float
-) -> None:
+def record_hitl_approval(workspace: str, status: str, duration: float) -> None:
     """Record an HITL approval resolution."""
-    gateway_hitl_approval_duration_seconds.labels(
-        workspace=workspace, status=status
-    ).observe(duration)
+    gateway_hitl_approval_duration_seconds.labels(workspace=workspace, status=status).observe(
+        duration
+    )
     gateway_hitl_approval_total.labels(workspace=workspace, status=status).inc()
 
 
-def record_mcp_phase(
-    workspace: str, mcp: str, phase: str, status: str, duration: float
-) -> None:
+def record_mcp_phase(workspace: str, mcp: str, phase: str, status: str, duration: float) -> None:
     """Record an MCP connection phase duration."""
     gateway_mcp_phase_duration_seconds.labels(
         workspace=workspace, mcp=mcp, phase=phase, status=status
@@ -344,9 +336,5 @@ def record_agent_auth(mode: str, status: str) -> None:
 
 def record_http_request(method: str, endpoint: str, status: int, duration: float) -> None:
     """Record an HTTP request."""
-    gateway_http_requests_total.labels(
-        method=method, endpoint=endpoint, status=str(status)
-    ).inc()
-    gateway_http_request_duration_seconds.labels(
-        method=method, endpoint=endpoint
-    ).observe(duration)
+    gateway_http_requests_total.labels(method=method, endpoint=endpoint, status=str(status)).inc()
+    gateway_http_request_duration_seconds.labels(method=method, endpoint=endpoint).observe(duration)

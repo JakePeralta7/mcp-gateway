@@ -33,9 +33,7 @@ async def add_group_member_to_workspaces(
     ).all()
     created = 0
     for workspace_id, role in shares:
-        existing = await db.get(
-            WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id}
-        )
+        existing = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
         if existing is not None:
             continue
         db.add(
@@ -62,13 +60,17 @@ async def remove_group_member_from_workspaces(
     Individual memberships are never touched. Returns the number removed.
     """
     rows = (
-        await db.execute(
-            select(WorkspaceMember).where(
-                WorkspaceMember.user_id == user_id,
-                WorkspaceMember.source_group_id == group_id,
+        (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.user_id == user_id,
+                    WorkspaceMember.source_group_id == group_id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for row in rows:
         await db.delete(row)
     if rows:
@@ -88,13 +90,13 @@ async def share_group_with_workspace(
     await db.flush()
 
     members = (
-        await db.execute(select(GroupMember.user_id).where(GroupMember.group_id == group_id))
-    ).scalars().all()
+        (await db.execute(select(GroupMember.user_id).where(GroupMember.group_id == group_id)))
+        .scalars()
+        .all()
+    )
     created = 0
     for user_id in members:
-        existing = await db.get(
-            WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id}
-        )
+        existing = await db.get(WorkspaceMember, {"workspace_id": workspace_id, "user_id": user_id})
         if existing is not None:
             continue
         db.add(
@@ -118,13 +120,17 @@ async def unshare_group_from_workspace(
 ) -> int:
     """Remove a group share and all its expanded member rows in a workspace."""
     rows = (
-        await db.execute(
-            select(WorkspaceMember).where(
-                WorkspaceMember.workspace_id == workspace_id,
-                WorkspaceMember.source_group_id == group_id,
+        (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.source_group_id == group_id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for row in rows:
         await db.delete(row)
     share = await db.get(WorkspaceGroup, {"workspace_id": workspace_id, "group_id": group_id})

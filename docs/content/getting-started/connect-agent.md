@@ -46,6 +46,7 @@ import os
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+
 async def main():
     url = os.environ["MCP_GATEWAY_URL"]
     api_key = os.environ["MCP_API_KEY"]

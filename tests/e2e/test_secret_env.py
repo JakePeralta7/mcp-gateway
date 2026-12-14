@@ -131,23 +131,13 @@ def _create_secret_mcp(client: TestClient, name: str, ws_id: int) -> dict:
 
 
 def test_expected_secrets_are_flagged() -> None:
-    flagged = {
-        (entry.key, v.name)
-        for entry in list_catalog()
-        for v in entry.env
-        if v.secret
-    }
+    flagged = {(entry.key, v.name) for entry in list_catalog() for v in entry.env if v.secret}
     assert flagged == EXPECTED_SECRETS
 
 
 def test_credential_names_are_all_flagged() -> None:
     """The regex never disagrees with what the YAML actually tagged."""
-    unflagged = [
-        (entry.key, v.name)
-        for entry in list_catalog()
-        for v in entry.env
-        if not v.secret
-    ]
+    unflagged = [(entry.key, v.name) for entry in list_catalog() for v in entry.env if not v.secret]
     for key, name in unflagged:
         assert not CREDENTIAL_NAME.search(name), (
             f"{key}: {name} looks like a credential but is not marked secret"

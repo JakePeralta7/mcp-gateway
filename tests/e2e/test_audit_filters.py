@@ -247,9 +247,7 @@ def test_filter_workspace_scope_isolates_rows(seeded) -> None:
     client = seeded.client
     other = create_workspace(client, f"flt-{seeded.suffix}-other-ws")
 
-    seeded_data = _audit(
-        client, operation="mcp_created", workspace_id=seeded.workspace_id
-    )
+    seeded_data = _audit(client, operation="mcp_created", workspace_id=seeded.workspace_id)
     assert seeded_data["total"] >= 1
     assert all(item["workspace_id"] == seeded.workspace_id for item in seeded_data["items"])
 

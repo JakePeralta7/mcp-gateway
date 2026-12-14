@@ -106,9 +106,7 @@ def _catalog_path(mutation: dict) -> str:
 
 
 def _audit_rows() -> list[dict[str, object]]:
-    client = clickhouse_connect.get_client(
-        host="127.0.0.1", port=8123, database="gateway_test"
-    )
+    client = clickhouse_connect.get_client(host="127.0.0.1", port=8123, database="gateway_test")
     try:
         result = client.query(
             "SELECT operation, details, dataset, category, action, object_type, "
@@ -448,9 +446,7 @@ def test_skill_catalog_global_scope_across_workspaces(client: TestClient) -> Non
     ]
     assert second_names == ["docs-review", "git-release", "second-local"]
     for local_path in (workspace_path, second_path):
-        names = [
-            skill["name"] for skill in client.get(f"{local_path}/index.json").json()["skills"]
-        ]
+        names = [skill["name"] for skill in client.get(f"{local_path}/index.json").json()["skills"]]
         assert "git-release" in names
         assert "docs-review" in names
         assert client.get(f"{local_path}/git-release/SKILL.md").status_code == 200
@@ -520,9 +516,9 @@ def test_skill_scope_is_fixed_after_creation(client: TestClient) -> None:
     assert current["workspace_id"] == workspace["id"]
     assert current["is_global"] is False
     assert current["token_hint"] == created["catalog_token"][-4:]
-    assert [
-        skill["name"] for skill in client.get(f"{path}/index.json").json()["skills"]
-    ] == ["fixed-skill"]
+    assert [skill["name"] for skill in client.get(f"{path}/index.json").json()["skills"]] == [
+        "fixed-skill"
+    ]
 
 
 def test_deleting_workspace_cascades_to_its_skills(client: TestClient) -> None:

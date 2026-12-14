@@ -55,15 +55,11 @@ def _mock_oidc(monkeypatch) -> None:
     monkeypatch.setattr(oidc_auth, "JWTValidator", _FakeJWTValidator)
 
 
-def test_user_login_and_logout_are_audited(
-    client: TestClient, monkeypatch
-) -> None:
+def test_user_login_and_logout_are_audited(client: TestClient, monkeypatch) -> None:
     _mock_oidc(monkeypatch)
     client.cookies.set(
         "oidc_state",
-        json.dumps(
-            {"verifier": "verifier", "state": "expected-state", "nonce": "expected-nonce"}
-        ),
+        json.dumps({"verifier": "verifier", "state": "expected-state", "nonce": "expected-nonce"}),
     )
 
     callback = client.get(

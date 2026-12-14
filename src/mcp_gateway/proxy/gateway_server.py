@@ -31,6 +31,7 @@ current_principal: contextvars.ContextVar[AgentPrincipal | None] = contextvars.C
     "mcp_principal", default=None
 )
 
+
 class GatewayServer:
     def __init__(
         self,
@@ -49,6 +50,7 @@ class GatewayServer:
             cache,
             settings=resolve_proxy_settings(settings, **legacy),
         )
+
         async def _list_tools(
             _ctx: Any, _params: types.PaginatedRequestParams | None
         ) -> types.ListToolsResult:
@@ -135,9 +137,7 @@ class GatewayServer:
                 duration_ms=(latency_ms if operation == "tool_call" else None),
                 args_hash=outcome.args_hash,
                 cached=outcome.cached,
-                result_bytes=(
-                    _result_bytes(outcome.result) if operation == "tool_call" else None
-                ),
+                result_bytes=(_result_bytes(outcome.result) if operation == "tool_call" else None),
                 policy_version=outcome.policy_version,
                 arguments=arguments,
             ),

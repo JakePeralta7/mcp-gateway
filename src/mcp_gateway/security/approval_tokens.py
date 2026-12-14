@@ -49,6 +49,8 @@ class ApprovalTokenError(Exception):
 
 def _b64url(data: bytes) -> str:
     return urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
 def _sign(key: str, payload: str) -> str:
     mac = hmac.new(key.encode("utf-8"), payload.encode("ascii"), hashlib.sha256)
     return _b64url(mac.digest())

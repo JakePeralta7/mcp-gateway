@@ -234,9 +234,7 @@ def test_readyz_database_ping_bounded_at_two_seconds(tmp_path, monkeypatch) -> N
     assert elapsed < 2.0
 
 
-@pytest.mark.parametrize(
-    "path", ["/api/unknown", "/api/v1/readyz", "/api/nope/deeper", "/api"]
-)
+@pytest.mark.parametrize("path", ["/api/unknown", "/api/v1/readyz", "/api/nope/deeper", "/api"])
 def test_unknown_api_paths_return_json_404_not_spa(tmp_path, monkeypatch, path) -> None:
     client, _health = _build_client(
         tmp_path,
@@ -264,9 +262,7 @@ def test_unknown_api_post_returns_json_404_not_spa(tmp_path, monkeypatch) -> Non
     assert _SPA_MARKER not in resp.text
 
 
-@pytest.mark.parametrize(
-    "path", ["/health", "/livez", "/ready", "/health/ready", "/readyz/extra"]
-)
+@pytest.mark.parametrize("path", ["/health", "/livez", "/ready", "/health/ready", "/readyz/extra"])
 def test_probe_shaped_paths_return_json_404_not_spa(tmp_path, monkeypatch, path) -> None:
     client, _health = _build_client(
         tmp_path,

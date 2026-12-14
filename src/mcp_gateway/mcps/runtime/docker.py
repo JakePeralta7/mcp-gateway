@@ -237,11 +237,14 @@ class CliContainerRuntime:
         # add init process, and run with read-only root filesystem
         argv += [
             "--cap-drop=ALL",
-            "--security-opt", "no-new-privileges",
+            "--security-opt",
+            "no-new-privileges",
             "--init",
             "--read-only",
-            "--tmpfs", "/tmp",
-            "--tmpfs", "/var/tmp",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/var/tmp",
         ]
 
         argv += self._env_argv(cfg.env)
@@ -387,9 +390,7 @@ class CliContainerRuntime:
         try:
             rc, out = await self._run(*argv[1:])
             if rc != 0:
-                raise ContainerStartFailed(
-                    f"{self.binary} run failed for {name}: {out.strip()}"
-                )
+                raise ContainerStartFailed(f"{self.binary} run failed for {name}: {out.strip()}")
         except BaseException:
             # A failed launch never reaches the caller's cleanup block.
             await self.cleanup_env_files(paths)

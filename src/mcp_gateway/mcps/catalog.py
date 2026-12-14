@@ -379,11 +379,7 @@ def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> C
         image=entry.image,
         command=list(entry.command),
         env=merge_env(entry, env or {}),
-        network=(
-            "none"
-            if entry.network in (None, "none")
-            else settings.mcp_gateway_network
-        ),
+        network=("none" if entry.network in (None, "none") else settings.mcp_gateway_network),
         disable_network=entry.disable_network,
     )
     if not entry.is_http:

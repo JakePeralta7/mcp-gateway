@@ -224,9 +224,7 @@ def test_canonical_snapshot_validation_rejects_incomplete_oauth2(
         ({"session_cookie_secure": False}, True),
     ],
 )
-def test_https_public_base_url_requires_secure_session_cookie(
-    changes: dict, valid: bool
-) -> None:
+def test_https_public_base_url_requires_secure_session_cookie(changes: dict, valid: bool) -> None:
     if valid:
         validate_config_snapshot(changes)
     else:

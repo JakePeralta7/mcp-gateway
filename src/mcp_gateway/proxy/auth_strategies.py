@@ -106,8 +106,7 @@ class AuthStrategyFactory:
         except KeyError as exc:
             registered = ", ".join(sorted(AUTH_STRATEGIES))
             raise UnknownAuthStrategyError(
-                f"unknown agent auth type: {auth_type!r}. "
-                f"Registered auth strategies: {registered}"
+                f"unknown agent auth type: {auth_type!r}. Registered auth strategies: {registered}"
             ) from exc
         strategy = factory(self.jwt_validator, self.db_factory)
         self._strategies[normalized] = strategy

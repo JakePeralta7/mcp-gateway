@@ -51,9 +51,7 @@ async def test_type_drift_detected_and_writes_spool(fresh_db, tmp_path: Path) ->
         try:
             await writer.init()
             issues = await writer._ensure_schema()
-            assert any(
-                issue.startswith("type_mismatch:duration_ms") for issue in issues
-            ), issues
+            assert any(issue.startswith("type_mismatch:duration_ms") for issue in issues), issues
             assert writer.schema_drift == issues
 
             await writer.insert(
@@ -73,9 +71,7 @@ async def test_type_drift_detected_and_writes_spool(fresh_db, tmp_path: Path) ->
             await writer.close()
     finally:
         # Restore the shared table even on assertion failure.
-        ch.command(
-            "ALTER TABLE audit_logs MODIFY COLUMN duration_ms Nullable(Int32) DEFAULT NULL"
-        )
+        ch.command("ALTER TABLE audit_logs MODIFY COLUMN duration_ms Nullable(Int32) DEFAULT NULL")
         ch.close()
 
 

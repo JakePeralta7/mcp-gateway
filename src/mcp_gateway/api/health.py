@@ -89,9 +89,7 @@ async def readyz(request: Request) -> JSONResponse:
         checks = {"database": "unavailable", "manager": "unavailable"}
     if checks["database"] == "ok" and checks["manager"] == "ok":
         return JSONResponse({"status": "ready", "checks": checks}, headers=_NO_STORE)
-    reason = (
-        "database_unavailable" if checks["database"] != "ok" else "manager_not_started"
-    )
+    reason = "database_unavailable" if checks["database"] != "ok" else "manager_not_started"
     return JSONResponse(
         {"status": "not_ready", "reason": reason, "checks": checks},
         status_code=503,

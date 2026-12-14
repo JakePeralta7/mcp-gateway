@@ -19,9 +19,7 @@ def _module_file(root: Path, class_path: str) -> tuple[Path, str]:
 
 
 def _call_names(tree: ast.Module) -> set[str]:
-    return {
-        ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)
-    }
+    return {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 
 
 def check_middleware(root: Path | None = None) -> list[str]:

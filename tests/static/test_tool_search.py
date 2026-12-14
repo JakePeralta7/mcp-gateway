@@ -33,24 +33,18 @@ def _tools() -> list[types.Tool]:
             description="Send an email message to a recipient",
             input_schema={
                 "type": "object",
-                "properties": {"to": {"type": "string", "description": "Email address"}}
+                "properties": {"to": {"type": "string", "description": "Email address"}},
             },
         ),
         types.Tool(
             name="search_database",
             description="Search database records by keyword",
-            input_schema={
-                "type": "object",
-                "properties": {"query": {"type": "string"}}
-            },
+            input_schema={"type": "object", "properties": {"query": {"type": "string"}}},
         ),
         types.Tool(
             name="delete_record",
             description="Delete a record from the database",
-            input_schema={
-                "type": "object",
-                "properties": {"id": {"type": "integer"}}
-            },
+            input_schema={"type": "object", "properties": {"id": {"type": "integer"}}},
         ),
     ]
 
@@ -201,18 +195,14 @@ def test_cacheable_only_readonly_hint() -> None:
 
     # Neither hint.
     assert (
-        Gatekeeper._cacheable(
-            _annotated_tool("mutate", readOnlyHint=False, idempotentHint=False)
-        )
+        Gatekeeper._cacheable(_annotated_tool("mutate", readOnlyHint=False, idempotentHint=False))
         is False
     )
 
     # Destructive edge: destructiveHint=True never enables caching on its
     # own, and readOnlyHint=False keeps it uncacheable even when idempotent.
     assert (
-        Gatekeeper._cacheable(
-            _annotated_tool("destroy", destructiveHint=True, idempotentHint=True)
-        )
+        Gatekeeper._cacheable(_annotated_tool("destroy", destructiveHint=True, idempotentHint=True))
         is False
     )
     # Contradictory annotations (readOnly + destructive): the readOnly-only

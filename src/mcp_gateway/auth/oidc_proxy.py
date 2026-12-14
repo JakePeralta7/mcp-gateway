@@ -35,6 +35,7 @@ def _verify(ssl_verify: bool | str | None) -> bool | str:
     """Resolve deferred TLS verification (None -> trusted-CA bundle/settings)."""
     return oidc_ssl_verify() if ssl_verify is None else ssl_verify
 
+
 # ---------------------------------------------------------------------------
 # OAuth request validation
 # ---------------------------------------------------------------------------
@@ -188,9 +189,7 @@ def dcr_endpoint(client_id: str, redirect_uri: str):
         supplied = body.get("redirect_uris") or []
         if isinstance(supplied, str):
             supplied = [supplied]
-        if not isinstance(supplied, list) or any(
-            not isinstance(uri, str) for uri in supplied
-        ):
+        if not isinstance(supplied, list) or any(not isinstance(uri, str) for uri in supplied):
             return _oauth_error("redirect_uris must be a list of strings")
         if any(not valid_redirect_uri(uri, redirect_uri) for uri in supplied):
             return _oauth_error("redirect_uri is not allowed")

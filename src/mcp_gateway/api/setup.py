@@ -25,12 +25,6 @@ from mcp_gateway.proxy.audit import details, record_audit
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
 
-
-
-
-
-
-
 def _store() -> ConfigStore:
     return ConfigStore.instance()
 

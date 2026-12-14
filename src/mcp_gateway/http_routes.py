@@ -60,9 +60,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
     resource_base = context.resource_base
     # When the AS facade is active, point authorization_servers at the
     # gateway so MCP clients talk to us for discovery/DCR/authorize.
-    as_servers = (
-        [resource_base] if as_facade_enabled(auth_context) else [context.oidc_issuer_url]
-    )
+    as_servers = [resource_base] if as_facade_enabled(auth_context) else [context.oidc_issuer_url]
 
     app.add_route(
         context.prm_url,

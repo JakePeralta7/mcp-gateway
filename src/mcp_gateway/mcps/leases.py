@@ -95,9 +95,7 @@ async def release(factory: Any, mcp_id: int, owner_id: str) -> None:
     """Release a lease only if this replica still owns it."""
     async with factory() as db:
         await db.execute(
-            text(
-                "DELETE FROM mcp_runtime_leases WHERE mcp_id = :mcp_id AND owner_id = :owner_id"
-            ),
+            text("DELETE FROM mcp_runtime_leases WHERE mcp_id = :mcp_id AND owner_id = :owner_id"),
             {"mcp_id": mcp_id, "owner_id": owner_id},
         )
         await db.commit()
@@ -119,14 +117,18 @@ async def owned_now(factory: Any, mcp_ids: list[int], owner_id: str) -> set[int]
         return set()
     async with factory() as db:
         rows = (
-            await db.execute(
-                select(McpRuntimeLease.mcp_id).where(
-                    McpRuntimeLease.mcp_id.in_(mcp_ids),
-                    McpRuntimeLease.owner_id == owner_id,
-                    McpRuntimeLease.expires_at > func.now(),
+            (
+                await db.execute(
+                    select(McpRuntimeLease.mcp_id).where(
+                        McpRuntimeLease.mcp_id.in_(mcp_ids),
+                        McpRuntimeLease.owner_id == owner_id,
+                        McpRuntimeLease.expires_at > func.now(),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return set(rows)
 
 
@@ -134,12 +136,14 @@ async def active_mcp_ids(factory: Any) -> set[int]:
     """Return every MCP id with an unexpired runtime lease."""
     async with factory() as db:
         rows = (
-            await db.execute(
-                select(McpRuntimeLease.mcp_id).where(
-                    McpRuntimeLease.expires_at > func.now()
+            (
+                await db.execute(
+                    select(McpRuntimeLease.mcp_id).where(McpRuntimeLease.expires_at > func.now())
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return set(rows)
 
 

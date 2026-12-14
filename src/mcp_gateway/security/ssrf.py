@@ -94,9 +94,7 @@ async def resolve_webhook_host(host: str, port: int) -> str | None:
     pass screening with one public address while rotating to a private one.
     """
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(
-            host, port, type=socket.SOCK_STREAM
-        )
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError, OSError) as exc:
         logger.warning("Webhook DNS resolution failed for %r: %s", host, exc)
         return None

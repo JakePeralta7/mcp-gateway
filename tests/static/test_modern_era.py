@@ -36,7 +36,7 @@ MODERN = "2026-07-28"
 META_KEY = "io.modelcontextprotocol/protocolVersion"
 
 _FAKE_SCRIPT = textwrap.dedent(
-    '''
+    """
     import json
     import sys
 
@@ -114,7 +114,7 @@ _FAKE_SCRIPT = textwrap.dedent(
             sys.stdout.flush()
         except BrokenPipeError:
             break
-    '''
+    """
 )
 
 
@@ -282,15 +282,17 @@ class _ModernHttpFake:
                     "jsonrpc": "2.0",
                     "id": id_,
                     "result": {
-                        "tools": [{
-                            "name": "echo",
-                            "description": "Echo",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {"text": {"type": "string"}},
-                                "required": ["text"],
-                            },
-                        }],
+                        "tools": [
+                            {
+                                "name": "echo",
+                                "description": "Echo",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {"text": {"type": "string"}},
+                                    "required": ["text"],
+                                },
+                            }
+                        ],
                         "ttlMs": 0,
                         "cacheScope": "private",
                         "resultType": "complete",
@@ -321,11 +323,13 @@ class _ModernHttpFake:
                 "error": {"code": -32601, "message": f"Method not found: {method}"},
             }
         data = json.dumps(payload).encode()
-        await send({
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [[b"content-type", b"application/json"]],
-        })
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [[b"content-type", b"application/json"]],
+            }
+        )
         await send({"type": "http.response.body", "body": data})
 
 
@@ -525,11 +529,13 @@ async def test_agent_side_answers_server_discover() -> None:
 
     async def on_list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(
-            tools=[types.Tool(
-                name="probe__fake__echo",
-                description="Echo",
-                input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
-            )]
+            tools=[
+                types.Tool(
+                    name="probe__fake__echo",
+                    description="Echo",
+                    input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
+                )
+            ]
         )
 
     low = Server(
@@ -546,12 +552,11 @@ async def test_agent_side_answers_server_discover() -> None:
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://agent"
-        ) as client:
-            async with streamable_http_client(
-                "http://agent/probe-guid", http_client=client
-            ) as (read, write):
+        async with httpx.AsyncClient(transport=transport, base_url="http://agent") as client:
+            async with streamable_http_client("http://agent/probe-guid", http_client=client) as (
+                read,
+                write,
+            ):
                 async with ClientSession(read, write) as session:
                     discovered = await session.discover()
                     assert discovered.supported_versions == [MODERN]

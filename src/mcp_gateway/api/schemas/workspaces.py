@@ -30,6 +30,7 @@ class WorkspaceOut(BaseModel):
 
 # --- Workspace Members ---
 
+
 class WorkspaceMemberIn(BaseModel):
     user_id: int
     role: str = Field(default="member", pattern="^(owner|admin|member)$")

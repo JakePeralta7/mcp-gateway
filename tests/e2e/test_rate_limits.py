@@ -99,9 +99,7 @@ def test_per_agent_quota_denies_over_limit_and_audits(client: TestClient, make_a
     mcp_client.initialize()
     mcp_client.initialized()
     listed, _ = mcp_client.request("tools/list", {})
-    echo_name = next(
-        t["name"] for t in listed["result"]["tools"] if t["name"].endswith("__echo")
-    )
+    echo_name = next(t["name"] for t in listed["result"]["tools"] if t["name"].endswith("__echo"))
 
     results = []
     for i in range(3):
@@ -159,12 +157,8 @@ def test_grant_revocation_visible_to_second_cache_via_notify(fresh_db) -> None:
             )
             db.add_all([mcp, policy, agent])
             await db.flush()
-            await db.execute(
-                agent_policies.insert().values(agent_id=agent.id, policy_id=policy.id)
-            )
-            db.add(
-                PolicyPermission(policy_id=policy.id, mcp_id=mcp.id, tool_name="echo")
-            )
+            await db.execute(agent_policies.insert().values(agent_id=agent.id, policy_id=policy.id))
+            db.add(PolicyPermission(policy_id=policy.id, mcp_id=mcp.id, tool_name="echo"))
             await db.commit()
             agent_id, mcp_id, policy_id = agent.id, mcp.id, policy.id
 

@@ -62,9 +62,7 @@ def test_tools_call_granted(make_agent_stack) -> None:
     assert "hello" in content[0]["text"]
 
 
-@pytest.mark.parametrize(
-    "exposure_mode", [None, "search"], ids=["direct", "search"]
-)
+@pytest.mark.parametrize("exposure_mode", [None, "search"], ids=["direct", "search"])
 def test_denied_namespaced_tool_call_rejected(make_agent_stack, exposure_mode) -> None:
     """RBAC denial must trigger on the real namespaced tool, in both modes.
 

@@ -37,9 +37,7 @@ class ResponseTooLargeError(httpx.DecodingError):
     """Raised when a response exceeds the decoded-size cap mid-stream."""
 
     def __init__(self, limit: int, request: httpx.Request | None = None) -> None:
-        super().__init__(
-            f"response exceeded decoded-size cap of {limit} bytes", request=request
-        )
+        super().__init__(f"response exceeded decoded-size cap of {limit} bytes", request=request)
         self.limit = limit
 
 

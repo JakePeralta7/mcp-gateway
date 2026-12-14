@@ -59,9 +59,7 @@ async def _seed(status: ApprovalStatus, expires_at: datetime, suffix: str) -> in
 async def _status(approval_id: int) -> ApprovalStatus:
     assert session_factory is not None
     async with session_factory() as db:
-        return await db.scalar(
-            select(ToolApproval.status).where(ToolApproval.id == approval_id)
-        )
+        return await db.scalar(select(ToolApproval.status).where(ToolApproval.id == approval_id))
 
 
 async def _expire(approval_id: int) -> bool:

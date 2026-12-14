@@ -23,9 +23,7 @@ def _module_path(root: Path, class_path: str) -> tuple[Path, str]:
 
 
 def _call_names(tree: ast.Module) -> set[str]:
-    return {
-        ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)
-    }
+    return {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 
 
 def _defines_class(path: Path, class_name: str) -> bool:
@@ -74,9 +72,7 @@ def check_auth(root: Path | None = None) -> list[str]:
                 break
         used_names = {
             node.id for node in ast.walk(strategies_tree) if isinstance(node, ast.Name)
-        } | {
-            node.attr for node in ast.walk(strategies_tree) if isinstance(node, ast.Attribute)
-        }
+        } | {node.attr for node in ast.walk(strategies_tree) if isinstance(node, ast.Attribute)}
         if "AUTH_STRATEGIES" not in used_names:
             violations.append("auth strategy factory does not use the auth registry")
 
@@ -97,9 +93,7 @@ def check_auth(root: Path | None = None) -> list[str]:
         calls = _call_names(routes_tree)
         for helper in ("oauth_routes_enabled", "as_facade_enabled"):
             if helper not in calls:
-                violations.append(
-                    f"http_routes.py does not use {helper}() from the auth registry"
-                )
+                violations.append(f"http_routes.py does not use {helper}() from the auth registry")
 
     configured_modes = set(CONFIG_SPECS["container_runtime"].choices or ())
     if configured_modes != RUNTIME_MODES:

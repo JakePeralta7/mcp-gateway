@@ -17,9 +17,7 @@ _TEST_DB_URL = os.environ.get(
     "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test",
 )
 _TEST_CH_URL = os.environ.get("GATEWAY_TEST_CLICKHOUSE_URL", "http://127.0.0.1:8123")
-_TEST_SPOOL_DIR = str(
-    Path(tempfile.gettempdir()) / f"mcp_gateway_audit_spool_test-{os.getpid()}"
-)
+_TEST_SPOOL_DIR = str(Path(tempfile.gettempdir()) / f"mcp_gateway_audit_spool_test-{os.getpid()}")
 
 
 def _clickhouse_target() -> tuple[str, int, str]:
@@ -30,11 +28,12 @@ def _clickhouse_target() -> tuple[str, int, str]:
     database = parsed.path.strip("/") or "gateway_test"
     return parsed.hostname or "127.0.0.1", parsed.port or 8123, database
 
+
 # The suite uses the real bootstrap contract: a TOML file with the test DSN and
 # a fixed master key. No GATEWAY_* application env vars exist any more.
 _BOOTSTRAP_PATH = Path(tempfile.gettempdir()) / f"mcp-gateway-test-bootstrap-{os.getpid()}.toml"
 _BOOTSTRAP_PATH.write_text(
-    '[bootstrap]\n'
+    "[bootstrap]\n"
     f'database_url = "{_TEST_DB_URL}"\n'
     'master_key = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="\n',
     encoding="utf-8",
@@ -92,9 +91,7 @@ async def _reset_clickhouse() -> None:
         await bootstrap.command(f"CREATE DATABASE IF NOT EXISTS {database}")
         await bootstrap.close()
 
-        client = await clickhouse_connect.get_async_client(
-            host=host, port=port, database=database
-        )
+        client = await clickhouse_connect.get_async_client(host=host, port=port, database=database)
         # Use the production DDL so the test table can never drift from the
         # columns the writer inserts.
         from mcp_gateway.audit.clickhouse import _DDL
@@ -150,9 +147,7 @@ async def _reset_db() -> None:
         # Seed the DB config the suite needs. config_state being present stops
         # ConfigStore from seeding env/default values; only these overrides are
         # loaded, everything else falls back to static defaults.
-        await conn.execute(
-            models.ConfigState.__table__.insert().values(id=1, revision=1)
-        )
+        await conn.execute(models.ConfigState.__table__.insert().values(id=1, revision=1))
         test_config = {
             "clickhouse_url": _TEST_CH_URL,
             "clickhouse_database": "gateway_test",
@@ -224,9 +219,7 @@ def audit_rows_from_clickhouse() -> list[tuple[str, str, str | None]]:
 
     host, port, database = _clickhouse_target()
     client = clickhouse_connect.get_client(host=host, port=port, database=database)
-    result = client.query(
-        "SELECT operation, actor_type, actor_id FROM audit_logs ORDER BY ts"
-    )
+    result = client.query("SELECT operation, actor_type, actor_id FROM audit_logs ORDER BY ts")
     return [(row[0], row[1], row[2]) for row in result.result_rows]
 
 
@@ -353,9 +346,7 @@ def create_mcp(
     return resp.json()
 
 
-def wait_mcp_status(
-    client: TestClient, mcp_id: int, status: str, timeout: float = 60.0
-) -> dict:
+def wait_mcp_status(client: TestClient, mcp_id: int, status: str, timeout: float = 60.0) -> dict:
     deadline = time.time() + timeout
     data: dict = {}
     while time.time() < deadline:

@@ -74,9 +74,7 @@ def test_readyz_is_public_and_ready_when_db_and_manager_up(client: TestClient) -
     assert resp.headers["cache-control"] == "no-store"
 
 
-def test_readyz_503_when_manager_not_started(
-    client: TestClient, app, monkeypatch
-) -> None:
+def test_readyz_503_when_manager_not_started(client: TestClient, app, monkeypatch) -> None:
     monkeypatch.setattr(app.state.manager, "_started", False)
     resp = client.get("/readyz")
     assert resp.status_code == 503
@@ -101,9 +99,7 @@ def test_admin_routes_require_session(client: TestClient) -> None:
         assert resp.status_code == 401, f"{path} should require auth"
 
 
-def test_oidc_rejects_discovery_with_mismatched_issuer(
-    client: TestClient, monkeypatch
-) -> None:
+def test_oidc_rejects_discovery_with_mismatched_issuer(client: TestClient, monkeypatch) -> None:
     from mcp_gateway.config import settings
 
     monkeypatch.setattr(settings, "oidc_issuer_url", "https://issuer.test")

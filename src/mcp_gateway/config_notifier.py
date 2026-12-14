@@ -98,12 +98,10 @@ class ResourceNotifier:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutting down
+            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
                 pass
         dispatch_tasks = [
-            task
-            for task in self._dispatch_tasks.values()
-            if task is not asyncio.current_task()
+            task for task in self._dispatch_tasks.values() if task is not asyncio.current_task()
         ]
         for task in dispatch_tasks:
             task.cancel()
@@ -220,9 +218,7 @@ class ResourceNotifier:
             else:
                 loop.call_soon_threadsafe(self._enqueue_dispatch, callback, revision)
 
-    def _enqueue_dispatch(
-        self, callback: Callable[[int], Awaitable[None]], revision: int
-    ) -> None:
+    def _enqueue_dispatch(self, callback: Callable[[int], Awaitable[None]], revision: int) -> None:
         """Start a dispatch for ``callback`` or fold ``revision`` into the pending one.
 
         Only ever called on the event-loop thread (directly, or via
@@ -235,9 +231,7 @@ class ResourceNotifier:
             if pending is None or revision > pending:
                 self._pending_revisions[callback] = revision
             return
-        self._dispatch_tasks[callback] = asyncio.create_task(
-            self._run_dispatch(callback, revision)
-        )
+        self._dispatch_tasks[callback] = asyncio.create_task(self._run_dispatch(callback, revision))
 
     async def _run_dispatch(
         self, callback: Callable[[int], Awaitable[None]], revision: int
@@ -258,15 +252,14 @@ class ResourceNotifier:
             if self._dispatch_tasks.get(callback) is asyncio.current_task():
                 del self._dispatch_tasks[callback]
 
-    def _on_notification(
-        self, _connection: Any, _pid: int, _channel: str, payload: str
-    ) -> None:
+    def _on_notification(self, _connection: Any, _pid: int, _channel: str, payload: str) -> None:
         try:
             revision = int(payload)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             logger.warning("Ignoring malformed %s notification: %r", self._label, payload)
             return
         self._dispatch_revision(revision)
+
 
 # Instance identity comes from the revisioned-resource registry. The store
 # modules still own validation and snapshot reloads; only LISTEN/poll identity is

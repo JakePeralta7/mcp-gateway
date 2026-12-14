@@ -43,8 +43,7 @@ def test_query_with_where_clause(client: TestClient) -> None:
 
     body = _query(
         client,
-        "SELECT operation FROM audit_logs "
-        "WHERE dataset = 'workspace_change' ORDER BY ts DESC",
+        "SELECT operation FROM audit_logs WHERE dataset = 'workspace_change' ORDER BY ts DESC",
     )
     assert body["count"] >= 1
     assert all(row["operation"].startswith("workspace_") for row in body["rows"])
@@ -86,7 +85,7 @@ def test_query_allows_keyword_inside_string_literal(client: TestClient) -> None:
         "SELECT * FROM audit_logs -- comment\n",
         "SELECT * FROM audit_logs /* comment */",
         "SELECT * FROM url('http://example.com')",
-        'SELECT "url"(\'http://example.com\') FROM audit_logs',
+        "SELECT \"url\"('http://example.com') FROM audit_logs",
         "SELECT * FROM file('/etc/passwd')",
         "SELECT * FROM audit_logs FORMAT JSON",
         "INSERT INTO audit_logs (operation) VALUES ('x')",

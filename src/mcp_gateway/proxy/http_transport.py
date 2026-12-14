@@ -77,7 +77,7 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
     if body:
         try:
             payload = json.loads(body)
-        except (UnicodeDecodeError, ValueError):
+        except UnicodeDecodeError, ValueError:
             payload = None
         if isinstance(payload, dict) and payload.get("method") == "tools/call":
             params = payload.get("params")
@@ -87,10 +87,7 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
                 # in arguments.name. Ownership must be checked against that MCP.
                 if name == GATEWAY_CALL_TOOL:
                     arguments = params.get("arguments")
-                    if (
-                        isinstance(arguments, dict)
-                        and isinstance(arguments.get("name"), str)
-                    ):
+                    if isinstance(arguments, dict) and isinstance(arguments.get("name"), str):
                         name = arguments["name"]
     return name, replay
 
@@ -145,9 +142,7 @@ class AgentAuthMiddleware:
             if agent.last_seen_at > now - timedelta(seconds=_DEBOUNCE_SECONDS):
                 return
         async with self.db_factory() as db:
-            await db.execute(
-                update(Agent).where(Agent.id == agent.id).values(last_seen_at=now)
-            )
+            await db.execute(update(Agent).where(Agent.id == agent.id).values(last_seen_at=now))
             await db.commit()
 
     def _not_owner(self, owner: str) -> JSONResponse:
@@ -175,8 +170,7 @@ class AgentAuthMiddleware:
             status_code=401,
             headers={
                 "WWW-Authenticate": (
-                    f'Bearer resource_metadata="{full_prm}",'
-                    ' scope="openid profile email"'
+                    f'Bearer resource_metadata="{full_prm}", scope="openid profile email"'
                 ),
             },
         )

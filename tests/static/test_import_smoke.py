@@ -45,8 +45,7 @@ def test_import_main_without_reachable_database(tmp_path: Path) -> None:
     elapsed = time.monotonic() - started
 
     assert result.returncode == 0, (
-        "importing mcp_gateway.main failed (it must not touch the database):\n"
-        f"{result.stderr}"
+        f"importing mcp_gateway.main failed (it must not touch the database):\n{result.stderr}"
     )
     # Sanity bound only: imports take 4-8s on a slow Windows host (Docker
     # runtime detection included). The subprocess timeout is the real guard

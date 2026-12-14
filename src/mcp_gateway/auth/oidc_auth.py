@@ -51,9 +51,7 @@ def _b64url(data: bytes) -> str:
 def _pkce_pair() -> tuple[str, str]:
     """Generate a PKCE code_verifier and code_challenge."""
     verifier = _b64url(secrets.token_bytes(32))
-    challenge = _b64url(
-        hashlib.sha256(verifier.encode("ascii")).digest()
-    )
+    challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
     return verifier, challenge
 
 
@@ -130,9 +128,7 @@ async def oidc_authorize() -> Response:
         raise HTTPException(status_code=404, detail="OIDC not configured")
 
     try:
-        discovery = await _fetch_discovery(
-            settings.oidc_issuer_url, ssl_verify=None
-        )
+        discovery = await _fetch_discovery(settings.oidc_issuer_url, ssl_verify=None)
     except DiscoveryError as exc:
         logger.error("OIDC discovery failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
@@ -159,9 +155,7 @@ async def oidc_authorize() -> Response:
     # same-site + short-lived; the values themselves are random and secret.
     import json as _json
 
-    state_data = _json.dumps(
-        {"verifier": verifier, "state": params["state"], "nonce": nonce}
-    )
+    state_data = _json.dumps({"verifier": verifier, "state": params["state"], "nonce": nonce})
     response.set_cookie(
         "oidc_state",
         state_data,
@@ -215,9 +209,7 @@ async def oidc_callback(
 
     # Load provider endpoints (issuer-validated) before exchanging the code.
     try:
-        discovery = await _fetch_discovery(
-            settings.oidc_issuer_url, ssl_verify=None
-        )
+        discovery = await _fetch_discovery(settings.oidc_issuer_url, ssl_verify=None)
     except DiscoveryError as exc:
         logger.error("OIDC discovery failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
@@ -259,9 +251,7 @@ async def oidc_callback(
         id_token_claims = await validator.validate(id_token)
     except InvalidTokenError as exc:
         logger.error("OIDC id_token validation failed: %s", exc)
-        raise HTTPException(
-            status_code=502, detail="OIDC id_token validation failed"
-        ) from exc
+        raise HTTPException(status_code=502, detail="OIDC id_token validation failed") from exc
     finally:
         await validator.close()
 
@@ -279,9 +269,7 @@ async def oidc_callback(
         raise HTTPException(status_code=502, detail="OIDC provider has no userinfo endpoint")
 
     try:
-        userinfo = await _fetch_userinfo(
-            userinfo_endpoint, access_token, ssl_verify=None
-        )
+        userinfo = await _fetch_userinfo(userinfo_endpoint, access_token, ssl_verify=None)
     except Exception as exc:
         logger.error("OIDC userinfo fetch failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC userinfo fetch failed") from exc
@@ -294,9 +282,7 @@ async def oidc_callback(
         or userinfo.get("preferred_username")
         or oidc_subject
     )
-    display_name = (
-        id_token_claims.get("name") or userinfo.get("name") or preferred_username
-    )
+    display_name = id_token_claims.get("name") or userinfo.get("name") or preferred_username
     email = id_token_claims.get("email") or userinfo.get("email")
 
     if not preferred_username or not oidc_subject:
@@ -328,9 +314,7 @@ async def oidc_callback(
         db.add(user)
         await db.commit()
         await db.refresh(user)
-        logger.info(
-            "Auto-provisioned OIDC user %r (sub=%s)", preferred_username, oidc_subject
-        )
+        logger.info("Auto-provisioned OIDC user %r (sub=%s)", preferred_username, oidc_subject)
 
     if not user.enabled:
         await record_audit(

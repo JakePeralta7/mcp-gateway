@@ -36,6 +36,7 @@ def _is_machine_path(path: str) -> bool:
         return True
     return path.split("/", 1)[0] in _PROBE_SEGMENTS
 
+
 _MISSING_FRONTEND = """<!doctype html><html><body style="font-family:system-ui;margin:3rem">
 <h1>Frontend not built</h1>
 <p>Run <code>pnpm dev</code> (Vite dev server on :5173) or build once with
@@ -161,7 +162,7 @@ async def ws_proxy(websocket: WebSocket, path: str) -> None:
                 sender.cancel()
                 try:
                     await sender
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001 - client disconnect mid-stream
+                except asyncio.CancelledError, Exception:  # noqa: BLE001 - client disconnect mid-stream
                     pass
     except WebSocketDisconnect:
         pass

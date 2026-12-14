@@ -71,9 +71,7 @@ DATASETS: dict[str, EventSpec] = {
     "admin_login": EventSpec("authentication", "authentication", "login", "admin_user"),
     "admin_login_failed": EventSpec("authentication", "authentication", "login", "admin_user"),
     "admin_logout": EventSpec("authentication", "authentication", "logout", "admin_user"),
-    "admin_bootstrapped": EventSpec(
-        "authentication", "authentication", "bootstrap", "admin_user"
-    ),
+    "admin_bootstrapped": EventSpec("authentication", "authentication", "bootstrap", "admin_user"),
     "admin_bootstrap_failed": EventSpec(
         "authentication", "authentication", "bootstrap_failed", "admin_user"
     ),
@@ -146,9 +144,7 @@ DATASETS: dict[str, EventSpec] = {
     "tool_definitions_changed": EventSpec(
         "mcp_operation", "operations", "definitions_changed", "mcp"
     ),
-    "annotation_override": EventSpec(
-        "mcp_operation", "operations", "annotation_override", "mcp"
-    ),
+    "annotation_override": EventSpec("mcp_operation", "operations", "annotation_override", "mcp"),
     # Human-in-the-loop approvals
     "tool_approval_requested": EventSpec("approval_decision", "approval", "request", "approval"),
     "tool_approval_approved": EventSpec("approval_decision", "approval", "approve", "approval"),
@@ -157,9 +153,7 @@ DATASETS: dict[str, EventSpec] = {
     "cache_flushed": EventSpec("cache_operation", "cache", "flush", "cache"),
     "setting_updated": EventSpec("configuration_change", "configuration", "update", "setting"),
     "config_updated": EventSpec("configuration_change", "configuration", "update", "config"),
-    "config_secret_rotated": EventSpec(
-        "configuration_change", "configuration", "rotate", "secret"
-    ),
+    "config_secret_rotated": EventSpec("configuration_change", "configuration", "rotate", "secret"),
     "config_reloaded": EventSpec("configuration_change", "configuration", "reload", "config"),
     "setup_completed": EventSpec("configuration_change", "configuration", "complete", "setup"),
     "trusted_ca_created": EventSpec(
@@ -197,16 +191,10 @@ DATASETS: dict[str, EventSpec] = {
 # write-side and viewer-side behavior.
 _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "tool_call": SummarySpec(kind="tool_call", subject="tool", name_keys=("tool",)),
-    "tool_call_denied": SummarySpec(
-        kind="tool_failure", subject="tool", name_keys=("tool",)
-    ),
-    "tool_call_unavailable": SummarySpec(
-        kind="tool_failure", subject="tool", name_keys=("tool",)
-    ),
+    "tool_call_denied": SummarySpec(kind="tool_failure", subject="tool", name_keys=("tool",)),
+    "tool_call_unavailable": SummarySpec(kind="tool_failure", subject="tool", name_keys=("tool",)),
     "admin_login": SummarySpec(kind="login", subject="admin user", verb="logged in"),
-    "admin_login_failed": SummarySpec(
-        kind="login", subject="admin user", verb="failed login"
-    ),
+    "admin_login_failed": SummarySpec(kind="login", subject="admin user", verb="failed login"),
     "admin_logout": SummarySpec(kind="login", subject="admin user", verb="logged out"),
     "admin_bootstrapped": SummarySpec(
         kind="login", subject="admin user", verb="bootstrap complete"
@@ -220,12 +208,8 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "tool_approval_requested": SummarySpec(
         kind="approval_request", subject="approval", name_keys=("tool",)
     ),
-    "tool_approval_approved": SummarySpec(
-        kind="approval_decision", subject="tool approval"
-    ),
-    "tool_approval_rejected": SummarySpec(
-        kind="approval_decision", subject="tool approval"
-    ),
+    "tool_approval_approved": SummarySpec(kind="approval_decision", subject="tool approval"),
+    "tool_approval_rejected": SummarySpec(kind="approval_decision", subject="tool approval"),
     "cache_flushed": SummarySpec(kind="cache_flush", subject="tool cache"),
     "setting_updated": SummarySpec(
         kind="setting_update", subject="setting", name_keys=("setting_key", "object_name")
@@ -243,16 +227,10 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "annotation_override": SummarySpec(
         kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
     ),
-    "mcp_preflight": SummarySpec(
-        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
-    ),
+    "mcp_preflight": SummarySpec(kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)),
     "mcp_tested": SummarySpec(kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)),
-    "mcp_reconnected": SummarySpec(
-        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
-    ),
-    "mcp_image_pulled": SummarySpec(
-        kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)
-    ),
+    "mcp_reconnected": SummarySpec(kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)),
+    "mcp_image_pulled": SummarySpec(kind="mcp_operation", subject="MCP", name_keys=("mcp_name",)),
     "catalog_entry_created": SummarySpec(
         kind="catalog_entry", subject="catalog entry", name_keys=("catalog_key", "object_name")
     ),
@@ -393,7 +371,7 @@ def parse_details(raw: str | Mapping[str, Any] | None) -> dict[str, Any]:
         return {}
     try:
         value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -478,9 +456,7 @@ def summarize_audit_row(row: Mapping[str, Any]) -> str:
         return f"{actor} flushed the tool cache{n}"
 
     if summary.kind == "setting_update":
-        return (
-            f"{actor}: updated setting {name}" if name else f"{actor}: updated a setting"
-        )
+        return f"{actor}: updated setting {name}" if name else f"{actor}: updated a setting"
 
     if summary.kind == "skill_index":
         subject = f"skill catalog {name}" if name else "skill catalog"
@@ -543,7 +519,7 @@ def _arguments_hash(arguments: Any) -> str | None:
         return hashlib.sha256(
             json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str).encode()
         ).hexdigest()
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -619,9 +595,7 @@ def _canonical_details(
     if isinstance(perms, list):
         det.setdefault("permission_count", len(perms))
         mcp_ids = {
-            p.get("mcp_id")
-            for p in perms
-            if isinstance(p, dict) and p.get("mcp_id") is not None
+            p.get("mcp_id") for p in perms if isinstance(p, dict) and p.get("mcp_id") is not None
         }
         if mcp_ids:
             det.setdefault("mcp_ids", sorted(mcp_ids, key=str))
@@ -762,9 +736,7 @@ def normalize_event(
     username = det.get("username")
     # ``workspace_deleted`` has no live workspace to scope the row to, but the
     # payload still identifies it, so the subject can resolve.
-    subject_workspace_id = (
-        workspace_id if workspace_id is not None else det.get("workspace_id")
-    )
+    subject_workspace_id = workspace_id if workspace_id is not None else det.get("workspace_id")
 
     # The subject is derived *before* its fields are removed from the payload.
     object_id, object_name = _object_identity(
@@ -785,7 +757,7 @@ def normalize_event(
         duration = det.pop("latency_ms", None)
     try:
         duration_ms = max(0, int(duration)) if duration is not None else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         duration_ms = None
 
     # Best display name for the actor, without a DB lookup.

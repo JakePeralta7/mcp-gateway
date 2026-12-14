@@ -119,9 +119,7 @@ def test_create_policy_hitl_without_webhook_rejected(client: TestClient) -> None
         json={
             "name": "hitl-nopw",
             "workspace_id": ws["id"],
-            "permissions": [
-                {"mcp_id": mcp["id"], "tool_name": "echo", "requires_hitl": True}
-            ],
+            "permissions": [{"mcp_id": mcp["id"], "tool_name": "echo", "requires_hitl": True}],
         },
     )
     assert resp.status_code == 400, resp.text
@@ -133,9 +131,7 @@ def test_create_policy_hitl_without_webhook_rejected(client: TestClient) -> None
         json={
             "name": "hitl-nopw-wild",
             "workspace_id": ws["id"],
-            "permissions": [
-                {"mcp_id": mcp["id"], "tool_name": None, "requires_hitl": True}
-            ],
+            "permissions": [{"mcp_id": mcp["id"], "tool_name": None, "requires_hitl": True}],
         },
     )
     assert resp.status_code == 400, resp.text

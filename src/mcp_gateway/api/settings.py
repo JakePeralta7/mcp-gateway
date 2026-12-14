@@ -26,10 +26,6 @@ router = APIRouter(
 )
 
 
-
-
-
-
 # Keys are kept for backwards compatibility with the original settings page.
 RUNTIME_SETTINGS: dict[str, tuple[str, str]] = {
     "rbac_cache_ttl": ("Grant cache TTL in seconds", "30"),
@@ -97,9 +93,7 @@ async def update_setting(
     old_value = _value(key)
     store = ConfigStore.instance()
     try:
-        await store.update(
-            {key: value}, expected_revision=store.revision, actor=_actor(request)
-        )
+        await store.update({key: value}, expected_revision=store.revision, actor=_actor(request))
     except ConfigRevisionConflict as exc:
         raise HTTPException(
             status_code=409,

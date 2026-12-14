@@ -66,9 +66,7 @@ def test_workspace_member_cannot_create_agent(client: TestClient) -> None:
     user = add_workspace_member(client, ws["id"], "agent-member", role="member")
 
     with as_user(client, user["id"]):
-        resp = client.post(
-            "/api/user/agents", json={"name": "nope", "workspace_id": ws["id"]}
-        )
+        resp = client.post("/api/user/agents", json={"name": "nope", "workspace_id": ws["id"]})
         assert resp.status_code == 403
 
 
@@ -79,9 +77,7 @@ def test_user_cannot_manage_another_users_agent(client: TestClient) -> None:
     other = add_workspace_member(client, ws["id"], "agent-other")
 
     with as_user(client, owner["id"]):
-        created = client.post(
-            "/api/user/agents", json={"name": "owned", "workspace_id": ws["id"]}
-        )
+        created = client.post("/api/user/agents", json={"name": "owned", "workspace_id": ws["id"]})
         assert created.status_code == 201, created.text
         agent_id = created.json()["id"]
 

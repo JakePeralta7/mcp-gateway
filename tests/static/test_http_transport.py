@@ -163,9 +163,7 @@ async def test_mcp_to_out_strips_literal_header_secret(
         def handle(self, _mcp_id: int) -> None:
             return None
 
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(manager=_Manager()))
-    )
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(manager=_Manager())))
     out = await mcp_to_out(mcp, request)
     assert out.container.http is not None
     assert out.container.http.headers == {}
@@ -393,9 +391,7 @@ def test_env_delivery_matrix(
 
     monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: in_container)
     monkeypatch.setattr(settings, "mcp_env_delivery", delivery)
-    monkeypatch.setattr(
-        settings, "mcp_env_dir", str(tmp_path / "env") if use_shared_dir else ""
-    )
+    monkeypatch.setattr(settings, "mcp_env_dir", str(tmp_path / "env") if use_shared_dir else "")
     argv = DockerContainerRuntime().start_argv(
         _http_config(env={"MCP_PORT": "8045", "SECRET": "s3cret"}), "mcp-gw-ws-poz"
     )
@@ -441,9 +437,7 @@ class _PortRuntime(DockerContainerRuntime):
 @pytest.mark.parametrize(
     ("mode", "port", "publish", "in_container", "expected"),
     [
-        pytest.param(
-            "network", 49153, False, None, "http://mcp-gw-ws-poz:8045/mcp", id="network"
-        ),
+        pytest.param("network", 49153, False, None, "http://mcp-gw-ws-poz:8045/mcp", id="network"),
         pytest.param(
             "published",
             49153,
@@ -458,9 +452,7 @@ class _PortRuntime(DockerContainerRuntime):
         pytest.param(
             "auto", 49153, True, True, "http://mcp-gw-ws-poz:8045/mcp", id="auto-containerized"
         ),
-        pytest.param(
-            "auto", 49153, True, False, "http://127.0.0.1:49153/mcp", id="auto-on-host"
-        ),
+        pytest.param("auto", 49153, True, False, "http://127.0.0.1:49153/mcp", id="auto-on-host"),
     ],
 )
 def test_resolve_endpoint_matrix(
@@ -643,9 +635,7 @@ async def test_redirect_with_userinfo_not_followed() -> None:
     seen: list[dict] = []
 
     def responder(request: httpx.Request, count: int) -> httpx.Response:
-        return httpx.Response(
-            307, headers={"Location": "http://user:pass@mcp-gw-ws-poz:8045/mcp/"}
-        )
+        return httpx.Response(307, headers={"Location": "http://user:pass@mcp-gw-ws-poz:8045/mcp/"})
 
     handler = _recording_handler(seen, responder)
     async with _screened_client(handler, _NETWORK_ENDPOINT) as client:

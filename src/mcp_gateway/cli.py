@@ -125,9 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        created_username = asyncio.run(
-            _run_create_admin(username=username, password=password)
-        )
+        created_username = asyncio.run(_run_create_admin(username=username, password=password))
     except AlreadyBootstrappedError:
         print("refused: an admin user already exists", file=sys.stderr)
         return 1

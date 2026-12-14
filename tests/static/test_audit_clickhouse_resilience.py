@@ -473,9 +473,7 @@ def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
-def test_partial_batch_spool_failure_never_double_spools(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_partial_batch_spool_failure_never_double_spools(tmp_path: Path, monkeypatch) -> None:
     import mcp_gateway.audit.clickhouse as clickhouse_module
 
     monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)

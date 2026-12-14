@@ -30,18 +30,10 @@ from mcp_gateway.security.approval_tokens import ApprovalTokenError, verify_appr
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
 
-
-
-
-
-async def _verify_token(
-    db: AsyncSession, *, approval_id: int, action: str, token: str
-) -> None:
+async def _verify_token(db: AsyncSession, *, approval_id: int, action: str, token: str) -> None:
     """Reject forged/mismatched/expired decision links before touching the row."""
     try:
-        await verify_approval_token(
-            db, approval_id=approval_id, action=action, token=token
-        )
+        await verify_approval_token(db, approval_id=approval_id, action=action, token=token)
     except ApprovalTokenError as exc:
         raise HTTPException(
             status_code=410 if exc.kind == "expired" else 403,

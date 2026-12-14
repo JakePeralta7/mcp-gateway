@@ -76,11 +76,7 @@ def _native_enum_labels(enum_name: str) -> list[str]:
     for table in Base.metadata.tables.values():
         for column in table.columns:
             col_type = column.type
-            if (
-                isinstance(col_type, SAEnum)
-                and col_type.native_enum
-                and col_type.name == enum_name
-            ):
+            if isinstance(col_type, SAEnum) and col_type.native_enum and col_type.name == enum_name:
                 return list(col_type.enums)
     raise AssertionError(f"native enum {enum_name!r} is not declared by the ORM")
 
@@ -117,9 +113,7 @@ async def _seed_minimal_graph() -> dict[str, Any]:
                     role="admin",
                     source_group_id=group.id,
                 ),
-                models.WorkspaceGroup(
-                    workspace_id=workspace.id, group_id=group.id, role="member"
-                ),
+                models.WorkspaceGroup(workspace_id=workspace.id, group_id=group.id, role="member"),
             ]
         )
         mcp = models.Mcp(
@@ -253,23 +247,17 @@ async def _read_graph_snapshot() -> dict[str, Any]:
             )
         )
         app_configs = list(
-            (
-                await db.execute(select(models.AppConfig).order_by(models.AppConfig.key))
-            )
+            (await db.execute(select(models.AppConfig).order_by(models.AppConfig.key)))
             .scalars()
             .all()
         )
         app_secrets = list(
-            (
-                await db.execute(select(models.AppSecret).order_by(models.AppSecret.key))
-            )
+            (await db.execute(select(models.AppSecret).order_by(models.AppSecret.key)))
             .scalars()
             .all()
         )
         return {
-            "workspaces": [
-                {"id": r.id, "name": r.name, "slug": r.slug} for r in workspaces
-            ],
+            "workspaces": [{"id": r.id, "name": r.name, "slug": r.slug} for r in workspaces],
             "users": [
                 {
                     "id": r.id,
@@ -387,9 +375,7 @@ async def _read_graph_snapshot() -> dict[str, Any]:
                 }
                 for r in skill_files
             ],
-            "config_state": [
-                {"id": r.id, "revision": r.revision} for r in config_states
-            ],
+            "config_state": [{"id": r.id, "revision": r.revision} for r in config_states],
             "app_config": [
                 {
                     "key": r.key,
@@ -534,9 +520,7 @@ def test_upgrade_preserves_data_0001_to_head(fresh_db) -> None:
     expected, before, after = asyncio.run(_run_upgrade_preserves_data("0001"))
     assert before == after
     # One seeded row in every snapshotted table.
-    assert {name: len(rows) for name, rows in after.items()} == {
-        name: 1 for name in after
-    }
+    assert {name: len(rows) for name, rows in after.items()} == {name: 1 for name in after}
     assert after["workspaces"][0]["slug"] == expected["workspace_slug"] == "preserve-ws"
     assert after["workspace_members"][0]["source_group_id"] == expected["group_id"]
     assert after["agents"][0]["guid"] == expected["agent_guid"]
@@ -753,9 +737,7 @@ def test_all_enum_labels_usable_after_empty_to_head(fresh_db) -> None:
             approvals = list(
                 (
                     await db.execute(
-                        select(models.ToolApproval).where(
-                            models.ToolApproval.mcp_id == mcp_id
-                        )
+                        select(models.ToolApproval).where(models.ToolApproval.mcp_id == mcp_id)
                     )
                 )
                 .scalars()

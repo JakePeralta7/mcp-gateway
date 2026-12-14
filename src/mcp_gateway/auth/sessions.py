@@ -120,9 +120,7 @@ async def verify_user_session(db: AsyncSession, raw_token: str) -> User | None:
     if not raw_token:
         return None
     session = (
-        await db.execute(
-            select(UserSession).where(UserSession.token_hash == hash_token(raw_token))
-        )
+        await db.execute(select(UserSession).where(UserSession.token_hash == hash_token(raw_token)))
     ).scalar_one_or_none()
     if session is None:
         return None
@@ -138,9 +136,7 @@ async def verify_user_session(db: AsyncSession, raw_token: str) -> User | None:
 async def revoke_user_session(db: AsyncSession, raw_token: str) -> int | None:
     """Revoke a session; returns the owning user's id when it was active."""
     session = (
-        await db.execute(
-            select(UserSession).where(UserSession.token_hash == hash_token(raw_token))
-        )
+        await db.execute(select(UserSession).where(UserSession.token_hash == hash_token(raw_token)))
     ).scalar_one_or_none()
     if session is not None and session.revoked_at is None:
         user_id = session.user_id
@@ -151,9 +147,7 @@ async def revoke_user_session(db: AsyncSession, raw_token: str) -> int | None:
 
 
 async def revoke_all_user_sessions(db: AsyncSession, user_id: int) -> None:
-    await db.execute(
-        delete(UserSession).where(UserSession.user_id == user_id)
-    )
+    await db.execute(delete(UserSession).where(UserSession.user_id == user_id))
     await db.commit()
 
 

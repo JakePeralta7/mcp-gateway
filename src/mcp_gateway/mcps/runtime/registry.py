@@ -84,9 +84,7 @@ def resolve_transport_adapter(value: str) -> TransportAdapterFactory:
     module_name, _, attr_name = str(spec).rpartition(".")
     resolved = getattr(import_module(module_name), attr_name)
     if not callable(resolved):
-        raise RuntimeError(
-            f"transport adapter {normalized!r} resolved to a non-callable: {spec!r}"
-        )
+        raise RuntimeError(f"transport adapter {normalized!r} resolved to a non-callable: {spec!r}")
     return cast(TransportAdapterFactory, resolved)
 
 
@@ -96,6 +94,4 @@ def validate_transport_registry() -> None:
         try:
             resolve_transport_adapter(name)
         except Exception as exc:  # noqa: BLE001 - re-raised as a boot failure below
-            raise RuntimeError(
-                f"transport adapter {name!r} failed to resolve: {exc}"
-            ) from exc
+            raise RuntimeError(f"transport adapter {name!r} failed to resolve: {exc}") from exc

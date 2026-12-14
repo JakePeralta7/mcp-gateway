@@ -206,9 +206,7 @@ class Gatekeeper:
         the downstream MCP declared them; reconstructing a ``types.Tool``
         field-by-field silently dropped everything not listed.
         """
-        return tool.model_copy(
-            update={"name": _gateway_tool_name(ws_slug, slug, tool.name)}
-        )
+        return tool.model_copy(update={"name": _gateway_tool_name(ws_slug, slug, tool.name)})
 
     def _agent_tool_calls_per_minute(self) -> int:
         """Effective per-agent quota, preferring the hot-reloaded DB value.
@@ -226,12 +224,10 @@ class Gatekeeper:
             return self.agent_tool_calls_per_minute
         if not store.loaded:
             return self.agent_tool_calls_per_minute
-        value = store.get_effective(
-            "agent_tool_calls_per_minute", self.agent_tool_calls_per_minute
-        )
+        value = store.get_effective("agent_tool_calls_per_minute", self.agent_tool_calls_per_minute)
         try:
             return max(0, int(value))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return self.agent_tool_calls_per_minute
 
     async def _check_agent_quota(self, agent_id: int) -> RateLimitDecision | None:
@@ -601,7 +597,7 @@ class Gatekeeper:
         policy_name: str,
     ) -> int:
         """Create a HITL approval record and send webhook notification.
-        
+
         Runs within an active DB session. Returns the approval ID.
         """
         args_hash = hash_args(arguments)
@@ -698,7 +694,7 @@ class Gatekeeper:
         policy_version: str | None = None,
     ) -> ToolCallOutcome:
         """Poll for HITL approval decision using fresh DB sessions.
-        
+
         Does not hold a DB session during the polling wait.
         """
         ctx = ToolCallContext(mcp_id, tool_name, hash_args(arguments), policy_version)

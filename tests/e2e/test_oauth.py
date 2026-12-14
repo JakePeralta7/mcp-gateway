@@ -73,9 +73,7 @@ class TestOIDCCallbackState:
 
     @staticmethod
     def _cookie(state: str = "expected-state") -> str:
-        return json.dumps(
-            {"verifier": "pkce-verifier", "state": state, "nonce": "expected-nonce"}
-        )
+        return json.dumps({"verifier": "pkce-verifier", "state": state, "nonce": "expected-nonce"})
 
     def test_missing_code_is_rejected(self, client: TestClient) -> None:
         resp = client.get("/api/auth/oidc/callback", params={"state": "x"})
@@ -88,9 +86,7 @@ class TestOIDCCallbackState:
         from mcp_gateway.config import settings
 
         monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
-        resp = client.get(
-            "/api/auth/oidc/callback", params={"code": "abc", "state": "x"}
-        )
+        resp = client.get("/api/auth/oidc/callback", params={"code": "abc", "state": "x"})
         assert resp.status_code == 400
         assert resp.json()["detail"] == "Missing OIDC state cookie"
 
@@ -101,9 +97,7 @@ class TestOIDCCallbackState:
 
         monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
         client.cookies.set("oidc_state", "not-json")
-        resp = client.get(
-            "/api/auth/oidc/callback", params={"code": "abc", "state": "x"}
-        )
+        resp = client.get("/api/auth/oidc/callback", params={"code": "abc", "state": "x"})
         assert resp.status_code == 400
         assert resp.json()["detail"] == "Invalid OIDC state cookie"
 

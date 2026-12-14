@@ -24,13 +24,9 @@ def test_playwright_tools_list_is_namespaced(make_agent_stack) -> None:
     assert tool_names, "no tools surfaced from the Playwright MCP"
 
     # Namespaced as {ws_slug}__{mcp_slug}__{tool_name}.
-    assert any(
-        n.startswith("playwright-ws__playwright-mcp__") for n in tool_names
-    ), tool_names
+    assert any(n.startswith("playwright-ws__playwright-mcp__") for n in tool_names), tool_names
 
     # The upstream surface actually loaded (browser automation tools).
     expected_tool_patterns = ["launch", "navigate", "screenshot", "get_page_content"]
-    found_tools = [
-        t for t in tool_names if any(p in t.lower() for p in expected_tool_patterns)
-    ]
+    found_tools = [t for t in tool_names if any(p in t.lower() for p in expected_tool_patterns)]
     assert found_tools, f"No expected Playwright tools found. Available: {tool_names}"

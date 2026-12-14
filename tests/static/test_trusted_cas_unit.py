@@ -115,9 +115,7 @@ def test_launch_config_falls_back_to_default_bundle_path(
     bundle.write_text(PEM)
     monkeypatch.setattr(settings, "ca_bundle_volume", "mcp-gateway-ca")
     monkeypatch.setattr(settings, "ca_bundle_path", None)
-    monkeypatch.setattr(
-        "mcp_gateway.mcps.manager.default_bundle_path", lambda: bundle
-    )
+    monkeypatch.setattr("mcp_gateway.mcps.manager.default_bundle_path", lambda: bundle)
     manager = McpManager(runtime=DockerContainerRuntime())
     assert manager.ca_bundle_path is None
 
@@ -131,9 +129,7 @@ def test_launch_config_falls_back_to_default_bundle_path(
         assert cfg.env[key] == value
 
 
-def test_default_bundle_path_precedence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_default_bundle_path_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "ca_bundle_volume", None)
     monkeypatch.setattr(settings, "ca_bundle_path", None)
     assert default_bundle_path() == Path(tempfile.gettempdir()) / "mcp-gateway-mcp-ca-bundle.pem"

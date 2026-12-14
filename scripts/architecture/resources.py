@@ -71,9 +71,9 @@ def check_resources(root: Path | None = None) -> list[str]:
         )
     else:
         tree = ast.parse(factory_path.read_text(encoding="utf-8"), filename=str(factory_path))
-        referenced = {
-            node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
-        } | {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+        referenced = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
+            node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+        }
         for registry_name in ("CATALOG_DOMAINS", "REVISIONED_RESOURCES"):
             if registry_name not in referenced:
                 violations.append(
@@ -83,8 +83,7 @@ def check_resources(root: Path | None = None) -> list[str]:
             isinstance(node, ast.For) and "CATALOG_DOMAINS" in ast.unparse(node.iter)
             for node in ast.walk(tree)
         ) or any(
-            isinstance(node, ast.comprehension)
-            and "CATALOG_DOMAINS" in ast.unparse(node.iter)
+            isinstance(node, ast.comprehension) and "CATALOG_DOMAINS" in ast.unparse(node.iter)
             for node in ast.walk(tree)
         )
         if not iterates_catalogs:
@@ -95,8 +94,7 @@ def check_resources(root: Path | None = None) -> list[str]:
             (
                 isinstance(node, ast.Assign)
                 and any(
-                    isinstance(t, ast.Name) and t.id == "resource_reloaders"
-                    for t in node.targets
+                    isinstance(t, ast.Name) and t.id == "resource_reloaders" for t in node.targets
                 )
             )
             or (

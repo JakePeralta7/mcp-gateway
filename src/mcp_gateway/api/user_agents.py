@@ -28,11 +28,7 @@ from mcp_gateway.proxy.rbac import invalidate_grant_cache, notify_grant_cache_in
 router = APIRouter(prefix="/api/user/agents", tags=["user-agents"])
 
 
-
-
-async def _load_agent_for_user(
-    db: AsyncSession, agent_id: int, user_id: int
-) -> Agent | None:
+async def _load_agent_for_user(db: AsyncSession, agent_id: int, user_id: int) -> Agent | None:
     stmt = (
         select(Agent)
         .where(Agent.id == agent_id, Agent.owner_user_id == user_id)

@@ -92,13 +92,7 @@ def encrypt(plaintext: str, master_key: bytes) -> str:
     value_nonce = os.urandom(12)
     wrapped = AESGCM(master_key).encrypt(wrapped_nonce, data_key, None)
     ciphertext = AESGCM(data_key).encrypt(value_nonce, plaintext.encode("utf-8"), None)
-    body = (
-        _HEADER.pack(_VERSION, len(wrapped))
-        + wrapped_nonce
-        + wrapped
-        + value_nonce
-        + ciphertext
-    )
+    body = _HEADER.pack(_VERSION, len(wrapped)) + wrapped_nonce + wrapped + value_nonce + ciphertext
     return base64.urlsafe_b64encode(body).decode("ascii")
 
 

@@ -40,8 +40,7 @@ def _conflict(exc: SkillCatalogRevisionConflict) -> HTTPException:
     return HTTPException(
         status_code=409,
         detail=(
-            "skill catalog changed concurrently "
-            f"(expected {exc.expected}, current {exc.actual})"
+            f"skill catalog changed concurrently (expected {exc.expected}, current {exc.actual})"
         ),
     )
 

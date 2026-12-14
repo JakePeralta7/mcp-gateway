@@ -38,9 +38,7 @@ def approval_secret(monkeypatch: pytest.MonkeyPatch) -> str:
     return "unit-test-approval-secret"
 
 
-def _sign(
-    approval_id: int, action: str, *, expires_at: datetime | None = None
-) -> str:
+def _sign(approval_id: int, action: str, *, expires_at: datetime | None = None) -> str:
     from mcp_gateway.db.session import session_factory
 
     assert session_factory is not None
@@ -149,7 +147,7 @@ def test_forged_signature_is_rejected(client: TestClient) -> None:
 
 
 def test_malformed_token_is_rejected(client: TestClient) -> None:
-    for bad in ("not-a-token", "1.2.3", "", "é"*10):
+    for bad in ("not-a-token", "1.2.3", "", "é" * 10):
         resp = _decide(client, 1, "approve", bad, APPROVE_BODY)
         assert resp.status_code in (403, 422), (bad, resp.status_code)
 
@@ -285,9 +283,7 @@ def _setup_hitl_stack(
     mcp_client.initialize()
     mcp_client.initialized()
     result, _ = mcp_client.request("tools/list", {})
-    echo_name = next(
-        t["name"] for t in result["result"]["tools"] if t["name"].endswith("__echo")
-    )
+    echo_name = next(t["name"] for t in result["result"]["tools"] if t["name"].endswith("__echo"))
     return {
         "workspace": ws,
         "mcp": mcp,
@@ -399,9 +395,7 @@ def test_wildcard_hitl_grant_requires_approval_before_execution(
     The gatekeeper membership test previously missed ``(mcp_id, "*")``
     entries, so the tool executed immediately with no approval at all.
     """
-    stack = _setup_hitl_stack(
-        client, "hitl-wild", [(None, True)], webhook_url=WEBHOOK_URL
-    )
+    stack = _setup_hitl_stack(client, "hitl-wild", [(None, True)], webhook_url=WEBHOOK_URL)
     mcp_client: McpClient = stack["mcp_client"]
     outcome: dict = {}
 
@@ -436,9 +430,7 @@ def test_wildcard_hitl_grant_requires_approval_before_execution(
     assert not call_result.get("isError")
     assert "wild-secret" in call_result["content"][0]["text"]
 
-    assert any(
-        op == "tool_approval_requested" for op, _, _ in _audit_rows()
-    ), _audit_rows()
+    assert any(op == "tool_approval_requested" for op, _, _ in _audit_rows()), _audit_rows()
 
 
 def test_hitl_without_webhook_is_denied_not_executed(client: TestClient) -> None:

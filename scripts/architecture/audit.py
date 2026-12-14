@@ -36,6 +36,7 @@ def main_py_path(root: Path) -> Path:
         return nested
     return root / "main.py"
 
+
 _IDENTITY_DEPS = {"require_admin", "current_user_or_admin"}
 _AUDIT_ACTOR_KWARGS = {"actor_type", "actor_id", "actor_name"}
 # Every MCP request passes through AgentAuthMiddleware, which binds the agent.
@@ -307,9 +308,7 @@ def recorded_operations(root: Path) -> set[str]:
 def load_audit_source_guard(root: Path) -> AuditSourceGuard:
     """Scan application source and classify every audit call's identity path."""
     modules, functions, imports = _parse(root)
-    reachable = _reachable(
-        _identity_roots(modules, functions), _call_edges(functions, imports)
-    )
+    reachable = _reachable(_identity_roots(modules, functions), _call_edges(functions, imports))
     implicit_calls = _audit_calls(functions, explicit=False)
     explicit_calls = _audit_calls(functions, explicit=True)
 

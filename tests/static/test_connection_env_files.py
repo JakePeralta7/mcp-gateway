@@ -63,9 +63,7 @@ async def test_sibling_launch_env_file_survives_cleanup(
     assert all("MCP_SECRET" not in params.env for params in params_seen)
 
 
-async def test_failed_launch_cleans_its_env_file(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_failed_launch_cleans_its_env_file(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     env_file = tmp_path / "failed.env"
     env_file.write_text("MCP_SECRET=value\n", encoding="utf-8")
 

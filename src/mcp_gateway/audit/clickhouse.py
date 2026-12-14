@@ -223,6 +223,7 @@ def column_metadata() -> list[dict[str, str]]:
         for name, ddl in _COLUMN_DDL.items()
     ]
 
+
 _DDL = (
     "CREATE TABLE IF NOT EXISTS audit_logs\n(\n    "
     + ",\n    ".join(f"{name:<12} {ddl}" for name, ddl in _COLUMN_DDL.items())
@@ -315,9 +316,7 @@ class ClickHouseAuditWriter:
         # async context so the queue/event bind to the running loop).
         # Items are (row, operation, started_at, future); ``started_at`` is
         # the insert() entry timestamp for per-row outcome metrics.
-        self._queue: asyncio.Queue[tuple[dict, str, float, asyncio.Future[None]]] | None = (
-            None
-        )
+        self._queue: asyncio.Queue[tuple[dict, str, float, asyncio.Future[None]]] | None = None
         self._flusher_task: asyncio.Task[None] | None = None
         self._idle_event: asyncio.Event | None = None
         self._pending = 0
@@ -390,13 +389,9 @@ class ClickHouseAuditWriter:
         self._drift_blocking = False
         try:
             await asyncio.wait_for(self._client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
-            issues = await asyncio.wait_for(
-                self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS
-            )
+            issues = await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
             self.schema_drift = issues
-            self._drift_blocking = any(
-                issue.startswith("type_mismatch:") for issue in issues
-            )
+            self._drift_blocking = any(issue.startswith("type_mismatch:") for issue in issues)
             set_audit_schema_drift_issues(len(issues))
             if issues:
                 log = logger.error if self._drift_blocking else logger.warning
@@ -415,9 +410,7 @@ class ClickHouseAuditWriter:
                 )
             ttl_ddl = _ttl_ddl(self._retention_days)
             if ttl_ddl is not None:
-                await asyncio.wait_for(
-                    self._client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS
-                )
+                await asyncio.wait_for(self._client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS)
                 logger.info(
                     "clickhouse_audit_ttl_applied",
                     extra={"retention_days": self._retention_days},
@@ -530,9 +523,7 @@ class ClickHouseAuditWriter:
             expected = _normalize_type(_column_type(ddl))
             actual = _normalize_type(existing[name])
             if actual != expected:
-                issues.append(
-                    f"type_mismatch:{name} expected={expected} actual={actual}"
-                )
+                issues.append(f"type_mismatch:{name} expected={expected} actual={actual}")
         for name in existing:
             if name not in _COLUMN_DDL:
                 issues.append(f"extra_column:{name}")
@@ -669,7 +660,7 @@ class ClickHouseAuditWriter:
         elif isinstance(raw, str):
             try:
                 parsed = json.loads(raw)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 parsed = {}
             det = parsed if isinstance(parsed, dict) else {}
         else:
@@ -805,9 +796,7 @@ class ClickHouseAuditWriter:
         # ``row.get`` keeps spool files written before a schema change replayable.
         data = [
             [
-                self._upgrade_spool_row(row, arguments_mode=self._arguments_mode).get(
-                    column
-                )
+                self._upgrade_spool_row(row, arguments_mode=self._arguments_mode).get(column)
                 for column in _COLUMNS
             ]
             for row in rows
@@ -869,9 +858,7 @@ class ClickHouseAuditWriter:
             if self._idle_event is not None:
                 self._idle_event.set()
 
-    def _spool_and_resolve(
-        self, item: _QueueItem, handled: set[int], idx: int
-    ) -> None:
+    def _spool_and_resolve(self, item: _QueueItem, handled: set[int], idx: int) -> None:
         """Spool one batch item exactly once, then resolve its future.
 
         ``handled`` gains ``idx`` in a ``finally`` — even if spooling itself
@@ -911,16 +898,12 @@ class ClickHouseAuditWriter:
             if remaining <= 0:
                 break
             try:
-                batch.append(
-                    await asyncio.wait_for(self._queue.get(), timeout=remaining)
-                )
+                batch.append(await asyncio.wait_for(self._queue.get(), timeout=remaining))
             except TimeoutError:
                 break
         return batch
 
-    async def _process_batch(
-        self, batch: list[_QueueItem], handled: set[int]
-    ) -> None:
+    async def _process_batch(self, batch: list[_QueueItem], handled: set[int]) -> None:
         """Insert one collected batch, or spool it; always resolves futures.
 
         ``handled`` collects batch indices already spooled/resolved here,
@@ -997,9 +980,7 @@ class ClickHouseAuditWriter:
             finally:
                 # Retain an unresolved batch when cancelled mid-process:
                 # close()'s leftover pass owns spooling those rows.
-                if self._current_batch and all(
-                    item[3].done() for item in self._current_batch
-                ):
+                if self._current_batch and all(item[3].done() for item in self._current_batch):
                     self._current_batch = []
 
     async def _flush_pending(self) -> None:
@@ -1013,9 +994,7 @@ class ClickHouseAuditWriter:
         if self._queue is None or self._idle_event is None:
             return
         try:
-            await asyncio.wait_for(
-                self._idle_event.wait(), timeout=self._flush_timeout
-            )
+            await asyncio.wait_for(self._idle_event.wait(), timeout=self._flush_timeout)
         except TimeoutError:
             logger.warning(
                 "clickhouse_audit_shutdown_flush_timeout",

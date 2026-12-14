@@ -38,15 +38,7 @@ def _apply_bundle(request: Request, path: str | None) -> None:
         validator.set_ssl_verify(path or settings.oidc_ssl_verify)
 
 
-_PEM_RE = re.compile(
-    r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL
-)
-
-
-
-
-
-
+_PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL)
 
 
 def _fingerprint(pem: str) -> str:

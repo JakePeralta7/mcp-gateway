@@ -116,7 +116,7 @@ async def create_agent(
             policy_ids=policy_ids,
             policy_names=policy_names,
             key_prefix=loaded_agent.key_prefix,
-        auth_type=loaded_agent.auth_type,
+            auth_type=loaded_agent.auth_type,
         ),
     )
     # Invalidate grant cache for the new agent (locally + cross-replica NOTIFY)

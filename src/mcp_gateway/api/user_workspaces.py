@@ -61,13 +61,17 @@ def _reject_group_managed(member: WorkspaceMember) -> None:
 
 async def _count_owners(db: AsyncSession, workspace_id: int) -> int:
     rows = (
-        await db.execute(
-            select(WorkspaceMember).where(
-                WorkspaceMember.workspace_id == workspace_id,
-                WorkspaceMember.role == "owner",
+        (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.role == "owner",
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return len(rows)
 
 
@@ -133,8 +137,6 @@ async def get_my_workspace(
     return WorkspaceOut.model_validate(ws)
 
 
-
-
 @router.get("/{workspace_id}/invitable-users", response_model=list[InvitableUserOut])
 async def list_invitable_users(
     workspace_id: int,
@@ -143,12 +145,12 @@ async def list_invitable_users(
 ) -> list[InvitableUserOut]:
     """List enabled users that can be invited to this workspace."""
     users = (
-        await db.execute(select(User).where(User.enabled.is_(True)).order_by(User.username))
-    ).scalars().all()
+        (await db.execute(select(User).where(User.enabled.is_(True)).order_by(User.username)))
+        .scalars()
+        .all()
+    )
     return [
-        InvitableUserOut(
-            id=u.id, username=u.username, display_name=u.display_name, email=u.email
-        )
+        InvitableUserOut(id=u.id, username=u.username, display_name=u.display_name, email=u.email)
         for u in users
     ]
 
@@ -252,8 +254,6 @@ async def remove_workspace_member(
 # --- Workspace ↔ Group sharing ---
 
 
-
-
 @router.get("/{workspace_id}/groups", response_model=list[GroupOut])
 async def list_workspace_groups(
     workspace_id: int,
@@ -331,8 +331,6 @@ async def unshare_workspace_group(
 
 
 # --- Ownership transfer ---
-
-
 
 
 @router.post("/{workspace_id}/transfer", status_code=204)

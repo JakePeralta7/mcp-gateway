@@ -73,8 +73,7 @@ def encrypt_env_for_storage(
     if not env:
         return {}
     needs_key = any(
-        name in secret_names and isinstance(value, str) and value
-        for name, value in env.items()
+        name in secret_names and isinstance(value, str) and value for name, value in env.items()
     )
     key = _master_key() if needs_key else None
     stored: dict[str, Any] = {}
