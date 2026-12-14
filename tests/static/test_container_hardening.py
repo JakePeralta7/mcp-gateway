@@ -108,3 +108,24 @@ def test_cookie_and_proxy_defaults_stay_conservative() -> None:
     assert settings.trusted_proxies == ""
     assert STATIC_DEFAULTS["session_cookie_secure"] is False
     assert STATIC_DEFAULTS["trusted_proxies"] == ""
+
+
+# -- docs snippet parity --------------------------------------------------------
+
+
+def test_operations_app2_snippet_carries_app_hardening() -> None:
+    # The multi-replica docs snippet must not silently produce an
+    # unhardened second replica: parse its YAML block and pin the app-2
+    # hardening keys (and liveness healthcheck) to the shipped app service.
+    doc_path = REPO_ROOT / "docs" / "content" / "operations" / "index.md"
+    doc = doc_path.read_text(encoding="utf-8")
+    start = doc.index("  app-2:")
+    fence_open = doc.rindex("```yaml", 0, start) + len("```yaml")
+    snippet = doc[fence_open : doc.index("```", start)]
+    app2 = yaml.safe_load(snippet)["services"]["app-2"]
+    assert app2["read_only"] is True
+    assert _tmpfs_targets(app2) == {"/tmp"}
+    assert app2["cap_drop"] == ["ALL"]
+    assert any("no-new-privileges" in str(opt) for opt in app2["security_opt"])
+    healthcheck = " ".join(str(part) for part in app2["healthcheck"]["test"])
+    assert "http://127.0.0.1:8000/healthz" in healthcheck

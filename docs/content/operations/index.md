@@ -100,7 +100,10 @@ service as-is would collide).
 
 Minimal second-replica override (`docker-compose.override.yml` next to the
 shipped `compose.yaml`; deliberately kept as a docs snippet, not a shipped
-file, so it cannot drift from the base service definition):
+file. It mirrors the `app` service definition - including the hardening
+keys (`read_only`, `tmpfs`, `cap_drop`, `security_opt`) and the liveness
+healthcheck - and `tests/static/test_container_hardening.py` fails if the
+snippet and the shipped `app` service drift apart on those keys):
 
 ```yaml
 services:
@@ -114,6 +117,22 @@ services:
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
       MCP_GATEWAY_REPLICA_ID: replica-2
+    # Same hardening as the shipped `app` service (Task 13): read-only
+    # rootfs, /tmp tmpfs, no capabilities, no privilege escalation. The
+    # pinned static test fails if these keys drift from compose.yaml.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     ports:
       - "8002:8000"
     networks:
