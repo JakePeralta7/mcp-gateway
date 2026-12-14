@@ -1,19 +1,14 @@
 {
+  // Shared base: ui-components tooling (Wave 1). The base carries only the
+  // options every host already had (strict, noUnused*, Bundler resolution,
+  // react-jsx, ...); no new strict flags (D15). Location-sensitive options
+  // (paths/types/include) stay host-side: TS resolves relative paths in an
+  // extended config relative to the declaring file.
+  "extends": "./ui-components/tooling/tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
+    // Host deviations from the base, retained explicitly:
     "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "skipLibCheck": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": true,
     "allowImportingTsExtensions": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "types": ["vite/client"],
@@ -22,5 +17,11 @@
       "@ui/*": ["./ui-components/src/*"]
     }
   },
-  "include": ["src", "vite.config.ts", "tooling.d.ts"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    // Shared declarations for ui-components tooling/*.mjs imports
+    // (replaces the deleted host copy in web/tooling.d.ts).
+    "ui-components/tooling/tooling.d.ts"
+  ]
 }

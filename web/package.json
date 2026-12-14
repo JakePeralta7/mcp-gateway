@@ -18,6 +18,7 @@
     "check:contrast": "node ui-components/scripts/check-contrast.mjs src/accent.css",
     "check:docs": "node scripts/check-docs.mjs",
     "check:icons": "node scripts/check-icons.mjs",
+    "check:icons:canonical": "node ui-components/scripts/check-icons.mjs",
     "check:icons:coverage": "node scripts/check-icons-coverage.mjs",
     "check:resources": "node scripts/check-resources.mjs",
     "check:routes": "node scripts/check-routes.mjs",

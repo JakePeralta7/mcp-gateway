@@ -276,6 +276,17 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   `web/src/components`. `vite.config.ts` aliases/dedupes React and shared peers so a local
   submodule `node_modules` cannot introduce a second React instance; `.dockerignore` excludes
   that nested `node_modules`.
+  `web/tsconfig.json` and `web/biome.json` extend the ui-components `tooling/` bases;
+  because `biome.json` is strict JSON (no comments), its deviations from the base are
+  recorded here: `quoteStyle: "double"` is retained (the base targets single quotes;
+  adopting that is the separate reformat wave, not done here),
+  `security.noDangerouslySetInnerHtml` stays `error`, and
+  `correctness.noComponentHookFactories`/`useParseIntRadix` stay `warn`.
+  The theme storage key stays the legacy `mcp-gateway:theme` (recorded exception:
+  the shipped pre-paint script has no legacy-key fallback, so renaming would drop
+  stored preferences; see `web/vite.config.ts`). `pnpm check:icons:canonical`
+  additionally runs the shared ui-components icon check; the local `check:icons`
+  (registry plus `<Icon>` usage validation) and `check:icons:coverage` remain unchanged.
 - OIDC issuer/secret and all other app settings live in Postgres and are entered in the UI.
   `bootstrap.toml` (DSN + master key) is git-ignored; never commit it or real values. Shipped
   `compose.yaml` has no `.env` interpolation for app config and offers no env-based fallback.

@@ -62,6 +62,7 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Web API-surface check", "web", "pnpm check:api"),
     ("Web docs check", "web", "pnpm check:docs"),
     ("Web icon check", "web", "pnpm check:icons"),
+    ("Web icon check (canonical)", "web", "pnpm check:icons:canonical"),
     ("Web icon-coverage check", "web", "pnpm check:icons:coverage"),
     ("Web resources check", "web", "pnpm check:resources"),
     ("Web routes check", "web", "pnpm check:routes"),

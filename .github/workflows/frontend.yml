@@ -45,6 +45,7 @@ jobs:
       - run: pnpm check:api
       - run: pnpm check:docs
       - run: pnpm check:icons
+      - run: pnpm check:icons:canonical
       - run: pnpm check:icons:coverage
       - run: pnpm check:resources
       - run: pnpm check:routes

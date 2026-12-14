@@ -2,38 +2,45 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { dedupeResolveConfig } from "./ui-components/tooling/dedupe.mjs";
-import { sharedIconsPlugin } from "./ui-components/tooling/shared-icons.mjs";
-import { themeInitPlugin } from "./ui-components/tooling/theme-init.mjs";
+import { createHostViteConfig } from "./ui-components/tooling/host-vite.mjs";
 
 // Docs Markdown lives in the repo's docs/content/ directory (outside web/), so
 // the dev server needs permission to read one level up.
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const uiRoot = fileURLToPath(new URL("./ui-components/src", import.meta.url));
-const iconsDir = fileURLToPath(new URL("./icons", import.meta.url));
-const peerResolve = dedupeResolveConfig(fileURLToPath(new URL("./node_modules", import.meta.url)));
+const webDir = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-export default defineConfig({
-  plugins: [
-    themeInitPlugin({ storageKey: "mcp-gateway:theme" }),
-    sharedIconsPlugin({ iconsDir, publicDir: false }),
-    react(),
-    tailwindcss(),
-  ],
-  publicDir: false,
-  resolve: {
-    dedupe: peerResolve.dedupe,
-    // Merge the peer-dedupe aliases with the host's @ui alias (prefix form, so
-    // '@ui/...' subpath imports keep resolving into the submodule source).
-    alias: [...peerResolve.alias, { find: "@ui", replacement: uiRoot }],
-  },
-  server: {
-    port: 5173,
-    host: "127.0.0.1",
-    fs: { allow: [repoRoot] },
-  },
-  build: {
-    outDir: "dist",
-    sourcemap: false,
-  },
-});
+// Shared host shell (shared-icons + theme-init plugins, peer dedupe, '@ui'
+// prefix alias, dist defaults) from ui-components tooling; gateway-specific
+// values are the factory parameters below. uiSource and nodeModulesDir use
+// the factory defaults, which resolve to ./ui-components/src and
+// ./node_modules in this submodule layout — the same paths this config
+// previously computed by hand. Plugin order normalizes to shared-icons
+// before theme-init (previously theme-init first; the two plugins emit
+// disjoint files, and the adoption build diff confirms the swap changes
+// nothing else — only the intended color-scheme meta line differs).
+//
+// Recorded legacy-key exception: the theme storage key stays
+// "mcp-gateway:theme" instead of the canonical "ui-components:theme". The
+// shipped themeInitScript/themeInitPlugin accept a single storage key with
+// no legacy read-fallback, so renaming here would make the pre-paint
+// script ignore every stored preference and diverge from src/lib/theme.ts
+// and the toaster, which use the same key. Retention is the exception
+// documented in ui-components tooling/theme-snippet.html; in index.html
+// only the color-scheme meta is new. publicDir: false is the gateway
+// shape (no host public dir; the icons plugin emits the shared SVGs).
+export default defineConfig(
+  createHostViteConfig({
+    iconsDir: webDir("./icons"),
+    publicDir: false,
+    theme: { storageKey: "mcp-gateway:theme" },
+    server: {
+      port: 5173,
+      host: "127.0.0.1",
+      fs: { allow: [repoRoot] },
+    },
+    // Spread: react()/tailwindcss() return plugin arrays and the shipped
+    // factory typing is Plugin[] (Vite itself flattens either form).
+    plugins: [...react(), ...tailwindcss()],
+    aliasStyle: "prefix",
+  }),
+);
