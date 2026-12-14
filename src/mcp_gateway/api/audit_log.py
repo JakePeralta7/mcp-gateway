@@ -110,7 +110,8 @@ async def query_audit(
         rows = await writer.query(rows_sql, params)
     except Exception as exc:
         # Writer degraded or the query timed out (ClickHouse down/slow).
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.exception("audit query failed")
+        raise HTTPException(status_code=503, detail="audit store unavailable") from exc
     total = int(total_rows[0].get("count()", 0)) if total_rows else 0
     status_counts = {str(r.get("status") or "unknown"): int(r.get("count", 0)) for r in status_rows}
 

@@ -36,6 +36,7 @@ from mcp_gateway.auth.oidc_discovery import OidcDiscovery
 from mcp_gateway.composition import include_features
 from mcp_gateway.config import bootstrap, settings
 from mcp_gateway.config_store import ConfigStore
+from mcp_gateway.error_handlers import register_error_handlers
 from mcp_gateway.http_routes import HttpRouteContext, register_http_routes
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerRuntime, get_runtime
@@ -137,14 +138,17 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         init_db=init_db,
     )
 
-    # Swagger/ReDoc are moved off /docs, which now serves the project docs.
+    # Interactive Swagger/ReDoc UIs are not served at runtime; the OpenAPI
+    # schema stays available at /openapi.json and the build-time snapshot is
+    # exported service-free by scripts/export_openapi.py.
     app = FastAPI(
         title="mcp-gateway",
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/swagger",
-        redoc_url="/api/redoc",
+        docs_url=None,
+        redoc_url=None,
     )
+    register_error_handlers(app)
     app.state.manager = manager
     app.state.tool_cache = tool_cache
     app.state.jwt_validator = jwt_validator
@@ -159,7 +163,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
 
     # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
     # Mounted before every application route registration (only FastAPI's
-    # own docs routes precede it); the lifespan asserts this at startup
+    # own OpenAPI route precedes it); the lifespan asserts this at startup
     # (see composition.MCP_FIRST, and the single allow-listed mount in
     # scripts/architecture/composition.py).
     app.mount("/mcp", app=mcp_starlette_app)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from mcp_gateway.api.schemas.skills import (
@@ -30,6 +32,8 @@ router = APIRouter(
     tags=["admin-skills"],
     dependencies=[Depends(require_admin)],
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _actor(request: Request) -> str:
@@ -106,7 +110,8 @@ async def create_skill_catalog(
     except SkillCatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except (SkillCatalogError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("skill catalog create rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc
     await _audit(
         request,
         "skill_catalog_created",
@@ -151,9 +156,11 @@ async def update_skill_catalog(
     except SkillCatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except SkillCatalogNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning("skill catalog update rejected", exc_info=True)
+        raise HTTPException(status_code=404, detail="skill catalog not found") from exc
     except (SkillCatalogError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("skill catalog update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc
     await _audit(
         request,
         "skill_catalog_updated",
@@ -182,9 +189,11 @@ async def delete_skill_catalog(
     except SkillCatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except SkillCatalogNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning("skill catalog delete rejected", exc_info=True)
+        raise HTTPException(status_code=404, detail="skill catalog not found") from exc
     except SkillCatalogError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("skill catalog delete rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc
     await _audit(
         request,
         "skill_catalog_deleted",
@@ -208,9 +217,11 @@ async def rotate_skill_catalog_token(
     except SkillCatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except SkillCatalogNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning("skill catalog token rotation rejected", exc_info=True)
+        raise HTTPException(status_code=404, detail="skill catalog not found") from exc
     except SkillCatalogError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("skill catalog token rotation rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc
     await _audit(
         request,
         "skill_catalog_token_rotated",

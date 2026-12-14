@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -38,6 +39,8 @@ from mcp_gateway.proxy.audit import details, record_audit
 router = APIRouter(
     prefix="/api/admin/mcps", tags=["admin-mcps"], dependencies=[Depends(require_admin)]
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def _load_mcp(db: AsyncSession, mcp_id: int) -> Mcp | None:
@@ -492,9 +495,11 @@ async def pull_mcp_image(
     try:
         await manager.runtime.ensure_image(cfg)
     except ImageNotAvailable as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        logger.exception("mcp image pull unavailable (mcp_id=%s)", mcp_id)
+        raise HTTPException(status_code=409, detail="image not available") from exc
     except ImagePullFailed as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.exception("mcp image pull failed (mcp_id=%s)", mcp_id)
+        raise HTTPException(status_code=502, detail="image pull failed") from exc
 
     await record_audit(
         operation="mcp_image_pulled",

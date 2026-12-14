@@ -230,7 +230,8 @@ def test_catalog_validates_secret_defaults_and_duplicate_env(client: TestClient)
         "/api/admin/mcp-catalog", json=duplicate, params={"expected_revision": revision}
     )
     assert resp.status_code == 400, resp.text
-    assert "unique" in resp.json()["detail"]
+    # Domain-error text is logged server-side, not echoed (leak removal).
+    assert resp.json()["detail"] == "invalid catalog entry"
 
     bad_http = _entry("bad-http")
     bad_http["transport"] = "http"

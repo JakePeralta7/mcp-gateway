@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +36,8 @@ router = APIRouter(
     tags=["admin-catalog"],
     dependencies=[Depends(require_admin)],
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _actor(request: Request) -> str:
@@ -96,9 +100,11 @@ async def create_catalog_entry(
     except CatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except CatalogDuplicateError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        logger.warning("catalog entry create rejected", exc_info=True)
+        raise HTTPException(status_code=409, detail="catalog entry already exists") from exc
     except (CatalogError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("catalog entry create rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid catalog entry") from exc
     await _audit(request, "catalog_entry_created", entry.key, name=entry.name, image=entry.image)
     await get_manager(request).tick()
     return CatalogMutationOut(revision=catalog_store.revision, key=entry.key)
@@ -121,9 +127,11 @@ async def update_catalog_entry(
     except CatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except CatalogNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning("catalog entry update rejected", exc_info=True)
+        raise HTTPException(status_code=404, detail="catalog entry not found") from exc
     except (CatalogError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("catalog entry update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid catalog entry") from exc
     await _audit(request, "catalog_entry_updated", key, name=entry.name, image=entry.image)
     await get_manager(request).tick()
     return CatalogMutationOut(revision=catalog_store.revision, key=key)
@@ -144,18 +152,21 @@ async def delete_catalog_entry(
     except CatalogRevisionConflict as exc:
         raise _conflict(exc) from exc
     except CatalogNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning("catalog entry delete rejected", exc_info=True)
+        raise HTTPException(status_code=404, detail="catalog entry not found") from exc
     except CatalogInUseError as exc:
+        logger.warning("catalog entry delete rejected", exc_info=True)
         raise HTTPException(
             status_code=409,
             detail={
                 "code": "catalog_in_use",
-                "message": str(exc),
+                "message": "catalog entry is in use and cannot be deleted",
                 "blockers": exc.blockers,
             },
         ) from exc
     except CatalogError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("catalog entry delete rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid catalog entry") from exc
     await _audit(request, "catalog_entry_deleted", key)
     await get_manager(request).tick()
 

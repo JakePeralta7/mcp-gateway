@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +40,8 @@ from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
 
 router = APIRouter(prefix="/api", tags=["admin-auth"])
+
+logger = logging.getLogger(__name__)
 
 # First-admin creation is delegated to auth.bootstrap.create_first_admin:
 # the claim (and the setup-token mint at startup) run under one shared
@@ -118,10 +122,11 @@ async def bootstrap(
             ),
         )
         raise HTTPException(status_code=403, detail="invalid_setup_token") from None
-    except ValueError as exc:
+    except ValueError:
         # Password/username policy defense in depth (the schema normally
         # rejects first with 422).
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        logger.warning("bootstrap rejected invalid credentials", exc_info=True)
+        raise HTTPException(status_code=422, detail="invalid username or password") from None
 
     # Issue a session so the setup wizard can continue as admin without an
     # extra login round-trip.

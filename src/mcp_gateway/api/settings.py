@@ -7,6 +7,8 @@ is exactly one source of truth.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +26,8 @@ router = APIRouter(
     tags=["admin-settings"],
     dependencies=[Depends(require_admin)],
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Keys are kept for backwards compatibility with the original settings page.
@@ -88,7 +92,8 @@ async def update_setting(
     try:
         value = spec.validate(raw)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=400, detail=f"invalid value for {key}: {exc}") from exc
+        logger.warning("setting update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail=f"invalid value for {key}") from exc
 
     old_value = _value(key)
     store = ConfigStore.instance()
@@ -100,7 +105,8 @@ async def update_setting(
             detail=f"config changed concurrently (current revision {exc.actual})",
         ) from exc
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("setting update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
     await record_audit(
         operation="setting_updated",

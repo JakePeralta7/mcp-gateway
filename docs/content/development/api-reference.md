@@ -7,9 +7,9 @@ order: 25
 # API reference (administrative)
 
 This reference covers the config/catalog/setup and observability endpoints
-introduced by the database-authoritative configuration program. The interactive
-OpenAPI schema at `/api/swagger` (FastAPI) remains the authoritative
-request/response contract.
+introduced by the database-authoritative configuration program. The OpenAPI
+schema (served at `/openapi.json`; no interactive Swagger/ReDoc UI is served
+at runtime) remains the authoritative request/response contract.
 
 ## Setup
 

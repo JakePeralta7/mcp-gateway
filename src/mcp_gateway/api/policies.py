@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
@@ -31,12 +32,15 @@ router = APIRouter(
     prefix="/api/admin/policies", tags=["admin-policies"], dependencies=[Depends(require_admin)]
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _validate_cidr(cidr: str) -> None:
     try:
         network = ipaddress.ip_network(cidr, strict=False)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"invalid CIDR: {cidr!r} ({exc})") from exc
+        logger.warning("invalid CIDR rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail=f"invalid CIDR: {cidr!r}") from exc
     if network.prefixlen == 0:
         raise HTTPException(status_code=400, detail=f"CIDR {cidr!r} is too broad (prefix /0)")
 

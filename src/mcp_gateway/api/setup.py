@@ -7,6 +7,8 @@ to mark setup complete after required settings have been saved in the DB.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +25,8 @@ from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
+
+logger = logging.getLogger(__name__)
 
 
 def _store() -> ConfigStore:
@@ -49,7 +53,8 @@ async def complete_setup(
     try:
         store.validate_current()
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("setup completion rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
     actor = str(getattr(request.state, "admin_user_id", "admin"))
     try:
@@ -64,7 +69,8 @@ async def complete_setup(
             detail=f"config changed concurrently (expected {exc.expected}, current {exc.actual})",
         ) from exc
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("setup completion rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
     await record_audit(
         operation="setup_completed",

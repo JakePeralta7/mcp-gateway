@@ -313,7 +313,8 @@ def _init_audit_writer() -> ClickHouseAuditWriter:
 def assert_mcp_first_route(app: FastAPI) -> None:
     """Fail startup unless the MCP mount precedes every application route.
 
-    FastAPI's constructor pre-registers its docs/openapi routes, so the
+    FastAPI's constructor pre-registers its OpenAPI route (the interactive
+    docs URLs are disabled), so the
     mount cannot literally be route zero via ``app.mount``; those framework
     paths are disjoint from ``/mcp`` and are allowed to precede it. Nothing
     application-owned (metrics, OAuth, features, frontend) may come first.

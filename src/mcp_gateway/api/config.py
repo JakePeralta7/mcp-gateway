@@ -7,6 +7,7 @@ and a masked hint, rotation is audited, and plaintext is never serialized.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -45,6 +46,8 @@ router = APIRouter(
     tags=["admin-config"],
     dependencies=[Depends(require_admin)],
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _actor(request: Request) -> str:
@@ -196,7 +199,8 @@ async def update_config(
             detail=f"config changed concurrently (expected {exc.expected}, current {exc.actual})",
         ) from exc
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("config update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
     await _audit(
         "config_updated",
@@ -230,7 +234,8 @@ async def set_secret(
             detail=f"config changed concurrently (expected {exc.expected}, current {exc.actual})",
         ) from exc
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("config secret update rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
     # Never log the value — only the key, who rotated it, and whether it is set.
     await _audit(
@@ -264,7 +269,8 @@ async def clear_secret(
             detail=f"config changed concurrently (expected {exc.expected}, current {exc.actual})",
         ) from exc
     except ConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("config secret clear rejected", exc_info=True)
+        raise HTTPException(status_code=400, detail="invalid configuration") from exc
     await _audit("config_secret_rotated", setting_key=key, configured=False, revision=revision)
     return _update_out(revision, [key], store)
 

@@ -60,8 +60,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - Agent endpoint is **`/mcp/{agent_guid}`** (Streamable HTTP); the GUID is in the path and the
   middleware looks the agent up by it. Bare `/mcp` is not a route — it falls through to the
   frontend catch-all. Mounted via `app.mount` before any other application route
-  registration (only FastAPI's own docs routes precede it; the lifespan asserts
-  this); frontend catch-all last. `main.py` only
+  registration (only FastAPI's own OpenAPI route precedes it; the lifespan
+  asserts this); frontend catch-all last. `main.py` only
   orchestrates: `app_factory.py` builds the MCP sub-app/lifespan and starts catalog
   stores from `CATALOG_DOMAINS`, `http_routes.py` registers `/metrics` + OAuth routes,
   and the architecture checks ban direct route/middleware registration in `main.py`

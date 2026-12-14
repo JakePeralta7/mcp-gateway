@@ -479,7 +479,8 @@ def test_global_skill_name_unique_across_owner_workspaces(client: TestClient) ->
         params={"expected_revision": _revision(client)},
     )
     assert duplicate.status_code == 400, duplicate.text
-    assert "already exists" in duplicate.text
+    # Domain-error text is logged server-side, not echoed (leak removal).
+    assert "invalid skill catalog entry" in duplicate.text
 
 
 def test_skill_scope_is_fixed_after_creation(client: TestClient) -> None:
@@ -597,7 +598,8 @@ def test_skill_names_must_be_unique_within_a_catalog(client: TestClient) -> None
         params={"expected_revision": _revision(client)},
     )
     assert duplicate.status_code == 400, duplicate.text
-    assert "already exists" in duplicate.text
+    # Domain-error text is logged server-side, not echoed (leak removal).
+    assert "invalid skill catalog entry" in duplicate.text
 
     workspace = create_workspace(client, "skills-name-ws")
     scoped_duplicate = client.post(
