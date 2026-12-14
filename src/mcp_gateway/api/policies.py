@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
@@ -80,6 +82,35 @@ def _permissions_payload(policy: Policy) -> list[dict]:
         {"mcp_id": p.mcp_id, "tool_name": p.tool_name, "requires_hitl": p.requires_hitl}
         for p in policy.permissions
     ]
+
+
+async def _commit_audit_invalidate(
+    db: AsyncSession,
+    *,
+    operation: str,
+    workspace_id: int,
+    audit_details: Callable[[], dict[str, Any]],
+    agent_ids: Iterable[int] | Callable[[], Iterable[int]],
+    after_commit: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    """Shared post-commit tail for every policy mutation: commit -> audit -> invalidate.
+
+    after_commit runs the site-specific refresh between the commit and
+    the audit, exactly as the inline sequences did, so audit payloads (and
+    the agent-id sets) are built from refreshed relationships.
+    audit_details and callable agent_ids are likewise evaluated only
+    after that refresh. The grant-cache invalidation stays post-commit:
+    local first, then NOTIFY so other replicas drop their copies
+    immediately (see proxy/rbac.py).
+    """
+    await db.commit()
+    if after_commit is not None:
+        await after_commit()
+    await record_audit(operation=operation, workspace_id=workspace_id, details=audit_details())
+    resolved_agent_ids = agent_ids() if callable(agent_ids) else agent_ids
+    ids = list(resolved_agent_ids)
+    await invalidate_grant_cache_for_agents(ids)
+    await notify_grant_cache_invalidated(db, ids)
 
 
 async def _validate_permissions(db: AsyncSession, workspace_id: int, perms: list[dict]) -> None:
@@ -182,25 +213,24 @@ async def create_policy(
     _apply_permissions(db, policy, perms)
     policy.agents = await _load_agents(db, body.agent_ids, body.workspace_id)
     db.add(policy)
-    await db.commit()
-    await db.refresh(policy)
-    await db.refresh(policy, attribute_names=["permissions", "agents"])
 
-    await record_audit(
+    async def _after_commit() -> None:
+        await db.refresh(policy)
+        await db.refresh(policy, attribute_names=["permissions", "agents"])
+
+    await _commit_audit_invalidate(
+        db,
         operation="policy_created",
         workspace_id=policy.workspace_id,
-        details=details(
+        audit_details=lambda: details(
             policy_id=policy.id,
             policy_name=policy.name,
             workspace_id=policy.workspace_id,
             permissions=_permissions_payload(policy),
         ),
+        agent_ids=lambda: [a.id for a in policy.agents],
+        after_commit=_after_commit,
     )
-    # Invalidate grant cache for all agents with this policy (post-commit),
-    # locally and on every other replica via NOTIFY.
-    agent_ids = [a.id for a in policy.agents]
-    await invalidate_grant_cache_for_agents(agent_ids)
-    await notify_grant_cache_invalidated(db, agent_ids)
     mcps = await load_mcps(db, policy.workspace_id)
     return policy_out(policy, mcps)
 
@@ -256,24 +286,25 @@ async def update_policy(
     policy.hitl_webhook_url = body.hitl_webhook_url
     _apply_permissions(db, policy, perms)
     policy.agents = await _load_agents(db, body.agent_ids, policy.workspace_id)
-    await db.commit()
-    await db.refresh(policy, attribute_names=["permissions", "agents"])
 
-    await record_audit(
+    async def _after_commit() -> None:
+        await db.refresh(policy, attribute_names=["permissions", "agents"])
+
+    # Invalidate every agent that had OR now has this policy: agents removed
+    # from the policy would otherwise keep their old grants until the TTL (M1).
+    await _commit_audit_invalidate(
+        db,
         operation="policy_updated",
         workspace_id=policy.workspace_id,
-        details=details(
+        audit_details=lambda: details(
             policy_id=policy.id,
             policy_name=policy.name,
             workspace_id=policy.workspace_id,
             permissions=_permissions_payload(policy),
         ),
+        agent_ids=lambda: previous_agent_ids | {a.id for a in policy.agents},
+        after_commit=_after_commit,
     )
-    # Invalidate every agent that had OR now has this policy: agents removed
-    # from the policy would otherwise keep their old grants until the TTL (M1).
-    new_agent_ids = {a.id for a in policy.agents}
-    await invalidate_grant_cache_for_agents(previous_agent_ids | new_agent_ids)
-    await notify_grant_cache_invalidated(db, previous_agent_ids | new_agent_ids)
     return policy_out(policy, await load_mcps(db, policy.workspace_id))
 
 
@@ -294,24 +325,23 @@ async def update_permissions(
 
     policy_name = policy.name
     _apply_permissions(db, policy, perms)
-    await db.commit()
-    await db.refresh(policy, attribute_names=["permissions"])
 
-    await record_audit(
+    async def _after_commit() -> None:
+        await db.refresh(policy, attribute_names=["permissions"])
+
+    await _commit_audit_invalidate(
+        db,
         operation="policy_permissions_updated",
         workspace_id=policy.workspace_id,
-        details=details(
+        audit_details=lambda: details(
             policy_id=policy.id,
             policy_name=policy_name,
             workspace_id=policy.workspace_id,
             permissions=_permissions_payload(policy),
         ),
+        agent_ids=lambda: [a.id for a in policy.agents],
+        after_commit=_after_commit,
     )
-    # Invalidate grant cache for all agents with this policy (post-commit),
-    # locally and on every other replica via NOTIFY.
-    permission_agent_ids = [a.id for a in policy.agents]
-    await invalidate_grant_cache_for_agents(permission_agent_ids)
-    await notify_grant_cache_invalidated(db, permission_agent_ids)
     return policy_out(policy, await load_mcps(db, policy.workspace_id))
 
 
@@ -326,17 +356,18 @@ async def delete_policy(
         raise HTTPException(status_code=404, detail="policy not found")
     policy_name = policy.name
     workspace_id = policy.workspace_id
-    # Invalidate grant cache for all agents with this policy (before deletion)
+    # Capture the affected agents before deletion: the policy row (and its
+    # agent_ids) no longer exists once the delete commits.
     agent_ids = [a.id for a in policy.agents]
     await db.delete(policy)
-    await db.commit()
-    await invalidate_grant_cache_for_agents(agent_ids)
-    await notify_grant_cache_invalidated(db, agent_ids)
-
-    await record_audit(
+    await _commit_audit_invalidate(
+        db,
         operation="policy_deleted",
         workspace_id=workspace_id,
-        details=details(policy_id=policy_id, policy_name=policy_name, workspace_id=workspace_id),
+        audit_details=lambda: details(
+            policy_id=policy_id, policy_name=policy_name, workspace_id=workspace_id
+        ),
+        agent_ids=agent_ids,
     )
 
 
