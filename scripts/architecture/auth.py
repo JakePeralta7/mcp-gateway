@@ -50,10 +50,9 @@ def check_auth(root: Path | None = None) -> list[str]:
     if set(CONFIG_SPECS["agent_auth_mode"].choices or ()) - GLOBAL_AUTH_MODES:
         violations.append("agent_auth_mode accepts a mode with no OAuth route policy")
 
-    for name, class_path in AUTH_STRATEGIES.items():
-        path, class_name = _module_path(source_root, class_path)
-        if not _defines_class(path, class_name):
-            violations.append(f"auth strategy {name!r} points to missing {class_path!r}")
+    for name, factory in AUTH_STRATEGIES.items():
+        if not callable(factory):
+            violations.append(f"auth strategy {name!r} is not a factory callable")
 
     strategies_path = source_root / "proxy" / "auth_strategies.py"
     if not strategies_path.exists():
@@ -78,7 +77,7 @@ def check_auth(root: Path | None = None) -> list[str]:
         } | {
             node.attr for node in ast.walk(strategies_tree) if isinstance(node, ast.Attribute)
         }
-        if "strategy_class_path" not in used_names:
+        if "AUTH_STRATEGIES" not in used_names:
             violations.append("auth strategy factory does not use the auth registry")
 
     main_path = main_py_path(root)

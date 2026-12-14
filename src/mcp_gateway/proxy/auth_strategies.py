@@ -5,15 +5,14 @@ Implements Strategy pattern to allow swappable auth mechanisms.
 
 from __future__ import annotations
 
-from importlib import import_module
 from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.registry import (
+    AUTH_STRATEGIES,
     UnknownAuthStrategyError,
-    strategy_class_path,
     validate_auth_registry,
 )
 from mcp_gateway.db.models import Agent, User
@@ -90,23 +89,26 @@ class AuthStrategyFactory:
         self.jwt_validator = jwt_validator
         self.db_factory = db_factory
         validate_auth_registry()
-        self._strategies: dict[str, AuthStrategy] = {"api_key": ApiKeyStrategy()}
+        self._strategies: dict[str, AuthStrategy] = {}
 
     def get_strategy(self, auth_type: str) -> AuthStrategy:
-        """Resolve a registered strategy; unknown identity types fail fast."""
+        """Resolve a registered strategy; unknown identity types fail fast.
+
+        Construction lives in the factory callable stored in
+        ``AUTH_STRATEGIES`` (see ``auth/registry.py``), so this factory
+        never branches on the concrete strategy class.
+        """
         normalized = str(auth_type).strip().lower()
         if cached := self._strategies.get(normalized):
             return cached
-
-        class_path = strategy_class_path(normalized)
-        module_name, _, class_name = class_path.rpartition(".")
-        strategy_class = getattr(import_module(module_name), class_name)
-        strategy: AuthStrategy
-        if strategy_class is OidcStrategy:
-            strategy = OidcStrategy(self.jwt_validator, self.db_factory)
-        elif strategy_class is ApiKeyStrategy:
-            strategy = ApiKeyStrategy()
-        else:
-            raise UnknownAuthStrategyError(f"unsupported strategy class: {class_path}")
+        try:
+            factory = AUTH_STRATEGIES[normalized]
+        except KeyError as exc:
+            registered = ", ".join(sorted(AUTH_STRATEGIES))
+            raise UnknownAuthStrategyError(
+                f"unknown agent auth type: {auth_type!r}. "
+                f"Registered auth strategies: {registered}"
+            ) from exc
+        strategy = factory(self.jwt_validator, self.db_factory)
         self._strategies[normalized] = strategy
         return strategy
