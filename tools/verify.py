@@ -49,6 +49,7 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Lockfile is current", "uv lock --check"),
     ("Install (locked)", "uv sync --frozen"),
     ("Lint", "uv run ruff check ."),
+    ("Format check", "uv run ruff format --check ."),
     ("Type check", "uv run mypy src"),
     ("Architecture checks", "uv run python scripts/check_architecture.py --all"),
     ("Static tests", "uv run pytest tests/static -q"),

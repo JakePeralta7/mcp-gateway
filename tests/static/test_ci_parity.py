@@ -22,6 +22,16 @@ CI_PATHS = (
 )
 VERIFY_PATH = ROOT / "tools" / "verify.py"
 
+# Gates that must never disappear from both sides at once: the set-equality
+# parity test below cannot notice a command removed from CI *and*
+# tools/verify.py together, so these are pinned by name (the Ampy3
+# test_ci_integrity pattern). Mirrors the backend job in backend.yml.
+REQUIRED_BACKEND_COMMANDS = (
+    "uv run ruff format --check .",
+    "uv lock --check",
+    "uv run mypy src",
+)
+
 _RUN_LINE = re.compile(r"^(?P<prefix>[ ]*(?:-[ ]+)?)run:(?:[ ]+(?P<value>.*?))?[ ]*$")
 _BLOCK_MARKERS = {"|", "|-", "|+", ">", ">-", ">+"}
 
@@ -36,6 +46,11 @@ def _normalized_set(commands: list[str]) -> set[str]:
 
 def _missing(commands: list[str], available: set[str]) -> list[str]:
     return [command for command in commands if _normalize(command) not in available]
+
+
+def _missing_required(commands: list[str]) -> list[str]:
+    available = _normalized_set(commands)
+    return [gate for gate in REQUIRED_BACKEND_COMMANDS if _normalize(gate) not in available]
 
 
 def _block_scalar(lines: list[str], start: int, parent_indent: int) -> tuple[str, int]:
@@ -172,3 +187,25 @@ def test_verify_command_without_ci_step_is_reported_missing() -> None:
     )
     ci_set = _normalized_set(_ci_commands())
     assert _missing(_verify_commands(verify_text), ci_set) == ["uv lock --check --brand-new"]
+
+
+def test_required_gates_present_in_backend_ci_and_verify() -> None:
+    backend_commands = _run_commands(CI_PATHS[0].read_text(encoding="utf-8"))
+    verify_commands = _verify_commands(VERIFY_PATH.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for label, commands in (
+        (".github/workflows/backend.yml", backend_commands),
+        ("tools/verify.py", verify_commands),
+    ):
+        missing = _missing_required(commands)
+        if missing:
+            problems.append(f"required gates missing from {label}:\n" + "\n".join(missing))
+    assert not problems, "required-gate drift:\n" + "\n".join(problems)
+
+
+def test_required_gate_removal_is_reported_missing() -> None:
+    """Demonstrate the red path without mutating the committed files."""
+    backend_commands = _run_commands(CI_PATHS[0].read_text(encoding="utf-8"))
+    for gate in REQUIRED_BACKEND_COMMANDS:
+        reduced = [c for c in backend_commands if _normalize(c) != _normalize(gate)]
+        assert _missing_required(reduced) == [gate]
