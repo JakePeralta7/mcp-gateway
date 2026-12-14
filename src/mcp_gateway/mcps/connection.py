@@ -550,3 +550,50 @@ class HttpMcpConnection(McpConnection):
                     f"MCP endpoint {endpoint} did not answer HTTP requests within {timeout:g}s"
                 ) from None
             await asyncio.sleep(interval)
+
+
+# -- Transport adapter factories -------------------------------------------
+# Registered in ``mcps/runtime/registry.py:TRANSPORT_ADAPTERS`` beside the
+# container-runtime adapters. Both factories share one call signature so the
+# manager can construct either transport through the spec lookup; each wraps
+# its existing connection class and keeps that class's own kwargs.
+
+
+def make_stdio_connection(
+    runtime: ContainerRuntime,
+    cfg: ContainerConfig,
+    name: str,
+    ws_slug: str = "",
+    *,
+    ca_bundle_path: str | None = None,
+    skip_preflight: bool = False,
+    address_mode: str = "auto",
+    in_container: bool | None = None,
+) -> StdioMcpConnection:
+    """Build a stdio connection; HTTP-only options are accepted and ignored."""
+    del ca_bundle_path, address_mode, in_container  # stdio dials no endpoint
+    return StdioMcpConnection(runtime, cfg, name, ws_slug, skip_preflight=skip_preflight)
+
+
+def make_http_connection(
+    runtime: ContainerRuntime,
+    cfg: ContainerConfig,
+    name: str,
+    ws_slug: str = "",
+    *,
+    ca_bundle_path: str | None = None,
+    skip_preflight: bool = False,
+    address_mode: str = "auto",
+    in_container: bool | None = None,
+) -> HttpMcpConnection:
+    """Build an HTTP connection with the endpoint-resolution options."""
+    return HttpMcpConnection(
+        runtime,
+        cfg,
+        name,
+        ws_slug,
+        ca_bundle_path=ca_bundle_path,
+        skip_preflight=skip_preflight,
+        address_mode=address_mode,
+        in_container=in_container,
+    )

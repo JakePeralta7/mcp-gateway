@@ -45,10 +45,8 @@ from mcp_gateway.mcps.ca_bundle import (
 )
 from mcp_gateway.mcps.catalog import McpCatalogEntry, entry_config, get_catalog
 from mcp_gateway.mcps.connection import (
-    HttpMcpConnection,
     McpConnection,
     McpConnectionFailed,
-    StdioMcpConnection,
     resolve_http_endpoint,
 )
 from mcp_gateway.mcps.diagnostics import (
@@ -71,6 +69,10 @@ from mcp_gateway.mcps.runtime import (
     McpEndpointNotReady,
     get_runtime,
     runs_in_container,
+)
+from mcp_gateway.mcps.runtime.registry import (
+    resolve_transport_adapter,
+    validate_transport_registry,
 )
 from mcp_gateway.mcps.tool_annotations import apply_annotations, false_to_true_flips
 from mcp_gateway.metrics import (
@@ -166,6 +168,9 @@ def diagnostic_for_exception(
 
 class McpManager:
     def __init__(self, runtime: ContainerRuntime | None = None) -> None:
+        # Boot validation: fail fast (instead of at first launch) when a
+        # registered transport adapter cannot be resolved.
+        validate_transport_registry()
         self._handles: dict[int, McpHandle] = {}
         self._lock = asyncio.Lock()
         self.runtime: ContainerRuntime = runtime or get_runtime()
@@ -652,37 +657,32 @@ class McpManager:
 
     # -- transports -------------------------------------------------------
     #
-    # stdio wires the container's pipes into a subprocess and is the default.
-    # http starts the container detached and dials it over Streamable HTTP, so
-    # the image's default CMD must start an HTTP MCP server. The transport is
-    # chosen by ``Mcp.transport`` (part of the desired-state key, so changing it
-    # forces a reconnect) and the launch spec carries the matching target.
-
-    def _is_http(self, mcp: Mcp, cfg: ContainerConfig) -> bool:
-        return mcp.transport == "http"
+    # ``Mcp.transport`` (part of the desired-state key, so changing it
+    # forces a reconnect) resolves through ``TRANSPORT_ADAPTERS`` in
+    # ``mcps/runtime/registry.py``: no transport branch lives here. Each
+    # adapter wraps its connection class in ``mcps/connection.py`` (stdio
+    # is the default; http's own hook rejects a spec with no HTTP target).
 
     def _validate_transport(self, mcp: Mcp, cfg: ContainerConfig) -> None:
-        if self._is_http(mcp, cfg) and cfg.http is None:
-            raise ValueError(
-                f"mcp {mcp.name!r} declares transport 'http' but its launch spec has no HTTP target"
-            )
+        """Fail fast on an unregistered transport, listing registered names."""
+        del cfg  # transport-specific targets are validated by the connection
+        resolve_transport_adapter(mcp.transport)
 
     def _create_connection(
         self, mcp: Mcp, cfg: ContainerConfig, name: str, ws_slug: str = ""
     ) -> McpConnection:
-        """Factory method to create the appropriate transport connection."""
-        if self._is_http(mcp, cfg):
-            return HttpMcpConnection(
-                self.runtime,
-                cfg,
-                name,
-                ws_slug,
-                ca_bundle_path=self.ca_bundle_path,
-                skip_preflight=True,
-                address_mode=self._http_address_mode(),
-                in_container=self._runs_in_container(),
-            )
-        return StdioMcpConnection(self.runtime, cfg, name, ws_slug, skip_preflight=True)
+        """Create the connection for ``Mcp.transport`` via the adapter spec."""
+        factory = resolve_transport_adapter(mcp.transport)
+        return factory(
+            self.runtime,
+            cfg,
+            name,
+            ws_slug,
+            ca_bundle_path=self.ca_bundle_path,
+            skip_preflight=True,
+            address_mode=self._http_address_mode(),
+            in_container=self._runs_in_container(),
+        )
 
     def _http_address_mode(self) -> str:
         mode = (settings.mcp_http_address_mode or "auto").strip().lower()
@@ -1257,10 +1257,10 @@ class McpManager:
         except Exception as exc:  # noqa: BLE001 - probe failure becomes the test diagnostic
             diagnostic = diagnostic_for_exception(exc, cfg, "run")
         finally:
-            if self._is_http(mcp, cfg):
-                # A detached container outlives the transport, unlike a stdio
-                # child which docker removes with it.
-                await self._teardown_test_container(name)
+            # A detached (http) container outlives its transport; a stdio
+            # child is already gone when its transport exits. Removal is
+            # best-effort either way, so reap unconditionally.
+            await self._teardown_test_container(name)
         if diagnostic is None:  # pragma: no cover - defensive
             diagnostic = diagnostic_for_exception(
                 RuntimeError("MCP test ended without a diagnostic"), cfg, "run"
