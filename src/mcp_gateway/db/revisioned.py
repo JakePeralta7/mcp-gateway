@@ -13,12 +13,14 @@ Validation, CRUD and snapshot construction stay in the owning store.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.db.channels import CATALOG_CHANNEL, CONFIG_CHANNEL, SKILL_CATALOG_CHANNEL
 from mcp_gateway.db.models import Base, CatalogState, ConfigState, SkillCatalogState
@@ -101,3 +103,99 @@ async def bump_revision(
         {"channel": spec.channel, "payload": str(current + 1)},
     )
     return current + 1
+
+
+T = TypeVar("T")
+
+
+class RevisionedStore(Protocol):
+    """The slice of a revisioned store the notification helper needs."""
+
+    @property
+    def revision(self) -> int: ...
+
+    async def reload(self) -> None: ...
+
+
+async def _read_revision(db: AsyncSession, spec: RevisionedResourceSpec) -> int:
+    state_model: Any = spec.state_model
+    revision = (
+        await db.execute(select(state_model.revision).where(state_model.id == spec.state_id))
+    ).scalar_one_or_none()
+    return int(revision or 0)
+
+
+async def load_revisioned_snapshot(
+    factory: async_sessionmaker[AsyncSession],
+    spec: RevisionedResourceSpec,
+    load_rows: Callable[[AsyncSession], Awaitable[T]],
+    *,
+    changed_error: Callable[[], Exception],
+    label: str,
+    log: logging.Logger,
+    max_attempts: int = 3,
+) -> tuple[T, int]:
+    """Load a snapshot whose revision is stable across the row read.
+
+    A revision is only meaningful when it describes the rows just read, so
+    the singleton revision is read before and after ``load_rows``; if a
+    concurrent commit landed in between, the rows are re-read (up to
+    ``max_attempts``) instead of tagging an older snapshot with the new
+    revision. NOTIFY handlers can then rely on the returned revision to
+    decide whether a reload is needed at all.
+    """
+    for _attempt in range(max_attempts):
+        async with factory() as db:
+            revision_before = await _read_revision(db, spec)
+            result = await load_rows(db)
+            revision_after = await _read_revision(db, spec)
+        if revision_before == revision_after:
+            return result, revision_after
+        log.debug(
+            "%s changed during reload (%d -> %d); retrying",
+            label,
+            revision_before,
+            revision_after,
+        )
+    raise changed_error()
+
+
+async def reload_on_revision_notification(
+    store: RevisionedStore,
+    revision: int,
+    *,
+    error_type: type[Exception] | tuple[type[Exception], ...],
+    ignoring_label: str,
+    reloaded_label: str,
+    warning_label: str,
+    log: logging.Logger,
+    max_attempts: int = 3,
+) -> None:
+    """Reload a store snapshot until a notified revision is visible.
+
+    Skips revisions the store has already applied. A reload that started
+    before the notification committed may finish with an older snapshot,
+    so success is only claimed once ``store.revision`` reaches the notified
+    revision (up to ``max_attempts`` reloads).
+    """
+    if revision <= store.revision:
+        return
+    await asyncio.sleep(0)  # yield to the event loop before touching the DB
+    for _attempt in range(max_attempts):
+        try:
+            await store.reload()
+        except error_type:
+            log.exception("Ignoring invalid %s notification at revision %d", ignoring_label, revision)
+            return
+        # A reload that started before this notification committed may finish
+        # with an older snapshot. Never treat that as proof we saw ``revision``.
+        if store.revision >= revision:
+            log.info("Reloaded %s at revision %d", reloaded_label, store.revision)
+            return
+    log.warning(
+        "%s notification at revision %d not visible after %d reloads (now %d)",
+        warning_label,
+        revision,
+        max_attempts,
+        store.revision,
+    )

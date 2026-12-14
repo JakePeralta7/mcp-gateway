@@ -26,7 +26,9 @@ from mcp_gateway.db.revisioned import (
     SKILL_CATALOG_RESOURCE,
     STATE_ID,
     bump_revision,
+    load_revisioned_snapshot,
     lock_revision,
+    reload_on_revision_notification,
 )
 from mcp_gateway.skills.catalog import (
     SKILL_FILE,
@@ -190,80 +192,64 @@ class SkillCatalogStore:
             raise RuntimeError("SkillCatalogStore has no session factory")
 
         async with self._lock_for_current_loop():
-            by_id: dict[int, HostedSkill] = {}
-            # A revision is only meaningful when it describes the rows we just
-            # read. Re-read it after the rows so a concurrent commit cannot
-            # tag an older snapshot with the new revision; NOTIFY handlers can
-            # then rely on ``revision`` to decide whether to skip a reload.
-            for _attempt in range(3):
-                by_id = {}
-                async with factory() as db:
-                    revision_before = (
-                        await db.execute(
-                            select(SkillCatalogState.revision).where(
-                                SkillCatalogState.id == STATE_ID
-                            )
+            async def _load_snapshot(db: AsyncSession) -> dict[int, HostedSkill]:
+                by_id: dict[int, HostedSkill] = {}
+                rows = (
+                    await db.execute(
+                        select(SkillCatalogEntryRow).where(
+                            SkillCatalogEntryRow.deleted.is_(False)
                         )
-                    ).scalar_one_or_none() or 0
-                    rows = (
-                        await db.execute(
-                            select(SkillCatalogEntryRow).where(
-                                SkillCatalogEntryRow.deleted.is_(False)
-                            )
+                    )
+                ).scalars().all()
+                file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
+                files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
+                for file_row in file_rows:
+                    files_by_entry[file_row.entry_id].append(
+                        {"path": file_row.path, "content": file_row.content}
+                    )
+                for row in rows:
+                    payload = {
+                        "workspace_id": row.workspace_id,
+                        "is_global": row.is_global,
+                        "name": row.name,
+                        "description": row.description,
+                        "manifest": row.manifest,
+                        "enabled": row.enabled,
+                        "files": sorted(
+                            files_by_entry.get(row.id, []), key=lambda item: item["path"]
+                        ),
+                    }
+                    try:
+                        validated = validate_and_build(payload)
+                    except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                        logger.warning(
+                            "Ignoring invalid skill catalog row %s", row.id, exc_info=True
                         )
-                    ).scalars().all()
-                    file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
-                    files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
-                    for file_row in file_rows:
-                        files_by_entry[file_row.entry_id].append(
-                            {"path": file_row.path, "content": file_row.content}
-                        )
-                    for row in rows:
-                        payload = {
-                            "workspace_id": row.workspace_id,
-                            "is_global": row.is_global,
-                            "name": row.name,
-                            "description": row.description,
-                            "manifest": row.manifest,
-                            "enabled": row.enabled,
-                            "files": sorted(
-                                files_by_entry.get(row.id, []), key=lambda item: item["path"]
-                            ),
-                        }
-                        try:
-                            validated = validate_and_build(payload)
-                        except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                            logger.warning(
-                                "Ignoring invalid skill catalog row %s", row.id, exc_info=True
-                            )
-                            continue
-                        entry = entry_from_validated(
-                            validated,
-                            token=row.catalog_token,
-                            id=row.id,
-                            revision=row.revision,
-                            updated_at=row.updated_at.isoformat() if row.updated_at else None,
-                            updated_by=row.updated_by,
-                        )
-                        by_id[entry.id] = entry
-                    revision_after = (
-                        await db.execute(
-                            select(SkillCatalogState.revision).where(
-                                SkillCatalogState.id == STATE_ID
-                            )
-                        )
-                    ).scalar_one_or_none() or 0
+                        continue
+                    entry = entry_from_validated(
+                        validated,
+                        token=row.catalog_token,
+                        id=row.id,
+                        revision=row.revision,
+                        updated_at=row.updated_at.isoformat() if row.updated_at else None,
+                        updated_by=row.updated_by,
+                    )
+                    by_id[entry.id] = entry
+                return by_id
 
-                if revision_before == revision_after:
-                    break
-                logger.debug(
-                    "Skill catalog changed during reload (%d -> %d); retrying",
-                    revision_before,
-                    revision_after,
-                )
-            else:
-                raise SkillCatalogError("skill catalog changed repeatedly while reloading")
-            revision = revision_after
+            # A revision is only meaningful when it describes the rows just
+            # read; the shared helper re-reads until before/after match (see
+            # ``db.revisioned.load_revisioned_snapshot``).
+            by_id, revision = await load_revisioned_snapshot(
+                factory,
+                SKILL_CATALOG_RESOURCE,
+                _load_snapshot,
+                changed_error=lambda: SkillCatalogError(
+                    "skill catalog changed repeatedly while reloading"
+                ),
+                label="Skill catalog",
+                log=logger,
+            )
 
             grouped: dict[int | None, list[HostedSkill]] = defaultdict(list)
             for entry in by_id.values():
@@ -602,28 +588,14 @@ async def reload_on_skill_catalog_notification(
     store: SkillCatalogStore, revision: int
 ) -> None:
     """Reload the skill snapshot when a NOTIFY arrives with a newer revision."""
-    if revision <= store.revision:
-        return
-    await asyncio.sleep(0)  # yield to the event loop before touching the DB
-    for _attempt in range(3):
-        try:
-            await store.reload()
-        except SkillCatalogError:
-            logger.exception(
-                "Ignoring invalid skill catalog notification at revision %d", revision
-            )
-            return
-        # A reload that started before this notification committed may finish
-        # with an older snapshot. Never treat that as proof we saw ``revision``.
-        if store.revision >= revision:
-            logger.info("Reloaded skill catalog at revision %d", store.revision)
-            return
-    logger.warning(
-        "Skill catalog notification at revision %d not visible after %d reloads (now %d)",
+    await reload_on_revision_notification(
+        store,
         revision,
-        3,
-        store.revision,
+        error_type=SkillCatalogError,
+        ignoring_label="skill catalog",
+        reloaded_label="skill catalog",
+        warning_label="Skill catalog",
+        log=logger,
     )
-
 
 skill_catalog_store = SkillCatalogStore()

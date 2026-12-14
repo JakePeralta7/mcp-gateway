@@ -31,7 +31,14 @@ from mcp_gateway import secrets as secret_crypto
 from mcp_gateway.config import settings, validate_config_snapshot
 from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, ConfigSpec
 from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState, Mcp
-from mcp_gateway.db.revisioned import CONFIG_RESOURCE, STATE_ID, bump_revision, lock_revision
+from mcp_gateway.db.revisioned import (
+    CONFIG_RESOURCE,
+    STATE_ID,
+    bump_revision,
+    load_revisioned_snapshot,
+    lock_revision,
+    reload_on_revision_notification,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -232,64 +239,53 @@ class ConfigStore:
         if factory is None:
             raise RuntimeError("ConfigStore has no session factory")
         async with self._lock_for_current_loop():
-            values: dict[str, Any] = {}
-            secret_values: dict[str, str] = {}
-            decrypt_failed: list[str] = []
-            validation_errors: list[str] = []
-            # A revision is only meaningful when it describes the rows we just
-            # read. Re-read it after the values so a concurrent commit cannot
-            # tag an older snapshot with the new revision; NOTIFY handlers can
-            # then rely on ``revision`` to decide whether to skip a reload.
-            for _attempt in range(3):
-                async with factory() as db:
-                    revision_before = (
-                        await db.execute(
-                            select(ConfigState.revision).where(ConfigState.id == STATE_ID)
+            async def _load_snapshot(
+                db: AsyncSession,
+            ) -> tuple[dict[str, Any], dict[str, str], list[str], list[str]]:
+                values: dict[str, Any] = {}
+                secret_values: dict[str, str] = {}
+                decrypt_failed: list[str] = []
+                validation_errors: list[str] = []
+                rows = (await db.execute(select(AppConfig))).scalars().all()
+                for row in rows:
+                    spec = CONFIG_SPECS.get(row.key)
+                    if spec is None or spec.secret:
+                        continue
+                    try:
+                        values[row.key] = spec.validate(row.value)
+                    except (ValueError, TypeError) as exc:
+                        validation_errors.append(f"{row.key}: {exc}")
+                secret_rows = (await db.execute(select(AppSecret))).scalars().all()
+                for secret_row in secret_rows:
+                    if secret_row.key not in SECRET_KEYS:
+                        continue
+                    try:
+                        secret_values[secret_row.key] = secret_crypto.decrypt(
+                            secret_row.ciphertext, self._master_key
                         )
-                    ).scalar_one_or_none() or 0
-                    rows = (await db.execute(select(AppConfig))).scalars().all()
-                    for row in rows:
-                        spec = CONFIG_SPECS.get(row.key)
-                        if spec is None or spec.secret:
-                            continue
-                        try:
-                            values[row.key] = spec.validate(row.value)
-                        except (ValueError, TypeError) as exc:
-                            validation_errors.append(f"{row.key}: {exc}")
-                    secret_rows = (await db.execute(select(AppSecret))).scalars().all()
-                    for secret_row in secret_rows:
-                        if secret_row.key not in SECRET_KEYS:
-                            continue
-                        try:
-                            secret_values[secret_row.key] = secret_crypto.decrypt(
-                                secret_row.ciphertext, self._master_key
-                            )
-                        except secret_crypto.SecretsError:
-                            decrypt_failed.append(secret_row.key)
-                            logger.error(
-                                "Cannot decrypt stored secret %s (master key changed?)",
-                                secret_row.key,
-                            )
-                    revision_after = (
-                        await db.execute(
-                            select(ConfigState.revision).where(ConfigState.id == STATE_ID)
+                    except secret_crypto.SecretsError:
+                        decrypt_failed.append(secret_row.key)
+                        logger.error(
+                            "Cannot decrypt stored secret %s (master key changed?)",
+                            secret_row.key,
                         )
-                    ).scalar_one_or_none() or 0
+                return values, secret_values, decrypt_failed, validation_errors
 
-                if revision_before == revision_after:
-                    break
-                logger.debug(
-                    "Config changed during reload (%d -> %d); retrying",
-                    revision_before,
-                    revision_after,
+            # A revision is only meaningful when it describes the rows just
+            # read; the shared helper re-reads until before/after match (see
+            # ``db.revisioned.load_revisioned_snapshot``).
+            (values, secret_values, decrypt_failed, validation_errors), revision = (
+                await load_revisioned_snapshot(
+                    factory,
+                    CONFIG_RESOURCE,
+                    _load_snapshot,
+                    changed_error=lambda: ConfigError(
+                        "config changed repeatedly while reloading"
+                    ),
+                    label="Config",
+                    log=logger,
                 )
-                values = {}
-                secret_values = {}
-                decrypt_failed = []
-                validation_errors = []
-            else:
-                raise ConfigError("config changed repeatedly while reloading")
-            revision = revision_after
+            )
 
             if decrypt_failed:
                 raise ConfigError(
@@ -618,23 +614,12 @@ class ConfigStore:
 
 async def reload_on_notification(store: ConfigStore, revision: int) -> None:
     """Reload the snapshot when a NOTIFY arrives with a newer revision."""
-    if revision <= store.revision:
-        return
-    await asyncio.sleep(0)  # yield to the event loop before touching the DB
-    for _attempt in range(3):
-        try:
-            await store.reload()
-        except ConfigError:
-            logger.exception("Ignoring invalid config notification at revision %d", revision)
-            return
-        # A reload that started before this notification committed may finish
-        # with an older snapshot. Never treat that as proof we saw ``revision``.
-        if store.revision >= revision:
-            logger.info("Reloaded config at revision %d", store.revision)
-            return
-    logger.warning(
-        "Config notification at revision %d not visible after %d reloads (now %d)",
+    await reload_on_revision_notification(
+        store,
         revision,
-        3,
-        store.revision,
+        error_type=ConfigError,
+        ignoring_label="config",
+        reloaded_label="config",
+        warning_label="Config",
+        log=logger,
     )

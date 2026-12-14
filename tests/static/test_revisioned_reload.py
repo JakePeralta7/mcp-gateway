@@ -11,7 +11,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
+import logging
+from contextlib import asynccontextmanager
+
+import pytest
+
 from mcp_gateway.config_notifier import ResourceNotifier
+from mcp_gateway.config_store import ConfigError, reload_on_notification
+from mcp_gateway.db.revisioned import CATALOG_RESOURCE, load_revisioned_snapshot
 from mcp_gateway.mcps.catalog_store import reload_on_catalog_notification
 from mcp_gateway.proxy.approval_notifier import CHANNEL as APPROVAL_CHANNEL
 from mcp_gateway.proxy.approval_notifier import ApprovalNotifier
@@ -224,3 +231,86 @@ async def test_approval_notifier_reconnect_wakes_waiters() -> None:
     assert engine.driver.listeners == [(APPROVAL_CHANNEL, notifier._on_notification)]
     notifier.unsubscribe(42, event)
     assert notifier.subscriber_count() == 0
+
+
+class _ScriptedResult:
+    def __init__(self, value: int) -> None:
+        self._value = value
+
+    def scalar_one_or_none(self) -> int:
+        return self._value
+
+
+class _ScriptedDb:
+    def __init__(self, revisions: list[int]) -> None:
+        self._revisions = iter(revisions)
+
+    async def execute(self, statement: object) -> _ScriptedResult:
+        return _ScriptedResult(next(self._revisions))
+
+
+def _scripted_factory(revisions: list[int]):  # noqa: ANN202
+    db = _ScriptedDb(revisions)
+
+    @asynccontextmanager
+    async def factory():  # noqa: ANN202
+        yield db
+
+    return factory
+
+
+async def test_snapshot_helper_retries_until_revision_stable() -> None:
+    calls = 0
+
+    async def load_rows(db: object) -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    result, revision = await load_revisioned_snapshot(
+        _scripted_factory([1, 2, 2, 2]),  # type: ignore[arg-type]
+        CATALOG_RESOURCE,
+        load_rows,  # type: ignore[arg-type]
+        changed_error=lambda: RuntimeError("changed repeatedly"),
+        label="test",
+        log=logging.getLogger(__name__),
+    )
+    assert (result, revision, calls) == (2, 2, 2)
+
+
+async def test_snapshot_helper_raises_after_exhausting_attempts() -> None:
+    calls = 0
+
+    async def load_rows(db: object) -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    with pytest.raises(RuntimeError, match="changed repeatedly"):
+        await load_revisioned_snapshot(
+            _scripted_factory([1, 2, 2, 3, 3, 4]),  # type: ignore[arg-type]
+            CATALOG_RESOURCE,
+            load_rows,  # type: ignore[arg-type]
+            changed_error=lambda: RuntimeError("changed repeatedly"),
+            label="test",
+            log=logging.getLogger(__name__),
+        )
+    assert calls == 3
+
+
+async def test_config_notification_handler_reloads_until_revision_visible() -> None:
+    store = _StubStore([1, 2])
+    await reload_on_notification(store, 2)  # type: ignore[arg-type]
+    assert store.reload_calls == 2
+    assert store.revision == 2
+
+
+async def test_config_notification_handler_swallows_config_error() -> None:
+    class _RaisingStore(_StubStore):
+        async def reload(self) -> None:
+            self.reload_calls += 1
+            raise ConfigError("invalid stored config")
+
+    store = _RaisingStore([])
+    await reload_on_notification(store, 9)  # type: ignore[arg-type]
+    assert store.reload_calls == 1

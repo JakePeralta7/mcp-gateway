@@ -25,7 +25,9 @@ from mcp_gateway.db.revisioned import (
     CATALOG_RESOURCE,
     STATE_ID,
     bump_revision,
+    load_revisioned_snapshot,
     lock_revision,
+    reload_on_revision_notification,
 )
 from mcp_gateway.mcps.catalog import (
     CatalogEntryModel,
@@ -225,47 +227,35 @@ class CatalogStore:
         if factory is None:
             raise RuntimeError("CatalogStore has no session factory")
         async with self._lock_for_current_loop():
-            entries: dict[str, McpCatalogEntry] = {}
-            # A revision is only meaningful when it describes the rows we just
-            # read. Re-read it after the rows so a concurrent commit cannot
-            # tag an older snapshot with the new revision; NOTIFY handlers can
-            # then rely on ``revision`` to decide whether to skip a reload.
-            for _attempt in range(3):
-                entries = {}
-                async with factory() as db:
-                    revision_before = (
-                        await db.execute(
-                            select(CatalogState.revision).where(CatalogState.id == STATE_ID)
+            async def _load_snapshot(db: AsyncSession) -> dict[str, McpCatalogEntry]:
+                entries: dict[str, McpCatalogEntry] = {}
+                rows = (
+                    await db.execute(
+                        select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
+                    )
+                ).scalars().all()
+                for row in rows:
+                    try:
+                        entries[row.key] = entry_from_row(row)
+                    except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                        logger.warning(
+                            "Ignoring invalid catalog row %s", row.key, exc_info=True
                         )
-                    ).scalar_one_or_none() or 0
-                    rows = (
-                        await db.execute(
-                            select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
-                        )
-                    ).scalars().all()
-                    for row in rows:
-                        try:
-                            entries[row.key] = entry_from_row(row)
-                        except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                            logger.warning(
-                                "Ignoring invalid catalog row %s", row.key, exc_info=True
-                            )
-                    revision_after = (
-                        await db.execute(
-                            select(CatalogState.revision).where(CatalogState.id == STATE_ID)
-                        )
-                    ).scalar_one_or_none() or 0
+                return entries
 
-                if revision_before == revision_after:
-                    break
-                logger.debug(
-                    "MCP catalog changed during reload (%d -> %d); retrying",
-                    revision_before,
-                    revision_after,
-                )
-            else:
-                raise CatalogError("catalog changed repeatedly while reloading")
-            revision = revision_after
+            # A revision is only meaningful when it describes the rows just
+            # read; the shared helper re-reads until before/after match (see
+            # ``db.revisioned.load_revisioned_snapshot``).
+            entries, revision = await load_revisioned_snapshot(
+                factory,
+                CATALOG_RESOURCE,
+                _load_snapshot,
+                changed_error=lambda: CatalogError(
+                    "catalog changed repeatedly while reloading"
+                ),
+                label="MCP catalog",
+                log=logger,
+            )
 
             replace_catalog(entries)
             self._revision = revision
@@ -451,26 +441,14 @@ async def _row_by_key(db: AsyncSession, key: str) -> CatalogEntryRow | None:
 
 async def reload_on_catalog_notification(store: CatalogStore, revision: int) -> None:
     """Reload the catalog snapshot when a NOTIFY arrives with a newer revision."""
-    if revision <= store.revision:
-        return
-    await asyncio.sleep(0)  # yield to the event loop before touching the DB
-    for _attempt in range(3):
-        try:
-            await store.reload()
-        except CatalogError:
-            logger.exception("Ignoring invalid catalog notification at revision %d", revision)
-            return
-        # A reload that started before this notification committed may finish
-        # with an older snapshot. Never treat that as proof we saw ``revision``.
-        if store.revision >= revision:
-            logger.info("Reloaded MCP catalog at revision %d", store.revision)
-            return
-    logger.warning(
-        "Catalog notification at revision %d not visible after %d reloads (now %d)",
+    await reload_on_revision_notification(
+        store,
         revision,
-        3,
-        store.revision,
+        error_type=CatalogError,
+        ignoring_label="catalog",
+        reloaded_label="MCP catalog",
+        warning_label="Catalog",
+        log=logger,
     )
-
 
 catalog_store = CatalogStore()
