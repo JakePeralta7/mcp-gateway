@@ -18,6 +18,15 @@ order: 8
 | `jaeger` | OTLP collector + trace UI | `16686` (UI) |
 | `socket-proxy` | Allow-listed Docker API | internal only |
 
+The `app` port is published on all host interfaces **intentionally**
+(LAN-direct, decision D1): LAN clients reach the gateway at
+`http://<host>:8001` directly. Only expose it on a trusted LAN, and read
+[Security](../security/index.md) before exposing beyond the LAN - that
+requires an HTTPS reverse proxy with `session_cookie_secure=true` and a
+narrow `trusted_proxies`. The app container runs non-root (uid `10001`)
+with a read-only rootfs (`cap_drop: [ALL]`, `no-new-privileges`); its
+writable paths are the mounted volumes and a `/tmp` tmpfs.
+
 ## Quick reference
 
 | Task | Command |

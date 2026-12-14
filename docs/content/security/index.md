@@ -19,6 +19,43 @@ order: 13
   per 60 seconds per client. Counts live in Postgres (`rate_limit_counters`),
   so the limit is shared across replicas and survives restarts.
 
+## LAN-direct deployment (decision D1)
+
+The shipped compose stack publishes the app port on **all host interfaces**
+(`8001:8000`, no loopback bind) by deliberate operator decision: LAN clients
+and agents reach the gateway directly over plain HTTP. Treat the LAN as the
+trust boundary - anyone on it can reach the login page and the agent
+endpoints (agent authentication still applies, but network reachability
+alone is not a control). Only publish this port on a trusted LAN.
+
+- `session_cookie_secure=false` is correct for this LAN-HTTP posture. When
+  `public_base_url` uses `https://`, configuration with
+  `session_cookie_secure=false` is rejected outright (see Admin sessions).
+- Exposing the gateway beyond the LAN requires more than flipping a flag:
+  terminate HTTPS at a reverse proxy, set `public_base_url` to the HTTPS
+  origin, set `session_cookie_secure=true`, and limit `trusted_proxies` to
+  that proxy's addresses. `trusted_proxies` defaults to empty (trust
+  nobody): `X-Forwarded-For` is ignored unless the direct peer is a listed
+  proxy CIDR, so a direct client cannot spoof its address.
+- Keep `/metrics` off the LAN-reachable surface too, or behind the proxy
+  ACL: it is unauthenticated (see Middlewares).
+
+The app container itself is hardened for this exposure: it runs as the
+non-root `gateway` user (uid/gid `10001`) with a read-only rootfs,
+`cap_drop: [ALL]`, and `no-new-privileges`. Its only writable paths are the
+mounted volumes - the audit spool, the MCP env-file directory, and the
+shared CA bundle volume - plus a `/tmp` tmpfs for tempfile fallbacks and
+upload spooling. The raw Docker socket still never enters the app
+container (see Docker access).
+
+Upgrade note: volumes and host directories created by the older root-run
+image are root-owned and must be chowned to uid `10001` before the first
+start under the new image - the `audit_spool` and `mcp-gateway-ca` volumes
+(recursively; spooled audit files are owner-only) and the host
+`/var/lib/mcp-gateway/env` directory. Fresh volumes inherit ownership from
+the image. `bootstrap.toml` must also be readable by uid `10001` inside the
+container.
+
 ## RBAC
 
 - Workspaces contain MCPs, agents, policies, and memberships.

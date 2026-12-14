@@ -27,6 +27,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Non-root runtime user (sibling Dispatch/Plogger pattern), with a FIXED
+# uid/gid so operators can chown the host bind-mounted env dir and any
+# pre-existing volumes to a known owner (see the security docs). The spool
+# and env dirs are owner-only (spool files and MCP env files are created
+# 0600); the CA dir stays traverse-by-others because spawned MCP containers
+# read the 0644 bundle from the shared volume as their own users. Fresh
+# named volumes inherit this ownership; the host env bind-mount does not
+# (chown the host directory). /tmp comes from a compose tmpfs at runtime;
+# the rest of the image stays read-only (PYTHONDONTWRITEBYTECODE=1).
+RUN groupadd --gid 10001 gateway \
+    && useradd --uid 10001 --gid gateway --home-dir /app --shell /usr/sbin/nologin gateway \
+    && mkdir -p /var/lib/mcp-gateway/spool /var/lib/mcp-gateway/env /etc/mcp-gateway \
+    && chmod 0700 /var/lib/mcp-gateway/spool /var/lib/mcp-gateway/env \
+    && chown -R gateway:gateway /var/lib/mcp-gateway /etc/mcp-gateway
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /uvx /bin/
 # Docker CLI pinned to an explicit version + digest (was floating docker:cli).
 # Keep the CLI version in step with the supported daemon version.
@@ -41,6 +56,8 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 COPY --from=frontend /build/web/dist ./web/dist
+
+USER gateway
 
 EXPOSE 8000
 
