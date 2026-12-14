@@ -23,7 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from mcp_gateway.db.base import Base
+from mcp_gateway.db.base import Base, TimestampMixin
 from mcp_gateway.db.enums import (
     ApprovalStatus,
     AuthType,
@@ -32,17 +32,13 @@ from mcp_gateway.db.enums import (
 )
 
 
-class Workspace(Base):
+class Workspace(TimestampMixin, Base):
     __tablename__ = "workspaces"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     mcps: Mapped[list[Mcp]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
@@ -64,7 +60,7 @@ class Workspace(Base):
     )
 
 
-class Group(Base):
+class Group(TimestampMixin, Base):
     """A team/group of users; workspaces can be shared with a group at once."""
 
     __tablename__ = "groups"
@@ -73,10 +69,6 @@ class Group(Base):
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     members: Mapped[list[GroupMember]] = relationship(
         back_populates="group", cascade="all, delete-orphan"
@@ -169,7 +161,7 @@ class AdminUser(Base):
     )
 
 
-class SetupState(Base):
+class SetupState(TimestampMixin, Base):
     """Singleton row (id=1) holding the first-admin setup-token state.
 
     Only the SHA-256 hash of the single-use setup token is stored (never
@@ -188,12 +180,6 @@ class SetupState(Base):
     token_hash: Mapped[str | None] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default=text("0"), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
 
@@ -214,7 +200,7 @@ class AdminSession(Base):
     admin_user: Mapped[AdminUser] = relationship(back_populates="sessions")
 
 
-class User(Base):
+class User(TimestampMixin, Base):
     """OIDC-authenticated web UI user."""
 
     __tablename__ = "users"
@@ -226,10 +212,6 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
     sessions: Mapped[list[UserSession]] = relationship(
@@ -271,7 +253,7 @@ class CatalogState(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class McpCatalogEntry(Base):
+class McpCatalogEntry(TimestampMixin, Base):
     """A catalog preset, stored in Postgres and editable from the admin UI.
 
     Shipped YAML entries are seeded once on first boot; after that the database
@@ -313,10 +295,6 @@ class McpCatalogEntry(Base):
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
 
 class SkillCatalogState(Base):
@@ -329,7 +307,7 @@ class SkillCatalogState(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class SkillCatalogEntry(Base):
+class SkillCatalogEntry(TimestampMixin, Base):
     """One hosted skill, owned by a workspace and optionally globally visible.
 
     ``workspace_id`` is the RBAC owner: deleting the workspace cascades to the
@@ -363,10 +341,6 @@ class SkillCatalogEntry(Base):
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     files: Mapped[list[SkillCatalogFile]] = relationship(
         back_populates="entry", cascade="all, delete-orphan"
@@ -392,7 +366,7 @@ class SkillCatalogFile(Base):
     entry: Mapped[SkillCatalogEntry] = relationship(back_populates="files")
 
 
-class Mcp(Base):
+class Mcp(TimestampMixin, Base):
     __tablename__ = "mcps"
     __table_args__ = (UniqueConstraint("name", "workspace_id", name="uq_mcp_name_workspace"),)
 
@@ -416,10 +390,6 @@ class Mcp(Base):
     data_path: Mapped[str | None] = mapped_column(String(500))
     enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
     workspace: Mapped[Workspace] = relationship(back_populates="mcps")
@@ -448,7 +418,7 @@ class McpRuntimeLease(Base):
     )
 
 
-class McpConnectionEvent(Base):
+class McpConnectionEvent(TimestampMixin, Base):
     __tablename__ = "mcp_connection_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -492,15 +462,11 @@ class McpConnectionEvent(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     tool_count: Mapped[int | None] = mapped_column(Integer)
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     mcp: Mapped[Mcp] = relationship(back_populates="connection_events")
 
 
-class Agent(Base):
+class Agent(TimestampMixin, Base):
     __tablename__ = "agents"
     __table_args__ = (UniqueConstraint("name", "workspace_id", name="uq_agent_name_workspace"),)
 
@@ -543,10 +509,6 @@ class Agent(Base):
     tool_exposure_mode: Mapped[str | None] = mapped_column(String(16))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     workspace: Mapped[Workspace] = relationship(back_populates="agents")
     policies: Mapped[list[Policy]] = relationship(
@@ -555,7 +517,7 @@ class Agent(Base):
     owner: Mapped[User | None] = relationship(back_populates="agents")
 
 
-class Policy(Base):
+class Policy(TimestampMixin, Base):
     __tablename__ = "policies"
     __table_args__ = (UniqueConstraint("name", "workspace_id", name="uq_policy_name_workspace"),)
 
@@ -569,10 +531,6 @@ class Policy(Base):
         JSONB, default=lambda: [], nullable=False
     )
     hitl_webhook_url: Mapped[str | None] = mapped_column(String(500))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     workspace: Mapped[Workspace] = relationship(back_populates="policies")
     agents: Mapped[list[Agent]] = relationship(
@@ -609,7 +567,7 @@ class PolicyPermission(Base):
     policy: Mapped[Policy] = relationship(back_populates="permissions")
 
 
-class ToolApproval(Base):
+class ToolApproval(TimestampMixin, Base):
     __tablename__ = "tool_approvals"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -647,17 +605,13 @@ class ToolApproval(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rejection_reason: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
     agent: Mapped[Agent] = relationship()
     policy: Mapped[Policy] = relationship()
     mcp: Mapped[Mcp] = relationship()
 
 
-class AppSetting(Base):
+class AppSetting(TimestampMixin, Base):
     """Key/value store for runtime-managed values (e.g. signing keys).
 
     Plain strings only — no enum, so the e2e conftest enum-reset block does not
@@ -671,13 +625,9 @@ class AppSetting(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
 
-class AppConfig(Base):
+class AppConfig(TimestampMixin, Base):
     """Typed application configuration; the DB is the runtime source of truth.
 
     ``value`` is JSON so booleans/numbers/lists keep their type. ``revision`` is
@@ -691,13 +641,9 @@ class AppConfig(Base):
     value: Mapped[Any] = mapped_column(JSONB, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
 
-class AppSecret(Base):
+class AppSecret(TimestampMixin, Base):
     """Envelope-encrypted secret. Plaintext is never stored or returned.
 
     ``ciphertext`` is a versioned, base64-encoded envelope produced by
@@ -713,10 +659,6 @@ class AppSecret(Base):
     hint: Mapped[str | None] = mapped_column(String(64))
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(100))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
 
 
 class ConfigState(Base):
@@ -759,14 +701,10 @@ class RateLimitCounter(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class TrustedCA(Base):
+class TrustedCA(TimestampMixin, Base):
     __tablename__ = "trusted_cas"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
