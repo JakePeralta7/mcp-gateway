@@ -33,15 +33,16 @@ call), and downstream `ping` is legacy-only (modern liveness is a
 
 ## Container image supply chain
 
-Shipped catalog images float on `:latest` by explicit project decision. Upstream
-drift is accepted and tracked out of band; pin an exact tag or digest in a
-catalog entry where reproducibility matters. Note that `docker_default_pull_policy`
-defaults to `missing`, so an existing `:latest` is not re-pulled automatically —
-remove the local image or change the pull policy to force an update.
+Every shipped catalog image is digest-pinned (`repo:tag@sha256:...`),
+enforced by `tests/static/test_catalog_hardening.py`; a floating `:latest`
+tag is allowed only via that test's explicit allowlist. Note that
+`docker_default_pull_policy` defaults to `missing`, so an existing image is
+not re-pulled automatically — remove the local image or change the pull
+policy to force an update.
 
 The gateway launches every MCP with dropped capabilities, no-new-privileges,
 `--init`, a read-only root filesystem, resource limits, and a bounded CLI
 timeout. These controls do **not** replace host hardening: keep the Docker/runc
 host patched (including the runc CVE-2024-21626 escape class and the November
-2025 runc escape set). Optional digest/signature verification for high-privilege
-catalog entries remains a future enhancement.
+2025 runc escape set). Optional signature verification for catalog entries
+remains a future enhancement.

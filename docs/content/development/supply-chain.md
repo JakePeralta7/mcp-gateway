@@ -20,14 +20,18 @@ deliberate, reviewable change.
 | GitHub Actions | full commit SHA + `# vX.Y.Z` comment | `.github/workflows/` |
 | Python deps | `uv.lock` + `<next-major` caps in `pyproject.toml` | repo root |
 | Web deps | `pnpm-lock.yaml` (`--frozen-lockfile` everywhere) | `web/` |
-| High-privilege catalog MCPs | `image:latest@sha256:…` | `catalog_data/*.yaml` |
+| Catalog MCPs | `image:tag@sha256:…` (`:latest` only via test allowlist) | `catalog_data/*.yaml` |
 | Outbound HTTP responses | 16 MiB decoded-size cap | `security/http_response_limit.py` |
 
-The six digest-pinned catalog entries are **github, truenas, s3,
-clickhouse, forgejo, poznote** — the ones carrying cloud/NAS/database
-credentials or write/delete power. Every other catalog entry deliberately
-stays on `:latest` (they are read-mostly utilities; pinning all of them
-would be churn without a privilege boundary to protect). Changing a
+All 17 shipped catalog entries are digest-pinned. The high-privilege
+entries (**github, truenas, s3, clickhouse, forgejo, poznote** — the ones
+carrying cloud/NAS/database credentials or write/delete power) were pinned
+first; T21a extended the same rule to every entry: each `image:` carries an
+explicit tag plus `@sha256:<digest>`, enforced by
+`tests/static/test_catalog_hardening.py`. Entries whose upstream track is
+`:latest` (or that shipped untagged, so implicitly `:latest`) keep that
+track only via the test's explicit floating-latest allowlist, each with a
+reason; `clickhouse` and `github` pin version tags. Changing a
 catalog `image:` string shifts its seed hash, so existing database rows
 are flagged as drifted on the next seed — expected, and how the new pin
 propagates.

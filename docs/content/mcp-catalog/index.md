@@ -45,7 +45,7 @@ reconcile; no app restart is required.
 | `key` | Stable catalog identifier (filename stem for shipped presets) |
 | `name` | Display name |
 | `description` | Short description shown in the UI |
-| `image` | Container image (pinned or `:latest`) |
+| `image` | Container image (digest-pinned `repo:tag@sha256:...`; `:latest` only via test allowlist) |
 | `command` | Override the image command |
 | `env` | Environment variables: `name`, `description`, `required`, `default`, `secret` |
 | `persistent` + `data_path` | Mount a named data volume |
@@ -101,12 +101,17 @@ that MCP, not in the catalog. Never commit real tokens to docs or YAML.
 
 ## Images and updates
 
-Catalog images float on `:latest` by design. Upstream drift is accepted and
-tracked out of band rather than pinned. The default pull policy is `missing`,
-so an existing `:latest` is never re-pulled — to bump, remove the local image or
-change `docker_default_pull_policy` in **Settings**.
-
-Where reproducibility matters, pin an exact tag or digest in the catalog entry.
+Digest pinning is mandatory for shipped catalog presets: every `image:` in
+`catalog_data/*.yaml` carries an explicit tag and a `@sha256:<digest>` pin
+(`repo:tag@sha256:...`), enforced by `tests/static/test_catalog_hardening.py`
+so a registry tag move can never silently change what the gateway launches.
+A floating `:latest` tag is allowed only for entries in that test's explicit
+allowlist, each with a stated reason — a new or retagged entry that floats on
+`:latest` without an allowlist entry fails the static suite. `clickhouse` and
+`github` pin version tags; allowlisted entries keep their `:latest` track but
+launch the pinned digest until a deliberate bump refreshes it. The default
+pull policy is `missing`, so an existing image is not re-pulled — to bump,
+remove the local image or change `docker_default_pull_policy` in **Settings**.
 
 ## Adding an entry
 

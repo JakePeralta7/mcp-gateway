@@ -1,6 +1,6 @@
 key: everything
 name: Everything
 description: "Reference/test server exercising the full MCP protocol."
-image: mcp/everything
+image: mcp/everything:latest@sha256:330885a0c4b2eed6f0cd3aae0f0b37152ccdf2852e2f6af6d616a5d5c1e9817d
 # No tool_annotations: reference/test server with mixed read, write, and
 # dynamic tools; without hints nothing is cached.

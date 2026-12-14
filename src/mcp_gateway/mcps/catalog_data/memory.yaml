@@ -1,7 +1,7 @@
 key: memory
 name: Memory
 description: "Knowledge-graph style persistent memory for agents."
-image: mcp/memory
+image: mcp/memory:latest@sha256:db0c2db07a44b6797eba7a832b1bda142ffc899588aae82c92780cbb2252407f
 # No default readOnlyHint: the tools mix reads (read_graph, search_nodes) with
 # writes (create_entities, add_observations), so a blanket hint would cache
 # mutating calls. Without hints nothing is cached.
