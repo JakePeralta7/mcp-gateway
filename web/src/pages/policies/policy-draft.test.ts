@@ -63,11 +63,19 @@ describe("toDraft", () => {
       {
         mcpId: 5,
         toolNames: ["read"],
+        toolClassGrants: [],
         allTools: true,
         requiresHitl: false,
         hitlOverrides: { read: true },
       },
-      { mcpId: 9, toolNames: ["write"], allTools: false, requiresHitl: false, hitlOverrides: {} },
+      {
+        mcpId: 9,
+        toolNames: ["write"],
+        toolClassGrants: [],
+        allTools: false,
+        requiresHitl: false,
+        hitlOverrides: {},
+      },
     ]);
     expect(result.useIpRestriction).toBe(true);
     expect(result.agentIds).toEqual([3]);
@@ -87,6 +95,7 @@ describe("toDraft", () => {
     expect(namedOnly.perms[0]).toEqual({
       mcpId: 5,
       toolNames: ["a", "b"],
+      toolClassGrants: [],
       allTools: false,
       requiresHitl: false,
       hitlOverrides: { a: true },
@@ -104,6 +113,91 @@ describe("toDraft", () => {
     // A false per-tool row cannot exempt a tool from the HITL wildcard union.
     expect(wildcardHitl.perms[0]?.hitlOverrides).toEqual({});
     expect(wildcardHitl.perms[0]?.requiresHitl).toBe(true);
+  });
+
+  it("treats NULL+tool_class as a class grant, never the wildcard", () => {
+    const result = toDraft(
+      policy({
+        permissions: [
+          {
+            id: 1,
+            mcp_id: 5,
+            mcp_name: "m",
+            tool_name: null,
+            tool_class: "destructive",
+            requires_hitl: true,
+          },
+          {
+            id: 2,
+            mcp_id: 5,
+            mcp_name: "m",
+            tool_name: null,
+            tool_class: "read",
+            requires_hitl: false,
+          },
+          { id: 3, mcp_id: 5, mcp_name: "m", tool_name: "get_file", requires_hitl: false },
+        ],
+      }),
+    );
+    expect(result.perms).toHaveLength(1);
+    expect(result.perms[0]?.allTools).toBe(false);
+    expect(result.perms[0]?.toolClassGrants).toEqual([
+      { toolClass: "destructive", requiresHitl: true },
+      { toolClass: "read", requiresHitl: false },
+    ]);
+    expect(result.perms[0]?.toolNames).toEqual(["get_file"]);
+  });
+
+  it("round-trips class grants through toPolicyInput without widening to all tools", () => {
+    const roundTripped = toPolicyInput(
+      toDraft(
+        policy({
+          permissions: [
+            {
+              id: 1,
+              mcp_id: 5,
+              mcp_name: "m",
+              tool_name: null,
+              tool_class: "destructive",
+              requires_hitl: true,
+            },
+            {
+              id: 2,
+              mcp_id: 6,
+              mcp_name: "n",
+              tool_name: null,
+              tool_class: "read",
+              requires_hitl: false,
+            },
+          ],
+        }),
+      ),
+      7,
+    );
+    expect(roundTripped.permissions).toEqual([
+      { mcp_id: 5, tool_name: null, tool_class: "destructive", requires_hitl: true },
+      { mcp_id: 6, tool_name: null, tool_class: "read", requires_hitl: false },
+    ]);
+    // A routine edit (e.g. rename) must not change the grants.
+    expect(
+      validateDraft(
+        toDraft(
+          policy({
+            name: "Renamed",
+            permissions: [
+              {
+                id: 1,
+                mcp_id: 5,
+                mcp_name: "m",
+                tool_name: null,
+                tool_class: "destructive",
+                requires_hitl: true,
+              },
+            ],
+          }),
+        ),
+      ),
+    ).toBeNull();
   });
 });
 

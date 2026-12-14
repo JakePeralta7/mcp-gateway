@@ -1,8 +1,21 @@
 import type { PolicyIn, PolicyOut, PolicyPermissionIn } from "../../api/types";
 
+export interface ToolClassGrantDraft {
+  toolClass: string;
+  requiresHitl: boolean;
+}
+
 export interface PermissionDraft {
   mcpId: number;
   toolNames: string[];
+  /**
+   * Class grants (tool_name NULL + tool_class, D5) loaded from the API and
+   * re-emitted verbatim on save. A class row is NOT the whole-MCP wildcard:
+   * treating it as allTools would silently widen one class to every tool.
+   * Optional so hand-built drafts (new policies) may omit it (= no class
+   * grants); toDraft always populates it. The editor shows these read-only.
+   */
+  toolClassGrants?: ToolClassGrantDraft[];
   /** Explicit wildcard grant. An empty tool list alone no longer means "all". */
   allTools: boolean;
   /** Default HITL state for the grant. */
@@ -41,7 +54,13 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
     if (seen.has(permission.mcp_id)) continue;
     seen.add(permission.mcp_id);
     const group = permissions.filter((p) => p.mcp_id === permission.mcp_id);
-    const wildcard = group.find((p) => !p.tool_name);
+    // Wildcard is ONLY the legacy row: tool_name null AND no tool_class.
+    // A null tool_name WITH a tool_class is a class grant (D5) and must
+    // round-trip as one, never as allTools.
+    const wildcard = group.find((p) => !p.tool_name && !p.tool_class);
+    const toolClassGrants: ToolClassGrantDraft[] = group
+      .filter((p) => !p.tool_name && !!p.tool_class)
+      .map((p) => ({ toolClass: p.tool_class as string, requiresHitl: p.requires_hitl }));
     const named = group.filter((p) => !!p.tool_name);
     const toolNames = Array.from(new Set(named.map((p) => p.tool_name as string)));
     const requiresHitl = wildcard
@@ -58,6 +77,7 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
     perms.push({
       mcpId: permission.mcp_id,
       toolNames,
+      toolClassGrants,
       allTools: wildcard !== undefined,
       requiresHitl,
       hitlOverrides,
@@ -97,7 +117,7 @@ export function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>
   if (!draft.name.trim()) return "Name is required.";
   for (const perm of draft.perms) {
     if (perm.mcpId === 0) continue;
-    if (!perm.allTools && perm.toolNames.length === 0) {
+    if (!perm.allTools && perm.toolNames.length === 0 && !(perm.toolClassGrants?.length ?? 0)) {
       const name = mcpNames?.get(perm.mcpId) ?? `MCP #${perm.mcpId}`;
       return `${name}: select at least one tool or choose "All tools".`;
     }
@@ -117,6 +137,12 @@ export function toPolicyInput(draft: PolicyDraft, workspaceId: number): PolicyIn
   const permissions: PolicyPermissionIn[] = draft.perms
     .filter((p) => p.mcpId !== 0)
     .flatMap((p): PolicyPermissionIn[] => {
+      const classRows: PolicyPermissionIn[] = (p.toolClassGrants ?? []).map((g) => ({
+        mcp_id: p.mcpId,
+        tool_name: null,
+        tool_class: g.toolClass,
+        requires_hitl: g.requiresHitl,
+      }));
       if (p.allTools) {
         const rows: PolicyPermissionIn[] = [
           { mcp_id: p.mcpId, tool_name: null, requires_hitl: p.requiresHitl },
@@ -132,13 +158,16 @@ export function toPolicyInput(draft: PolicyDraft, workspaceId: number): PolicyIn
             });
           }
         }
-        return rows;
+        return [...classRows, ...rows];
       }
-      return p.toolNames.map((tool) => ({
-        mcp_id: p.mcpId,
-        tool_name: tool,
-        requires_hitl: p.hitlOverrides[tool] ?? p.requiresHitl,
-      }));
+      return [
+        ...classRows,
+        ...p.toolNames.map((tool) => ({
+          mcp_id: p.mcpId,
+          tool_name: tool,
+          requires_hitl: p.hitlOverrides[tool] ?? p.requiresHitl,
+        })),
+      ];
     });
   return {
     name: draft.name.trim(),

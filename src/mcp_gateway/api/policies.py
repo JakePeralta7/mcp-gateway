@@ -214,7 +214,14 @@ _shipped_high_privilege_keys: frozenset[str] | None = None
 
 
 def _validate_tool_classes(perms: list[dict]) -> None:
-    """tool_class, when set, must be read|write|destructive (400)."""
+    """tool_class, when set, must be read|write|destructive (400).
+
+    Also rejects the ambiguous spelling tool_name='*' + tool_class: a class
+    grant is defined as tool_name NULL + tool_class, and '*' is the legacy
+    whole-MCP wildcard, so the combination would pass the high-privilege
+    wildcard guardrail below while the matcher/resolver treat '*' as
+    whole-MCP regardless of class. Reject the conflict at write time.
+    """
     for perm in perms:
         tool_class = perm.get("tool_class")
         if tool_class is not None and tool_class not in _VALID_TOOL_CLASSES:
@@ -222,11 +229,21 @@ def _validate_tool_classes(perms: list[dict]) -> None:
                 status_code=400,
                 detail="tool_class must be one of 'read', 'write', 'destructive' or omitted",
             )
+        if tool_class is not None and perm.get("tool_name") == "*":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "tool_name '*' (legacy whole-MCP wildcard) cannot be combined "
+                    "with tool_class: use tool_name null with tool_class for a "
+                    "class grant, or omit tool_class for the legacy wildcard"
+                ),
+            )
 
 
 def _is_whole_mcp_wildcard(perm: dict) -> bool:
     # tool_name NULL + tool_class NULL is the legacy whole-MCP wildcard;
-    # '*' is its legacy spelling. A class grant (tool_class set) is not.
+    # '*' alone is its legacy spelling. A class grant (tool_class set) is
+    # not a wildcard; '*' + tool_class is rejected in _validate_tool_classes.
     return perm.get("tool_name") in (None, "", "*") and not perm.get("tool_class")
 
 

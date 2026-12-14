@@ -36,7 +36,11 @@ def permission_matches(
     webhook lookup: (a) exact tool_name match (any tool_class), (b)
     tool_name NULL + tool_class equal to the tool's classified class,
     (c) legacy tool_name NULL + tool_class NULL (whole-MCP wildcard),
-    (d) legacy '*' tool_name (whole-MCP wildcard).
+    (d) legacy '*' tool_name (whole-MCP wildcard; tool_class ignored).
+
+    '*' + tool_class cannot be created via the policies API anymore (400);
+    a pre-existing legacy row with that spelling keeps whole-MCP semantics
+    here and in resolve_grant, so matcher and resolver agree.
     """
     if getattr(perm, "mcp_id", None) != mcp_id:
         return False

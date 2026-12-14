@@ -298,6 +298,32 @@ def test_bogus_tool_class_rejected_400() -> None:
     policies_api._validate_tool_classes([{"tool_class": "read"}, {"tool_class": None}, {}])
 
 
+def test_star_with_tool_class_rejected_400() -> None:
+    # '*' is the legacy whole-MCP wildcard; combining it with tool_class is
+    # ambiguous (matcher/resolver treat '*' as whole-MCP regardless of
+    # class) so the policies API rejects the spelling at write time.
+    with pytest.raises(HTTPException) as exc:
+        policies_api._validate_tool_classes([{"tool_name": "*", "tool_class": "read"}])
+    assert exc.value.status_code == 400
+    assert "tool_class" in str(exc.value.detail)
+    # Legacy '*' alone and NULL+class spellings still validate.
+    policies_api._validate_tool_classes([{"tool_name": "*", "tool_class": None}])
+    policies_api._validate_tool_classes([{"tool_name": None, "tool_class": "read"}])
+
+
+async def test_star_with_class_legacy_row_stays_wildcard_in_matcher_and_resolver() -> None:
+    # Pre-existing DB rows cannot be created via the API anymore, but if one
+    # exists both sites agree: '*' is whole-MCP (case (d)), class ignored.
+    legacy = _perm(tool_name="*", tool_class="read")
+    assert permission_matches(legacy, 7, "delete_file", "destructive") is True
+    policy = SimpleNamespace(id=11, workspace_id=1, allowed_ips=[], permissions=[legacy])
+    agent = SimpleNamespace(id=5, name="a", workspace_id=1, policies=[policy])
+    grant = await resolve_grant(object(), agent, cache=GrantCache())  # type: ignore[arg-type]
+    assert (7, "*") in grant.allowed
+    assert (7, "read") not in grant.allowed_classes
+    assert grant.allows(7, "delete_file", "destructive")
+
+
 def test_high_privilege_wildcard_rejected_400() -> None:
     with pytest.raises(HTTPException) as exc:
         policies_api._reject_high_privilege_wildcards(

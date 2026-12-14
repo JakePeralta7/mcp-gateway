@@ -256,6 +256,14 @@ export function PolicyFormDialog({
                           disabled={saving || !mcpById(perm.mcpId)}
                         />
                       </Field>
+                      {perm.toolClassGrants && perm.toolClassGrants.length > 0 ? (
+                        <p className="text-xs text-fg-muted">
+                          Class grants preserved on save (read-only here):{" "}
+                          {perm.toolClassGrants
+                            .map((g) => `${g.toolClass} tools${g.requiresHitl ? " (HITL)" : ""}`)
+                            .join(", ")}
+                        </p>
+                      ) : null}
                       <div className="flex items-center gap-2">
                         <Switch
                           aria-label="Require human-in-the-loop approval"
