@@ -201,7 +201,7 @@ export function QueryEditor({
 
   const columnsQuery = useQuery({
     queryKey: QUERY_KEYS.auditColumns,
-    queryFn: getAuditColumns,
+    queryFn: ({ signal }) => getAuditColumns(signal),
     staleTime: Infinity,
     retry: false,
   });

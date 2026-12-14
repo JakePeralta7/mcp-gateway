@@ -1,17 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
+import { createQueryClient } from "./api/query-client";
 import { router } from "./router";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
+const queryClient = createQueryClient();
 
 export function App() {
   // Outermost boundary: catches router/provider failures before the router

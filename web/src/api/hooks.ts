@@ -21,7 +21,7 @@ import type {
 export function useBootstrapStatus() {
   return useQuery({
     queryKey: QUERY_KEYS.bootstrapStatus,
-    queryFn: api.bootstrapStatus,
+    queryFn: ({ signal }) => api.bootstrapStatus(signal),
     staleTime: Infinity,
     retry: false,
   });
@@ -30,7 +30,7 @@ export function useBootstrapStatus() {
 export function useSetupStatus() {
   return useQuery({
     queryKey: QUERY_KEYS.setupStatus,
-    queryFn: api.setupStatus,
+    queryFn: ({ signal }) => api.setupStatus(signal),
     retry: false,
   });
 }
@@ -50,7 +50,7 @@ export function useCompleteSetup() {
 export function useOIDCConfig() {
   return useQuery({
     queryKey: QUERY_KEYS.oidcConfig,
-    queryFn: api.oidcConfig,
+    queryFn: ({ signal }) => api.oidcConfig(signal),
     staleTime: 60_000,
     retry: false,
   });
@@ -59,7 +59,7 @@ export function useOIDCConfig() {
 export function useUsers(enabled = true) {
   return useQuery({
     queryKey: QUERY_KEYS.users,
-    queryFn: api.listUsers,
+    queryFn: ({ signal }) => api.listUsers(signal),
     enabled,
   });
 }
@@ -67,8 +67,7 @@ export function useUsers(enabled = true) {
 export function useMe() {
   return useQuery({
     queryKey: QUERY_KEYS.me,
-    queryFn: api.me,
-    retry: (count) => count < 2,
+    queryFn: ({ signal }) => api.me(signal),
     staleTime: 30_000,
   });
 }
@@ -82,7 +81,7 @@ export function useAuthRole() {
 export function useHealth(refetchInterval = 30_000) {
   return useQuery({
     queryKey: QUERY_KEYS.health,
-    queryFn: api.health,
+    queryFn: ({ signal }) => api.health(signal),
     refetchInterval,
     retry: false,
   });
@@ -91,7 +90,7 @@ export function useHealth(refetchInterval = 30_000) {
 export function useWorkspaces() {
   return useQuery({
     queryKey: QUERY_KEYS.workspaces,
-    queryFn: api.listWorkspaces,
+    queryFn: ({ signal }) => api.listWorkspaces(signal),
   });
 }
 
@@ -115,7 +114,7 @@ export function useWorkspacesForCurrentUser() {
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     queryKey: isAdmin ? QUERY_KEYS.workspaces : QUERY_KEYS.myWorkspaces,
-    queryFn: isAdmin ? api.listWorkspaces : api.listMyWorkspaces,
+    queryFn: ({ signal }) => (isAdmin ? api.listWorkspaces(signal) : api.listMyWorkspaces(signal)),
     enabled: me.data != null,
   });
 }
@@ -160,7 +159,8 @@ export function useMcps(workspaceId: number) {
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     queryKey: isAdmin ? QUERY_KEYS.adminMcps(workspaceId) : QUERY_KEYS.mcps(workspaceId),
-    queryFn: () => (isAdmin ? api.listMcps(workspaceId) : api.listUserMcps(workspaceId)),
+    queryFn: ({ signal }) =>
+      isAdmin ? api.listMcps(workspaceId, signal) : api.listUserMcps(workspaceId, signal),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
   });
@@ -174,7 +174,8 @@ export function useMcpCatalog() {
     // Keep this key distinct from QUERY_KEYS.adminCatalog ("mcp/catalog/admin"),
     // which stores CatalogListOut; this query stores McpCatalogEntry[].
     queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : (workspace?.id ?? 0)),
-    queryFn: () => (isAdmin ? api.listMcpCatalog() : api.listUserMcpCatalog(workspace?.id ?? 0)),
+    queryFn: ({ signal }) =>
+      isAdmin ? api.listMcpCatalog(signal) : api.listUserMcpCatalog(workspace?.id ?? 0, signal),
     enabled: isAdmin || (workspace != null && me.data != null),
   });
 }
@@ -182,7 +183,7 @@ export function useMcpCatalog() {
 export function useAdminCatalog() {
   return useQuery({
     queryKey: QUERY_KEYS.adminCatalog,
-    queryFn: api.listAdminCatalog,
+    queryFn: ({ signal }) => api.listAdminCatalog(signal),
     retry: false,
   });
 }
@@ -249,7 +250,7 @@ export function useReloadCatalog() {
 export function useMcpEvents(id: number | null) {
   return useQuery({
     queryKey: id == null ? QUERY_KEYS.mcpEventsNone : QUERY_KEYS.mcpEvents(id),
-    queryFn: () => api.listMcpEvents(id as number),
+    queryFn: ({ signal }) => api.listMcpEvents(id as number, undefined, signal),
     enabled: id != null,
   });
 }
@@ -259,7 +260,8 @@ export function usePolicies(workspaceId: number) {
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     queryKey: isAdmin ? QUERY_KEYS.adminPolicies(workspaceId) : QUERY_KEYS.policies(workspaceId),
-    queryFn: () => (isAdmin ? api.listPolicies(workspaceId) : api.listUserPolicies(workspaceId)),
+    queryFn: ({ signal }) =>
+      isAdmin ? api.listPolicies(workspaceId, signal) : api.listUserPolicies(workspaceId, signal),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
   });
@@ -270,7 +272,8 @@ export function useAgents(workspaceId: number) {
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     queryKey: isAdmin ? QUERY_KEYS.adminAgents(workspaceId) : QUERY_KEYS.agents(workspaceId),
-    queryFn: () => (isAdmin ? api.listAgents(workspaceId) : api.listUserAgents(workspaceId)),
+    queryFn: ({ signal }) =>
+      isAdmin ? api.listAgents(workspaceId, signal) : api.listUserAgents(workspaceId, signal),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
   });
@@ -281,7 +284,8 @@ export function useAudit(filter: AuditFilter, enabled = true) {
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     queryKey: isAdmin ? QUERY_KEYS.adminAudit(filter) : QUERY_KEYS.audit(filter),
-    queryFn: () => (isAdmin ? api.listAudit(filter) : api.listUserAudit(filter)),
+    queryFn: ({ signal }) =>
+      isAdmin ? api.listAudit(filter, signal) : api.listUserAudit(filter, signal),
     enabled: enabled && (isAdmin || (filter.workspace_id ?? 0) > 0),
     placeholderData: (prev) => prev,
   });
@@ -291,7 +295,7 @@ export function useAudit(filter: AuditFilter, enabled = true) {
 export function useUserAudit(filter: AuditFilter, enabled = true) {
   return useQuery({
     queryKey: QUERY_KEYS.auditUser(filter),
-    queryFn: () => api.listUserAudit(filter),
+    queryFn: ({ signal }) => api.listUserAudit(filter, signal),
     enabled: enabled && (filter.workspace_id ?? 0) > 0,
     placeholderData: (prev) => prev,
   });
@@ -301,7 +305,7 @@ export function useUserAudit(filter: AuditFilter, enabled = true) {
 export function useAuditInfinite(filter: AuditFilter, enabled = true) {
   return useInfiniteQuery({
     queryKey: QUERY_KEYS.auditInfinite(filter),
-    queryFn: ({ pageParam }) => api.listAudit({ ...filter, offset: pageParam }),
+    queryFn: ({ pageParam, signal }) => api.listAudit({ ...filter, offset: pageParam }, signal),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
@@ -325,8 +329,10 @@ export function useCacheStats(workspaceId: number | undefined) {
     queryKey: isAdmin
       ? QUERY_KEYS.adminCache(workspaceId as number)
       : QUERY_KEYS.cache(workspaceId as number),
-    queryFn: () =>
-      isAdmin ? api.cacheStats(workspaceId as number) : api.userCacheStats(workspaceId as number),
+    queryFn: ({ signal }) =>
+      isAdmin
+        ? api.cacheStats(workspaceId as number, signal)
+        : api.userCacheStats(workspaceId as number, signal),
     enabled: workspaceId != null && workspaceId > 0 && me.data != null,
     retry: false,
   });
@@ -415,7 +421,7 @@ export function usePullMcpImage() {
 export function useContainerLogs(id: number | null) {
   return useQuery({
     queryKey: QUERY_KEYS.mcpLogs(id),
-    queryFn: () => api.containerLogs(id as number),
+    queryFn: ({ signal }) => api.containerLogs(id as number, undefined, signal),
     enabled: id != null,
   });
 }
@@ -563,7 +569,7 @@ export function useBootstrap() {
 export function useTrustedCAs() {
   return useQuery({
     queryKey: QUERY_KEYS.trustedCAs,
-    queryFn: api.listTrustedCAs,
+    queryFn: ({ signal }) => api.listTrustedCAs(signal),
   });
 }
 
@@ -590,7 +596,7 @@ export function useDeleteTrustedCA() {
 export function useSettings() {
   return useQuery({
     queryKey: QUERY_KEYS.settings,
-    queryFn: api.listSettings,
+    queryFn: ({ signal }) => api.listSettings(signal),
   });
 }
 
@@ -609,7 +615,7 @@ export function useUpdateSetting() {
 export function useConfig(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: QUERY_KEYS.config,
-    queryFn: api.listConfig,
+    queryFn: ({ signal }) => api.listConfig(signal),
     enabled: options?.enabled ?? true,
   });
 }
@@ -669,7 +675,7 @@ export function useReloadConfig() {
 export function useUser(id: number | null) {
   return useQuery({
     queryKey: id == null ? QUERY_KEYS.userNone : QUERY_KEYS.user(id),
-    queryFn: () => api.getUser(id as number),
+    queryFn: ({ signal }) => api.getUser(id as number, signal),
     enabled: id != null,
   });
 }
@@ -677,7 +683,7 @@ export function useUser(id: number | null) {
 export function useUserWorkspaces(id: number | null) {
   return useQuery({
     queryKey: id == null ? QUERY_KEYS.userWorkspacesNone : QUERY_KEYS.userWorkspaces(id),
-    queryFn: () => api.listUserWorkspaces(id as number),
+    queryFn: ({ signal }) => api.listUserWorkspaces(id as number, signal),
     enabled: id != null,
   });
 }
@@ -708,14 +714,14 @@ export function useDeleteUser() {
 export function useGroups() {
   return useQuery({
     queryKey: QUERY_KEYS.groups,
-    queryFn: api.listGroups,
+    queryFn: ({ signal }) => api.listGroups(signal),
   });
 }
 
 export function useGroup(id: number | null) {
   return useQuery({
     queryKey: id == null ? QUERY_KEYS.groupNone : QUERY_KEYS.group(id),
-    queryFn: () => api.getGroup(id as number),
+    queryFn: ({ signal }) => api.getGroup(id as number, signal),
     enabled: id != null,
   });
 }
@@ -753,7 +759,7 @@ export function useDeleteGroup() {
 export function useGroupMembers(groupId: number | null) {
   return useQuery({
     queryKey: groupId == null ? QUERY_KEYS.groupMembersNone : QUERY_KEYS.groupMembers(groupId),
-    queryFn: () => api.listGroupMembers(groupId as number),
+    queryFn: ({ signal }) => api.listGroupMembers(groupId as number, signal),
     enabled: groupId != null,
   });
 }
@@ -803,7 +809,7 @@ export function useRemoveGroupMember() {
 export function useMyWorkspaces() {
   return useQuery({
     queryKey: QUERY_KEYS.myWorkspaces,
-    queryFn: api.listMyWorkspaces,
+    queryFn: ({ signal }) => api.listMyWorkspaces(signal),
   });
 }
 
@@ -811,7 +817,7 @@ export function useInvitableUsers(workspaceId: number | null) {
   return useQuery({
     queryKey:
       workspaceId == null ? QUERY_KEYS.invitableUsersNone : QUERY_KEYS.invitableUsers(workspaceId),
-    queryFn: () => api.listInvitableUsers(workspaceId as number),
+    queryFn: ({ signal }) => api.listInvitableUsers(workspaceId as number, signal),
     enabled: workspaceId != null,
   });
 }
@@ -822,7 +828,7 @@ export function useInvitableGroups(workspaceId: number | null) {
       workspaceId == null
         ? QUERY_KEYS.invitableGroupsNone
         : QUERY_KEYS.invitableGroups(workspaceId),
-    queryFn: () => api.listInvitableGroups(workspaceId as number),
+    queryFn: ({ signal }) => api.listInvitableGroups(workspaceId as number, signal),
     enabled: workspaceId != null,
   });
 }
@@ -833,7 +839,7 @@ export function useWorkspaceMembers(workspaceId: number | null) {
       workspaceId == null
         ? QUERY_KEYS.workspaceMembersNone
         : QUERY_KEYS.workspaceMembers(workspaceId),
-    queryFn: () => api.listWorkspaceMembers(workspaceId as number),
+    queryFn: ({ signal }) => api.listWorkspaceMembers(workspaceId as number, signal),
     enabled: workspaceId != null,
   });
 }
@@ -889,7 +895,7 @@ export function useWorkspaceGroups(workspaceId: number | null) {
       workspaceId == null
         ? QUERY_KEYS.workspaceGroupsNone
         : QUERY_KEYS.workspaceGroups(workspaceId),
-    queryFn: () => api.listWorkspaceGroups(workspaceId as number),
+    queryFn: ({ signal }) => api.listWorkspaceGroups(workspaceId as number, signal),
     enabled: workspaceId != null,
   });
 }

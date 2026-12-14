@@ -22,7 +22,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const { data, isLoading } = useQuery({
     queryKey: isAdmin ? QUERY_KEYS.workspaces : QUERY_KEYS.myWorkspaces,
-    queryFn: isAdmin ? listWorkspaces : listMyWorkspaces,
+    queryFn: ({ signal }) => (isAdmin ? listWorkspaces(signal) : listMyWorkspaces(signal)),
     enabled: me.data != null,
   });
 

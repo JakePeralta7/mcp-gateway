@@ -38,12 +38,15 @@ function revisionQuery(expectedRevision: number): string {
   return `?expected_revision=${expectedRevision}`;
 }
 
-export async function listSkillCatalog(): Promise<SkillCatalogListOut> {
-  return apiFetch("/api/admin/skills");
+export async function listSkillCatalog(signal?: AbortSignal): Promise<SkillCatalogListOut> {
+  return apiFetch("/api/admin/skills", { signal });
 }
 
-export async function getSkillCatalogEntry(id: number): Promise<SkillCatalogEntryOut> {
-  return apiFetch(`/api/admin/skills/${id}`);
+export async function getSkillCatalogEntry(
+  id: number,
+  signal?: AbortSignal,
+): Promise<SkillCatalogEntryOut> {
+  return apiFetch(`/api/admin/skills/${id}`, { signal });
 }
 
 export async function createSkillCatalogEntry(
@@ -89,7 +92,7 @@ export async function reloadSkillCatalog(): Promise<SkillCatalogReloadOut> {
 export function useSkillCatalog() {
   return useQuery({
     queryKey: QUERY_KEYS.skillCatalog,
-    queryFn: listSkillCatalog,
+    queryFn: ({ signal }) => listSkillCatalog(signal),
     retry: false,
   });
 }

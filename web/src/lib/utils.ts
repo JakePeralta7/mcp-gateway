@@ -54,7 +54,7 @@ export function errorDetail(err: unknown): string {
 }
 
 const TECHNICAL_DETAIL =
-  /network_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
+  /network_error|timeout_error|http_\d{3}|traceback|valueerror|validationerror|pydantic|^\s*raise\s|mcpk_|eyJ/i;
 
 /** Map API failures to an actionable primary message plus optional detail. */
 export function formatApiError(err: unknown): FormattedApiError {
@@ -63,7 +63,10 @@ export function formatApiError(err: unknown): FormattedApiError {
     // Gateway-specific network fallback: the shared formatter keeps the raw
     // message for generic errors, which is not actionable on these screens.
     const raw = errorDetail(err);
-    const message = "Network unavailable. Check your connection and try again.";
+    const timedOut = err instanceof ApiError && err.detail === "timeout_error";
+    const message = timedOut
+      ? "Request timed out. Try again."
+      : "Network unavailable. Check your connection and try again.";
     return {
       message,
       detail: TECHNICAL_DETAIL.test(raw) || raw === message ? undefined : raw.slice(0, 400),
