@@ -196,6 +196,50 @@ def test_delete_policy(client: TestClient) -> None:
     assert resp.status_code == 204
 
 
+def test_policy_mutation_tail_order(client: TestClient, monkeypatch) -> None:
+    """Pin the post-commit tail order of the shared policies helper.
+
+    Canonical sites (here: create) run commit -> audit -> invalidate ->
+    notify. The delete site keeps its pre-helper order exactly:
+    commit -> invalidate -> notify -> audit. Recorded by replacing the
+    three tail functions in the policies module with order-recording
+    fakes; the HTTP handlers still run their real DB work.
+    """
+    bootstrap_and_login(client)
+    ws = create_workspace(client, "tail-order-ws")
+    mcp = create_mcp(client, "tail-order-mcp", ws["id"])
+
+    calls: list[tuple[str, object]] = []
+
+    async def fake_audit(*, operation: str, **kwargs: object) -> None:
+        calls.append(("audit", operation))
+
+    async def fake_invalidate(agent_ids: list[int]) -> None:
+        calls.append(("invalidate", list(agent_ids)))
+
+    async def fake_notify(db: object, agent_ids: list[int]) -> None:
+        calls.append(("notify", list(agent_ids)))
+
+    monkeypatch.setattr("mcp_gateway.api.policies.record_audit", fake_audit)
+    monkeypatch.setattr(
+        "mcp_gateway.api.policies.invalidate_grant_cache_for_agents", fake_invalidate
+    )
+    monkeypatch.setattr("mcp_gateway.api.policies.notify_grant_cache_invalidated", fake_notify)
+
+    policy = create_policy(
+        client,
+        "tail-order",
+        [{"mcp_id": mcp["id"], "tool_name": "echo"}],
+        ws["id"],
+    )
+    assert calls == [("audit", "policy_created"), ("invalidate", []), ("notify", [])]
+
+    calls.clear()
+    resp = client.delete(f"/api/admin/policies/{policy['id']}")
+    assert resp.status_code == 204
+    assert calls == [("invalidate", []), ("notify", []), ("audit", "policy_deleted")]
+
+
 def test_cross_workspace_permission_rejection(client: TestClient) -> None:
     bootstrap_and_login(client)
     ws1 = create_workspace(client, "cross-ws-1")

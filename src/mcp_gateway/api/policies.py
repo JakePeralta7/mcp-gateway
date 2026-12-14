@@ -92,25 +92,42 @@ async def _commit_audit_invalidate(
     audit_details: Callable[[], dict[str, Any]],
     agent_ids: Iterable[int] | Callable[[], Iterable[int]],
     after_commit: Callable[[], Awaitable[None]] | None = None,
+    invalidate_before_audit: bool = False,
 ) -> None:
-    """Shared post-commit tail for every policy mutation: commit -> audit -> invalidate.
+    """Shared post-commit tail for every policy mutation.
 
-    after_commit runs the site-specific refresh between the commit and
-    the audit, exactly as the inline sequences did, so audit payloads (and
-    the agent-id sets) are built from refreshed relationships.
-    audit_details and callable agent_ids are likewise evaluated only
-    after that refresh. The grant-cache invalidation stays post-commit:
-    local first, then NOTIFY so other replicas drop their copies
-    immediately (see proxy/rbac.py).
+    Default order is the canonical commit -> audit -> invalidate
+    (invalidate_before_audit=False). after_commit runs the site-specific
+    refresh between the commit and the audit, exactly as the inline
+    sequences did, so audit payloads (and the agent-id sets) are built
+    from refreshed relationships. audit_details and callable agent_ids
+    are likewise evaluated only after that refresh. The grant-cache
+    invalidation stays post-commit: local first, then NOTIFY so other
+    replicas drop their copies immediately (see proxy/rbac.py).
+
+    invalidate_before_audit preserves the delete site's pre-helper order
+    (commit -> invalidate -> notify -> audit) exactly; behavioural
+    freezes permit no reordering there.
     """
     await db.commit()
     if after_commit is not None:
         await after_commit()
-    await record_audit(operation=operation, workspace_id=workspace_id, details=audit_details())
-    resolved_agent_ids = agent_ids() if callable(agent_ids) else agent_ids
-    ids = list(resolved_agent_ids)
-    await invalidate_grant_cache_for_agents(ids)
-    await notify_grant_cache_invalidated(db, ids)
+
+    async def _invalidate() -> None:
+        resolved_agent_ids = agent_ids() if callable(agent_ids) else agent_ids
+        ids = list(resolved_agent_ids)
+        await invalidate_grant_cache_for_agents(ids)
+        await notify_grant_cache_invalidated(db, ids)
+
+    async def _audit() -> None:
+        await record_audit(operation=operation, workspace_id=workspace_id, details=audit_details())
+
+    if invalidate_before_audit:
+        await _invalidate()
+        await _audit()
+    else:
+        await _audit()
+        await _invalidate()
 
 
 async def _validate_permissions(db: AsyncSession, workspace_id: int, perms: list[dict]) -> None:
@@ -360,9 +377,13 @@ async def delete_policy(
     # agent_ids) no longer exists once the delete commits.
     agent_ids = [a.id for a in policy.agents]
     await db.delete(policy)
+    # Preserve the delete site's original tail order exactly
+    # (commit -> invalidate -> notify -> audit); the other sites use the
+    # canonical commit -> audit -> invalidate order.
     await _commit_audit_invalidate(
         db,
         operation="policy_deleted",
+        invalidate_before_audit=True,
         workspace_id=workspace_id,
         audit_details=lambda: details(
             policy_id=policy_id, policy_name=policy_name, workspace_id=workspace_id
