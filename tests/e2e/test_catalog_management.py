@@ -148,6 +148,49 @@ def test_catalog_crud_uses_revision(client: TestClient) -> None:
     assert all(entry["key"] != "test-catalog" for entry in remaining)
 
 
+async def test_builtin_catalog_reads_db_rows_not_snapshot(client: TestClient) -> None:
+    bootstrap_and_login(client)
+    revision = client.get("/api/admin/mcp-catalog").json()["revision"]
+    created = client.post(
+        "/api/admin/mcp-catalog",
+        json=_entry("builtin-db-read"),
+        params={"expected_revision": revision},
+    )
+    assert created.status_code == 201, created.text
+
+    # Mutate the DB row directly, bypassing the store reload, as another
+    # replica's committed write would appear before this process reloads its
+    # in-process snapshot. The builtin admin GETs must follow the DB row.
+    assert db_session.session_factory is not None
+    async with db_session.session_factory() as db:
+        row = (
+            await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read"))
+        ).scalar_one()
+        row.name = "Db Row Name"
+        await db.commit()
+    assert get_catalog("builtin-db-read") is not None
+    assert get_catalog("builtin-db-read").name == "Test Catalog"  # snapshot not reloaded
+
+    builtin = client.get("/api/admin/mcps/catalog/builtin-db-read")
+    assert builtin.status_code == 200, builtin.text
+    assert builtin.json()["name"] == "Db Row Name"
+    builtin_listed = client.get("/api/admin/mcps/catalog").json()
+    assert next(e for e in builtin_listed if e["key"] == "builtin-db-read")["name"] == "Db Row Name"
+    admin_listed = client.get("/api/admin/mcp-catalog").json()["entries"]
+    assert next(e for e in admin_listed if e["key"] == "builtin-db-read")["name"] == "Db Row Name"
+
+    # A tombstoned row disappears from both builtin reads (404 on single GET).
+    async with db_session.session_factory() as db:
+        row = (
+            await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read"))
+        ).scalar_one()
+        row.deleted = True
+        await db.commit()
+    assert client.get("/api/admin/mcps/catalog/builtin-db-read").status_code == 404
+    remaining = client.get("/api/admin/mcps/catalog").json()
+    assert all(entry["key"] != "builtin-db-read" for entry in remaining)
+
+
 def test_catalog_delete_blocked_while_mcp_uses_it(client: TestClient) -> None:
     bootstrap_and_login(client)
     workspace = get_workspace(client)

@@ -26,8 +26,10 @@ from mcp_gateway.api.services import (
 )
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
+from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.catalog import entry_config, get_catalog, list_catalog
+from mcp_gateway.mcps.catalog import entry_config, get_catalog
+from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.runtime import ImageNotAvailable, ImagePullFailed
@@ -126,16 +128,35 @@ def _snapshot(cfg) -> dict:
 
 
 @router.get("/catalog", response_model=list[McpCatalogEntryOut])
-async def list_catalog_entries() -> list[McpCatalogEntryOut]:
-    return [catalog_entry_out(e) for e in list_catalog()]
+async def list_catalog_entries(
+    db: AsyncSession = Depends(get_session),
+) -> list[McpCatalogEntryOut]:
+    # DB-authoritative like ``api.catalog``: admin catalog reads must reflect
+    # committed rows (including tombstones) even when this process's
+    # in-process snapshot has not reloaded yet. The snapshot
+    # (``get_catalog``) stays on the launch hot path only.
+    rows = (
+        (await db.execute(select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))))
+        .scalars()
+        .all()
+    )
+    return [catalog_entry_out(entry_from_row(row)) for row in sorted(rows, key=lambda r: r.key)]
 
 
 @router.get("/catalog/{key}", response_model=McpCatalogEntryOut)
-async def get_catalog_entry(key: str) -> McpCatalogEntryOut:
-    entry = get_catalog(key)
-    if entry is None:
+async def get_catalog_entry(
+    key: str, db: AsyncSession = Depends(get_session)
+) -> McpCatalogEntryOut:
+    row = (
+        await db.execute(
+            select(CatalogEntryRow).where(
+                CatalogEntryRow.key == key, CatalogEntryRow.deleted.is_(False)
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="catalog entry not found")
-    return catalog_entry_out(entry)
+    return catalog_entry_out(entry_from_row(row))
 
 
 # -- CRUD ----------------------------------------------------------------
