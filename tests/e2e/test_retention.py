@@ -116,7 +116,7 @@ async def test_approval_arguments_purge_keeps_rows_and_pending(fresh_db) -> None
         approved_at=now - timedelta(days=100),
     )
 
-    # Disabled by default: nothing is purged.
+    # Explicit 0 (the deliberate retain-forever opt-out) purges nothing.
     assert await _purge_approvals(0) == 0
     assert (await _get_approval(decided_id)).arguments == {"message": "secret-hi"}
 

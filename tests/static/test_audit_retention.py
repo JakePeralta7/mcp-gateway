@@ -3,8 +3,8 @@
 Covers Task 11: the ClickHouse TTL DDL builder and its application at schema
 ensure (fake client, following test_audit_guard_credentials.py), the
 ``keys_hash`` row shape at the normalize/build layer, spool file modes, and
-the config-registry defaults that must preserve historic behaviour
-(retention off, full arguments).
+the D7 config defaults (90-day retention everywhere, ``full`` arguments
+pinned; explicit 0 remains the retain-forever opt-out).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import stat
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,8 @@ def test_ttl_ddl_builder() -> None:
     assert _ttl_ddl(-5) is None
     ddl = _ttl_ddl(30)
     assert ddl == "ALTER TABLE audit_logs MODIFY TTL ts + INTERVAL 30 DAY"
+    # D7: the 90-day default renders exactly this DDL; 0 stays the opt-out.
+    assert _ttl_ddl(90) == "ALTER TABLE audit_logs MODIFY TTL ts + INTERVAL 90 DAY"
 
 
 class _FakeResult:
@@ -104,6 +107,25 @@ def test_schema_ensure_applies_ttl_when_retention_set(tmp_path: Path) -> None:
     ttl_commands = [c for c in fake.commands if "MODIFY TTL" in c]
     assert ttl_commands == ["ALTER TABLE audit_logs MODIFY TTL ts + INTERVAL 45 DAY"]
     assert writer._schema_ready is True
+
+
+def test_schema_ensure_applies_90_day_ttl_at_d7_default(tmp_path: Path) -> None:
+    writer, fake = _writer_with_fake_client(tmp_path, retention_days=90)
+    asyncio.run(writer._ensure_schema())
+    ttl_commands = [c for c in fake.commands if "MODIFY TTL" in c]
+    assert ttl_commands == ["ALTER TABLE audit_logs MODIFY TTL ts + INTERVAL 90 DAY"]
+    assert writer._schema_ready is True
+
+
+def test_writer_constructor_defaults_to_90_days_and_full_mode(tmp_path: Path) -> None:
+    # Direct construction (no settings wiring) must land on the D7 defaults.
+    writer = ClickHouseAuditWriter(
+        url="http://clickhouse:8123",
+        database="gateway",
+        spool_path=tmp_path / "spool.jsonl",
+    )
+    assert writer._retention_days == 90
+    assert writer._arguments_mode == "full"
 
 
 def test_schema_ensure_skips_ttl_and_warns_about_leftover_ttl(
@@ -218,14 +240,18 @@ def test_spool_dir_and_file_modes(tmp_path: Path) -> None:
     assert relay.size() == 1
 
 
-# -- registry defaults preserve historic behaviour -----------------------------
+# -- registry defaults (D7: 90-day retention, full arguments pinned) --------
 
 
 def test_retentionknob_defaults() -> None:
-    assert STATIC_DEFAULTS["audit_retention_days"] == 0
+    assert STATIC_DEFAULTS["audit_retention_days"] == 90
     assert STATIC_DEFAULTS["audit_arguments_mode"] == "full"
-    assert STATIC_DEFAULTS["approval_retention_days"] == 0
-    assert STATIC_DEFAULTS["connection_event_retention_days"] == 0
+    assert STATIC_DEFAULTS["approval_retention_days"] == 90
+    assert STATIC_DEFAULTS["connection_event_retention_days"] == 90
+    assert CONFIG_SPECS["audit_retention_days"].default == 90
+    assert CONFIG_SPECS["audit_arguments_mode"].default == "full"
+    assert CONFIG_SPECS["approval_retention_days"].default == 90
+    assert CONFIG_SPECS["connection_event_retention_days"].default == 90
     for key in (
         "audit_retention_days",
         "audit_arguments_mode",
@@ -237,3 +263,235 @@ def test_retentionknob_defaults() -> None:
     assert CONFIG_SPECS["audit_retention_days"].minimum == 0
     assert CONFIG_SPECS["approval_retention_days"].minimum == 0
     assert CONFIG_SPECS["connection_event_retention_days"].minimum == 0
+
+
+# -- fresh-settings defaults (D7) ------------------------------------------------
+
+
+def test_fresh_settings_defaults_are_90_days_and_full_arguments() -> None:
+    from mcp_gateway.config import Settings
+
+    fresh = Settings(_env_file=None)
+    for key in (
+        "audit_retention_days",
+        "approval_retention_days",
+        "connection_event_retention_days",
+    ):
+        assert getattr(fresh, key) == 90
+    assert fresh.audit_arguments_mode == "full"
+
+
+def test_audit_writer_receives_defaults_from_settings_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # End-to-end wiring without services: a fresh Settings snapshot (the D7
+    # defaults) is what _init_audit_writer hands to the sink constructor.
+    from mcp_gateway.app_factory import _init_audit_writer
+    from mcp_gateway.config import Settings, settings
+
+    fresh = Settings(_env_file=None)
+    monkeypatch.setattr(settings, "audit_retention_days", fresh.audit_retention_days)
+    monkeypatch.setattr(settings, "audit_arguments_mode", fresh.audit_arguments_mode)
+    monkeypatch.setattr(settings, "audit_spool_dir", str(tmp_path / "spool-dir"))
+    writer = _init_audit_writer()
+    assert writer._retention_days == 90
+    assert writer._arguments_mode == "full"
+
+
+# -- Postgres sweep cutoff arithmetic -------------------------------------------
+
+
+class _FakeScalars:
+    def scalars(self) -> _FakeScalars:
+        return self
+
+    def all(self) -> list:
+        return []
+
+
+class _CapturingSession:
+    """Records the executed statement; purges nothing."""
+
+    def __init__(self) -> None:
+        self.statement = None
+        self.execute_calls = 0
+
+    async def execute(self, statement):
+        self.statement = statement
+        self.execute_calls += 1
+        return _FakeScalars()
+
+    async def commit(self) -> None:
+        return None
+
+
+def _only_datetime_param(statement) -> datetime:
+    datetimes = [
+        value for value in statement.compile().params.values() if isinstance(value, datetime)
+    ]
+    assert len(datetimes) == 1
+    return datetimes[0]
+
+
+def test_sweep_cutoff_arithmetic_at_90_days_with_injected_now() -> None:
+    from mcp_gateway.db.retention import (
+        purge_decided_approval_arguments,
+        purge_old_connection_events,
+    )
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    expected_cutoff = now - timedelta(days=90)
+
+    approvals_db = _CapturingSession()
+    purged = asyncio.run(
+        purge_decided_approval_arguments(
+            approvals_db,  # type: ignore[arg-type]
+            retention_days=90,
+            now=now,
+        )
+    )
+    assert purged == 0
+    assert _only_datetime_param(approvals_db.statement) == expected_cutoff
+
+    events_db = _CapturingSession()
+    deleted = asyncio.run(
+        purge_old_connection_events(
+            events_db,  # type: ignore[arg-type]
+            retention_days=90,
+            now=now,
+        )
+    )
+    assert deleted == 0
+    assert _only_datetime_param(events_db.statement) == expected_cutoff
+
+
+def test_sweep_zero_retention_is_noop_and_never_queries() -> None:
+    from mcp_gateway.db.retention import (
+        purge_decided_approval_arguments,
+        purge_old_connection_events,
+    )
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    for purge in (purge_decided_approval_arguments, purge_old_connection_events):
+        db = _CapturingSession()
+        assert asyncio.run(purge(db, retention_days=0, now=now)) == 0  # type: ignore[arg-type]
+        assert db.execute_calls == 0
+        assert db.statement is None
+
+
+# -- ConfigStore seeding: fresh store seeds 90, persisted 0 survives ------------
+
+
+class _SeedResult:
+    def __init__(self, rows: list) -> None:
+        self._rows = rows
+
+    def scalars(self) -> _SeedResult:
+        return self
+
+    def all(self) -> list:
+        return list(self._rows)
+
+
+class _FakeSeedSession:
+    """Minimal session stand-in covering ConfigStore._seed_if_empty."""
+
+    def __init__(self, *, config_rows: dict, state=None) -> None:
+        self.config_rows = dict(config_rows)
+        self.secret_keys: set[str] = set()
+        self.state = state
+        self.added_config_keys: list[str] = []
+        self.committed = False
+
+    async def __aenter__(self) -> _FakeSeedSession:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> bool:
+        return False
+
+    async def get(self, model, key):
+        from mcp_gateway.db.models import ConfigState
+
+        if model is ConfigState:
+            return self.state
+        return None
+
+    async def execute(self, statement):
+        text = str(statement)
+        if "app_secrets" in text:
+            return _SeedResult(sorted(self.secret_keys))
+        if "app_config" in text:
+            return _SeedResult(sorted(self.config_rows))
+        return _SeedResult([])
+
+    def add(self, obj: object) -> None:
+        from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState
+
+        if isinstance(obj, AppConfig):
+            self.config_rows[obj.key] = obj.value
+            self.added_config_keys.append(obj.key)
+        elif isinstance(obj, AppSecret):
+            self.secret_keys.add(obj.key)
+        elif isinstance(obj, ConfigState):
+            self.state = obj
+
+    async def commit(self) -> None:
+        self.committed = True
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _run_seed(session: _FakeSeedSession) -> None:
+    from mcp_gateway.config_store import ConfigStore
+    from mcp_gateway.secrets import generate_master_key
+
+    store = ConfigStore(generate_master_key())
+    asyncio.run(store._seed_if_empty(lambda: session))  # type: ignore[arg-type]
+
+
+def _clear_legacy_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [n for n in os.environ if n.startswith("GATEWAY_")]:
+        monkeypatch.delenv(name)
+
+
+def test_fresh_store_seeds_90_day_retention_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_legacy_env(monkeypatch)
+    session = _FakeSeedSession(config_rows={})
+    _run_seed(session)
+    assert session.config_rows["audit_retention_days"] == 90
+    assert session.config_rows["approval_retention_days"] == 90
+    assert session.config_rows["connection_event_retention_days"] == 90
+    assert session.config_rows["audit_arguments_mode"] == "full"
+
+
+def test_persisted_zero_retention_is_not_overwritten_by_seeding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An existing deployment that persisted the old 0 default keeps it: the
+    # seeding guard (key already present means skip) never rewrites the row.
+    # Adopting 90 is a separate explicit operator/settings change.
+    from mcp_gateway.db.models import ConfigState
+    from mcp_gateway.db.revisioned import STATE_ID
+
+    _clear_legacy_env(monkeypatch)
+    persisted = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
+    for key in (
+        "audit_retention_days",
+        "approval_retention_days",
+        "connection_event_retention_days",
+    ):
+        persisted[key] = 0
+    session = _FakeSeedSession(
+        config_rows=persisted,
+        state=ConfigState(id=STATE_ID, revision=1),
+    )
+    _run_seed(session)
+    assert session.config_rows["audit_retention_days"] == 0
+    assert session.config_rows["approval_retention_days"] == 0
+    assert session.config_rows["connection_event_retention_days"] == 0
+    assert "audit_retention_days" not in session.added_config_keys
+    assert "approval_retention_days" not in session.added_config_keys
+    assert "connection_event_retention_days" not in session.added_config_keys

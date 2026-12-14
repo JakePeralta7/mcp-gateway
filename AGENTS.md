@@ -83,8 +83,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   spool to per-replica JSONL files on the `audit_spool` volume and a 30s relay drains them on
   recovery. The app boots degraded while ClickHouse is down (compose dep `service_started`, not
   `service_healthy`) and the
-  viewer answers 503. Rows are kept forever by default; `audit_retention_days` (> 0) applies a
-  ClickHouse table TTL at schema ensure (returning to 0 does not remove an existing TTL). Knobs
+  viewer answers 503. Rows are retained 90 days by default (`audit_retention_days=90`; 0 = deliberate
+  retain-forever opt-out, does not remove an existing TTL); `audit_arguments_mode=full` is the pinned
+  D7 default (complete arguments, bounded by the 90-day retention; `keys_hash` stores keys + hash only).
+  Existing deployments keep persisted values until an operator sets 90. Knobs
   (Settings): `clickhouse_url`, `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb`
   (0 = unbounded; beyond the cap the oldest spooled rows are dropped, loud log + metric).
   Operation facts live once in `audit/schema.py` (`DATASETS` / `EventSpec`, including viewer summary

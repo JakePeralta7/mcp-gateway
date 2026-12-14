@@ -183,8 +183,9 @@ _COLUMN_DESCRIPTIONS: dict[str, str] = {
 def _ttl_ddl(retention_days: int) -> str | None:
     """ALTER-TABLE statement for audit retention, or None when retention is off.
 
-    ``retention_days <= 0`` means "retain forever" (the historic behaviour):
-    no TTL is applied. Re-applying the same TTL is idempotent in ClickHouse,
+    ``retention_days <= 0`` means "retain forever" (the deliberate
+    operator opt-out; the default is 90 days): no TTL is applied.
+    Re-applying the same TTL is idempotent in ClickHouse,
     so schema-ensure can run this on every startup/recovery. Returning the
     knob to 0 deliberately does NOT remove an existing TTL — see
     ``_ensure_schema``.
@@ -284,7 +285,7 @@ class ClickHouseAuditWriter:
         spool_path: Path,
         user: str = "",
         password: str = "",
-        retention_days: int = 0,
+        retention_days: int = 90,
         arguments_mode: str = "full",
         spool_max_bytes: int = 0,
     ) -> None:

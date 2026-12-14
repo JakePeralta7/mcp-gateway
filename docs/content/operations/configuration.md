@@ -99,7 +99,7 @@ In `oauth2` mode the gateway rejects the configuration unless
 | `mcp_http_probe_interval_seconds` | `0.5` | HTTP MCP probe interval |
 | `mcp_http_request_timeout_seconds` | `30` | Outbound HTTP MCP request timeout |
 | `mcp_http_sse_read_timeout_seconds` | `300` | SSE read timeout |
-| `connection_event_retention_days` | `0` | Retain MCP connection events this many days (0 = forever); older rows are deleted by the periodic retention sweep |
+| `connection_event_retention_days` | `90` | Retain MCP connection events this many days (default 90; 0 = forever, a deliberate opt-out); older rows are deleted by the periodic retention sweep |
 
 ## Settings → Containers & resources
 
@@ -127,7 +127,7 @@ and Podman backends share one `ContainerRuntime` protocol.
 | `trusted_proxies` | `""` | Comma-separated CIDRs for `X-Forwarded-For` |
 | `hitl_timeout_seconds` | `300` | Approval waiting timeout (5 min) |
 | `agent_tool_calls_per_minute` | `0` | Max tool calls per agent per minute across all replicas (0 = unlimited); over-limit calls are denied before HITL/cache and audited (`tool_call_denied`, reason `quota_exceeded`) |
-| `approval_retention_days` | `0` | Days after a decided approval before its stored arguments are purged to `{}` (0 = keep indefinitely); pending approvals are never purged, row metadata is kept |
+| `approval_retention_days` | `90` | Days after a decided approval before its stored arguments are purged to `{}` (default 90; 0 = keep indefinitely); pending approvals are never purged, row metadata is kept |
 | `approval_secret` | *generated* | HMAC key for HITL approve/reject links (write-only) |
 | `webhook_secret` | `""` | HMAC key for outbound HITL webhooks (write-only) |
 
@@ -153,8 +153,8 @@ default to 30 seconds.)
 | `clickhouse_database` | `gateway` | ClickHouse database for audit logs (plain identifier only) |
 | `clickhouse_user` | `""` | ClickHouse user for audit logs; empty uses the server default user |
 | `clickhouse_password` | `""` (secret) | ClickHouse password for audit logs; empty for a passwordless user |
-| `audit_retention_days` | `0` | Retain ClickHouse audit rows this many days (0 = forever). When > 0, a table TTL (`ts + INTERVAL n DAY`) is applied at schema ensure on startup; returning to 0 does **not** remove an existing TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually |
-| `audit_arguments_mode` | `full` | `full` stores complete tool-call argument values in audit rows; `keys_hash` stores only argument keys plus their hash (applies to ClickHouse rows and the spool); approvals keep their arguments while pending/decided regardless |
+| `audit_retention_days` | `90` | Retain ClickHouse audit rows this many days (default 90; 0 = forever, a deliberate opt-out). When > 0, a table TTL (`ts + INTERVAL n DAY`) is applied at schema ensure on startup; returning to 0 does **not** remove an existing TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually |
+| `audit_arguments_mode` | `full` | `full` stores complete tool-call argument values in audit rows (the D7 default; values may include secrets/PII, now bounded by the 90-day `audit_retention_days` default); `keys_hash` stores only argument keys plus their hash (applies to ClickHouse rows and the spool); approvals keep their arguments while pending/decided regardless |
 | `environment` | `development` | `deployment.environment` resource attribute |
 | `otel_exporter_otlp_endpoint` | `""` | OTLP collector URL; empty disables trace export (spans are dropped, no console exporter) |
 | `otel_exporter_otlp_protocol` | `grpc` | `grpc` or `http` |

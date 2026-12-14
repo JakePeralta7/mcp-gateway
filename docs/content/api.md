@@ -163,8 +163,10 @@ Audit rows retain the **complete tool-call arguments** in `details.arguments`
 by default (`audit_arguments_mode=full`).
 They may contain secrets or personal data: restrict audit access to administrators,
 use least-privilege ClickHouse roles, set `audit_arguments_mode=keys_hash` to
-store only argument keys + hash, and/or `audit_retention_days` to expire rows
-with a ClickHouse TTL (see [Operations → Databases](operations/database.md)).
+store only argument keys + hash, and/or rely on `audit_retention_days`
+(default 90) to expire rows with a ClickHouse TTL — full arguments may
+include secrets/PII, now bounded by that 90-day retention (see
+[Operations → Databases](operations/database.md)).
 
 ## Cache and configuration
 

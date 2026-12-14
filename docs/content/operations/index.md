@@ -79,11 +79,14 @@ keeps serving reads, and spools writes until an operator fixes the type with
 drift is rechecked only when the schema is ensured at startup, so the
 latched state does not clear on its own.
 
-By default there is no TTL: audit rows are retained forever. Set
-`audit_retention_days` (> 0) to apply a ClickHouse TTL at startup; returning it
-to `0` does not remove an existing TTL (run `ALTER TABLE audit_logs REMOVE TTL`
-manually). `audit_arguments_mode=keys_hash` additionally reduces tool-call
-arguments in audit rows to keys + hash only.
+By default audit rows are retained 90 days (`audit_retention_days=90`),
+which applies a ClickHouse TTL (`ts + INTERVAL 90 DAY`) at startup. Setting
+`audit_retention_days` to `0` is a deliberate retain-forever opt-out and does
+not remove an existing TTL (run `ALTER TABLE audit_logs REMOVE TTL`
+manually). Existing deployments keep their persisted value until an operator
+sets 90 explicitly. `audit_arguments_mode=keys_hash` additionally reduces
+tool-call arguments in audit rows to keys + hash only; the default `full`
+mode (D7) stores complete arguments, bounded by the 90-day retention.
 
 ## Multi-replica deployments
 

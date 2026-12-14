@@ -416,10 +416,13 @@ remain raw ASGI so the MCP stream is untouched.
 Expose it only on an internal network or behind your reverse proxy's ACL; it
 carries counts and timings, never tool arguments or credentials. The admin
 audit log is different: by default (`audit_arguments_mode=full`) it deliberately
-stores full tool arguments, so restrict `/api/admin/audit*` to trusted operators
-and secure the ClickHouse store — or set `audit_arguments_mode=keys_hash` to
-store only argument keys plus their hash, and `audit_retention_days` to expire
-rows with a ClickHouse TTL.
+stores full tool arguments (which may include secrets or personal data), so
+restrict `/api/admin/audit*` to trusted operators and secure the ClickHouse
+store — or set `audit_arguments_mode=keys_hash` to store only argument keys
+plus their hash. The D7 tradeoff keeps `full` but bounds it: audit rows
+expire after 90 days by default (`audit_retention_days=90`); set
+`audit_retention_days=0` only as a deliberate retain-forever opt-out (note
+that returning to 0 does not remove an already-applied ClickHouse TTL).
 
 ## MCP containers
 

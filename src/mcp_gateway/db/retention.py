@@ -1,7 +1,7 @@
-"""Opt-in retention purges for Postgres tables that otherwise grow forever.
+"""Retention purges for Postgres tables that otherwise grow forever.
 
-Two sweeps, both default OFF (``retention_days <= 0`` is a no-op) so enabling
-them is an explicit operator decision:
+Two sweeps. Their settings defaults are both 90 days (D7);
+``retention_days <= 0`` is a no-op, so 0 is a deliberate operator opt-out:
 
 * ``purge_decided_approval_arguments`` — empties ``ToolApproval.arguments``
   (the JSONB is ``nullable=False``, so "purged" means ``{}``, not SQL NULL)

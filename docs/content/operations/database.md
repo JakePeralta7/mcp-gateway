@@ -140,17 +140,26 @@ Or use `pg_dump`/`pg_restore` with custom format for large databases.
 # clickhouse-backup (https://github.com/AlexAkulov/clickhouse-backup)
 ```
 
-Audit rows are retained forever by default (`audit_retention_days=0`). Setting
-`audit_retention_days` to a positive number applies a ClickHouse table TTL
-(`ts + INTERVAL n DAY`) at schema ensure on startup, so old monthly partitions
-expire automatically; setting it back to `0` does **not** remove an existing
-TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually. By default rows include
-the **complete tool-call arguments** (`audit_arguments_mode=full`); set it to
-`keys_hash` to store only argument keys plus their hash instead. Either way,
-treat ClickHouse as a sensitive store. Decided HITL approvals likewise purge
-their stored arguments after `approval_retention_days` (default off), and the
-audit spool directory/files are created owner-only (`0700`/`0600`) where the
-platform supports mode bits.
+Audit rows are retained **90 days by default** (`audit_retention_days=90`).
+A positive value applies a ClickHouse table TTL (`ts + INTERVAL n DAY`) at
+schema ensure on startup, so old monthly partitions expire automatically.
+Setting `audit_retention_days` to `0` is a deliberate retain-forever opt-out
+and does **not** remove an existing TTL — run
+`ALTER TABLE audit_logs REMOVE TTL` manually. By default rows include the
+**complete tool-call arguments** (`audit_arguments_mode=full`, decision D7);
+full arguments may include secrets or personal data, and the 90-day retention
+bounds that exposure — set `keys_hash` to store only argument keys plus their
+hash instead. Either way, treat ClickHouse as a sensitive store. Decided HITL
+approvals likewise purge their stored arguments after
+`approval_retention_days` (default 90; 0 keeps them indefinitely), MCP
+connection events are deleted after `connection_event_retention_days`
+(default 90), and the audit spool directory/files are created owner-only
+(`0700`/`0600`) where the platform supports mode bits.
+
+Adoption note: these are code defaults for fresh deployments. An existing
+deployment keeps its persisted settings values (including a persisted `0`
+from before this change) until an operator explicitly sets the new value in
+Settings — seeding never overwrites a stored row.
 
 ### Least-privilege ClickHouse roles
 
