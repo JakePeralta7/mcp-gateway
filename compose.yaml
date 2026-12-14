@@ -1,3 +1,5 @@
+name: mcp-gateway
+
 services:
   db:
     # Digest-pinned (supply-chain policy: docs/content/development/supply-chain.md).
