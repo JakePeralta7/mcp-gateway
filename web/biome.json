@@ -10,7 +10,8 @@
       "!**/icons",
       "!**/coverage",
       "!src/api/generated",
-      "!src/api/openapi.json"
+      "!src/api/openapi.json",
+      "!src/api/schema.d.ts"
     ]
   },
   "linter": {

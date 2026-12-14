@@ -4,11 +4,16 @@
  *
  * `src/api/openapi.json` and `src/api/generated/operations.json` are produced
  * by `uv run python scripts/export_openapi.py` (also checked by the backend
- * architecture gate). This script verifies those artifacts agree, that every
+ * architecture gate); `pnpm gen:api` regenerates `src/api/schema.d.ts`
+ * from `openapi.json` via the pinned generator in `web/gen-api/`. This
+ * script verifies those artifacts agree (schema.d.ts freshness included),
+ * that every
  * endpoint wrapper resolves to a real operation, and that all cache keys come
  * from the single `QUERY_KEYS` factory.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -295,12 +300,57 @@ for (const [id, reason] of Object.entries(backendOnly)) {
   }
 }
 
+// --- Generated types: schema.d.ts must be fresh against openapi.json ---
+const schemaPath = join(apiDir, "schema.d.ts");
+const normalizeNewlines = (text) => text.replace(/\r\n/g, "\n");
+if (!existsSync(schemaPath)) {
+  errors.push("src/api/schema.d.ts is missing; run pnpm gen:api");
+} else {
+  const genPackageJson = join(
+    webRoot,
+    "gen-api",
+    "node_modules",
+    "openapi-typescript",
+    "package.json",
+  );
+  if (!existsSync(genPackageJson)) {
+    errors.push(
+      "gen-api dependencies not installed; run pnpm install " +
+        "(schema.d.ts freshness cannot be checked)",
+    );
+  } else {
+    const binRel = JSON.parse(readFileSync(genPackageJson, "utf8")).bin?.["openapi-typescript"];
+    const cli = join(dirname(genPackageJson), binRel ?? "bin/cli.js");
+    const tmpDir = mkdtempSync(join(tmpdir(), "gateway-gen-api-"));
+    try {
+      const freshPath = join(tmpDir, "schema.d.ts");
+      const run = spawnSync(
+        process.execPath,
+        [cli, join(apiDir, "openapi.json"), "-o", freshPath],
+        { encoding: "utf8" },
+      );
+      if (run.status !== 0) {
+        errors.push(
+          "openapi-typescript failed while checking schema.d.ts freshness: " +
+            `${(run.stderr ?? "").trim()}`,
+        );
+      } else if (
+        normalizeNewlines(readFileSync(freshPath, "utf8")) !==
+        normalizeNewlines(readFileSync(schemaPath, "utf8"))
+      ) {
+        errors.push("src/api/schema.d.ts is stale vs openapi.json; rerun pnpm gen:api");
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}
 if (errors.length) {
   console.error("API surface check failed:");
   for (const error of errors) console.error(`  - ${error}`);
   process.exit(1);
 }
 console.log(
-  `API surface check passed (${operations.length} operations, ${wrappers.length} wrappers, ` +
+  `API surface check passed (${operations.length} operations, ${wrappers.length} wrappers, schema.d.ts current, ` +
     `${Object.keys(backendOnly).length} backend-only).`,
 );

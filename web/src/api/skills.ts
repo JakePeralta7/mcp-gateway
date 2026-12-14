@@ -1,82 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "./client";
 import { QUERY_KEYS } from "./query-keys";
+import type {
+  SkillCatalogEntryIn,
+  SkillCatalogEntryOut,
+  SkillCatalogListOut,
+  SkillCatalogMutationOut,
+  SkillCatalogReloadOut,
+} from "./types";
 
-/** A file advertised in an HTTP skill catalog (manifest is served separately). */
-export interface SkillFileOut {
-  path: string;
-  content: string;
-  digest: string;
-  size: number;
-}
-
-/** Writable file row. GET-only digest/size are ignored by the API. */
-export interface SkillFileIn {
-  path: string;
-  content: string;
-}
-
-export interface SkillCatalogEntryOut {
-  id: number;
-  workspace_id: number;
-  is_global: boolean;
-  name: string;
-  description: string;
-  manifest: string;
-  files: SkillFileOut[];
-  enabled: boolean;
-  token_hint: string;
-  version: string;
-  revision: number;
-  updated_at: string | null;
-  updated_by: string | null;
-  catalog_url_masked: string;
-}
-
-/** Writable fields. GET-only metadata is accepted and ignored on PUT. */
-export interface SkillCatalogEntryIn {
-  workspace_id: number;
-  is_global: boolean;
-  name: string;
-  description: string;
-  manifest: string;
-  files: SkillFileIn[];
-  enabled: boolean;
-}
-
-export interface SkillCatalogOut {
-  workspace_id: number | null;
-  entry_id: number;
-  token_hint: string;
-  catalog_url_masked: string;
-  skill_count: number;
-  enabled_skill_count: number;
-}
-
-export interface SkillCatalogListOut {
-  revision: number;
-  entries: SkillCatalogEntryOut[];
-  catalogs: SkillCatalogOut[];
-}
-
-/**
- * Create/rotate responses include the full token and URL; updates deliberately
- * do not, so they may be null.
- */
-export interface SkillCatalogMutationOut {
-  id: number;
-  name: string;
-  version: string;
-  revision: number;
-  workspace_id: number;
-  is_global: boolean;
-  catalog_token: string | null;
-  catalog_url: string | null;
-}
-
-export interface SkillCatalogReloadOut {
-  revision: number;
-}
+// Wire shapes are generated aliases (see ./types); re-exported here so the
+// historical `../../api/skills` import sites keep working unchanged.
+export type {
+  SkillCatalogEntryIn,
+  SkillCatalogEntryOut,
+  SkillCatalogListOut,
+  SkillCatalogMutationOut,
+  SkillCatalogOut,
+  SkillCatalogReloadOut,
+  SkillFileIn,
+  SkillFileOut,
+} from "./types";
 
 interface RevisionedArgs {
   expectedRevision: number;
