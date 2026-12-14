@@ -37,7 +37,12 @@ from mcp_gateway.db import session as db_session
 from mcp_gateway.db.models import Mcp, McpConnectionEvent
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.mcps import leases
-from mcp_gateway.mcps.ca_bundle import CONTAINER_CA_DIR, CONTAINER_CA_PATH, ca_env_vars
+from mcp_gateway.mcps.ca_bundle import (
+    CONTAINER_CA_DIR,
+    CONTAINER_CA_PATH,
+    ca_env_vars,
+    default_bundle_path,
+)
 from mcp_gateway.mcps.catalog import McpCatalogEntry, entry_config, get_catalog
 from mcp_gateway.mcps.connection import (
     HttpMcpConnection,
@@ -577,7 +582,15 @@ class McpManager:
         No-op when no bundle is configured (or the file is gone). Trust env
         vars are only applied for keys the catalog/user did not set explicitly.
         """
+        # Fall back to the settings-derived bundle path in volume mode: some
+        # manager instances never had set_ca_bundle_path() called (e.g. the
+        # MCP app's own manager), and their launches would silently miss CA
+        # trust injection while later reconnects on the primary manager work.
+        # Scoped to volume mode so an unconfigured deployment never injects a
+        # stray temp-dir bundle.
         path = self.ca_bundle_path
+        if not path and settings.ca_bundle_volume:
+            path = str(default_bundle_path())
         if not path or not Path(path).is_file():
             return cfg
         updates: dict[str, Any] = {}
@@ -601,6 +614,7 @@ class McpManager:
             updates["env"] = env
         if not updates:
             return cfg
+        logger.debug("Injecting CA trust bundle %s into %s", path, cfg.image_ref())
         return cfg.model_copy(update=updates)
 
     def _launch_config(

@@ -105,6 +105,32 @@ def test_volume_mode_injects_named_volume(tmp_path: Path, monkeypatch: pytest.Mo
     assert f"type=volume,source=mcp-gateway-ca,target={CONTAINER_CA_DIR},readonly" in mount_opts
 
 
+def test_launch_config_falls_back_to_default_bundle_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manager whose set_ca_bundle_path was never called (boot-launch race
+    on secondary manager instances) still injects trust in volume mode via
+    the settings-derived default bundle path when the file exists."""
+    bundle = tmp_path / "ca-bundle.pem"
+    bundle.write_text(PEM)
+    monkeypatch.setattr(settings, "ca_bundle_volume", "mcp-gateway-ca")
+    monkeypatch.setattr(settings, "ca_bundle_path", None)
+    monkeypatch.setattr(
+        "mcp_gateway.mcps.manager.default_bundle_path", lambda: bundle
+    )
+    manager = McpManager(runtime=DockerContainerRuntime())
+    assert manager.ca_bundle_path is None
+
+    cfg = manager._launch_config(_mcp())
+
+    assert cfg.mounts == []
+    assert [(v.name, v.container, v.ro) for v in cfg.volumes] == [
+        ("mcp-gateway-ca", CONTAINER_CA_DIR, True)
+    ]
+    for key, value in ca_env_vars().items():
+        assert cfg.env[key] == value
+
+
 def test_default_bundle_path_precedence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
