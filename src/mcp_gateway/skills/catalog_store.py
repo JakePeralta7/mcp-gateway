@@ -40,11 +40,10 @@ from mcp_gateway.skills.catalog import (
 
 logger = logging.getLogger(__name__)
 
+
 class SkillCatalogRevisionConflict(RuntimeError):
     def __init__(self, expected: int, actual: int) -> None:
-        super().__init__(
-            f"skill catalog revision conflict: expected {expected}, current {actual}"
-        )
+        super().__init__(f"skill catalog revision conflict: expected {expected}, current {actual}")
         self.expected = expected
         self.actual = actual
 
@@ -106,18 +105,12 @@ def entry_from_validated(validated: ValidatedSkill, *, token: str, **metadata: A
     )
 
 
-def _visible_skills(
-    entries: Iterable[HostedSkill], workspace_id: int | None
-) -> list[HostedSkill]:
+def _visible_skills(entries: Iterable[HostedSkill], workspace_id: int | None) -> list[HostedSkill]:
     """Return skills served by one catalog scope, sorted by name."""
     if workspace_id is None:
         items = [item for item in entries if item.is_global]
     else:
-        items = [
-            item
-            for item in entries
-            if item.is_global or item.workspace_id == workspace_id
-        ]
+        items = [item for item in entries if item.is_global or item.workspace_id == workspace_id]
     return sorted(items, key=lambda item: item.name)
 
 
@@ -192,15 +185,20 @@ class SkillCatalogStore:
             raise RuntimeError("SkillCatalogStore has no session factory")
 
         async with self._lock_for_current_loop():
+
             async def _load_snapshot(db: AsyncSession) -> dict[int, HostedSkill]:
                 by_id: dict[int, HostedSkill] = {}
                 rows = (
-                    await db.execute(
-                        select(SkillCatalogEntryRow).where(
-                            SkillCatalogEntryRow.deleted.is_(False)
+                    (
+                        await db.execute(
+                            select(SkillCatalogEntryRow).where(
+                                SkillCatalogEntryRow.deleted.is_(False)
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
                 files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
                 for file_row in file_rows:
@@ -469,12 +467,16 @@ class SkillCatalogStore:
                 old_token = row.catalog_token
                 new_token = await _new_token(db)
                 affected = (
-                    await db.execute(
-                        select(SkillCatalogEntryRow).where(
-                            SkillCatalogEntryRow.catalog_token == old_token
+                    (
+                        await db.execute(
+                            select(SkillCatalogEntryRow).where(
+                                SkillCatalogEntryRow.catalog_token == old_token
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for catalog_row in affected:
                     catalog_row.catalog_token = new_token
                     catalog_row.revision = current + 1
@@ -534,8 +536,8 @@ async def _scope_token(db: AsyncSession, workspace_id: int, *, is_global: bool) 
             SkillCatalogEntryRow.workspace_id == workspace_id,
         )
     existing = (
-        await db.execute(query.order_by(SkillCatalogEntryRow.id).limit(1))
-    ).scalars().first()
+        (await db.execute(query.order_by(SkillCatalogEntryRow.id).limit(1))).scalars().first()
+    )
     return existing if existing is not None else await _new_token(db)
 
 
@@ -574,9 +576,7 @@ async def _new_token(db: AsyncSession) -> str:
         token = secrets.token_urlsafe(24)
         existing = (
             await db.execute(
-                select(SkillCatalogEntryRow.id).where(
-                    SkillCatalogEntryRow.catalog_token == token
-                )
+                select(SkillCatalogEntryRow.id).where(SkillCatalogEntryRow.catalog_token == token)
             )
         ).scalar_one_or_none()
         if existing is None:
@@ -584,9 +584,7 @@ async def _new_token(db: AsyncSession) -> str:
     raise SkillCatalogError("could not allocate a unique skill catalog token")
 
 
-async def reload_on_skill_catalog_notification(
-    store: SkillCatalogStore, revision: int
-) -> None:
+async def reload_on_skill_catalog_notification(store: SkillCatalogStore, revision: int) -> None:
     """Reload the skill snapshot when a NOTIFY arrives with a newer revision."""
     await reload_on_revision_notification(
         store,
@@ -597,5 +595,6 @@ async def reload_on_skill_catalog_notification(
         warning_label="Skill catalog",
         log=logger,
     )
+
 
 skill_catalog_store = SkillCatalogStore()

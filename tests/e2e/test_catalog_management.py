@@ -164,7 +164,9 @@ async def test_builtin_catalog_reads_db_rows_not_snapshot(client: TestClient) ->
     assert db_session.session_factory is not None
     async with db_session.session_factory() as db:
         row = (
-            await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read"))
+            await db.execute(
+                select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read")
+            )
         ).scalar_one()
         row.name = "Db Row Name"
         await db.commit()
@@ -182,7 +184,9 @@ async def test_builtin_catalog_reads_db_rows_not_snapshot(client: TestClient) ->
     # A tombstoned row disappears from both builtin reads (404 on single GET).
     async with db_session.session_factory() as db:
         row = (
-            await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read"))
+            await db.execute(
+                select(McpCatalogEntry).where(McpCatalogEntry.key == "builtin-db-read")
+            )
         ).scalar_one()
         row.deleted = True
         await db.commit()
@@ -259,9 +263,7 @@ def test_catalog_rejects_disallowed_network(client: TestClient) -> None:
 
     ok = _entry("gateway-net-ok")
     ok["network"] = settings.mcp_gateway_network
-    created = client.post(
-        "/api/admin/mcp-catalog", json=ok, params={"expected_revision": revision}
-    )
+    created = client.post("/api/admin/mcp-catalog", json=ok, params={"expected_revision": revision})
     assert created.status_code == 201, created.text
     deleted = client.delete(
         "/api/admin/mcp-catalog/gateway-net-ok",
@@ -369,9 +371,7 @@ async def test_catalog_reload_retries_when_bumped_mid_read(client: TestClient) -
         async with real_factory() as db:
             async with db.begin():
                 row = (
-                    await db.execute(
-                        select(McpCatalogEntry).where(McpCatalogEntry.key == key)
-                    )
+                    await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == key))
                 ).scalar_one()
                 row.name = bumped_name
                 row.revision = baseline + 1

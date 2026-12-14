@@ -34,7 +34,7 @@ class TraceIDFilter(logging.Filter):
     """Stamp log records with the current request's trace id."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        setattr(record, "trace_id", trace_id_var.get() or "")
+        record.trace_id = trace_id_var.get() or ""
         return True
 
 

@@ -141,9 +141,7 @@ def apply_middlewares(
         middleware_class = resolve_middleware_class(spec.class_path)
         if spec.name == "rate_limit":
             for config in rate_limit_configs():
-                app.add_middleware(
-                    cast(Any, middleware_class), db_factory=db_factory, **config
-                )
+                app.add_middleware(cast(Any, middleware_class), db_factory=db_factory, **config)
             continue
         app.add_middleware(cast(Any, middleware_class), **kwargs_by_name.get(spec.name, {}))
 

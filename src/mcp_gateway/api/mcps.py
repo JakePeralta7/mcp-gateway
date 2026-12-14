@@ -117,9 +117,7 @@ def _snapshot(cfg) -> dict:
     """
     update: dict[str, object] = {"env": {k: "" for k in cfg.env}}
     if cfg.http is not None:
-        update["http"] = cfg.http.model_copy(
-            update={"headers": {k: "" for k in cfg.http.headers}}
-        )
+        update["http"] = cfg.http.model_copy(update={"headers": {k: "" for k in cfg.http.headers}})
     safe = cfg.model_copy(update=update)
     return safe.model_dump()
 
@@ -189,9 +187,7 @@ async def create_mcp(
         raise HTTPException(status_code=404, detail="workspace not found")
     if body.clear_secrets:
         # There is nothing to clear yet; ignoring it would hide a client bug.
-        raise HTTPException(
-            status_code=400, detail="clear_secrets is only meaningful on update"
-        )
+        raise HTTPException(status_code=400, detail="clear_secrets is only meaningful on update")
 
     existing = (
         await db.execute(

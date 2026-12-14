@@ -75,7 +75,7 @@ def legacy_env_seed_values(
             continue
         try:
             values[key] = spec.validate(raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             logger.warning("Ignoring invalid legacy %s value during config seed", name)
     return values, encrypted
 
@@ -168,9 +168,7 @@ class ConfigStore:
 
     def validate_current(self) -> None:
         """Validate the desired DB snapshot with the shared cross-field rules."""
-        candidate = {
-            key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
-        }
+        candidate = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
         candidate.update(self._values)
         try:
             validate_config_snapshot(candidate)
@@ -239,6 +237,7 @@ class ConfigStore:
         if factory is None:
             raise RuntimeError("ConfigStore has no session factory")
         async with self._lock_for_current_loop():
+
             async def _load_snapshot(
                 db: AsyncSession,
             ) -> tuple[dict[str, Any], dict[str, str], list[str], list[str]]:
@@ -274,32 +273,25 @@ class ConfigStore:
             # A revision is only meaningful when it describes the rows just
             # read; the shared helper re-reads until before/after match (see
             # ``db.revisioned.load_revisioned_snapshot``).
-            (values, secret_values, decrypt_failed, validation_errors), revision = (
-                await load_revisioned_snapshot(
-                    factory,
-                    CONFIG_RESOURCE,
-                    _load_snapshot,
-                    changed_error=lambda: ConfigError(
-                        "config changed repeatedly while reloading"
-                    ),
-                    label="Config",
-                    log=logger,
-                )
+            (
+                (values, secret_values, decrypt_failed, validation_errors),
+                revision,
+            ) = await load_revisioned_snapshot(
+                factory,
+                CONFIG_RESOURCE,
+                _load_snapshot,
+                changed_error=lambda: ConfigError("config changed repeatedly while reloading"),
+                label="Config",
+                log=logger,
             )
 
             if decrypt_failed:
-                raise ConfigError(
-                    "cannot decrypt stored secret(s): " + ", ".join(decrypt_failed)
-                )
+                raise ConfigError("cannot decrypt stored secret(s): " + ", ".join(decrypt_failed))
 
             if validation_errors:
-                raise ConfigError(
-                    "invalid stored config value(s): " + "; ".join(validation_errors)
-                )
+                raise ConfigError("invalid stored config value(s): " + "; ".join(validation_errors))
 
-            candidate = {
-                key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
-            }
+            candidate = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
             candidate.update(values)
             try:
                 validate_config_snapshot(candidate)
@@ -449,9 +441,7 @@ class ConfigStore:
                 except (ValueError, TypeError) as exc:
                     raise ConfigError(str(exc)) from exc
 
-        candidate = {
-            key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret
-        }
+        candidate = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
         candidate.update(self._values)
         candidate.update({k: v for k, v in validated.items() if k not in SECRET_KEYS})
         try:

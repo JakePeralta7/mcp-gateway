@@ -125,7 +125,7 @@ class ApprovalNotifier:
             self._listener_task.cancel()
             try:
                 await self._listener_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutting down
+            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
                 pass
             self._listener_task = None
         driver = self._raw_driver
@@ -220,7 +220,7 @@ class ApprovalNotifier:
         """Asyncpg listener callback (runs on the listener connection)."""
         try:
             approval_id = int(payload)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             logger.warning("Ignoring malformed approval notification %r", payload)
             return
         loop = self._loop

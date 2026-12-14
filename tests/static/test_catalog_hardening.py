@@ -43,9 +43,7 @@ def test_catalog_allows_unset_and_none_network(network: str | None) -> None:
 
 
 def test_catalog_allows_configured_gateway_network() -> None:
-    model = CatalogEntryModel.model_validate(
-        _payload(network=settings.mcp_gateway_network)
-    )
+    model = CatalogEntryModel.model_validate(_payload(network=settings.mcp_gateway_network))
     assert model.network == settings.mcp_gateway_network
 
 
@@ -86,17 +84,11 @@ def test_admin_api_schema_rejects_disallowed_network(network: str) -> None:
 
 def test_shipped_yaml_with_host_network_is_skipped(tmp_path: Path) -> None:
     (tmp_path / "badnet.yaml").write_text(
-        "key: badnet\n"
-        "name: Bad Net\n"
-        "image: example/bad:latest\n"
-        "network: host\n",
+        "key: badnet\nname: Bad Net\nimage: example/bad:latest\nnetwork: host\n",
         encoding="utf-8",
     )
     (tmp_path / "goodnet.yaml").write_text(
-        "key: goodnet\n"
-        "name: Good Net\n"
-        "image: example/good:latest\n"
-        "network: none\n",
+        "key: goodnet\nname: Good Net\nimage: example/good:latest\nnetwork: none\n",
         encoding="utf-8",
     )
     catalog = load_catalog(tmp_path)
@@ -278,9 +270,7 @@ def test_container_mount_accepts_absolute_paths() -> None:
     # spaces (e.g. the CA bundle under %TEMP%).
     spaced = ContainerMount(host="/host path/with space/ca.pem", container="/data")
     assert spaced.host == "/host path/with space/ca.pem"
-    win_spaced = ContainerMount(
-        host=r"C:\Users\First Last\ca-bundle.pem", container="/etc/ca.pem"
-    )
+    win_spaced = ContainerMount(host=r"C:\Users\First Last\ca-bundle.pem", container="/etc/ca.pem")
     assert win_spaced.host == r"C:\Users\First Last\ca-bundle.pem"
 
 

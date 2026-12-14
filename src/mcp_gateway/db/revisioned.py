@@ -17,7 +17,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -41,10 +41,7 @@ class RevisionedResourceSpec:
     @property
     def revision_sql(self) -> str:
         """Revision query used by the LISTEN fallback poller."""
-        return (
-            f"SELECT revision FROM {self.state_model.__tablename__} "
-            f"WHERE id = {self.state_id}"
-        )
+        return f"SELECT revision FROM {self.state_model.__tablename__} WHERE id = {self.state_id}"
 
 
 REVISIONED_RESOURCES: dict[str, RevisionedResourceSpec] = {
@@ -75,9 +72,7 @@ async def lock_revision(
     state_model: Any = spec.state_model
     state = (
         await db.execute(
-            select(state_model)
-            .where(state_model.id == spec.state_id)
-            .with_for_update()
+            select(state_model).where(state_model.id == spec.state_id).with_for_update()
         )
     ).scalar_one_or_none()
     if state is None:
@@ -90,9 +85,7 @@ async def lock_revision(
     return current
 
 
-async def bump_revision(
-    db: AsyncSession, spec: RevisionedResourceSpec, current: int
-) -> int:
+async def bump_revision(db: AsyncSession, spec: RevisionedResourceSpec, current: int) -> int:
     """Advance the singleton revision and emit its NOTIFY payload."""
     state: Any = await db.get(spec.state_model, spec.state_id)
     if state is None:
@@ -103,9 +96,6 @@ async def bump_revision(
         {"channel": spec.channel, "payload": str(current + 1)},
     )
     return current + 1
-
-
-T = TypeVar("T")
 
 
 class RevisionedStore(Protocol):
@@ -125,7 +115,7 @@ async def _read_revision(db: AsyncSession, spec: RevisionedResourceSpec) -> int:
     return int(revision or 0)
 
 
-async def load_revisioned_snapshot(
+async def load_revisioned_snapshot[T](
     factory: async_sessionmaker[AsyncSession],
     spec: RevisionedResourceSpec,
     load_rows: Callable[[AsyncSession], Awaitable[T]],
@@ -185,7 +175,9 @@ async def reload_on_revision_notification(
         try:
             await store.reload()
         except error_type:
-            log.exception("Ignoring invalid %s notification at revision %d", ignoring_label, revision)
+            log.exception(
+                "Ignoring invalid %s notification at revision %d", ignoring_label, revision
+            )
             return
         # A reload that started before this notification committed may finish
         # with an older snapshot. Never treat that as proof we saw ``revision``.

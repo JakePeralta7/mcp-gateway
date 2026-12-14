@@ -9,9 +9,8 @@ notifier dispatch coalescing are exercised with stubs.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 import pytest

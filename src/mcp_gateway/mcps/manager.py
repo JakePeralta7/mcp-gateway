@@ -260,9 +260,7 @@ class McpManager:
 
     # -- reconciliation ---------------------------------------------------
 
-    async def reconcile(
-        self, mcps: list[Mcp], *, owned_ids: set[int] | None = None
-    ) -> None:
+    async def reconcile(self, mcps: list[Mcp], *, owned_ids: set[int] | None = None) -> None:
         """Diff desired DB state against running handles.
 
         ``owned_ids`` limits actions to MCPs leased by this replica. Handles for
@@ -431,7 +429,7 @@ class McpManager:
             self._tick_task.cancel()
             try:
                 await self._tick_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not fail here
+            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutdown must not fail here
                 pass
         from mcp_gateway.db.session import session_factory
 
@@ -440,9 +438,7 @@ class McpManager:
         owned: set[int] = set()
         if session_factory is not None:
             try:
-                owned = await leases.owned_now(
-                    session_factory, list(self._handles), REPLICA_ID
-                )
+                owned = await leases.owned_now(session_factory, list(self._handles), REPLICA_ID)
             except Exception:  # noqa: BLE001 - shutdown lease release is best-effort
                 logger.warning("Could not confirm MCP runtime leases on shutdown", exc_info=True)
 
@@ -477,7 +473,7 @@ class McpManager:
             handle._task.cancel()
             try:
                 await handle._task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not fail here
+            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutdown must not fail here
                 pass
             handle._task = None
 
@@ -566,9 +562,7 @@ class McpManager:
         if persistent and volume_name:
             try:
                 await self.runtime.remove_volume(volume_name)
-                logger.info(
-                    "Dropped persistent volume %s for deleted MCP %s", volume_name, mcp.id
-                )
+                logger.info("Dropped persistent volume %s for deleted MCP %s", volume_name, mcp.id)
             except Exception:  # noqa: BLE001  (best-effort cleanup)
                 logger.debug("Volume cleanup skipped for %s", volume_name)
 
@@ -781,9 +775,7 @@ class McpManager:
                 # downstream process dies, so without this a crashed MCP would
                 # hang in "connected" forever.
                 stop_task = asyncio.create_task(handle._stop.wait())
-                watch_task = asyncio.create_task(
-                    self._watch_connection(handle, handle.session)
-                )
+                watch_task = asyncio.create_task(self._watch_connection(handle, handle.session))
                 try:
                     await asyncio.wait(
                         {stop_task, watch_task},
@@ -971,9 +963,7 @@ class McpManager:
         added = sorted(set(current) - set(previous))
         removed = sorted(set(previous) - set(current))
         changed = sorted(
-            name
-            for name in current
-            if name in previous and current[name] != previous[name]
+            name for name in current if name in previous and current[name] != previous[name]
         )
         if not (added or removed or changed):
             return
@@ -1009,9 +999,7 @@ class McpManager:
         self, handle: McpHandle, *, operation: str, code: str, message: str
     ) -> None:
         """Record a tripwire event; never let the write fail the connect."""
-        diagnostic = McpDiagnostic(
-            code=code, message=message, phase="list_tools", status="error"
-        )
+        diagnostic = McpDiagnostic(code=code, message=message, phase="list_tools", status="error")
         try:
             await self._record_event(
                 mcp_id=handle.mcp.id,
@@ -1155,11 +1143,7 @@ class McpManager:
         routed to a non-owner. Before the first tick (ownership unknown)
         handles are served as before.
         """
-        return [
-            h
-            for mid, h in self._handles.items()
-            if h.connected and self._is_owned(mid)
-        ]
+        return [h for mid, h in self._handles.items() if h.connected and self._is_owned(mid)]
 
     def handle_by_namespace(self, ws_slug: str, mcp_slug_: str) -> McpHandle | None:
         for handle in self._handles.values():
@@ -1249,9 +1233,7 @@ class McpManager:
                     mcp_name=mcp.name,
                     tools=result.tools,
                 )
-                diagnostic = replace(
-                    result.diagnostic, message="MCP test connected successfully."
-                )
+                diagnostic = replace(result.diagnostic, message="MCP test connected successfully.")
         except McpConnectionFailed as exc:
             diagnostic = exc.diagnostic
         except (ImageNotAvailable, ImagePullFailed) as exc:

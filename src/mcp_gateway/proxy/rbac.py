@@ -50,7 +50,7 @@ async def _get_grant_cache_ttl(db: AsyncSession | None = None) -> float:
 
     try:
         return float(ConfigStore.instance().get("rbac_cache_ttl", _DEFAULT_GRANT_CACHE_TTL))
-    except (RuntimeError, TypeError, ValueError):
+    except RuntimeError, TypeError, ValueError:
         return _DEFAULT_GRANT_CACHE_TTL
 
 
@@ -217,9 +217,7 @@ class GrantCache:
 _default_grant_cache = GrantCache()
 
 
-async def resolve_grant(
-    db: AsyncSession, agent: Agent, cache: GrantCache | None = None
-) -> Grant:
+async def resolve_grant(db: AsyncSession, agent: Agent, cache: GrantCache | None = None) -> Grant:
     cache = cache if cache is not None else _default_grant_cache
     # Check cache first
     cached_grant = await cache.get(agent.id)
@@ -385,7 +383,7 @@ class GrantCacheNotifier:
         """
         try:
             value = float(ttl)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return _DEFAULT_GRANT_CACHE_TTL
         if value <= 0:
             return _DEFAULT_GRANT_CACHE_TTL
@@ -442,7 +440,7 @@ class GrantCacheNotifier:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutting down
+            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
                 pass
         self._listen_task = None
         self._poll_task = None

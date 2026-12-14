@@ -103,9 +103,7 @@ def _patch_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mcp_gateway.mcps.connection.streamable_http_client", _fake_streams)
 
 
-@pytest.mark.parametrize(
-    "readiness_fails", [False, True], ids=["success", "readiness-fails"]
-)
+@pytest.mark.parametrize("readiness_fails", [False, True], ids=["success", "readiness-fails"])
 def test_http_container_removed_on_exit(
     monkeypatch: pytest.MonkeyPatch, readiness_fails: bool
 ) -> None:
@@ -615,4 +613,3 @@ def test_connected_handles_are_gated_on_lease_ownership() -> None:
     assert manager._handles[mcp.id] is handle
     assert handle.connected
     assert manager.connected_handles() == []
-

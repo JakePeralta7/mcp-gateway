@@ -77,9 +77,7 @@ class CatalogDuplicateError(CatalogKeyError):
 class CatalogInUseError(CatalogKeyError):
     def __init__(self, blockers: list[str]) -> None:
         names = ", ".join(blockers)
-        super().__init__(
-            f"catalog entry is used by MCP(s): {names} and cannot be deleted"
-        )
+        super().__init__(f"catalog entry is used by MCP(s): {names} and cannot be deleted")
         self.blockers = blockers
 
 
@@ -227,20 +225,23 @@ class CatalogStore:
         if factory is None:
             raise RuntimeError("CatalogStore has no session factory")
         async with self._lock_for_current_loop():
+
             async def _load_snapshot(db: AsyncSession) -> dict[str, McpCatalogEntry]:
                 entries: dict[str, McpCatalogEntry] = {}
                 rows = (
-                    await db.execute(
-                        select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
+                    (
+                        await db.execute(
+                            select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for row in rows:
                     try:
                         entries[row.key] = entry_from_row(row)
                     except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                        logger.warning(
-                            "Ignoring invalid catalog row %s", row.key, exc_info=True
-                        )
+                        logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
                 return entries
 
             # A revision is only meaningful when it describes the rows just
@@ -250,9 +251,7 @@ class CatalogStore:
                 factory,
                 CATALOG_RESOURCE,
                 _load_snapshot,
-                changed_error=lambda: CatalogError(
-                    "catalog changed repeatedly while reloading"
-                ),
+                changed_error=lambda: CatalogError("catalog changed repeatedly while reloading"),
                 label="MCP catalog",
                 log=logger,
             )
@@ -275,9 +274,7 @@ class CatalogStore:
                     continue
                 db.add(
                     CatalogEntryRow(
-                        **_row_values(
-                            entry, revision=1, source="builtin", actor="bootstrap"
-                        )
+                        **_row_values(entry, revision=1, source="builtin", actor="bootstrap")
                     )
                 )
                 added += 1
@@ -315,9 +312,7 @@ class CatalogStore:
                 row = await _row_by_key(db, entry.key)
                 if row is not None and not row.deleted:
                     raise CatalogDuplicateError(f"catalog entry {entry.key!r} already exists")
-                values = _row_values(
-                    entry, revision=current + 1, source="custom", actor=actor
-                )
+                values = _row_values(entry, revision=current + 1, source="custom", actor=actor)
                 if row is None:
                     db.add(CatalogEntryRow(**values))
                 else:
@@ -397,13 +392,17 @@ class CatalogStore:
                 if row is None or row.deleted:
                     raise CatalogNotFoundError(f"catalog entry {key!r} not found")
                 blockers = (
-                    await db.execute(
-                        select(Mcp.name)
-                        .where(Mcp.catalog_key == key)
-                        .order_by(Mcp.name)
-                        .limit(20)
+                    (
+                        await db.execute(
+                            select(Mcp.name)
+                            .where(Mcp.catalog_key == key)
+                            .order_by(Mcp.name)
+                            .limit(20)
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 if blockers:
                     raise CatalogInUseError(list(blockers))
                 row.deleted = True
@@ -450,5 +449,6 @@ async def reload_on_catalog_notification(store: CatalogStore, revision: int) -> 
         warning_label="Catalog",
         log=logger,
     )
+
 
 catalog_store = CatalogStore()
