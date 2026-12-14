@@ -8,10 +8,10 @@ to mark setup complete after required settings have been saved in the DB.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.schemas.setup import CompleteSetupIn, CompleteSetupOut, SetupStatusOut
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config_store import (
     ConfigError,
@@ -25,17 +25,10 @@ from mcp_gateway.proxy.audit import details, record_audit
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
 
-class SetupStatusOut(BaseModel):
-    needs_admin: bool
-    setup_completed: bool
 
 
-class CompleteSetupIn(BaseModel):
-    expected_revision: int
 
 
-class CompleteSetupOut(BaseModel):
-    revision: int
 
 
 def _store() -> ConfigStore:

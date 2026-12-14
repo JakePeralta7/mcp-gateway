@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime
-from typing import Any, TypedDict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
 
+from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest
 from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
 from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 from mcp_gateway.auth.dependencies import require_admin
@@ -21,12 +21,6 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 
-class AuditListResult(TypedDict):
-    """Result of :func:`query_audit` (total count, page rows, status tallies)."""
-
-    total: int
-    items: list[dict[str, Any]]
-    status_counts: dict[str, int]
 
 
 async def query_audit(
@@ -212,7 +206,6 @@ async def list_audit(
 # Query API v2: read-only SQL over the audit_logs table
 # ---------------------------------------------------------------------------
 
-_MAX_QUERY_LENGTH = 20_000
 _MAX_QUERY_ROWS = 1000
 _IDENT = r"(?:[A-Za-z_][\w]*|\"[^\"]*\"|`[^`]*`)"
 _TABLE_REF = re.compile(
@@ -241,8 +234,6 @@ _FORBIDDEN_FUNCTIONS = re.compile(
 )
 
 
-class AuditQueryRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=_MAX_QUERY_LENGTH)
 
 
 def _without_string_literals(query: str) -> str:

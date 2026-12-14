@@ -6,10 +6,10 @@ import hashlib
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.schemas.trusted_cas import TrustedCADetailOut, TrustedCAIn, TrustedCAOut
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import TrustedCA
@@ -43,20 +43,10 @@ _PEM_RE = re.compile(
 )
 
 
-class TrustedCAIn(BaseModel):
-    name: str
-    content: str
 
 
-class TrustedCAOut(BaseModel):
-    id: int
-    name: str
-    fingerprint: str
-    created_at: str
 
 
-class TrustedCADetailOut(TrustedCAOut):
-    content: str
 
 
 def _fingerprint(pem: str) -> str:

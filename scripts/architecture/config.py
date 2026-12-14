@@ -150,11 +150,11 @@ def check_config(root: Path | None = None) -> list[str]:
         if section not in visible_sections:
             violations.append(f"SECTION_ORDER entry {section!r} has no visible specs")
 
-    config_api = root / "api" / "config.py"
+    config_api = root / "api" / "schemas" / "config.py"
     api_tree = ast.parse(config_api.read_text(encoding="utf-8"), filename=str(config_api))
     entry = _class_def(api_tree, "ConfigEntryOut")
     if entry is None:
-        violations.append("api/config.py has no ConfigEntryOut model")
+        violations.append("api/schemas/config.py has no ConfigEntryOut model")
     else:
         present = {
             node.target.id

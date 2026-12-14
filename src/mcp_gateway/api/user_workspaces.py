@@ -8,11 +8,15 @@ roles without needing a superadmin. Access is gated by workspace role via
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.groups import GroupOut
+from mcp_gateway.api.schemas.user_workspaces import (
+    InvitableUserOut,
+    ShareGroupIn,
+    TransferOwnershipBody,
+)
 from mcp_gateway.api.schemas.workspaces import (
     WorkspaceIn,
     WorkspaceMemberIn,
@@ -129,13 +133,6 @@ async def get_my_workspace(
     return WorkspaceOut.model_validate(ws)
 
 
-class InvitableUserOut(BaseModel):
-    """A user that a workspace owner/admin can invite."""
-
-    id: int
-    username: str
-    display_name: str | None = None
-    email: str | None = None
 
 
 @router.get("/{workspace_id}/invitable-users", response_model=list[InvitableUserOut])
@@ -255,9 +252,6 @@ async def remove_workspace_member(
 # --- Workspace ↔ Group sharing ---
 
 
-class ShareGroupIn(BaseModel):
-    group_id: int
-    role: str = Field(default="member", pattern="^(owner|admin|member)$")
 
 
 @router.get("/{workspace_id}/groups", response_model=list[GroupOut])
@@ -339,8 +333,6 @@ async def unshare_workspace_group(
 # --- Ownership transfer ---
 
 
-class TransferOwnershipBody(BaseModel):
-    new_owner_id: int
 
 
 @router.post("/{workspace_id}/transfer", status_code=204)

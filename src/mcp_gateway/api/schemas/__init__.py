@@ -10,11 +10,22 @@ from mcp_gateway.api.schemas.agents import (
     AgentOut,
     AgentPermissionPreview,
 )
+from mcp_gateway.api.schemas.approvals import ApproveRequest, RejectRequest
+from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest
 from mcp_gateway.api.schemas.auth import (
     AdminUserOut,
     BootstrapIn,
     BootstrapStatusOut,
     LoginIn,
+)
+from mcp_gateway.api.schemas.config import (
+    ConfigEntryOut,
+    ConfigListOut,
+    ConfigUpdateIn,
+    ConfigUpdateOut,
+    ConfigVisibility,
+    ReloadOut,
+    SecretUpdateIn,
 )
 from mcp_gateway.api.schemas.mcps import (
     McpCatalogEntryOut,
@@ -34,10 +45,22 @@ from mcp_gateway.api.schemas.policies import (
     PolicyPermissionIn,
     PolicyPermissionOut,
 )
+from mcp_gateway.api.schemas.settings import SettingIn, SettingOut
+from mcp_gateway.api.schemas.setup import CompleteSetupIn, CompleteSetupOut, SetupStatusOut
+from mcp_gateway.api.schemas.trusted_cas import TrustedCADetailOut, TrustedCAIn, TrustedCAOut
+from mcp_gateway.api.schemas.user_agents import UserAgentIn
+from mcp_gateway.api.schemas.user_workspaces import (
+    InvitableUserOut,
+    ShareGroupIn,
+    TransferOwnershipBody,
+)
 from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceOut
 
 __all__ = [
     "AdminUserOut",
+    "ApproveRequest",
+    "AuditListResult",
+    "AuditQueryRequest",
     "AgentCreateOut",
     "AgentIn",
     "AgentOut",
@@ -45,6 +68,13 @@ __all__ = [
     "AllowedIPIn",
     "AllowedIPOut",
     "BootstrapIn",
+    "CompleteSetupIn",
+    "CompleteSetupOut",
+    "ConfigEntryOut",
+    "ConfigListOut",
+    "ConfigUpdateIn",
+    "ConfigUpdateOut",
+    "ConfigVisibility",
     "BootstrapStatusOut",
     "LoginIn",
     "McpCatalogEntryOut",
@@ -59,6 +89,19 @@ __all__ = [
     "PolicyOut",
     "PolicyPermissionIn",
     "PolicyPermissionOut",
+    "RejectRequest",
+    "ReloadOut",
+    "SecretUpdateIn",
+    "SettingIn",
+    "SettingOut",
+    "SetupStatusOut",
+    "ShareGroupIn",
+    "TransferOwnershipBody",
+    "TrustedCAIn",
+    "TrustedCADetailOut",
+    "TrustedCAOut",
+    "UserAgentIn",
+    "InvitableUserOut",
     "WorkspaceIn",
     "WorkspaceOut",
 ]

@@ -14,11 +14,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from mcp_gateway.api.schemas.approvals import ApproveRequest, RejectRequest
 from mcp_gateway.db.approvals import approval_status, expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
@@ -30,13 +30,8 @@ from mcp_gateway.security.approval_tokens import ApprovalTokenError, verify_appr
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
 
-class ApproveRequest(BaseModel):
-    approved_by: str = Field(min_length=1, max_length=120)
 
 
-class RejectRequest(BaseModel):
-    rejection_reason: str = Field(min_length=1, max_length=500)
-    rejected_by: str = Field(min_length=1, max_length=120)
 
 
 async def _verify_token(

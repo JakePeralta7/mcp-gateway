@@ -8,10 +8,10 @@ is exactly one source of truth.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.schemas.settings import SettingIn, SettingOut
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config_registry import CONFIG_SPECS
 from mcp_gateway.config_store import ConfigError, ConfigRevisionConflict, ConfigStore
@@ -26,15 +26,8 @@ router = APIRouter(
 )
 
 
-class SettingOut(BaseModel):
-    key: str
-    value: str
-    created_at: str
-    updated_at: str
 
 
-class SettingIn(BaseModel):
-    value: str
 
 
 # Keys are kept for backwards compatibility with the original settings page.

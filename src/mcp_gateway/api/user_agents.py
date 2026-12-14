@@ -5,15 +5,13 @@ Users see only their own agents (scoped by owner_user_id).
 
 from __future__ import annotations
 
-from typing import Literal
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.schemas.agents import AgentCreateOut, AgentOut
+from mcp_gateway.api.schemas.user_agents import UserAgentIn
 from mcp_gateway.api.services import agent_out, load_policies
 from mcp_gateway.auth.dependencies import (
     AuthenticatedUser,
@@ -30,13 +28,6 @@ from mcp_gateway.proxy.rbac import invalidate_grant_cache, notify_grant_cache_in
 router = APIRouter(prefix="/api/user/agents", tags=["user-agents"])
 
 
-class UserAgentIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    workspace_id: int
-    policy_ids: list[int] | None = None
-    enabled: bool = True
-    auth_type: Literal["api_key", "oidc"] = "api_key"
-    tool_exposure_mode: Literal["full", "search"] | None = None
 
 
 async def _load_agent_for_user(
