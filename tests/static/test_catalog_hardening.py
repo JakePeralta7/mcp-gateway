@@ -8,6 +8,7 @@ shipped YAML loading, the admin API schema (``CatalogEntryIn`` subclass),
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,51 @@ def test_forgejo_catalog_defaults_to_read_only() -> None:
     assert spec.secret is False
     assert merge_env(entry, {})["FORGEJO_READ_ONLY"] == "true"
     assert merge_env(entry, {"FORGEJO_READ_ONLY": "false"})["FORGEJO_READ_ONLY"] == "false"
+
+
+def test_clickhouse_catalog_allow_write_access_defaults_false() -> None:
+    # Entry presence also proves the shipped YAML validates against the
+    # catalog schema (load_catalog skips entries that fail validation).
+    entry = get_catalog("clickhouse")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "CLICKHOUSE_ALLOW_WRITE_ACCESS")
+    assert spec.required is False
+    assert spec.default == "false"
+    assert spec.secret is False
+    assert "execute_sql" in spec.description
+    assert merge_env(entry, {})["CLICKHOUSE_ALLOW_WRITE_ACCESS"] == "false"
+    overridden = merge_env(entry, {"CLICKHOUSE_ALLOW_WRITE_ACCESS": "true"})
+    assert overridden["CLICKHOUSE_ALLOW_WRITE_ACCESS"] == "true"
+
+
+def test_clickhouse_catalog_user_requires_dedicated_least_privilege() -> None:
+    entry = get_catalog("clickhouse")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "CLICKHOUSE_USER")
+    assert "dedicated least-privilege" in spec.description
+    assert "SELECT-only" in spec.description
+
+
+def test_clickhouse_image_is_version_tag_digest_pinned() -> None:
+    entry = get_catalog("clickhouse")
+    assert entry is not None
+    assert ":latest" not in entry.image
+    assert re.fullmatch(
+        r"ghcr\.io/jakeperalta7/clickhouse-mcp:0\.1\.0@sha256:[0-9a-f]{64}",
+        entry.image,
+    )
+
+
+def test_s3_catalog_read_only_is_visible_and_defaults_false() -> None:
+    entry = get_catalog("s3")
+    assert entry is not None
+    spec = next(v for v in entry.env if v.name == "S3_READ_ONLY")
+    assert spec.required is False
+    assert spec.default == "false"
+    assert spec.secret is False
+    assert "D3" in spec.description
+    assert merge_env(entry, {})["S3_READ_ONLY"] == "false"
+    assert merge_env(entry, {"S3_READ_ONLY": "true"})["S3_READ_ONLY"] == "true"
 
 
 # -- env interpolation scrub -----------------------------------------------

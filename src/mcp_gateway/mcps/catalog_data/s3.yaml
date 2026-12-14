@@ -31,3 +31,7 @@ env:
     description: "Skip TLS certificate verification (for self-signed endpoints)"
     required: false
     default: "false"
+  - name: S3_READ_ONLY
+    description: "Read-only mode (D3): writes are intentionally default-on and guarded in the server (tool annotations + confirm-on-delete). Set true to make this instance read-only and disable writes entirely."
+    required: false
+    default: "false"

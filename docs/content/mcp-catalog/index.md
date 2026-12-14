@@ -126,11 +126,12 @@ are ignored. The API response marks edited built-ins as `drifted: true`.
 ## ClickHouse preset
 
 The shipped `clickhouse` preset runs
-`ghcr.io/jakeperalta7/clickhouse-mcp:latest` over stdio. It connects with
-`CLICKHOUSE_HOST` and `CLICKHOUSE_USER` (plus an optional secret
-`CLICKHOUSE_PASSWORD`); `CLICKHOUSE_PORT`, `CLICKHOUSE_SECURE`,
-`CLICKHOUSE_VERIFY`, `CLICKHOUSE_TIMEOUT` and `CLICKHOUSE_MAX_ROWS` tune the
-connection and cap result sizes.
+`ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0` (digest-pinned) over stdio. It
+connects with `CLICKHOUSE_HOST` and `CLICKHOUSE_USER` (plus an optional
+secret `CLICKHOUSE_PASSWORD`); `CLICKHOUSE_PORT`, `CLICKHOUSE_SECURE`,
+`CLICKHOUSE_VERIFY`, `CLICKHOUSE_TIMEOUT` and `CLICKHOUSE_MAX_ROWS` tune
+the connection and cap result sizes. `CLICKHOUSE_ALLOW_WRITE_ACCESS`
+defaults to `"false"` in the catalog.
 
 There is deliberately no `CLICKHOUSE_DATABASE` setting: `database` is a
 required argument on `list_tables`, `describe_table` and `execute_sql`, so one
@@ -139,11 +140,16 @@ identifiers (letters, digits and underscores, starting with a letter or
 underscore, at most 128 characters); quoted, dotted or Unicode names are
 rejected.
 
-`execute_sql` accepts full SQL, including DDL and DML. Access control lives in
-ClickHouse, not in the MCP server: connect with a dedicated least-privilege
-user, and treat `CLICKHOUSE_MAX_ROWS` and `CLICKHOUSE_TIMEOUT` as guardrails
-rather than a permission boundary. Like other shipped presets, this entry is
-inserted on startup if its key has never existed in this database; an existing
+`execute_sql` is only registered when `CLICKHOUSE_ALLOW_WRITE_ACCESS=true`
+(the catalog default is `"false"`, which also forces read-only query
+settings); when enabled it accepts full SQL, including DDL and DML. Access
+control lives in ClickHouse, not in the MCP server or the env flag: connect
+with a dedicated least-privilege user (SELECT-only grants and a restricted
+profile when writes are off) — that user/profile is the real boundary
+(D4) — and treat `CLICKHOUSE_MAX_ROWS` and `CLICKHOUSE_TIMEOUT` as
+guardrails rather than a permission boundary. Like other shipped presets,
+this entry is inserted on startup if its key has never existed in this
+database; an existing
 `clickhouse` row is never overwritten, and a deleted one stays deleted via its
 tombstone.
 
