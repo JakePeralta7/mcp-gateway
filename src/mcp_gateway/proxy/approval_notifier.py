@@ -10,7 +10,9 @@ commit) and every replica keeps a dedicated ``LISTEN`` connection that wakes
 the matching local waiter immediately. The listener runs on a dedicated
 NullPool engine (never the main pool) and is re-established with exponential
 backoff when the connection drops, mirroring ``ResourceNotifier``; a health
-ping detects a silently dead asyncpg connection. A periodic 1-second
+ping detects a silently dead asyncpg connection, and each (re)connect wakes
+all local waiters to re-inspect their approval rows (decisions emitted while
+disconnected were missed). A periodic 1-second
 fallback poll in the waiters remains as belt-and-suspenders so a dropped
 notification can never strand a caller.
 """
@@ -73,6 +75,11 @@ class ApprovalNotifier:
         """Wake local waiters for ``approval_id`` (used after a local commit)."""
         for event in tuple(self._waiters.get(approval_id, ())):
             event.set()
+
+    def _wake_all_waiters(self) -> None:
+        """Wake waiters for every subscribed approval (reconnect re-inspect)."""
+        for approval_id in tuple(self._waiters):
+            self.notify_local(approval_id)
 
     # --- lifecycle -------------------------------------------------------
 
@@ -186,6 +193,11 @@ class ApprovalNotifier:
         self._raw_driver = driver
         set_notifier_healthy(CHANNEL, True)
         logger.info("Listening for HITL approval decisions on %s", CHANNEL)
+        # Re-inspect on (re)connect, mirroring ResourceNotifier poll-after-open:
+        # decisions emitted while disconnected were missed, so wake every
+        # local waiter to re-read its approval row now instead of waiting
+        # out the gatekeeper 1s fallback poll.
+        self._wake_all_waiters()
 
     async def _close_connection(self) -> None:
         connection = self._connection

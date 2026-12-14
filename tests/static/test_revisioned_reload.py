@@ -13,6 +13,14 @@ from collections.abc import Callable
 
 from mcp_gateway.config_notifier import ResourceNotifier
 from mcp_gateway.mcps.catalog_store import reload_on_catalog_notification
+from mcp_gateway.proxy.approval_notifier import CHANNEL as APPROVAL_CHANNEL
+from mcp_gateway.proxy.approval_notifier import ApprovalNotifier
+from mcp_gateway.proxy.rbac import (
+    GRANT_INVALIDATION_CHANNEL,
+    Grant,
+    GrantCache,
+    GrantCacheNotifier,
+)
 from mcp_gateway.skills.catalog_store import reload_on_skill_catalog_notification
 
 
@@ -105,3 +113,114 @@ async def test_skill_notification_handler_skips_seen_revision() -> None:
     store = _StubStore([], revision=5)
     await reload_on_skill_catalog_notification(store, 3)  # type: ignore[arg-type]
     assert store.reload_calls == 0
+
+
+class _FakeDriver:
+    def __init__(self) -> None:
+        self.listeners: list[tuple[str, object]] = []
+
+    async def add_listener(self, channel: str, callback: object) -> None:
+        self.listeners.append((channel, callback))
+
+    async def remove_listener(self, channel: str, callback: object) -> None:
+        self.listeners.remove((channel, callback))
+
+
+class _FakeRawConnection:
+    def __init__(self, driver: _FakeDriver) -> None:
+        self.driver_connection = driver
+
+
+class _FakeConnection:
+    def __init__(self, driver: _FakeDriver) -> None:
+        self._raw = _FakeRawConnection(driver)
+        self.closed = False
+
+    async def get_raw_connection(self) -> _FakeRawConnection:
+        return self._raw
+
+    async def execute(self, statement: object) -> None:
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _FakeEngine:
+    def __init__(self) -> None:
+        self.driver = _FakeDriver()
+        self.connections: list[_FakeConnection] = []
+
+    async def connect(self) -> _FakeConnection:
+        connection = _FakeConnection(self.driver)
+        self.connections.append(connection)
+        return connection
+
+
+async def _seed_grant(cache: GrantCache, agent_id: int) -> None:
+    grant = Grant(
+        agent_id=agent_id,
+        agent_name=f"agent-{agent_id}",
+        allowed=frozenset({(1, "echo")}),
+    )
+    await cache.put(agent_id, grant, ttl_seconds=300.0)
+
+
+def test_grant_notifier_poll_interval_is_bounded_by_ttl() -> None:
+    assert GrantCacheNotifier._poll_interval_for_ttl(30.0) == 30.0
+    assert GrantCacheNotifier._poll_interval_for_ttl(120.0) == 30.0
+    assert GrantCacheNotifier._poll_interval_for_ttl(10.0) == 10.0
+    assert GrantCacheNotifier._poll_interval_for_ttl(0.0) == 30.0
+
+
+async def test_grant_notifier_poll_clears_cache_without_notify() -> None:
+    cache = GrantCache()
+    await _seed_grant(cache, 1)
+    await _seed_grant(cache, 2)
+    notifier = GrantCacheNotifier(cache)
+    await notifier._poll_once()
+    assert len(cache) == 0
+
+
+async def test_grant_notifier_poll_loop_fires_repeatedly() -> None:
+    cache = GrantCache()
+    await _seed_grant(cache, 1)
+    notifier = GrantCacheNotifier(cache, poll_interval=0.0)
+    calls = 0
+    original_poll_once = notifier._poll_once
+
+    async def counting_poll_once() -> None:
+        nonlocal calls
+        calls += 1
+        await original_poll_once()
+        if calls >= 3:
+            notifier._stopping = True
+
+    notifier._poll_once = counting_poll_once  # type: ignore[method-assign]
+    notifier._stopping = False
+    await notifier._poll_loop()  # sleep(0) yields only; no real-time waiting
+    assert calls == 3
+    assert len(cache) == 0
+
+
+async def test_grant_notifier_reconnect_reinspect_clears_cache() -> None:
+    cache = GrantCache()
+    await _seed_grant(cache, 7)
+    notifier = GrantCacheNotifier(cache)
+    engine = _FakeEngine()
+    notifier._engine = engine
+    await notifier._open_listener()
+    assert len(cache) == 0
+    assert engine.driver.listeners == [(GRANT_INVALIDATION_CHANNEL, notifier._on_notification)]
+
+
+async def test_approval_notifier_reconnect_wakes_waiters() -> None:
+    notifier = ApprovalNotifier()
+    event = notifier.subscribe(42)
+    engine = _FakeEngine()
+    notifier._engine = engine
+    await notifier._open_listener()
+    assert event.is_set()
+    assert engine.driver.listeners == [(APPROVAL_CHANNEL, notifier._on_notification)]
+    notifier.unsubscribe(42, event)
+    assert notifier.subscriber_count() == 0

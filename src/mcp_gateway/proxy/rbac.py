@@ -15,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.db.models import Agent, Policy
-from mcp_gateway.metrics import record_grant_cache_hit, record_grant_cache_miss
+from mcp_gateway.metrics import (
+    record_grant_cache_hit,
+    record_grant_cache_miss,
+    record_notifier_reconnect,
+    set_notifier_healthy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -331,53 +336,116 @@ async def notify_grant_cache_invalidated(db: AsyncSession, agent_ids: Iterable[i
 class GrantCacheNotifier:
     """LISTENer that drops cached grants when another replica mutates policy.
 
-    Mirrors ``proxy.approval_notifier``: one dedicated LISTEN connection,
-    fail-open start, no reconnect loop. If the connection drops or a
-    notification is missed, the short grant-cache TTL bounds staleness.
+    Hybrid posture (mirrors ``ResourceNotifier``; D23):
+
+    * NOTIFY is the fast path -- a delivered invalidation drops the named
+      agents (or everything for ``*``) immediately;
+    * a poll fallback clears the cache on an interval bounded by the grant
+      TTL, so a missed notification still converges within the TTL window;
+    * on (re)connect the cache is re-inspected (cleared), because
+      notifications emitted while the LISTEN connection was down were never
+      delivered. Clearing is safe: the next ``resolve_grant`` lazily
+      recomputes from the DB.
+
+    Fail-open start: if the listener cannot be established immediately the
+    poll/reconnect loops keep running in the background (the TTL backstop
+    also remains), so a startup problem never blocks the gateway.
     """
 
-    def __init__(self, cache: GrantCache) -> None:
+    def __init__(
+        self,
+        cache: GrantCache,
+        *,
+        health_interval: float = 5.0,
+        poll_interval: float | None = None,
+    ) -> None:
         self._cache = cache
         self._connection: Any = None
         self._raw_driver: Any = None
         self._started = False
+        self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._engine: Any = None
         self._owns_engine = False
+        self._health_interval = health_interval
+        self._poll_interval_override = poll_interval
+        self._listen_task: asyncio.Task[None] | None = None
+        self._poll_task: asyncio.Task[None] | None = None
+
+    @staticmethod
+    def _poll_interval_for_ttl(ttl: float) -> float:
+        """Poll fallback interval (seconds) for a grant-cache TTL.
+
+        ``min(30, ttl)``: the poll never exceeds the TTL staleness bound the
+        operator configured, and it is capped at the 30s registered default
+        so raising ``rbac_cache_ttl`` for cache efficiency cannot silently
+        widen the revocation-latency window beyond 30s. A non-positive TTL
+        (cache already expiring immediately) falls back to the default;
+        polling at 0 would spin.
+        """
+        try:
+            value = float(ttl)
+        except (TypeError, ValueError):
+            return _DEFAULT_GRANT_CACHE_TTL
+        if value <= 0:
+            return _DEFAULT_GRANT_CACHE_TTL
+        return min(_DEFAULT_GRANT_CACHE_TTL, value)
+
+    async def _next_poll_interval(self) -> float:
+        if self._poll_interval_override is not None:
+            return self._poll_interval_override
+        return self._poll_interval_for_ttl(await _get_grant_cache_ttl())
 
     async def start(self, engine) -> None:
-        """Open the dedicated LISTEN connection (fail-open)."""
+        """Open the dedicated LISTEN connection and start reconnect/poll loops.
+
+        Fail-open: the initial connection is attempted synchronously so
+        ``start()`` returning means the listener is (usually) already live;
+        if it cannot be established the background loops keep retrying
+        (reconnect with backoff, poll fallback) instead of blocking boot.
+        """
         if self._started:
             return
         self._loop = asyncio.get_running_loop()
+        self._stopping = False
         # LISTEN isolation: dedicated NullPool engine so the held connection
-        # never drains the main pool (no reconnect loop here — the grant
-        # cache TTL remains the backstop, see the class docstring).
+        # never drains the main pool.
         from mcp_gateway.db.session import make_listen_engine
 
         listen_engine = make_listen_engine(engine)
         self._owns_engine = listen_engine is not None
         self._engine = listen_engine if listen_engine is not None else engine
+        self._started = True
+        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
         try:
-            self._connection = await self._engine.connect()
-            raw = await self._connection.get_raw_connection()
-            driver = raw.driver_connection
-            self._raw_driver = driver
-            await driver.add_listener(GRANT_INVALIDATION_CHANNEL, self._on_notification)
-            self._started = True
-            logger.info(
-                "Grant-cache invalidation listener started on channel %s",
-                GRANT_INVALIDATION_CHANNEL,
-            )
-        except Exception:  # noqa: BLE001 - degraded mode: TTL backstop applies
+            await self._open_listener()
+        except Exception:  # noqa: BLE001 - the loops below keep retrying
             logger.warning(
-                "Grant-cache invalidation listener unavailable; relying on TTL",
+                "Grant-cache invalidation listener unavailable at startup; "
+                "relying on poll fallback and retrying in the background",
                 exc_info=True,
             )
             await self._close_connection()
+        self._listen_task = asyncio.create_task(self._listen_loop())
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        logger.info(
+            "Grant-cache invalidation listener started on channel %s",
+            GRANT_INVALIDATION_CHANNEL,
+        )
 
     async def stop(self) -> None:
         self._started = False
+        self._stopping = True
+        for task in (self._listen_task, self._poll_task):
+            if task is None:
+                continue
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutting down
+                pass
+        self._listen_task = None
+        self._poll_task = None
         driver = self._raw_driver
         self._raw_driver = None
         if driver is not None:
@@ -386,6 +454,7 @@ class GrantCacheNotifier:
             except Exception:  # noqa: BLE001 - listener cleanup is best-effort on disconnect
                 pass
         await self._close_connection()
+        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
         if self._owns_engine and self._engine is not None:
             try:
                 await self._engine.dispose()
@@ -397,11 +466,95 @@ class GrantCacheNotifier:
     async def _close_connection(self) -> None:
         connection = self._connection
         self._connection = None
+        self._raw_driver = None
         if connection is not None:
             try:
                 await connection.close()
             except Exception:  # noqa: BLE001 - connection close is best-effort on disconnect
                 pass
+
+    # -- listener lifecycle ------------------------------------------------
+
+    async def _listen_loop(self) -> None:
+        """Keep the LISTEN connection alive, reconnecting with backoff.
+
+        Mirrors ``ResourceNotifier``: asyncpg does not surface a dead LISTEN
+        connection, so a cheap round-trip every ``health_interval`` detects
+        the drop and triggers a reconnect (1s -> 30s backoff). Each
+        (re)open re-inspects the cache (see ``_open_listener``).
+        """
+        backoff = 1.0
+        while not self._stopping:
+            try:
+                if self._connection is None:
+                    await self._open_listener()
+                backoff = 1.0
+                while not self._stopping:
+                    await asyncio.sleep(self._health_interval)
+                    if self._connection is None:
+                        raise RuntimeError("health-check connection is not established")
+                    await self._connection.execute(text("SELECT 1"))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - fail open and try again
+                logger.warning(
+                    "Grant-cache invalidation listener disconnected; reconnecting in %.1fs",
+                    backoff,
+                    exc_info=True,
+                )
+                record_notifier_reconnect(GRANT_INVALIDATION_CHANNEL)
+                set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
+                await self._close_connection()
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 30.0)
+
+    async def _open_listener(self) -> None:
+        if self._engine is None:
+            raise RuntimeError("listener engine is not configured")
+        connection = await self._engine.connect()
+        try:
+            raw = await connection.get_raw_connection()
+            driver = raw.driver_connection
+            await driver.add_listener(GRANT_INVALIDATION_CHANNEL, self._on_notification)
+        except Exception:
+            await connection.close()
+            raise
+        self._connection = connection
+        self._raw_driver = driver
+        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, True)
+        logger.info(
+            "Listening for grant-cache invalidations on %s",
+            GRANT_INVALIDATION_CHANNEL,
+        )
+        # Re-inspect on (re)connect: notifications emitted while disconnected
+        # were missed, so drop every cached grant and let the next resolve
+        # recompute it from the DB.
+        self._reinspect()
+
+    def _reinspect(self) -> None:
+        """Drop all cached grants (event-loop thread only; see GrantCache)."""
+        self._cache.invalidate_sync(None)
+
+    # -- polling fallback --------------------------------------------------
+
+    async def _poll_loop(self) -> None:
+        while not self._stopping:
+            await asyncio.sleep(await self._next_poll_interval())
+            try:
+                await self._poll_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - next tick will retry
+                logger.warning("Failed to poll grant-cache expiry", exc_info=True)
+
+    async def _poll_once(self) -> None:
+        """Poll tick: clear cached grants without needing a NOTIFY.
+
+        Grants have no revision row to compare against, so converging means
+        forcing lazy recomputation on next use -- the same re-inspection as
+        on reconnect, just on the poll cadence (bounded by the grant TTL).
+        """
+        self._reinspect()
 
     def _apply(self, agent_ids: list[int] | None) -> None:
         self._cache.invalidate_sync(agent_ids)
