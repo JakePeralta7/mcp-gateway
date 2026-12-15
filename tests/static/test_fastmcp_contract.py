@@ -25,6 +25,60 @@ from mcp.server.connection import Connection
 from mcp.server.session import ServerSession
 from starlette.testclient import TestClient
 
+
+def _sessionful_app() -> Any:
+    """An app built exactly like ``app_factory.build_mcp_starlette_app``.
+
+    FastMCP + ``_mcp_server`` swap + ``http_app`` with the gateway's kwargs
+    (sessionful, T27b). Each call is a fresh "replica": its own SDK
+    session manager with its own in-memory sessions.
+    """
+    from fastmcp import FastMCP
+    from mcp.server.lowlevel.server import Server
+
+    async def _list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
+        return types.ListToolsResult(
+            tools=[
+                types.Tool(
+                    name="contract_tool",
+                    description="served by the swapped server",
+                    input_schema={"type": "object"},
+                )
+            ]
+        )
+
+    fastmcp_server = FastMCP("contract-test")
+    fastmcp_server._mcp_server = Server(  # type: ignore[assignment]
+        "contract", version="0.1.0", on_list_tools=_list_tools
+    )
+    return fastmcp_server.http_app(
+        path="/{agent_guid}",
+        transport="streamable-http",
+        stateless_http=False,
+    )
+
+
+def _sse_messages(text: str) -> list[dict[str, Any]]:
+    return [json.loads(line[5:]) for line in text.splitlines() if line.startswith("data:")]
+
+
+def _initialize(client: TestClient, headers: dict[str, str]) -> Any:
+    return client.post(
+        "/agent-1",
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "contract", "version": "0"},
+            },
+        },
+        headers=headers,
+    )
+
+
 # -- FastMCP._mcp_server swap (app_factory.build_mcp_starlette_app) ---------
 
 
@@ -350,7 +404,6 @@ async def test_listen_handler_delivers_per_principal() -> None:
     other = AgentPrincipal(agent_id=6, agent_name="b", workspace_id=1)
     bus = PrincipalTaggedBus(
         principal_provider=gateway_server_module.current_principal.get,
-        dedupe_window_seconds=0,
     )
     handler = ListenHandler(bus)
 
@@ -396,3 +449,112 @@ async def test_listen_handler_delivers_per_principal() -> None:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+# -- sessionful transport recovery (T27b fix 1, Finding 1) ------------------
+
+
+def test_foreign_session_rejected_then_fresh_initialize_recovers() -> None:
+    """Pins stateful ``StreamableHTTPSessionManager`` session recovery.
+
+    The recovery path every replica restart / wrong-replica routing
+    depends on, exercised with the real SDK transport plumbing on two
+    independent app instances (two replicas / a restart): a session
+    created on instance A is unknown to instance B, whose manager answers
+    404 "Session not found"; a fresh initialize on B then works end to
+    end. If a bump changes the unknown-session behaviour (e.g. silently
+    creating a session, or rejecting the fresh initialize), replica
+    failover breaks here first. Client-library re-initialize behaviour
+    on top of this 404 remains deploy-smoke verification.
+    """
+    accept = {"Accept": "application/json, text/event-stream"}
+    with TestClient(_sessionful_app()) as replica_a, TestClient(_sessionful_app()) as replica_b:
+        init_a = _initialize(replica_a, accept)
+        assert init_a.status_code == 200
+        session_a = init_a.headers.get("mcp-session-id")
+        assert session_a
+        headers_a = {**accept, "mcp-session-id": session_a}
+        assert (
+            replica_a.post(
+                "/agent-1",
+                json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers=headers_a,
+            ).status_code
+            == 202
+        )
+
+        # A's session id presented to B (wrong replica / post-restart): 404.
+        foreign = replica_b.post(
+            "/agent-1",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers=headers_a,
+        )
+        assert foreign.status_code == 404
+        assert "Session not found" in foreign.text
+
+        # Fresh initialize on B recovers fully.
+        init_b = _initialize(replica_b, accept)
+        assert init_b.status_code == 200
+        session_b = init_b.headers.get("mcp-session-id")
+        assert session_b and session_b != session_a
+        headers_b = {**accept, "mcp-session-id": session_b}
+        assert (
+            replica_b.post(
+                "/agent-1",
+                json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers=headers_b,
+            ).status_code
+            == 202
+        )
+        listed = replica_b.post(
+            "/agent-1",
+            json={"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
+            headers=headers_b,
+        )
+        assert listed.status_code == 200
+        messages = _sse_messages(listed.text)
+        assert [t["name"] for t in messages[0]["result"]["tools"]] == ["contract_tool"]
+
+        # Raw legacy clients that POSTed tools/list without initialize
+        # (possible under stateless_http=True) are now rejected: legacy
+        # sessionful mode requires initialize + session replay.
+        raw = replica_b.post(
+            "/agent-1",
+            json={"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}},
+            headers=accept,
+        )
+        assert raw.status_code == 400
+        assert "Missing session ID" in raw.text
+
+
+def test_modern_sessionless_request_served_without_session() -> None:
+    """Pins the modern-era exemption from session affinity (2026-07-28).
+
+    Modern single-exchange requests carry their protocol version in the
+    envelope/headers and dispatch before the stateless/stateful split:
+    no initialize, no Mcp-Session-Id, and the response carries no session
+    id either. This is why sticky routing is only required for
+    legacy-handshake clients. If a bump routes modern requests through
+    session admission, this fails and the docs exemption must be revisited.
+    """
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Mcp-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/list",
+    }
+    body = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+        },
+    }
+    with TestClient(_sessionful_app()) as client:
+        response = client.post("/agent-1", json=body, headers=headers)
+        assert response.status_code == 200
+        assert "mcp-session-id" not in response.headers
+        assert [t["name"] for t in response.json()["result"]["tools"]] == ["contract_tool"]

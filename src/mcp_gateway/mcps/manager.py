@@ -205,9 +205,11 @@ class McpManager:
         # Single tools/list_changed seam (T27b): fired whenever this
         # replica's lease-owned handle tool sets may have moved -- after
         # connect finalisation (initial connect and downstream refresh),
-        # after disconnect, and when a run ends unexpectedly. The gateway
-        # server registers its per-session notifier here; the hook must
-        # stay cheap (schedule, never await a client) and never raise.
+        # after disconnect, when a run ends unexpectedly, and at the end
+        # of every reconcile (the tick tail: lease-loss and grant-only
+        # visibility changes are only visible there). The gateway server
+        # registers its per-session notifier here; the hook must stay
+        # cheap (schedule, never await a client) and never raise.
         self._tools_changed_hook: Callable[[], Any] | None = None
         self._tools_refresh_locks: dict[int, asyncio.Lock] = {}
 
@@ -390,6 +392,16 @@ class McpManager:
                     and time.time() >= existing_handle.reconnect_at
                 ):
                     await self._connect(existing_handle)
+        # End-of-reconcile seam (T27b fix 1): tick() always ends by
+        # calling reconcile(), so this fires exactly once per tick,
+        # unconditionally. It is the only firing point that sees
+        # lease-loss (owned_ids shrank: the non-owned handle above is
+        # deliberately left untouched, so neither _disconnect nor
+        # _finalize runs) -- and, via the per-session diff, grant-only
+        # visibility changes land here too, at most one tick interval
+        # later. Cost: one coalesced visibility recompute per
+        # registered session per tick; unchanged sets stay silent.
+        self._fire_tools_changed()
 
     async def tick(self) -> None:
         """Reconcile on a timer; reconnects failed MCPs with backoff."""

@@ -133,7 +133,6 @@ class GatewayServer:
         # die with this replica's connections -- no cross-replica fan-out.
         self._list_changed_bus = PrincipalTaggedBus(
             principal_provider=current_principal.get,
-            dedupe_window_seconds=list_changed_coalesce_window_seconds,
         )
         self._list_changed = ListChangedNotifier(
             self._visible_names,

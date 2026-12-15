@@ -91,8 +91,12 @@ mode (D7) stores complete arguments, bounded by the 90-day retention.
 ## Multi-replica deployments
 
 Every replica is stateless against Postgres (config, catalog, leases,
-rate-limit counters) and ClickHouse (audit rows). The only per-replica state
-is the audit spool file, named by replica identity
+rate-limit counters) and ClickHouse (audit rows). Per-replica in-memory
+state is the audit spool file (named by replica identity, below) plus
+the manager's lease-owned MCP sessions and the agent-facing transport
+sessions: session ids are replica-local, a restart loses them all, and
+clients must re-initialize (see
+[routing](#routing-and-mcp-runtime-ownership)). The spool file is named by replica identity
 (`mcp_gateway_audit_spool-{REPLICA_ID}.jsonl` in `audit_spool_dir`): each
 replica flock-exclusive-locks its own spool file at startup, so two processes
 accidentally sharing one `MCP_GATEWAY_REPLICA_ID` fail fast at boot instead
@@ -165,9 +169,19 @@ replica). There is therefore no static load-balancer key that can guarantee
 landing on the owner:
 
 - Keying the balancer on the **agent GUID** (`/mcp/{agent_guid}`) is the
-  recommended sticky key: one agent's requests consistently reach one
-  replica, which avoids cross-replica session churn and, when that replica
-  owns the agent's MCPs, serves with no detour. But if the pinned replica is
+  recommended sticky key — and for legacy-handshake clients
+  (<=2025-11-25) it is **required**, not merely recommended: their
+  session ids exist only in the admitting replica's memory, so a
+  non-sticky balancer turns every cross-replica hop into a
+  `404 Session not found` (the client then re-initializes, which works
+  at the transport level — pinned by ASGI contract tests — but churns
+  sessions and loses any pushed `tools/list_changed`). Sticky-by-GUID
+  also avoids that churn for lease ownership and, when the pinned
+  replica owns the agent's MCPs, serves with no detour. Modern-era
+  clients (2026-07-28) are exempt: single-exchange requests carry no
+  session and need no affinity. A replica restart likewise drops all
+  its sessions; affected clients re-initialize on whichever replica
+  they land on next. But if the pinned replica is
   not the owner, guid-sticky retries alone will keep returning `503` until
   ownership moves (owner death + lease expiry re-election, at most ~30 s) —
   the balancer must be able to rehash/fail over rather than pin forever.

@@ -139,25 +139,37 @@ The gateway emits `notifications/tools/list_changed` to a connected
 client session when **that session's own visible tool set** changes:
 tools are added, removed, or renamed for its agent (including the
 catalog promote/rollback and MCP reconnect paths, downstream
-`list_changed` refreshes, and grant changes that alter visibility).
-Detection is a single seam in the manager/listing path: after any
-lease-owned handle's tool set settles (connect finalisation, downstream
-refresh, disconnect), each registered session's RBAC-filtered visible
-set is recomputed through the same gatekeeper path as `tools/list` and
-diffed against the set that session last listed.
+`list_changed` refreshes, lease loss, and grant changes that alter
+visibility). Detection is a single seam in the manager/listing path:
+after any lease-owned handle's tool set settles (connect finalisation,
+downstream refresh, disconnect) **and at the end of every reconcile**
+— `tick()` always ends by reconciling, and that tail fire is the only
+seam that sees events with no handle churn (lease loss leaves the local
+handle untouched; grant-only edits touch no handle at all). Each
+registered session's RBAC-filtered visible set is recomputed through
+the same gatekeeper path as `tools/list` and diffed against the set
+that session last listed. Lease-loss and grant-only changes therefore
+notify at the next tick at the latest (bound: one tick interval,
+5 s by default, plus the coalesce window); grant mutations invalidate
+the RBAC cache immediately, so the tick diff is never working from
+stale grants.
 
 Semantics worth knowing:
 
 - **Per-session, never broadcast.** A change to tools an agent cannot
-  call produces no notification for its sessions \u2014 no spurious
+  call produces no notification for its sessions — no spurious
   refetches, and no timing leak about other agents' catalogs. A session
   that refetches on its own inside the coalesce window rebaselines and
   suppresses the pending notification.
 - **Coalescing.** Changes detected within 250 ms collapse to one
   notification per session; a burst of reconnects on one reconcile tick
-  yields a single refetch, not one per MCP.
+  yields a single refetch, not one per MCP. A change landing while a
+  check is already recomputing or sending schedules one follow-up
+  check, so a burst longer than the window always ends with the final
+  state delivered — never an intermediate notification with the last
+  change lost.
 - **Search mode.** The visible set is pinned tools plus the two
-  synthetics, so churn among hidden (non-pinned) tools does not notify \u2014
+  synthetics, so churn among hidden (non-pinned) tools does not notify —
   search results are computed fresh per call anyway. Definition-only
   changes (same names, edited schema) do not notify either; the diff is
   over names, matching the pagination cursor fingerprint.
@@ -170,8 +182,8 @@ Semantics worth knowing:
 - **Delivery by era.** Legacy clients (<=2025-11-25) receive the
   notification on their session's standalone stream. Modern clients
   (2026-07-28) receive the same notification on a
-  `subscriptions/listen` stream they opened \u2014 the SDK forbids bare
-  change notifications outside a listen stream at that era \u2014 filtered
+  `subscriptions/listen` stream they opened — the SDK forbids bare
+  change notifications outside a listen stream at that era — filtered
   to their own principal. The gateway declares `tools.listChanged`
   accordingly in both eras. A client that neither lists on the
   connection nor opens a listen stream gets no push; the next
@@ -185,13 +197,31 @@ Semantics worth knowing:
 - **Transport.** Agent-facing HTTP is sessionful
   (`stateless_http=False`): in the SDK's stateless mode each request
   gets a throwaway connection whose outbound channel drops
-  server-initiated notifications by construction. Clients must replay
-  their `Mcp-Session-Id` (SDK clients do this automatically); a session
-  id presented to the wrong replica gets the SDK 404 and the client
-  re-initializes there.
+  server-initiated notifications by construction. Consequences for
+  legacy-handshake clients (<=2025-11-25):
+  - They must `initialize` first and replay their `Mcp-Session-Id` on
+    every request (SDK clients do this automatically). Raw clients
+    that POSTed `tools/list` with no initialize under the old
+    stateless mode now get `400 Missing session ID`.
+  - Sessions are replica-local in-memory state, so the load balancer
+    **must** route stickily by agent GUID for these clients (see
+    [routing](..\u002foperations/index.md#routing-and-mcp-runtime-ownership));
+    without affinity every cross-replica request 404s.
+  - A replica restart (or crash) loses all its sessions. A session id
+    the transport does not know — foreign replica or post-restart —
+    gets `404 Session not found`, after which a fresh `initialize`
+    works end to end (pinned by ASGI contract tests in
+    `tests/static/test_fastmcp_contract.py`). Whether a given client
+    library automatically re-initializes on that 404 instead of
+    hard-failing is client behaviour the gateway cannot verify here —
+    it is a deploy-smoke check per client in use.
+  - Modern-era clients (2026-07-28) are exempt from all of the above:
+    single-exchange requests carry their version in the envelope,
+    dispatch with no session and no initialize, and need no affinity
+    (verified sessionless `tools/list` returns 200 with no session id).
 
 On receipt, clients should discard any pagination cursor and refetch
-from page one \u2014 outstanding cursors already fail closed with `-32602`
+from page one — outstanding cursors already fail closed with `-32602`
 after a catalog change, so a notification plus a mid-walk cursor error
 both resolve the same way: restart the walk.
 

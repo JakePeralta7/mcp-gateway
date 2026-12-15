@@ -17,7 +17,11 @@ notifications without leaking across agents:
   repeated no-op tick) produces no spurious notification.
 * Bursts coalesce per session: while a check is pending (inside the
   coalesce window) further ticks are absorbed, and the pending check
-  recomputes the latest set before deciding.
+  recomputes the latest set before deciding. A tick landing while a
+  check is already past its sleep (inside the recompute or the send)
+  marks the entry dirty instead of being dropped, and the check's exit
+  schedules exactly one follow-up -- a long burst can therefore never
+  end on an intermediate state with the final change undelivered.
 * A failing send drops only that session's entry and never propagates --
   one broken client cannot block the others or the manager loop.
 * Entries whose session has not listed or called within the entry TTL
@@ -97,6 +101,10 @@ class _SessionEntry:
     sender: Sender
     visible: frozenset[str] | None = None
     task: asyncio.Task[None] | None = None
+    # Set by schedule_check when a tick arrives while a check task is
+    # already running past its coalesce sleep; honoured in
+    # _check_entry's finally, which schedules one follow-up check.
+    dirty: bool = False
     last_seen: float = field(default_factory=time.monotonic)
 
 
@@ -168,7 +176,13 @@ class ListChangedNotifier:
         for key in list(self._entries):
             entry = self._entries[key]
             if entry.task is not None and not entry.task.done():
+                # Absorb into the pending check -- but remember the tick:
+                # if that check already snapshotted its inputs (past the
+                # sleep), the dirty flag buys one follow-up check so the
+                # trailing change is never lost.
+                entry.dirty = True
                 continue
+            entry.dirty = False
             entry.task = asyncio.create_task(self._check_entry(key))
 
     def _evict_stale(self) -> None:
@@ -184,13 +198,19 @@ class ListChangedNotifier:
             logger.debug("evicted %d stale list_changed session(s)", len(stale))
 
     async def flush(self) -> None:
-        """Await all currently pending checks (tests / graceful shutdown)."""
-        tasks = [
-            entry.task
-            for entry in self._entries.values()
-            if entry.task is not None and not entry.task.done()
-        ]
-        if tasks:
+        """Await all currently pending checks (tests / graceful shutdown).
+
+        Loops because a check exiting with its dirty flag set schedules
+        one follow-up task; flushing must drain those too.
+        """
+        while True:
+            tasks = [
+                entry.task
+                for entry in self._entries.values()
+                if entry.task is not None and not entry.task.done()
+            ]
+            if not tasks:
+                return
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _check_entry(self, key: str) -> None:
@@ -234,6 +254,15 @@ class ListChangedNotifier:
             entry = self._entries.get(key)
             if entry is not None and entry.task is current:
                 entry.task = None
+                if entry.dirty:
+                    # A tick arrived while this check was recomputing or
+                    # sending (past the coalesce sleep, so the pending
+                    # check may have diffed/sent an intermediate state).
+                    # Schedule exactly one follow-up; it re-sleeps the
+                    # window and diffs the then-current set against the
+                    # baseline this check advanced.
+                    entry.dirty = False
+                    entry.task = asyncio.create_task(self._check_entry(key))
 
 
 class SubscriptionBus(Protocol):
@@ -265,15 +294,18 @@ class PrincipalTaggedBus:
     listen handler registered it (the handler subscribes synchronously in
     the listen request's task, where the gateway's auth contextvar carries
     that client's principal) and delivers ``publish_for`` events only to
-    matching tags. Identical publishes for the same principal inside the
-    dedupe window collapse to one, mirroring the notifier's coalescing for
-    sessions sharing an agent.
+    matching tags.
+
+    Deliberately no publish deduplication here (T27b fix 1): the notifier
+    advances a session's baseline before it publishes, so a bus-side
+    dedupe window could silently drop a second genuine change whose
+    baseline is already advanced -- the trailing-change loss this bus must
+    never cause. Duplicates are bounded by the number of sessions sharing
+    one principal and are harmless idempotent refetch triggers.
     """
 
     principal_provider: Callable[[], AgentPrincipal | None]
-    dedupe_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS
     _listeners: dict[object, _TaggedListener] = field(default_factory=dict)
-    _last_published: dict[tuple[tuple[int, int | None], str], float] = field(default_factory=dict)
 
     def _principal_key(self) -> tuple[int, int | None] | None:
         principal = self.principal_provider()
@@ -299,18 +331,9 @@ class PrincipalTaggedBus:
 
     async def publish_for(self, principal_key: tuple[int, int | None], event: Any) -> None:
         """Deliver ``event`` only to streams tagged for ``principal_key``."""
-        dedupe_key = (principal_key, type(event).__name__)
-        now = time.monotonic()
-        last = self._last_published.get(dedupe_key)
-        if last is not None and now - last < self._dedupe_window_safe():
-            return
-        self._last_published[dedupe_key] = now
         for tagged in list(self._listeners.values()):
             if tagged.principal_key == principal_key:
                 self._deliver(tagged, event)
-
-    def _dedupe_window_safe(self) -> float:
-        return max(0.0, self.dedupe_window_seconds)
 
     @staticmethod
     def _deliver(tagged: _TaggedListener, event: Any) -> None:

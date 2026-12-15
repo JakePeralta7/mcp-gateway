@@ -366,6 +366,93 @@ async def test_modern_session_publishes_only_to_own_principal(
     assert session.sends == 0
 
 
+async def test_trailing_change_during_blocking_provider_is_delivered() -> None:
+    """A tick landing mid-recompute must not lose the trailing change.
+
+    The provider snapshots the set, then blocks; the test mutates the
+    underlying set and ticks while the first check is in flight. Without
+    dirty-flag rescheduling the first check diffs its stale snapshot,
+    returns silent, and the final state is never delivered.
+    """
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    state: dict[str, list[str]] = {"names": ["one"]}
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        snapshot = list(state["names"])
+        if calls == 1:
+            entered.set()
+            await release.wait()
+        return snapshot
+
+    sent: list[int] = []
+
+    async def _sender() -> None:
+        sent.append(1)
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0)
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    notifier.schedule_check()
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    state["names"] = ["one", "two"]
+    notifier.schedule_check()  # lands while recompute is blocked -> dirty
+    release.set()
+    await notifier.flush()
+    assert sent == [1]
+    # The follow-up check advanced the baseline: no phantom re-send.
+    notifier.schedule_check()
+    await notifier.flush()
+    assert sent == [1]
+
+
+async def test_bus_publish_for_delivers_every_genuine_publish() -> None:
+    """No bus-side dedupe: a second genuine change must never be dropped.
+
+    The notifier advances baselines before publishing, so dedupe here
+    could eat a real trailing change; duplicates across same-principal
+    sessions are harmless idempotent refetches.
+    """
+    from mcp.server.subscriptions import ToolsListChanged
+
+    from mcp_gateway.proxy.list_changed import PrincipalTaggedBus
+
+    bus = PrincipalTaggedBus(principal_provider=lambda: _PRINCIPAL_A)
+    events: list[Any] = []
+    bus.subscribe(events.append)
+    await bus.publish_for((5, 1), ToolsListChanged())
+    await bus.publish_for((5, 1), ToolsListChanged())
+    assert len(events) == 2
+
+
+async def test_grant_revocation_notifies_without_handle_churn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Grant-only visibility change: no handle ever moves, session notified.
+
+    The hook fire here stands in for the end-of-reconcile fire every
+    manager tick performs (covered against the real manager in
+    test_reconcile_fires_hook_on_lease_loss); grant endpoints invalidate
+    the RBAC cache immediately, so the next tick's diff sees the
+    revocation -- bound: one tick interval.
+    """
+    handle = _handle(1, "alpha", [_tool("one")])
+    grants = {5: _grant(5, [1])}
+    server, manager = _gateway(monkeypatch, [handle], grants=grants)
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    grants[5] = Grant(agent_id=5, agent_name="agent", allowed=frozenset())
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+    assert [t.name for t in handle.tools] == ["one"]  # handle untouched
+
+
 async def test_stale_session_entries_are_evicted() -> None:
     from mcp_gateway.proxy.list_changed import ListChangedNotifier
 
@@ -423,6 +510,57 @@ async def test_finalize_connected_tools_fires_hook() -> None:
     await manager._finalize_connected_tools(handle, [_tool("one")], {})
     assert calls == [1]
     assert [t.name for t in handle.tools] == ["one"]
+
+
+async def test_reconcile_fires_hook_on_lease_loss() -> None:
+    """Lease loss fires the hook even though the handle is untouched.
+
+    Reconcile deliberately does not tear down a non-owned handle (the new
+    owner adopts it), so neither _disconnect nor _finalize runs -- the
+    end-of-reconcile fire (executed by every tick) is the only seam that
+    sees the loss, and lease-gated visibility drops the tools.
+    """
+    from mcp_gateway.db.models import Mcp, Workspace
+    from mcp_gateway.mcps.handle import McpHandle
+
+    manager = _real_manager()
+    calls: list[int] = []
+    manager.set_tools_changed_hook(lambda: calls.append(1))
+    ws = Workspace(id=1, name="ws", slug="ws")
+    mcp = Mcp(
+        id=1,
+        workspace_id=1,
+        workspace=ws,
+        name="alpha",
+        catalog_key="absent-catalog-key",
+        container_json={"image": "example/mcp"},
+        env={},
+        transport="stdio",
+        persistent=False,
+        enabled=True,
+    )
+    handle = McpHandle(
+        mcp=mcp,
+        slug="alpha",
+        ws_slug="ws",
+        tools=[_tool("one")],
+        status="connected",
+        session=object(),  # type: ignore[arg-type]
+    )
+    manager._handles[mcp.id] = handle
+    manager._owned_ids = {1}
+    assert manager.connected_handles() == [handle]
+
+    await manager.reconcile([mcp], owned_ids=set())
+    assert calls == [1]
+    # Untouched locally (no teardown), but no longer served by this replica.
+    assert handle.status == "connected"
+    assert manager.connected_handles() == []
+
+    # The fire is unconditional per reconcile: a further no-change
+    # reconcile fires again (the per-session diff keeps it silent).
+    await manager.reconcile([mcp], owned_ids=set())
+    assert calls == [1, 1]
 
 
 async def test_raising_hook_never_breaks_manager() -> None:
