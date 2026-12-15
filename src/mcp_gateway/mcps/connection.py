@@ -224,6 +224,11 @@ class ConnectionResult:
     # (initialize handshake), plus the negotiated protocol version string.
     era: str = ERA_LEGACY
     protocol_version: str | None = None
+    # Downstream tools/list result cache hints, modern era only (legacy
+    # results declare none on the wire; the SDK's 0/private defaults are
+    # not treated as declared hints, so legacy stays None).
+    list_ttl_ms: int | None = None
+    list_cache_scope: str | None = None
 
 
 class McpConnectionFailed(Exception):
@@ -274,9 +279,14 @@ class McpConnection(ABC):
                 with self._timed_phase("initialize"):
                     era = await self._negotiate_era(session)
 
-                # Phase: list_tools
+                # Phase: list_tools. The single uncursored fetch is unchanged
+                # (a downstream nextCursor, if any, stays out of scope);
+                # the modern result's cache hints are captured alongside.
                 with self._timed_phase("list_tools"):
-                    tools = list((await session.list_tools()).tools)
+                    listed = await session.list_tools()
+                    tools = list(listed.tools)
+                list_ttl_ms = listed.ttl_ms if era == ERA_MODERN else None
+                list_cache_scope = listed.cache_scope if era == ERA_MODERN else None
 
                 yield ConnectionResult(
                     tools=tools,
@@ -286,6 +296,8 @@ class McpConnection(ABC):
                     write_stream=write,
                     era=era,
                     protocol_version=session.protocol_version,
+                    list_ttl_ms=list_ttl_ms,
+                    list_cache_scope=list_cache_scope,
                 )
 
     async def _negotiate_era(self, session: ClientSession) -> str:

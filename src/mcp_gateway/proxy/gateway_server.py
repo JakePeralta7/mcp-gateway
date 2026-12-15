@@ -16,8 +16,10 @@ from typing import Any
 
 import mcp.types as types
 from mcp.server.lowlevel.server import Server
+from mcp.shared.exceptions import MCPError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mcp_gateway.config import settings as app_settings
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.metrics import record_tool_call
 from mcp_gateway.proxy.audit import details, record_audit
@@ -25,6 +27,14 @@ from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome, _error_result
 from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
+from mcp_gateway.proxy.tools_list import (
+    TOOLS_LIST_PAGE_SIZE,
+    CursorCodec,
+    InvalidCursorError,
+    derive_cursor_key,
+    finalize_tools_page,
+    paginate_tools,
+)
 from mcp_gateway.telemetry import record_tool_call_span
 
 current_principal: contextvars.ContextVar[AgentPrincipal | None] = contextvars.ContextVar(
@@ -40,22 +50,29 @@ class GatewayServer:
         cache: TTLCache | None = None,
         *,
         settings: ProxySettings | None = None,
+        cursor_key: bytes | None = None,
+        tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
         **legacy: Any,  # old keyword arguments stay supported
     ) -> None:
+        if tools_list_page_size < 1:
+            raise ValueError(f"tools_list_page_size must be >= 1, got {tools_list_page_size}")
         self.manager = manager
         self.db_factory = db_factory
+        self._tools_list_page_size = tools_list_page_size
+        # Cursor signing key: derived from the persisted approval_secret
+        # when configured (shared across replicas, survives restarts),
+        # else a per-process random key (see proxy/tools_list).
+        self._cursor_codec = CursorCodec(
+            cursor_key
+            if cursor_key is not None
+            else derive_cursor_key(app_settings.approval_secret or None)
+        )
         self.gatekeeper = Gatekeeper(
             manager,
             db_factory,
             cache,
             settings=resolve_proxy_settings(settings, **legacy),
         )
-
-        async def _list_tools(
-            _ctx: Any, _params: types.PaginatedRequestParams | None
-        ) -> types.ListToolsResult:
-            tools = await self.gatekeeper.list_tools(current_principal.get())
-            return types.ListToolsResult(tools=tools)
 
         async def _call_tool(
             _ctx: Any, params: types.CallToolRequestParams
@@ -67,7 +84,12 @@ class GatewayServer:
                 return _error_result("unauthenticated")
 
             started = time.perf_counter()
-            outcome = await self.gatekeeper.call_tool(principal, name, arguments)
+            outcome = await self.gatekeeper.call_tool(
+                principal,
+                name,
+                arguments,
+                protocol_version=getattr(_ctx, "protocol_version", None),
+            )
             latency_ms = int((time.perf_counter() - started) * 1000)
 
             await self._record_call_audit(
@@ -81,8 +103,38 @@ class GatewayServer:
         self.server = Server(
             "mcp-gateway",
             version="0.1.0",
-            on_list_tools=_list_tools,
+            on_list_tools=self._list_tools,
             on_call_tool=_call_tool,
+        )
+
+    async def _list_tools(
+        self, _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        """RBAC-filtered, deterministically ordered, cursor-paginated list.
+
+        The negotiated protocol version rides on the request context
+        (``ServerRequestContext.protocol_version`` in the installed SDK);
+        unknown/missing versions gate conservatively to the legacy shape.
+        Result-level ``ttlMs``/``cacheScope`` are set here for modern
+        clients and sieved off the wire for legacy ones by the SDK's
+        per-version serializer; per-tool ``_meta`` hints are stripped
+        here for legacy clients (see proxy/tools_list). An invalid or
+        foreign cursor is a coded -32602, never a silent full list.
+        """
+        tools, ttl_ms, cache_scope = await self.gatekeeper.list_catalog(current_principal.get())
+        cursor = _params.cursor if _params is not None else None
+        try:
+            page, next_cursor = paginate_tools(
+                tools,
+                cursor,
+                codec=self._cursor_codec,
+                page_size=self._tools_list_page_size,
+            )
+        except InvalidCursorError:
+            raise MCPError(code=types.INVALID_PARAMS, message="invalid cursor") from None
+        page = finalize_tools_page(page, protocol_version=getattr(_ctx, "protocol_version", None))
+        return types.ListToolsResult(
+            tools=page, next_cursor=next_cursor, ttl_ms=ttl_ms, cache_scope=cache_scope
         )
 
     async def _record_call_audit(
@@ -160,6 +212,16 @@ def build_gateway_server(
     cache: TTLCache | None = None,
     *,
     settings: ProxySettings | None = None,
+    cursor_key: bytes | None = None,
+    tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
     **legacy: Any,
 ) -> GatewayServer:
-    return GatewayServer(manager, db_factory, cache, settings=settings, **legacy)
+    return GatewayServer(
+        manager,
+        db_factory,
+        cache,
+        settings=settings,
+        cursor_key=cursor_key,
+        tools_list_page_size=tools_list_page_size,
+        **legacy,
+    )

@@ -44,6 +44,12 @@ from mcp_gateway.proxy.tool_search import (
     ToolSearcher,
     synthetic_tools,
 )
+from mcp_gateway.proxy.tools_list import (
+    CacheScope,
+    aggregate_cache_hints,
+    sort_tools,
+    with_cache_hints,
+)
 from mcp_gateway.proxy.webhook import send_approval_request
 from mcp_gateway.security.approval_tokens import sign_approval_token
 from mcp_gateway.security.rate_limit import (
@@ -208,31 +214,68 @@ class Gatekeeper:
 
     async def _visible_tools(
         self, principal: AgentPrincipal
-    ) -> tuple[Any | None, list[types.Tool]]:
-        """The agent's RBAC-filtered, namespaced catalog (and its agent row)."""
+    ) -> tuple[Any | None, list[types.Tool], list[int | None]]:
+        """The agent's RBAC-filtered, namespaced catalog (and its agent row).
+
+        Tools come back sorted by namespaced name (deterministic wire
+        order regardless of handle iteration). The third element carries
+        one downstream list-result TTL per handle that contributed at
+        least one visible tool, for cache-hint aggregation.
+        """
         async with self.db_factory() as db:
             agent = await get_agent_with_grants(db, principal.agent_id)
             if agent is None:
-                return None, []
+                return None, [], []
             grant = await resolve_grant(db, agent)
         tools: list[types.Tool] = []
+        ttl_candidates: list[int | None] = []
         for handle in self.manager.connected_handles():
             if handle.mcp.workspace_id != principal.workspace_id:
                 continue
+            handle_ttl_ms = getattr(handle, "list_ttl_ms", None)
+            handle_scope = getattr(handle, "list_cache_scope", None)
+            contributed = False
             for tool in handle.tools:
                 if grant.allows(handle.mcp.id, tool.name, classify_tool_class(tool)):
-                    tools.append(self._namespaced_tool(handle.ws_slug, handle.slug, tool))
-        return agent, tools
+                    tools.append(
+                        self._namespaced_tool(
+                            handle.ws_slug,
+                            handle.slug,
+                            tool,
+                            cache_ttl_ms=handle_ttl_ms,
+                            cache_scope=handle_scope,
+                        )
+                    )
+                    contributed = True
+            if contributed:
+                ttl_candidates.append(handle_ttl_ms)
+        return agent, sort_tools(tools), ttl_candidates
 
     @staticmethod
-    def _namespaced_tool(ws_slug: str, slug: str, tool: types.Tool) -> types.Tool:
+    def _namespaced_tool(
+        ws_slug: str,
+        slug: str,
+        tool: types.Tool,
+        *,
+        cache_ttl_ms: int | None = None,
+        cache_scope: str | None = None,
+    ) -> types.Tool:
         """Copy ``tool`` under its namespaced name, preserving every other field.
 
         ``model_copy`` keeps title/icons/execution/meta/annotations exactly as
         the downstream MCP declared them; reconstructing a ``types.Tool``
-        field-by-field silently dropped everything not listed.
+        field-by-field silently dropped everything not listed. When the
+        source handle declared modern list-result cache hints, they are
+        stamped into ``_meta`` (per-tool carriage; see proxy/tools_list);
+        a handle that declared none leaves the tool exactly as downstream
+        sent it -- no fabricated defaults.
         """
-        return tool.model_copy(update={"name": _gateway_tool_name(ws_slug, slug, tool.name)})
+        namespaced = tool.model_copy(update={"name": _gateway_tool_name(ws_slug, slug, tool.name)})
+        if cache_ttl_ms is None:
+            return namespaced
+        return with_cache_hints(
+            namespaced, ttl_ms=cache_ttl_ms, cache_scope=cache_scope or "private"
+        )
 
     def _agent_tool_calls_per_minute(self) -> int:
         """Effective per-agent quota, preferring the hot-reloaded DB value.
@@ -292,27 +335,47 @@ class Gatekeeper:
             return False
         return len(tools) >= self.tool_search_min_tools
 
-    async def list_tools(self, principal: AgentPrincipal | None) -> list[types.Tool]:
+    async def list_catalog(
+        self, principal: AgentPrincipal | None
+    ) -> tuple[list[types.Tool], int, CacheScope]:
+        """Full (unpaginated) agent-facing catalog plus aggregated cache hints.
+
+        The list is sorted by tool name in both exposure modes. ``ttlMs``
+        is the minimum downstream list-result TTL over contributing
+        handles (0 = immediately stale when none declared one); the scope
+        is always ``"private"`` because the catalog is filtered per agent
+        (see proxy/tools_list.aggregate_cache_hints). Pagination and
+        version gating happen in the gateway server on top of this.
+        """
         if principal is None:
-            return []
-        agent, tools = await self._visible_tools(principal)
+            return [], 0, "private"
+        agent, tools, ttl_candidates = await self._visible_tools(principal)
         if agent is None:
-            return []
+            return [], 0, "private"
+        ttl_ms, cache_scope = aggregate_cache_hints(ttl_candidates)
         if self._search_active(agent, tools):
             pinned = [t for t in tools if t.name in self.tool_search_pinned]
-            return [*pinned, *synthetic_tools()]
+            return sort_tools([*pinned, *synthetic_tools()]), ttl_ms, cache_scope
+        return tools, ttl_ms, cache_scope
+
+    async def list_tools(self, principal: AgentPrincipal | None) -> list[types.Tool]:
+        tools, _ttl_ms, _cache_scope = await self.list_catalog(principal)
         return tools
 
     async def _handle_search(
-        self, principal: AgentPrincipal, arguments: dict[str, Any]
+        self,
+        principal: AgentPrincipal,
+        arguments: dict[str, Any],
+        *,
+        protocol_version: str | None = None,
     ) -> ToolCallOutcome:
         ctx = ToolCallContext(None, GATEWAY_SEARCH_TOOL, hash_args(arguments))
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip():
             return ctx.denied("query is required", reason="bad_request")
-        _, tools = await self._visible_tools(principal)
+        _, tools, _candidates = await self._visible_tools(principal)
         matched = await self.searcher.search(tools, query)
-        text = self.searcher.render(matched)
+        text = self.searcher.render(matched, protocol_version=protocol_version)
         return ctx.ok(CallToolResult(content=[TextContent(type="text", text=text)]))
 
     async def _handle_call_proxy(
@@ -320,6 +383,8 @@ class Gatekeeper:
         principal: AgentPrincipal,
         arguments: dict[str, Any],
         name: str,
+        *,
+        protocol_version: str | None = None,
     ) -> ToolCallOutcome:
         ctx = ToolCallContext(None, name, hash_args(arguments))
         inner_name = arguments.get("name")
@@ -332,7 +397,9 @@ class Gatekeeper:
             return ctx.denied("arguments must be an object", reason="bad_request")
         # Delegate to the normal path so RBAC/IP/HITL/cache/audit all apply and
         # the audit entry records the real tool that was called.
-        return await self.call_tool(principal, inner_name, inner_args)
+        return await self.call_tool(
+            principal, inner_name, inner_args, protocol_version=protocol_version
+        )
 
     # -- tools/call ---------------------------------------------------------
 
@@ -341,14 +408,20 @@ class Gatekeeper:
         principal: AgentPrincipal,
         name: str,
         arguments: dict[str, Any],
+        *,
+        protocol_version: str | None = None,
     ) -> ToolCallOutcome:
         # Synthetic meta-tools for search exposure mode. Their names are not
         # namespaced (two "__"-parts) so they can never collide with a real
         # "{ws}__{mcp}__{tool}" name.
         if name == GATEWAY_SEARCH_TOOL:
-            return await self._handle_search(principal, arguments)
+            return await self._handle_search(
+                principal, arguments, protocol_version=protocol_version
+            )
         if name == GATEWAY_CALL_TOOL:
-            return await self._handle_call_proxy(principal, arguments, name)
+            return await self._handle_call_proxy(
+                principal, arguments, name, protocol_version=protocol_version
+            )
 
         parsed = _parse_tool_name(name)
         if parsed is None:

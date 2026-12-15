@@ -32,6 +32,17 @@ curl -X POST http://localhost:8001/mcp/<agent_guid> \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
 
+`tools/list` returns at most 100 tools per page (sorted by namespaced
+name). If the response carries a `nextCursor`, repeat the request with
+`"params": {"cursor": "<nextCursor>"}` until it is absent; treat
+cursors as opaque and discard prior pages if you ever receive a
+`-32602` invalid-cursor error. See
+[Tool exposure](../architecture/tool-exposure.md#toolslist-ordering-pagination-and-cache-hints)
+for the full contract. The SDK client does not walk pages for you:
+`session.list_tools()` returns one page, so pass
+`params=types.PaginatedRequestParams(cursor=result.next_cursor)` to
+continue a walk.
+
 **Environment** (for your agent process):
 ```env
 MCP_GATEWAY_URL=http://localhost:8001/mcp/<agent_guid>

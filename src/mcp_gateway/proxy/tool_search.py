@@ -32,6 +32,8 @@ from fastmcp.server.transforms.search import (
 )
 from fastmcp.tools.base import Tool as FastMCPTool
 
+from mcp_gateway.proxy.tools_list import CACHE_HINTS_META_KEY, supports_cache_hints
+
 logger = logging.getLogger(__name__)
 
 GATEWAY_SEARCH_TOOL = "gateway__search_tools"
@@ -90,6 +92,11 @@ def _to_fastmcp(tool: types.Tool) -> FastMCPTool:
     # emits title/icons/execution/outputSchema/annotations/_meta from these
     # fields (verified against fastmcp 4.2.x ``to_mcp_tool``); without them
     # the rendered definitions silently drop annotations and outputSchema.
+    # Neither the SDK ``Tool`` nor FastMCP's ``Tool`` has ttlMs/cacheScope
+    # fields (they are tools/list *result*-level in 2026-07-28), so the
+    # per-tool carriage seam is ``meta``: the gateway stamps each
+    # namespaced tool's source hints under ``_meta[gatewayCacheHints]``
+    # and the copy below carries them into the rendered definitions.
     return FastMCPTool(
         name=tool.name,
         title=tool.title,
@@ -132,8 +139,15 @@ class ToolSearcher:
         by_name = {t.name: t for t in tools}
         return [by_name[m.name] for m in matched if m.name in by_name]
 
-    def render(self, tools: Sequence[types.Tool]) -> str:
-        """Render matched tools in the configured output format."""
+    def render(self, tools: Sequence[types.Tool], *, protocol_version: str | None = None) -> str:
+        """Render matched tools in the configured output format.
+
+        ``protocol_version`` gates the per-tool cache hints: only modern
+        (2026-07-28+) negotiated versions keep ``gatewayCacheHints`` in
+        the rendered ``_meta``; legacy/unknown get the pre-T27a shape.
+        Search results are tool-call text, so no SDK per-version sieve
+        applies here -- the gateway must strip them itself.
+        """
         if not tools:
             return _EMPTY_RESULT
         fast = [_to_fastmcp(t) for t in tools]
@@ -148,6 +162,8 @@ class ToolSearcher:
             meta = item.get("_meta")
             if isinstance(meta, dict):
                 meta.pop("fastmcp", None)
+                if not supports_cache_hints(protocol_version):
+                    meta.pop(CACHE_HINTS_META_KEY, None)
                 if not meta:
                     item.pop("_meta", None)
             item.pop("meta", None)

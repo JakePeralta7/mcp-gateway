@@ -25,7 +25,11 @@ support (`ClientSession.discover()` with `-32022` retry,
 after adoption), and a raw-JSON-RPC probe confirmed the agent-facing
 FastMCP `http_app` with the swapped low-level server already answers
 `server/discover` and modern-stamped `tools/list`, so neither side needed
-a transport rewrite. Known remaining gaps: modern
+a transport rewrite. The agent-edge `tools/list` additionally sorts by
+namespaced name, paginates with signed opaque cursors (100/page,
+`-32602` on an invalid cursor), and passes modern `ttlMs`/`cacheScope`
+cache hints through (aggregated, always `private` for the per-agent
+filtered catalog) — see [Tool exposure](tool-exposure.md#toolslist-ordering-pagination-and-cache-hints). Known remaining gaps: modern
 `InputRequiredResult` multi-round-trip calls are not driven by the gateway
 (the SDK raises on an unexpected input-required result during a proxied
 call), and downstream `ping` is legacy-only (modern liveness is a

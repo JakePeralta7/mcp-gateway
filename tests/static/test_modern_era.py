@@ -441,6 +441,39 @@ async def test_manager_stores_era_and_reprobes_on_reconnect(tmp_path: Path) -> N
     await asyncio.wait_for(task, timeout=10)
 
 
+async def test_manager_stores_downstream_list_cache_hints(tmp_path: Path) -> None:
+    """Modern downstream list-result ttlMs/cacheScope land on the handle;
+    a legacy downstream (which declares none on the wire) leaves None."""
+    mcp = _model()
+    runtime = _FakeRuntime(_fake_argv(tmp_path, "legacy"))
+    manager = McpManager(runtime=runtime)  # type: ignore[arg-type]
+    _, _, _, volume = manager._names(mcp)
+    handle = McpHandle(
+        mcp=mcp,
+        slug="fake",
+        ws_slug="ws",
+        container_name="mcp-gw-ws-fake",
+        volume_name=volume,
+        desired_key=manager._desired_key(mcp),
+    )
+    manager._handles[mcp.id] = handle
+
+    await _run_until_stopped(manager, handle)
+    assert handle.era == "legacy"
+    assert handle.list_ttl_ms is None
+    assert handle.list_cache_scope is None
+
+    runtime.argv = _fake_argv(tmp_path, "modern")
+    task = asyncio.create_task(manager._run(handle))
+    await _wait_connected(handle)
+    assert handle.era == "modern"
+    # The modern fake answers tools/list with ttlMs 0 / cacheScope private.
+    assert handle.list_ttl_ms == 0
+    assert handle.list_cache_scope == "private"
+    handle._stop.set()
+    await asyncio.wait_for(task, timeout=10)
+
+
 class _ProbeSession:
     """Watchdog stand-in recording which liveness probe the manager issues."""
 

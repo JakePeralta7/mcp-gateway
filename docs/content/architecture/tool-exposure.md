@@ -39,7 +39,7 @@ swap ("rug-pull") is visible in the MCP's event feed.
 
 | Mode | `tools/list` returns | Use case |
 |------|---------------------|----------|
-| `full` (default) | Every granted namespaced tool | Small catalogs, full context |
+| `full` (default) | Every granted namespaced tool (100 per page; follow `nextCursor` — see [ordering, pagination, and cache hints](#toolslist-ordering-pagination-and-cache-hints)) | Small catalogs, full context |
 | `search` | `gateway__search_tools` and `gateway__call_tool` only | Large catalogs, keep context small |
 
 Set globally with `tool_exposure_mode` or per-agent via
@@ -65,6 +65,73 @@ pinned `>=4.2.4,<5`.
 }
 ```
 
+## tools/list ordering, pagination, and cache hints
+
+The agent-facing `tools/list` wire shape (MCP spec sections below):
+
+### Ordering guarantee
+
+Tools are returned sorted by their namespaced tool name, ascending, in
+both exposure modes. Handle iteration order and downstream listing order
+never leak onto the wire: the same tool set always produces the same
+list, which keeps client and prompt caches stable.
+
+### Pagination
+
+- Page size is server-chosen: **100 tools per page**. A catalog that fits
+  one page returns exactly as before (no `nextCursor`); larger catalogs
+  return a `nextCursor` and clients walk pages until it is absent.
+- Cursors are opaque: treat them as bearer position tokens, do not parse
+  or persist them across sessions. Each cursor is HMAC-signed and bound
+  to a fingerprint of the exact sorted catalog it was minted from.
+- An invalid, forged, or foreign cursor — including one minted for a
+  catalog that has since changed — fails with JSON-RPC error **-32602**
+  (`invalid cursor`), never a silent full list. On that error, discard
+  any pages already fetched and re-fetch from the beginning without a
+  cursor. There is no cross-page snapshot guarantee beyond that: if the
+  catalog changes mid-walk you get the coded error above, not a torn
+  listing.
+- Pagination applies to every `tools/list` response, including search
+  mode (pinned + synthetic tools). Search *results* (`gateway__search_tools`
+  calls) are not paginated; they keep their ranked, capped shape.
+
+### Cache hints (ttlMs / cacheScope)
+
+In protocol revision 2026-07-28 these are fields of the `tools/list`
+**result**, not of individual tools. The gateway aggregates the hints
+its downstream MCPs declared on their own list results:
+
+- `ttlMs` is the minimum over contributing MCPs (0 = immediately stale
+  when none declared a hint, e.g. legacy-era downstreams).
+- `cacheScope` is always `private`: the gateway's list is filtered per
+  agent, so a cached copy must never be served to a different
+  authorization context — even when every downstream said `public`.
+- Each namespaced tool also carries its source MCP's hints under
+  `_meta.gatewayCacheHints`, so search-rendered definitions show the
+  same freshness signal. The synthetic `gateway__search_tools` /
+  `gateway__call_tool` tools declare no per-tool hints (no such Tool
+  fields exist in the spec); their freshness is the catalog's, expressed
+  once on the result in search mode.
+
+### Version gating
+
+| Negotiated version | `nextCursor` | Result `ttlMs`/`cacheScope` | `_meta.gatewayCacheHints` (list + search render) |
+|---|---|---|---|
+| 2026-07-28 (modern) | yes | yes | yes |
+| 2025-11-25 and earlier (legacy) | yes | stripped | stripped |
+| Unknown / missing | yes | stripped | stripped |
+
+"Unknown" is conservative on purpose: unrecognized versions get the
+pre-2026 shape. Modern/legacy here are the installed SDK's constants
+(`mcp.types.version`: `LATEST_MODERN_VERSION`, `MODERN_PROTOCOL_VERSIONS`,
+`HANDSHAKE_PROTOCOL_VERSIONS`).
+
+Spec references: Pagination and Caching utilities, and Tools (Listing
+Tools), at
+<https://modelcontextprotocol.io/specification/2026-07-28/server/tools>
+and <https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination>;
+the 2025-11-25 revision has the same pagination contract without the
+caching fields.
 ## Tool cache
 
 Results for tools carrying `readOnlyHint` are cached (TTL, bounded).

@@ -49,6 +49,13 @@ class McpHandle:
     # across restarts is picked up by the next connect.
     era: str = "legacy"
     protocol_version: str | None = None
+    # Downstream list-result cache hints (spec 2026-07-28: ttlMs/cacheScope
+    # ride on the tools/list *result*, not on individual tools). Captured
+    # only from a modern-era downstream; None for legacy/fresh handles
+    # means no hint was declared (the gateway then treats the source as
+    # immediately stale -- see proxy/tools_list.aggregate_cache_hints).
+    list_ttl_ms: int | None = None
+    list_cache_scope: str | None = None
     tools: list[Tool] = field(default_factory=list)
     # Per-tool definition hashes from the last connect (rug-pull tripwire).
     # In-memory and per-process only: resets on restart, so the first connect

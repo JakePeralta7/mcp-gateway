@@ -779,6 +779,8 @@ class McpManager:
                 handle.session = result.session
                 handle.era = result.era
                 handle.protocol_version = result.protocol_version
+                handle.list_ttl_ms = result.list_ttl_ms
+                handle.list_cache_scope = result.list_cache_scope
 
                 entry = self._catalog_entry(m)
                 await self._finalize_connected_tools(
