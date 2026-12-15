@@ -30,7 +30,7 @@ from mcp_gateway.mcps.primitives import (
     InvalidResourceUriError,
     is_namespaceable_uri,
     namespace_resource_uri,
-    strip_resource_namespace,
+    parse_namespaced_uri,
     template_matches,
 )
 from mcp_gateway.metrics import record_tool_call
@@ -394,22 +394,29 @@ class GatewayServer:
 
         True when the namespaced URI is in the principal freshly computed
         visible set: a static resource, or a stripped original matching one
-        of the owner templates (template_matches; vars match one non-slash
-        segment -- the ledgered phase-1 limitation).
+        of the OWNER templates (template_matches; vars match one non-slash
+        segment -- the ledgered phase-1 limitation). Template ownership is
+        structural: only templates whose namespaced owner slugs equal the
+        requested URI owner slugs may authorize -- a same-shaped template
+        on another (granted) MCP must never authorize this owner's URI
+        (cross-owner leak, fix round 1).
         """
         resources, templates, *_hints = await self.gatekeeper.list_resources_with_hints(principal)
         if any(resource.uri == namespaced_uri for resource in resources):
             return True
-        try:
-            original_uri = strip_resource_namespace(namespaced_uri)
-        except InvalidResourceUriError:
+        parsed = parse_namespaced_uri(namespaced_uri)
+        if parsed is None:
             return False
         for template in templates:
-            try:
-                original_template = strip_resource_namespace(template.uri_template)
-            except InvalidResourceUriError:
+            template_parsed = parse_namespaced_uri(template.uri_template)
+            if template_parsed is None:
                 continue
-            if template_matches(original_template, original_uri):
+            if (template_parsed.ws_slug, template_parsed.mcp_slug) != (
+                parsed.ws_slug,
+                parsed.mcp_slug,
+            ):
+                continue
+            if template_matches(template_parsed.original_uri, parsed.original_uri):
                 return True
         return False
 

@@ -1091,7 +1091,7 @@ class McpManager:
                 # desired downstream set onto this fresh session (legacy
                 # subscribe calls / modern listen filter) before serving.
                 await self._restore_downstream_resource_subscriptions(handle)
-                self._start_resource_listen(handle)
+                await self._start_resource_listen(handle)
 
                 await self._record_event(
                     mcp_id=m.id,
@@ -1142,6 +1142,11 @@ class McpManager:
                 )
                 logger.warning("mcp %s failed: %s", m.name, exc)
         finally:
+            # Stop + join the listen driver on EVERY exit path (fix round
+            # 1): pre-connect-wait exceptions and cancellation never reach
+            # the inner wait-finally stop. The desired-subscription set
+            # survives for the reconnect restore.
+            await self._stop_and_join_resource_listen(handle)
             handle.session = None
             if handle.status not in ("failed", "stopped"):
                 if handle._stop.is_set():
@@ -1681,15 +1686,28 @@ class McpManager:
         and the stream is rebuilt, since the filter is per-stream. Raises on
         a dead session or a failed legacy subscribe -- the caller rolls its
         registry entry back. The desired set is updated first so a later
-        reconnect restore replays the intent.
+        reconnect restore replays the intent, and rolled back on failure so
+        desired always equals live downstream subscriptions (fix round 1).
         """
         if not handle.connected or handle.session is None:
             raise RuntimeError(f"mcp {handle.mcp.name} is not connected")
         self._downstream_resource_subscriptions.setdefault(handle.mcp.id, set()).add(uri)
         if handle.era == "modern":
-            self._start_resource_listen(handle)
+            await self._start_resource_listen(handle)
             return
-        await handle.session.subscribe_resource(uri)
+        try:
+            await handle.session.subscribe_resource(uri)
+        except Exception:
+            # Roll back the desired-set add (fix round 1): the desired set
+            # must equal the live downstream subscriptions after a failure,
+            # or the reconnect restore would replay a subscription no agent
+            # holds and a retry would double-subscribe downstream.
+            desired = self._downstream_resource_subscriptions.get(handle.mcp.id)
+            if desired is not None:
+                desired.discard(uri)
+                if not desired:
+                    self._downstream_resource_subscriptions.pop(handle.mcp.id, None)
+            raise
 
     async def downstream_unsubscribe_resource(self, handle: McpHandle, uri: str) -> None:
         """Release one downstream subscription (refcount reached zero).
@@ -1704,7 +1722,7 @@ class McpManager:
         if desired is not None:
             desired.discard(uri)
         if handle.era == "modern":
-            self._start_resource_listen(handle)
+            await self._start_resource_listen(handle)
             return
         session = handle.session
         if session is None:
@@ -1742,13 +1760,14 @@ class McpManager:
                     exc_info=True,
                 )
 
-    def _start_resource_listen(self, handle: McpHandle) -> None:
+    async def _start_resource_listen(self, handle: McpHandle) -> None:
         """(Re)start the modern downstream listen driver for one handle.
 
         No-ops for legacy handles, missing sessions, and handles whose
         captured capabilities do not advertise resources. Restarting bumps
-        the generation so the previous task exits at its next await point;
-        the old task is also cancelled outright.
+        the generation, cancels the old task, and AWAITS its exit before
+        opening the new stream, so old/new listen streams never overlap
+        (fix round 1).
         """
         if handle.era != "modern":
             return
@@ -1763,18 +1782,41 @@ class McpManager:
         old = self._resource_listen_tasks.get(handle.mcp.id)
         if old is not None and not old.done():
             old.cancel()
+            await asyncio.gather(old, return_exceptions=True)
         self._resource_listen_tasks[handle.mcp.id] = asyncio.create_task(
             self._run_resource_listen(handle, session, generation)
         )
 
-    def _stop_resource_listen(self, handle: McpHandle) -> None:
-        """Cancel the listen driver and invalidate its generation."""
+    def _stop_resource_listen(self, handle: McpHandle) -> asyncio.Task[None] | None:
+        """Cancel the listen driver, invalidate its generation, return its task.
+
+        The task stays registered (cancelled) until the async join reaps
+        it, so the _run outer finally can find it even when the sync stop
+        already ran in the inner wait finally. Idempotent (fix round 1).
+        """
         self._resource_listen_generations[handle.mcp.id] = (
             self._resource_listen_generations.get(handle.mcp.id, 0) + 1
         )
-        task = self._resource_listen_tasks.pop(handle.mcp.id, None)
+        task = self._resource_listen_tasks.get(handle.mcp.id)
         if task is not None and not task.done():
             task.cancel()
+        return task
+
+    async def _stop_and_join_resource_listen(self, handle: McpHandle) -> None:
+        """Stop the listen driver and await its exit (all _run exit paths).
+
+        Called from the _run outer finally: covers exits before the
+        post-connect wait try (pre-try exceptions, cancellation) that
+        never reach the inner stop.
+        """
+        task = self._stop_resource_listen(handle)
+        if task is None:
+            return
+        try:
+            await asyncio.gather(task, return_exceptions=True)
+        finally:
+            if self._resource_listen_tasks.get(handle.mcp.id) is task:
+                self._resource_listen_tasks.pop(handle.mcp.id, None)
 
     async def _run_resource_listen(self, handle: McpHandle, session: Any, generation: int) -> None:
         """Consume one handle modern listen stream; re-listen on loss.

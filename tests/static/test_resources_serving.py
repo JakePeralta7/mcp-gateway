@@ -832,3 +832,221 @@ async def test_json_owner_name_extracts_resource_uri() -> None:
 
     name, _replay = await _json_tool_name(_receive)
     assert name == _NS
+
+
+# -- fix round 1: cross-owner template authorization (Critical) -------------------
+
+
+async def test_cross_owner_template_does_not_authorize(monkeypatch: pytest.MonkeyPatch) -> None:
+    alpha_down = _DownstreamSession()
+    beta_down = _DownstreamSession()
+    beta_down.read_result = types.ReadResourceResult(
+        contents=[types.TextResourceContents(uri="file:///7", text="beta-body")]
+    )
+    alpha = _handle(1, "alpha", templates=[_template("file:///{id}")], session=alpha_down)
+    beta = _handle(2, "beta", templates=[_template("file:///{id}")], session=beta_down)
+    grants = {5: _grant(5, [2])}  # wildcard on beta ONLY
+    server, manager = _gateway(monkeypatch, [alpha, beta], grants=grants)
+    session = _AgentSession("s1")
+    alpha_uri = "gw.ws.alpha+file:///42"
+
+    # Read: beta's same-shaped template must not authorize alpha's URI.
+    with pytest.raises(MCPError) as excinfo:
+        await _read(server, _PRINCIPAL_A, session, alpha_uri)
+    assert excinfo.value.code == types.INVALID_PARAMS
+    assert excinfo.value.message == "resource not found"
+    assert manager.read_calls == []
+    assert alpha_down.read_calls == []
+
+    # Subscribe: same leak path, same denial; downstream never called.
+    with pytest.raises(MCPError) as excinfo2:
+        await _subscribe(server, _PRINCIPAL_A, session, alpha_uri)
+    assert excinfo2.value.message == "resource not found"
+    assert manager.downstream_subscribes == []
+
+    # Same-owner template still works for the granted owner.
+    beta_result = await _read(server, _PRINCIPAL_A, session, "gw.ws.beta+file:///7")
+    assert str(beta_result.contents[0].uri) == "gw.ws.beta+file:///7"
+    assert manager.read_calls == [(2, "file:///7")]
+
+    # Fan-out: subscribe while alpha is granted, revoke alpha (beta keeps
+    # its same-shaped template), then an alpha update must not fan out.
+    grants[5] = _grant(5, [1, 2])
+    fan_session = _AgentSession("fan")
+    await _subscribe(server, _PRINCIPAL_A, fan_session, alpha_uri)
+    assert manager.downstream_subscribes == [(1, "file:///42")]
+    grants[5] = _grant(5, [2])
+    manager.fire_resource_updated(alpha, "file:///42")
+    await _settle()
+    assert fan_session.updated == []
+    assert manager.downstream_unsubscribes == [(1, "file:///42")]
+    assert server._resource_subscriptions.subscription_count(alpha_uri) == 0
+
+
+# -- fix round 1: desired-set rollback on subscribe failure (Important 1) ---------
+
+
+async def test_manager_subscribe_failure_rolls_back_desired_set() -> None:
+    class _FlakySession(_DownstreamSession):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail = False
+            self.attempts: list[str] = []
+
+        async def subscribe_resource(self, uri: str, **kwargs: Any) -> types.EmptyResult:
+            self.attempts.append(uri)
+            if self.fail:
+                raise RuntimeError("downstream refused")
+            return await super().subscribe_resource(uri, **kwargs)
+
+    manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
+    downstream = _FlakySession()
+    downstream.fail = True
+    handle = _handle(session=downstream, era="legacy", resources=[_resource(_ORIGINAL)])
+    with pytest.raises(RuntimeError):
+        await manager.downstream_subscribe_resource(handle, _ORIGINAL)
+    assert not manager._downstream_resource_subscriptions.get(1)
+    # Reconnect restore replays nothing after the failed subscribe.
+    downstream.fail = False
+    await manager._restore_downstream_resource_subscriptions(handle)
+    assert downstream.subscribes == []
+    # Retry: exactly one successful downstream subscribe call.
+    await manager.downstream_subscribe_resource(handle, _ORIGINAL)
+    assert downstream.subscribes == [_ORIGINAL]
+    assert downstream.attempts == [_ORIGINAL, _ORIGINAL]
+
+
+async def test_gateway_subscribe_downstream_failure_maps_32603(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(resources=[_resource(_ORIGINAL)])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+
+    async def _boom(handle_: Any, uri: str) -> None:
+        raise RuntimeError("downstream subscribe exploded")
+
+    manager.downstream_subscribe_resource = _boom  # type: ignore[method-assign]
+    with pytest.raises(MCPError) as excinfo:
+        await _subscribe(server, _PRINCIPAL_A, _AgentSession("s1"), _NS)
+    assert excinfo.value.code == types.INTERNAL_ERROR
+    assert server._resource_subscriptions.downstream_refcount(1, _ORIGINAL) == 0
+    assert server._resource_subscriptions.subscription_count(_NS) == 0
+
+
+# -- fix round 1: listen restart sequencing + _run exit join (Important 2) --------
+
+
+async def test_listen_restart_awaits_old_task_exit() -> None:
+    manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
+    manager._listen_reconnect_delay_seconds = 0.0
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    entered: list[tuple[tuple[str, ...], bool | None]] = []
+    holder: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def _fake_listen(
+        session: Any, *, resources_list_changed: bool, resource_subscriptions: Any
+    ) -> Any:
+        previous = holder.get("task")
+        entered.append(
+            (tuple(resource_subscriptions), previous.done() if previous is not None else None)
+        )
+        yield _FakeSubscription(queue)
+
+    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    handle = _handle(session=object(), era="modern", resources=[_resource(_ORIGINAL)])
+    handle.connected = True
+    await manager.downstream_subscribe_resource(handle, "file:///a.txt")
+    await _settle()
+    first_task = manager._resource_listen_tasks[1]
+    holder["task"] = first_task
+    await manager.downstream_subscribe_resource(handle, "file:///b.txt")
+    await _settle()
+    assert first_task.done()
+    assert entered == [
+        (("file:///a.txt",), None),
+        (("file:///a.txt", "file:///b.txt"), True),
+    ]
+    await manager._stop_and_join_resource_listen(handle)
+    assert 1 not in manager._resource_listen_tasks
+
+
+async def test_run_exception_after_driver_start_joins_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp_gateway.mcps import manager as manager_module
+    from mcp_gateway.mcps.handle import McpHandle
+    from mcp_gateway.mcps.primitives import PrimitivesCapture
+
+    class _PreflightRuntime(_Runtime):
+        async def preflight(self, cfg: Any) -> None:
+            return None
+
+    manager = McpManager(runtime=_PreflightRuntime())  # type: ignore[arg-type]
+    manager._listen_reconnect_delay_seconds = 0.0
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    @asynccontextmanager
+    async def _fake_listen(
+        session: Any, *, resources_list_changed: bool, resource_subscriptions: Any
+    ) -> Any:
+        yield _FakeSubscription(queue)
+
+    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    handle = McpHandle(
+        mcp=SimpleNamespace(id=1, workspace_id=1, name="alpha", transport="stdio"),  # type: ignore[arg-type]
+        slug="alpha",
+        ws_slug="ws",
+        container_name="mcp-gw-ws-alpha",
+        volume_name="vol",
+    )
+    primitives = PrimitivesCapture(server_capabilities=_caps(), resources=[_resource(_ORIGINAL)])
+    result = SimpleNamespace(
+        session=object(),
+        era="modern",
+        protocol_version=MODERN,
+        tools=[],
+        list_ttl_ms=None,
+        list_cache_scope=None,
+        primitives=primitives,
+        diagnostic=SimpleNamespace(code=None, message=None),
+    )
+
+    class _FakeConn:
+        @asynccontextmanager
+        async def connect(self) -> Any:
+            yield result
+
+    holder: dict[str, Any] = {}
+
+    async def _record_event(**kwargs: Any) -> None:
+        if "task" not in holder:
+            holder["task"] = manager._resource_listen_tasks[1]
+            holder["generation"] = manager._resource_listen_generations[1]
+            # Yield once so the driver task takes its first step before the
+            # failure (the real _record_event awaits the DB here); without
+            # it the task is cancelled before ever starting.
+            await asyncio.sleep(0)
+            raise RuntimeError("record boom")
+
+    async def _fail_attempt(handle_: Any, diagnostic: Any, operation: str, started_at: Any) -> None:
+        handle_.status = "failed"
+
+    async def _finalize_tools(handle_: Any, tools: Any, annotations: Any) -> None:
+        return None
+
+    manager._launch_config = lambda m, ws, vol: SimpleNamespace(  # type: ignore[method-assign]
+        image_ref=lambda: "img:1"
+    )
+    manager._create_connection = lambda *a, **k: _FakeConn()  # type: ignore[method-assign]
+    manager._catalog_entry = lambda m: None  # type: ignore[method-assign]
+    manager._finalize_connected_tools = _finalize_tools  # type: ignore[method-assign]
+    manager._fail_attempt = _fail_attempt  # type: ignore[method-assign]
+    manager._record_event = _record_event  # type: ignore[method-assign]
+    monkeypatch.setattr(manager_module, "preflight_container", lambda cfg: SimpleNamespace(ok=True))
+
+    await manager._run(handle)
+    assert holder["task"].done()
+    assert 1 not in manager._resource_listen_tasks
+    assert manager._resource_listen_generations[1] > holder["generation"]
+    assert handle.status == "failed"
