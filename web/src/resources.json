@@ -5,7 +5,7 @@
     "src/pages/groups/groups-page.tsx": "Group management nests member CRUD inside a second dialog; the top-level list is simple but the nested workflow is not descriptor-shaped yet.",
     "src/pages/mcps/configured-page.tsx": "Configured MCPs have preflight/test/pull/reconnect actions, log and event panels, expanded diagnostics and admin-only gates; far outside a CRUD descriptor.",
     "src/pages/mcps/mcp-form-dialog.tsx": "Create/edit dialog half of the allowlisted configured-page workflow: transport, env/secret and publishing fields plus preflight testing are MCP-specific form sections a generic descriptor cannot express.",
-    "src/pages/policies/policy-form-dialog.tsx": "Create/edit dialog half of the allowlisted policies-page workflow: the two-panel list/detail layout pairs this dialog with permission, IP and HITL editors that have no descriptor slot.",
+    "src/pages/policies/policy-form.tsx": "Create/edit form half of the allowlisted policies-page workflow (lazy-loaded by the static policy-form-dialog shell): the two-panel list/detail layout pairs this form with permission, IP and HITL editors that have no descriptor slot.",
     "src/pages/policies/policies-page.tsx": "Policies use a two-panel list/detail layout with permission, IP and HITL editors plus stat cards; no create/delete table shape to generalize.",
     "src/pages/settings/settings-page.tsx": "Settings persist one singleton config document through useUpdateConfig; there is no row collection or create/delete lifecycle for a CRUD descriptor to manage.",
     "src/pages/setup/setup-page.tsx": "The first-run wizard saves the same singleton config document through useUpdateConfig in a one-shot bootstrap flow; not a collection CRUD surface.",

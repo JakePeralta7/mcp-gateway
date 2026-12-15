@@ -98,7 +98,8 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
 const V4_CIDR = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
 const V6_CIDR = /^([0-9a-fA-F:]+)\/(\d{1,3})$/;
 
-function validCidr(value: string): boolean {
+/** Shared with the RHF+zod policy schema so both validators apply the identical CIDR rule. */
+export function isValidCidr(value: string): boolean {
   const v4 = V4_CIDR.exec(value);
   if (v4) {
     const octets = v4.slice(1, 5).map(Number);
@@ -126,7 +127,7 @@ export function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>
   for (const ip of draft.allowedIps) {
     if (!ip.label.trim()) return "IP range label is required.";
     if (!ip.cidr.trim()) return "CIDR is required for IP range.";
-    if (!validCidr(ip.cidr.trim())) {
+    if (!isValidCidr(ip.cidr.trim())) {
       return `Invalid CIDR (or too broad /0): ${ip.cidr}`;
     }
   }
