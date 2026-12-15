@@ -67,6 +67,12 @@ DATASETS: dict[str, EventSpec] = {
     "tool_call": EventSpec("tool_activity", "tool", "call", "tool"),
     "tool_call_denied": EventSpec("tool_activity", "tool", "deny", "tool"),
     "tool_call_unavailable": EventSpec("tool_activity", "tool", "unavailable", "tool"),
+    # Resource reads are data egress: the audit row is the control (T30b).
+    "resource_read": EventSpec("resource_activity", "resource", "read", "resource"),
+    "resource_read_denied": EventSpec("resource_activity", "resource", "deny", "resource"),
+    "resource_read_unavailable": EventSpec(
+        "resource_activity", "resource", "unavailable", "resource"
+    ),
     # Authentication
     "admin_login": EventSpec("authentication", "authentication", "login", "admin_user"),
     "admin_login_failed": EventSpec("authentication", "authentication", "login", "admin_user"),
@@ -199,6 +205,11 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "tool_call": SummarySpec(kind="tool_call", subject="tool", name_keys=("tool",)),
     "tool_call_denied": SummarySpec(kind="tool_failure", subject="tool", name_keys=("tool",)),
     "tool_call_unavailable": SummarySpec(kind="tool_failure", subject="tool", name_keys=("tool",)),
+    "resource_read": SummarySpec(kind="generic", subject="resource", name_keys=("uri",)),
+    "resource_read_denied": SummarySpec(kind="generic", subject="resource", name_keys=("uri",)),
+    "resource_read_unavailable": SummarySpec(
+        kind="generic", subject="resource", name_keys=("uri",)
+    ),
     "admin_login": SummarySpec(kind="login", subject="admin user", verb="logged in"),
     "admin_login_failed": SummarySpec(kind="login", subject="admin user", verb="failed login"),
     "admin_logout": SummarySpec(kind="login", subject="admin user", verb="logged out"),
@@ -311,6 +322,7 @@ _SUBJECT_LABELS = {
     "secret": "secret",
     "setup": "setup",
     "approval": "approval",
+    "resource": "resource",
 }
 
 _NAME_KEYS = {
@@ -713,6 +725,13 @@ def _object_identity(
             str(key) if key else None,
             str(name) if name else (str(key) if key else None),
         )
+
+    if spec.object_type == "resource":
+        mcp_id = det.get("mcp_id")
+        uri = det.get("uri") or (det.get("arguments") or {}).get("uri")
+        if mcp_id is not None and uri:
+            return f"{mcp_id}:{uri}", str(uri)
+        return (str(uri) if uri else None), (str(uri) if uri else None)
 
     return None, None
 

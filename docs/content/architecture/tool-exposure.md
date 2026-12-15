@@ -177,8 +177,10 @@ Semantics worth knowing:
   `notifications/tools/list_changed`, the gateway re-lists that MCP
   through the normal connect finalisation path (invalid-name filtering,
   catalog annotations, definition-change tripwire) and the per-session
-  diff above decides who is notified. Resources/prompts list changes
-  are not forwarded (the gateway serves no such lists).
+  diff above decides who is notified. Resource list changes are
+  forwarded the same way (the gateway serves namespaced
+  resources/templates lists with per-session resources/list_changed);
+  prompts list changes are not forwarded (prompts are not served yet).
 - **Delivery by era.** Legacy clients (<=2025-11-25) receive the
   notification on their session's standalone stream. Modern clients
   (2026-07-28) receive the same notification on a

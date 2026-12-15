@@ -332,6 +332,15 @@ class PrimitivesCapture:
     # "resource_templates" | "prompts"); empty when fully captured. A
     # primitive that was simply not advertised is absent from this dict.
     errors: dict[str, str] = field(default_factory=dict)
+    # Downstream list-result cache hints (2026-07-28 ttlMs/cacheScope on
+    # ListResourcesResult / ListResourceTemplatesResult): TTL is the minimum
+    # across walked pages (None = no page declared one), scope the first
+    # declared scope. Serving aggregates these over contributing handles
+    # (T30b, T27a semantics) and forces its own scope to private.
+    resources_ttl_ms: int | None = None
+    resources_cache_scope: str | None = None
+    resource_templates_ttl_ms: int | None = None
+    resource_templates_cache_scope: str | None = None
 
 
 async def _fetch_all_pages(
@@ -351,13 +360,42 @@ async def _fetch_all_pages(
     ``PrimitivesCaptureLimitError`` on any of them -- the caller
     degrades that primitive rather than keeping a partial list.
     """
+    items, _ttl_ms, _scope = await _fetch_all_pages_with_hints(
+        fetch_page, attribute=attribute, label=label, max_items=max_items, max_pages=max_pages
+    )
+    return items
+
+
+async def _fetch_all_pages_with_hints(
+    fetch_page: Callable[..., Awaitable[Any]],
+    *,
+    attribute: str,
+    label: str,
+    max_items: int,
+    max_pages: int,
+) -> tuple[list[Any], int | None, str | None]:
+    """Walk-all-pages plus cache hints (min TTL across pages, first scope).
+
+    Hints travel only on modern-era results; a legacy result (or a result
+    without the attributes) yields None hints -- the serving aggregate
+    treats a missing hint as immediately stale, exactly like tools/list.
+    """
     items: list[Any] = []
+    ttl_ms: int | None = None
+    cache_scope: str | None = None
     seen_cursors: set[str] = set()
     cursor: str | None = None
     pages_walked = 0
     while True:
         params = types.PaginatedRequestParams(cursor=cursor) if cursor is not None else None
         result = await fetch_page(params=params)
+        page_ttl = getattr(result, "ttl_ms", None)
+        if isinstance(page_ttl, int):
+            ttl_ms = page_ttl if ttl_ms is None else min(ttl_ms, page_ttl)
+        if cache_scope is None:
+            page_scope = getattr(result, "cache_scope", None)
+            if isinstance(page_scope, str) and page_scope:
+                cache_scope = page_scope
         pages_walked += 1
         if pages_walked > max_pages:
             raise PrimitivesCaptureLimitError(
@@ -372,7 +410,7 @@ async def _fetch_all_pages(
             )
         cursor = result.next_cursor
         if not cursor:
-            return items
+            return items, ttl_ms, cache_scope
         if cursor in seen_cursors:
             raise PrimitivesCaptureLimitError(
                 f"{label} capture aborted: downstream repeated pagination cursor {cursor!r:.80}"
@@ -429,7 +467,7 @@ async def capture_primitives(
             ),
         ):
             try:
-                fetched = await _fetch_all_pages(
+                fetched, hint_ttl_ms, hint_scope = await _fetch_all_pages_with_hints(
                     fetch,
                     attribute=attribute,
                     label=label,
@@ -441,6 +479,12 @@ async def capture_primitives(
                 logger.warning("primitives %s capture failed; degrading", label, exc_info=True)
             else:
                 setattr(capture, key, list(fetched))
+                if key == "resources":
+                    capture.resources_ttl_ms = hint_ttl_ms
+                    capture.resources_cache_scope = hint_scope
+                else:
+                    capture.resource_templates_ttl_ms = hint_ttl_ms
+                    capture.resource_templates_cache_scope = hint_scope
 
     if caps.prompts is not None:
         try:

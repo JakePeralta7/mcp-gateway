@@ -80,6 +80,13 @@ class McpHandle:
     # Per-resource-uri / per-prompt-name definition hashes from the last
     # capture (rug-pull baseline; flip detection rides T30b, mirroring
     # tool_definition_hashes). None = never snapshotted.
+    # Downstream resources/templates list-result cache hints (modern era
+    # only; None = undeclared). Serving aggregates these over contributing
+    # handles for its own list results (T30b); prompts carry no hints.
+    resources_list_ttl_ms: int | None = None
+    resources_list_cache_scope: str | None = None
+    resource_templates_list_ttl_ms: int | None = None
+    resource_templates_list_cache_scope: str | None = None
     resource_definition_hashes: dict[str, str] | None = None
     prompt_definition_hashes: dict[str, str] | None = None
     error: str | None = None

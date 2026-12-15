@@ -33,6 +33,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import (
     PromptListChangedNotification,
     ResourceListChangedNotification,
+    ResourceUpdatedNotification,
     Tool,
     ToolListChangedNotification,
 )
@@ -267,6 +268,7 @@ class McpConnection(ABC):
         tools_list_changed_handler: Callable[[], None] | None = None,
         resources_list_changed_handler: Callable[[], None] | None = None,
         prompts_list_changed_handler: Callable[[], None] | None = None,
+        resource_updated_handler: Callable[[str], None] | None = None,
     ) -> None:
         self.runtime = runtime
         self.cfg = cfg
@@ -282,10 +284,13 @@ class McpConnection(ABC):
         self.tools_list_changed_handler = tools_list_changed_handler
         # Same pattern for downstream resources/prompts list_changed
         # (T30a substrate): the manager schedules a primitives recapture.
-        # ResourceUpdatedNotification is deliberately not wired here --
-        # contents are never snapshotted, and update forwarding is T30b.
         self.resources_list_changed_handler = resources_list_changed_handler
         self.prompts_list_changed_handler = prompts_list_changed_handler
+        # Downstream notifications/resources/updated (T30b): the manager
+        # forwards the ORIGINAL uri to the gateway's subscription
+        # registry, which re-namespaces and fans out to subscribed agent
+        # sessions. Contents are never snapshotted here.
+        self.resource_updated_handler = resource_updated_handler
 
     @asynccontextmanager
     async def connect(self) -> AsyncIterator[ConnectionResult]:
@@ -307,6 +312,7 @@ class McpConnection(ABC):
                 self.tools_list_changed_handler is not None
                 or self.resources_list_changed_handler is not None
                 or self.prompts_list_changed_handler is not None
+                or self.resource_updated_handler is not None
             ):
                 session_kwargs["message_handler"] = self._downstream_message_handler
             async with ClientSession(read, write, **session_kwargs) as session:
@@ -325,7 +331,7 @@ class McpConnection(ABC):
 
                 # Primitives substrate (both eras; capture is
                 # connect-synchronous -- modern downstream change feeds
-                # are T30b): snapshot capabilities + advertised
+                # ride the manager listen driver): snapshot capabilities + advertised
                 # resources/templates/prompts. Failures degrade per
                 # primitive inside the capture and never fail the connect.
                 primitives = await capture_primitives(session)
@@ -364,9 +370,11 @@ class McpConnection(ABC):
         elif isinstance(message, PromptListChangedNotification):
             if self.prompts_list_changed_handler is not None:
                 self.prompts_list_changed_handler()
-        # ResourceUpdatedNotification and transport exceptions are ignored:
-        # contents are never snapshotted here (update forwarding is T30b)
-        # and session recovery is the watchdog's job.
+        elif isinstance(message, ResourceUpdatedNotification):
+            if self.resource_updated_handler is not None:
+                self.resource_updated_handler(str(message.params.uri))
+        # Transport exceptions are ignored: session recovery is the
+        # watchdog's job.
 
     async def _negotiate_era(self, session: ClientSession) -> str:
         """Probe the modern era first, fall back to the legacy handshake.

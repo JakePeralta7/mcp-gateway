@@ -9,6 +9,7 @@ context (see proxy/http_transport.py and middleware/audit_context.py).
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import logging
@@ -18,15 +19,22 @@ from typing import Any
 import mcp.types as types
 from mcp.server.lowlevel.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
-from mcp.server.subscriptions import ListenHandler, ToolsListChanged
+from mcp.server.subscriptions import ListenHandler, ResourcesListChanged, ToolsListChanged
 from mcp.shared.exceptions import MCPError
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.config import settings as app_settings
 from mcp_gateway.mcps.manager import McpManager
+from mcp_gateway.mcps.primitives import (
+    InvalidResourceUriError,
+    is_namespaceable_uri,
+    namespace_resource_uri,
+    strip_resource_namespace,
+    template_matches,
+)
 from mcp_gateway.metrics import record_tool_call
-from mcp_gateway.proxy.audit import details, record_audit
+from mcp_gateway.proxy.audit import details, hash_args, record_audit
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome, _error_result
 from mcp_gateway.proxy.list_changed import (
@@ -37,13 +45,18 @@ from mcp_gateway.proxy.list_changed import (
     session_key,
 )
 from mcp_gateway.proxy.rbac import AgentPrincipal
+from mcp_gateway.proxy.resource_subscriptions import ResourceSubscriptionRegistry
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
 from mcp_gateway.proxy.tools_list import (
+    RESOURCES_LIST_PAGE_SIZE,
     TOOLS_LIST_PAGE_SIZE,
     CursorCodec,
     InvalidCursorError,
     finalize_tools_page,
+    paginate_items,
+    paginate_resources,
     paginate_tools,
+    resources_cursor_codec,
 )
 from mcp_gateway.telemetry import record_tool_call_span
 
@@ -78,7 +91,10 @@ class _GatewayLowlevelServer(Server):
         options = notification_options or NotificationOptions()
         forced = NotificationOptions(
             prompts_changed=options.prompts_changed,
-            resources_changed=options.resources_changed,
+            # Resources list_changed is emitted by this gateway (legacy
+            # standalone + modern listen streams), so the legacy flag is
+            # forced on exactly like tools_changed (T30b honesty).
+            resources_changed=True,
             tools_changed=True,
         )
         return super().create_initialization_options(
@@ -86,6 +102,43 @@ class _GatewayLowlevelServer(Server):
             experimental_capabilities,
             extensions if extensions is not None else self.extensions,
         )
+
+    def get_capabilities(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+        *,
+        protocol_version: str | None = None,
+    ) -> types.ServerCapabilities:
+        """Per-era honest capabilities for the resources primitive (T30b).
+
+        The SDK derives the modern (2026-07-28) resources capability from
+        listen-stream service alone: serving subscriptions/listen flips
+        BOTH listChanged and subscribe on (mcp/server/lowlevel/server.py
+        get_capabilities, the trap T29 section 2.1 documented). This
+        gateway genuinely emits resources list_changed on listen streams,
+        so listChanged=True is honest at the modern era -- but modern
+        subscribe means resourceSubscriptions-filtered update delivery on
+        listen streams, which is NOT implemented (agent subscriptions are
+        the legacy subscribe/unsubscribe wire methods, unreachable at the
+        modern era: the runner surface-validates them away with -32601
+        before any handler runs). The modern capability therefore forces
+        subscribe=False. Legacy derivation is untouched: subscribe follows
+        the registered legacy subscribe handler (implemented), and
+        list_changed follows the forced NotificationOptions above.
+        """
+        capabilities = super().get_capabilities(
+            notification_options,
+            experimental_capabilities,
+            extensions,
+            protocol_version=protocol_version,
+        )
+        if protocol_version in MODERN_PROTOCOL_VERSIONS and capabilities.resources is not None:
+            capabilities = capabilities.model_copy(
+                update={"resources": capabilities.resources.model_copy(update={"subscribe": False})}
+            )
+        return capabilities
 
 
 class GatewayServer:
@@ -98,14 +151,20 @@ class GatewayServer:
         settings: ProxySettings | None = None,
         cursor_key: bytes | None = None,
         tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
+        resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
         list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
         **legacy: Any,  # old keyword arguments stay supported
     ) -> None:
         if tools_list_page_size < 1:
             raise ValueError(f"tools_list_page_size must be >= 1, got {tools_list_page_size}")
+        if resources_list_page_size < 1:
+            raise ValueError(
+                f"resources_list_page_size must be >= 1, got {resources_list_page_size}"
+            )
         self.manager = manager
         self.db_factory = db_factory
         self._tools_list_page_size = tools_list_page_size
+        self._resources_list_page_size = resources_list_page_size
         # Cursor signing key, resolved lazily at encode/decode time (the
         # security/approval_tokens.py pattern: read the secret at call
         # time, never snapshot it at construction): derived from the
@@ -113,11 +172,14 @@ class GatewayServer:
         # across replicas, survives restarts, rotation fails closed),
         # else the process-wide random fallback from proxy/tools_list.
         # An explicit cursor_key (tests) pins one fixed key instead.
-        self._cursor_codec = CursorCodec(
-            cursor_key,
-            secret_provider=(
-                None if cursor_key is not None else lambda: app_settings.approval_secret or None
-            ),
+        _secret_provider = (
+            None if cursor_key is not None else lambda: app_settings.approval_secret or None
+        )
+        self._cursor_codec = CursorCodec(cursor_key, secret_provider=_secret_provider)
+        # Resources/templates lists paginate under their own signing domain
+        # (T30a substrate): a tools cursor can never validate here.
+        self._resources_cursor_codec = resources_cursor_codec(
+            cursor_key, secret_provider=_secret_provider
         )
         self.gatekeeper = Gatekeeper(
             manager,
@@ -143,6 +205,21 @@ class GatewayServer:
         set_hook = getattr(manager, "set_tools_changed_hook", None)
         if callable(set_hook):
             set_hook(self._on_manager_tools_changed)
+        # Resources serving (T30b): a second ListChangedNotifier over the
+        # visible namespaced-URI set (same seams as tools), plus the
+        # subscription registry with downstream refcounting. The manager
+        # fires both new hooks; fakes predating them simply never fire.
+        self._resources_list_changed = ListChangedNotifier(
+            self._visible_resource_names,
+            coalesce_window_seconds=list_changed_coalesce_window_seconds,
+        )
+        self._resource_subscriptions = ResourceSubscriptionRegistry()
+        set_resources_hook = getattr(manager, "set_resources_changed_hook", None)
+        if callable(set_resources_hook):
+            set_resources_hook(self._on_manager_resources_changed)
+        set_updated_hook = getattr(manager, "set_resource_updated_hook", None)
+        if callable(set_updated_hook):
+            set_updated_hook(self._on_downstream_resource_updated)
 
         async def _call_tool(
             _ctx: Any, params: types.CallToolRequestParams
@@ -178,6 +255,16 @@ class GatewayServer:
             version="0.1.0",
             on_list_tools=self._list_tools,
             on_call_tool=_call_tool,
+            # Resources serving (T30b). The legacy subscribe/unsubscribe
+            # handlers are reachable only from legacy clients (the modern
+            # runner rejects those methods before dispatch); the modern
+            # capability is forced subscribe=False in _GatewayLowlevelServer
+            # because modern subscription delivery is not implemented.
+            on_list_resources=self._list_resources,
+            on_list_resource_templates=self._list_resource_templates,
+            on_read_resource=self._read_resource,
+            on_subscribe_resource=self._subscribe_resource,
+            on_unsubscribe_resource=self._unsubscribe_resource,
             # Modern-era (2026-07-28) change delivery: clients open a
             # subscriptions/listen stream instead of receiving bare
             # notifications on a standalone channel (the SDK drops those
@@ -220,6 +307,487 @@ class GatewayServer:
         page = finalize_tools_page(page, protocol_version=getattr(_ctx, "protocol_version", None))
         return types.ListToolsResult(
             tools=page, next_cursor=next_cursor, ttl_ms=ttl_ms, cache_scope=cache_scope
+        )
+
+    # -- resources serving (T30b) ------------------------------------------
+
+    async def _list_resources(
+        self, _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListResourcesResult:
+        """Visible namespaced resources with T27a pagination/hint semantics.
+
+        Search-mode principals see an empty list (substrate zeroing); the
+        result-level ttlMs/cacheScope aggregate the contributing handles
+        hints (minimum TTL, always private) and the SDK sieve strips them
+        for legacy clients. An invalid cursor is a coded -32602.
+        """
+        await self._sweep_resource_subscriptions()
+        principal = current_principal.get()
+        (
+            resources,
+            templates,
+            ttl_ms,
+            cache_scope,
+            _t_ttl,
+            _t_scope,
+        ) = await self.gatekeeper.list_resources_with_hints(principal)
+        if principal is not None:
+            self._register_resource_session(
+                _ctx,
+                principal,
+                visible=[r.uri for r in resources] + [t.uri_template for t in templates],
+            )
+        cursor = _params.cursor if _params is not None else None
+        try:
+            page, next_cursor = paginate_resources(
+                resources,
+                cursor,
+                codec=self._resources_cursor_codec,
+                page_size=self._resources_list_page_size,
+            )
+        except InvalidCursorError:
+            raise MCPError(code=types.INVALID_PARAMS, message="invalid cursor") from None
+        return types.ListResourcesResult(
+            resources=page, next_cursor=next_cursor, ttl_ms=ttl_ms, cache_scope=cache_scope
+        )
+
+    async def _list_resource_templates(
+        self, _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListResourceTemplatesResult:
+        """Visible namespaced templates; same cursor/hint contract as list."""
+        await self._sweep_resource_subscriptions()
+        principal = current_principal.get()
+        (
+            resources,
+            templates,
+            _r_ttl,
+            _r_scope,
+            ttl_ms,
+            cache_scope,
+        ) = await self.gatekeeper.list_resources_with_hints(principal)
+        if principal is not None:
+            self._register_resource_session(
+                _ctx,
+                principal,
+                visible=[r.uri for r in resources] + [t.uri_template for t in templates],
+            )
+        cursor = _params.cursor if _params is not None else None
+        try:
+            page, next_cursor = paginate_items(
+                templates,
+                cursor,
+                codec=self._resources_cursor_codec,
+                page_size=self._resources_list_page_size,
+                key=lambda template: template.uri_template,
+            )
+        except InvalidCursorError:
+            raise MCPError(code=types.INVALID_PARAMS, message="invalid cursor") from None
+        return types.ListResourceTemplatesResult(
+            resource_templates=page,
+            next_cursor=next_cursor,
+            ttl_ms=ttl_ms,
+            cache_scope=cache_scope,
+        )
+
+    async def _is_visible_resource(self, principal: AgentPrincipal, namespaced_uri: str) -> bool:
+        """Read-time visibility recheck (never a list-time snapshot).
+
+        True when the namespaced URI is in the principal freshly computed
+        visible set: a static resource, or a stripped original matching one
+        of the owner templates (template_matches; vars match one non-slash
+        segment -- the ledgered phase-1 limitation).
+        """
+        resources, templates, *_hints = await self.gatekeeper.list_resources_with_hints(principal)
+        if any(resource.uri == namespaced_uri for resource in resources):
+            return True
+        try:
+            original_uri = strip_resource_namespace(namespaced_uri)
+        except InvalidResourceUriError:
+            return False
+        for template in templates:
+            try:
+                original_template = strip_resource_namespace(template.uri_template)
+            except InvalidResourceUriError:
+                continue
+            if template_matches(original_template, original_uri):
+                return True
+        return False
+
+    async def _read_resource(
+        self, _ctx: Any, params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        """resources/read with fail-closed resolution and FastMCP-shaped errors.
+
+        Mapping (T29 section 2.3 conventions):
+        * malformed / unknown-handle / workspace-mismatch URI
+          -> -32602 "invalid resource uri", data {"uri": namespaced}
+        * not visible at read time (incl. search mode, grant revoked)
+          -> -32602 "resource not found", data {"uri": namespaced}
+          (indistinguishable from absence: no visibility oracle)
+        * downstream not-found (MCPError -32602)
+          -> -32602 "resource not found", data {"uri": namespaced}
+        * other downstream MCPError / exception / InputRequiredResult /
+          disconnected handle -> -32603, data {"uri": namespaced}
+        Every outcome is audited (namespaced URI + byte count, never bodies).
+        """
+        namespaced_uri = params.uri
+        principal = current_principal.get()
+        started = time.perf_counter()
+
+        def _latency() -> int:
+            return int((time.perf_counter() - started) * 1000)
+
+        await self._sweep_resource_subscriptions()
+        if principal is None:
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="unauthenticated",
+                data={"uri": namespaced_uri},
+            )
+        self._register_resource_session(_ctx, principal)
+        self._touch_subscription_session(_ctx)
+        try:
+            handle, original_uri = self.gatekeeper.resolve_resource_owner(principal, namespaced_uri)
+        except InvalidResourceUriError as exc:
+            await self._record_read_audit(
+                principal,
+                outcome="denied",
+                reason=exc.reason,
+                handle=None,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="invalid resource uri",
+                data={"uri": namespaced_uri},
+            ) from None
+        if not await self._is_visible_resource(principal, namespaced_uri):
+            await self._record_read_audit(
+                principal,
+                outcome="denied",
+                reason="not_visible",
+                handle=handle,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="resource not found",
+                data={"uri": namespaced_uri},
+            )
+        if not handle.connected or handle.session is None:
+            await self._record_read_audit(
+                principal,
+                outcome="unavailable",
+                reason="mcp_unavailable",
+                handle=handle,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="mcp unavailable",
+                data={"uri": namespaced_uri},
+            )
+        try:
+            downstream = await self.manager.read_resource(handle, original_uri)
+        except MCPError as exc:
+            if exc.code == types.INVALID_PARAMS:
+                await self._record_read_audit(
+                    principal,
+                    outcome="unavailable",
+                    reason="downstream_not_found",
+                    handle=handle,
+                    namespaced_uri=namespaced_uri,
+                    latency_ms=_latency(),
+                )
+                raise MCPError(
+                    code=types.INVALID_PARAMS,
+                    message="resource not found",
+                    data={"uri": namespaced_uri},
+                ) from None
+            logger.warning("downstream resource read failed", exc_info=True)
+            await self._record_read_audit(
+                principal,
+                outcome="unavailable",
+                reason="downstream_error",
+                handle=handle,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="resource read failed",
+                data={"uri": namespaced_uri},
+            ) from None
+        except Exception:  # noqa: BLE001 - downstream faults surface coded, never raw
+            logger.warning("downstream resource read failed", exc_info=True)
+            await self._record_read_audit(
+                principal,
+                outcome="unavailable",
+                reason="downstream_error",
+                handle=handle,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="resource read failed",
+                data={"uri": namespaced_uri},
+            ) from None
+        if isinstance(downstream, types.InputRequiredResult):
+            await self._record_read_audit(
+                principal,
+                outcome="unavailable",
+                reason="input_required",
+                handle=handle,
+                namespaced_uri=namespaced_uri,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="input required is not supported",
+                data={"uri": namespaced_uri},
+            )
+        contents = []
+        for content in downstream.contents:
+            content_uri = str(content.uri)
+            if is_namespaceable_uri(content_uri):
+                content = content.model_copy(
+                    update={"uri": namespace_resource_uri(handle.ws_slug, handle.slug, content_uri)}
+                )
+            contents.append(content)
+        result = types.ReadResourceResult(
+            contents=contents,
+            ttl_ms=max(0, downstream.ttl_ms or 0),
+            cache_scope="private",
+        )
+        await self._record_read_audit(
+            principal,
+            outcome="ok",
+            reason=None,
+            handle=handle,
+            namespaced_uri=namespaced_uri,
+            latency_ms=_latency(),
+            result=result,
+        )
+        return result
+
+    async def _subscribe_resource(
+        self, _ctx: Any, params: types.SubscribeRequestParams
+    ) -> types.EmptyResult:
+        """Legacy resources/subscribe with downstream refcounting.
+
+        Auditing choice: subscribe/unsubscribe are debug-logged only (no
+        audit rows) -- subscription churn is high-volume session state, not
+        data egress; reads carry the audit trail. Denials are coded exactly
+        like reads (invalid URI / not-found) so subscribe cannot be used as
+        a visibility oracle either.
+        """
+        namespaced_uri = params.uri
+        principal = current_principal.get()
+        await self._sweep_resource_subscriptions()
+        if principal is None:
+            logger.debug("resource subscribe without principal denied")
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="unauthenticated",
+                data={"uri": namespaced_uri},
+            )
+        try:
+            handle, original_uri = self.gatekeeper.resolve_resource_owner(principal, namespaced_uri)
+        except InvalidResourceUriError as exc:
+            logger.debug("resource subscribe denied: %s", exc.reason)
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="invalid resource uri",
+                data={"uri": namespaced_uri},
+            ) from None
+        if not await self._is_visible_resource(principal, namespaced_uri):
+            logger.debug("resource subscribe denied: not visible")
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="resource not found",
+                data={"uri": namespaced_uri},
+            )
+        session = getattr(_ctx, "session", None)
+        if session is None:
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="session unavailable",
+                data={"uri": namespaced_uri},
+            )
+        key = session_key(session)
+
+        async def _sender(uri: str) -> None:
+            await session.send_resource_updated(uri)
+
+        first = self._resource_subscriptions.acquire(
+            key,
+            principal,
+            _sender,
+            namespaced_uri=namespaced_uri,
+            mcp_id=handle.mcp.id,
+            original_uri=original_uri,
+        )
+        if first:
+            try:
+                await self.manager.downstream_subscribe_resource(handle, original_uri)
+            except Exception:  # noqa: BLE001 - roll back and surface coded
+                logger.warning("downstream resource subscribe failed", exc_info=True)
+                self._resource_subscriptions.release(key, namespaced_uri=namespaced_uri)
+                raise MCPError(
+                    code=types.INTERNAL_ERROR,
+                    message="downstream subscribe failed",
+                    data={"uri": namespaced_uri},
+                ) from None
+        self._register_resource_session(_ctx, principal)
+        logger.debug("resource subscribed: %s", namespaced_uri)
+        return types.EmptyResult()
+
+    async def _unsubscribe_resource(
+        self, _ctx: Any, params: types.UnsubscribeRequestParams
+    ) -> types.EmptyResult:
+        """Legacy resources/unsubscribe; idempotent, releases at refcount zero."""
+        namespaced_uri = params.uri
+        principal = current_principal.get()
+        await self._sweep_resource_subscriptions()
+        if principal is None:
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="unauthenticated",
+                data={"uri": namespaced_uri},
+            )
+        session = getattr(_ctx, "session", None)
+        if session is not None:
+            released = self._resource_subscriptions.release(
+                session_key(session), namespaced_uri=namespaced_uri
+            )
+            await self._release_downstream_subscriptions(released)
+        logger.debug("resource unsubscribed: %s", namespaced_uri)
+        return types.EmptyResult()
+
+    async def _sweep_resource_subscriptions(self) -> None:
+        """Forward TTL-eviction downstream releases (dead-session cleanup)."""
+        released = self._resource_subscriptions.sweep()
+        if released:
+            await self._release_downstream_subscriptions(released)
+
+    async def _release_downstream_subscriptions(self, keys: list[tuple[int, str]]) -> None:
+        for mcp_id, original_uri in keys:
+            handle_fn = getattr(self.manager, "handle", None)
+            handle = handle_fn(mcp_id) if callable(handle_fn) else None
+            if handle is None:
+                logger.debug("resource subscription release for unknown mcp %s skipped", mcp_id)
+                continue
+            try:
+                await self.manager.downstream_unsubscribe_resource(handle, original_uri)
+            except Exception:  # noqa: BLE001 - release is best-effort at the edge too
+                logger.warning("downstream resource unsubscribe failed", exc_info=True)
+
+    def _touch_subscription_session(self, ctx: Any) -> None:
+        session = getattr(ctx, "session", None)
+        if session is not None:
+            try:
+                self._resource_subscriptions.touch(session_key(session))
+            except Exception:  # noqa: BLE001 - touch must never fail a read
+                logger.debug("subscription touch failed", exc_info=True)
+
+    def _on_downstream_resource_updated(self, handle: Any, original_uri: str) -> None:
+        """Manager hook (sync): schedule the namespaced fan-out off the tee."""
+        try:
+            asyncio.create_task(self._forward_resource_updated(handle, original_uri))
+        except RuntimeError:
+            logger.debug("resource updated hook without a running loop; dropping")
+
+    async def _forward_resource_updated(self, handle: Any, original_uri: str) -> None:
+        namespaced_uri = namespace_resource_uri(handle.ws_slug, handle.slug, original_uri)
+        released = await self._resource_subscriptions.notify_updated(
+            namespaced_uri, authorize=self._authorize_subscription
+        )
+        await self._release_downstream_subscriptions(released)
+
+    async def _authorize_subscription(self, principal: AgentPrincipal, namespaced_uri: str) -> bool:
+        return await self._is_visible_resource(principal, namespaced_uri)
+
+    async def _visible_resource_names(self, principal: AgentPrincipal) -> list[str]:
+        """Current visible resource URIs + templates (notifier provider)."""
+        resources, templates, *_hints = await self.gatekeeper.list_resources_with_hints(principal)
+        return [r.uri for r in resources] + [t.uri_template for t in templates]
+
+    def _resource_sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
+        """Build the send callable for one resources/list_changed session."""
+        protocol_version = getattr(ctx, "protocol_version", None)
+        if protocol_version in MODERN_PROTOCOL_VERSIONS:
+            bus = self._list_changed_bus
+            principal_key = (principal.agent_id, principal.workspace_id)
+
+            async def _send_modern() -> None:
+                await bus.publish_for(principal_key, ResourcesListChanged())
+
+            return _send_modern
+        session = ctx.session
+
+        async def _send_legacy() -> None:
+            await session.send_resource_list_changed()
+
+        return _send_legacy
+
+    def _register_resource_session(
+        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
+    ) -> None:
+        """Attach this request connection to the resources notifier (best-effort)."""
+        self._touch_subscription_session(ctx)
+        session = getattr(ctx, "session", None)
+        if session is None:
+            return
+        try:
+            self._resources_list_changed.register(
+                session_key(session),
+                principal,
+                self._resource_sender_for(ctx, principal),
+                visible=visible,
+            )
+        except Exception:  # noqa: BLE001 - registration must never fail a request
+            logger.debug("resources list_changed registration failed", exc_info=True)
+
+    def _on_manager_resources_changed(self) -> None:
+        """Manager hook: lease-owned handle resource sets may have changed."""
+        self._resources_list_changed.schedule_check()
+
+    async def _record_read_audit(
+        self,
+        principal: AgentPrincipal,
+        *,
+        outcome: str,
+        reason: str | None,
+        handle: Any,
+        namespaced_uri: str,
+        latency_ms: int,
+        result: Any = None,
+    ) -> None:
+        """Audit one resources/read outcome (URI + byte count, never bodies)."""
+        if outcome == "denied":
+            operation, status = "resource_read_denied", "denied"
+        elif outcome == "unavailable":
+            operation, status = "resource_read_unavailable", "error"
+        else:
+            operation, status = "resource_read", outcome
+        await record_audit(
+            operation=operation,
+            status=status,
+            reason=reason,
+            workspace_id=principal.workspace_id,
+            details=details(
+                mcp_id=handle.mcp.id if handle is not None else None,
+                mcp_name=handle.mcp.name if handle is not None else None,
+                uri=namespaced_uri,
+                uri_hash=hash_args({"uri": namespaced_uri}),
+                duration_ms=(latency_ms if operation == "resource_read" else None),
+                result_bytes=(_result_bytes(result) if operation == "resource_read" else None),
+                arguments={"uri": namespaced_uri},
+            ),
         )
 
     # -- tools/list_changed session registry (T27b) ----------------------
@@ -294,6 +862,7 @@ class GatewayServer:
     async def flush_list_changed_notifications(self) -> None:
         """Await pending list_changed checks (tests / shutdown drain)."""
         await self._list_changed.flush()
+        await self._resources_list_changed.flush()
 
     async def _record_call_audit(
         self,
@@ -372,6 +941,7 @@ def build_gateway_server(
     settings: ProxySettings | None = None,
     cursor_key: bytes | None = None,
     tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
+    resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
     list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
     **legacy: Any,
 ) -> GatewayServer:
@@ -382,6 +952,7 @@ def build_gateway_server(
         settings=settings,
         cursor_key=cursor_key,
         tools_list_page_size=tools_list_page_size,
+        resources_list_page_size=resources_list_page_size,
         list_changed_coalesce_window_seconds=list_changed_coalesce_window_seconds,
         **legacy,
     )

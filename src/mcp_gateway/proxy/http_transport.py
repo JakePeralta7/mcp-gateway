@@ -45,10 +45,11 @@ _PRM_PATH = "/.well-known/oauth-protected-resource"
 
 
 async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
-    """Buffer a JSON POST body, returning its tool name and a replay ``receive``.
+    """Buffer a JSON POST body, returning its owner-routing name and a replay.
 
-    The ownership check needs the namespaced tool name for ``tools/call``; the
-    SDK still needs the body, so it is replayed verbatim to the inner app.
+    The ownership check needs the namespaced tool name for tools/call
+    (or the namespaced resource URI for resources read/subscribe, T30b);
+    the SDK still needs the body, so it is replayed verbatim to the inner app.
     """
     chunks: list[bytes] = []
     while True:
@@ -89,6 +90,18 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
                     arguments = params.get("arguments")
                     if isinstance(arguments, dict) and isinstance(arguments.get("name"), str):
                         name = arguments["name"]
+        elif isinstance(payload, dict) and payload.get("method") in {
+            "resources/read",
+            "resources/subscribe",
+            "resources/unsubscribe",
+        }:
+            # T30b owner routing (G14): the namespaced resource URI carries
+            # the owner ({gw}.{ws}.{mcp}+{original}); the owner-hint builder
+            # parses either shape. Without this, non-owner replicas would
+            # degrade to handle-miss errors instead of the retryable 503.
+            params = payload.get("params")
+            if isinstance(params, dict) and isinstance(params.get("uri"), str):
+                name = params["uri"]
     return name, replay
 
 

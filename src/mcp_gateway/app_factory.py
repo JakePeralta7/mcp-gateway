@@ -34,6 +34,7 @@ from mcp_gateway.db.retention import run_retention_sweep
 from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
 from mcp_gateway.mcps.ca_bundle import set_gateway_ca_bundle, write_ca_bundle
 from mcp_gateway.mcps.leases import mcp_id_for_namespace, non_owner_hint
+from mcp_gateway.mcps.primitives import parse_namespaced_uri
 from mcp_gateway.middleware.registry import apply_agent_auth
 from mcp_gateway.proxy.approval_notifier import notifier
 from mcp_gateway.proxy.rbac import grant_notifier
@@ -159,10 +160,16 @@ def make_owner_hint(
         # Namespaced tool names are ``{ws_slug}__{mcp_slug}__{tool}``.
         if not tool_name:
             return None
-        parts = tool_name.split("__", 2)
-        if len(parts) < 3:
-            return None
-        ws_slug, mcp_slug_, _ = parts
+        if tool_name.startswith("gw."):
+            parsed = parse_namespaced_uri(tool_name)
+            if parsed is None:
+                return None
+            ws_slug, mcp_slug_ = parsed.ws_slug, parsed.mcp_slug
+        else:
+            parts = tool_name.split("__", 2)
+            if len(parts) < 3:
+                return None
+            ws_slug, mcp_slug_, _ = parts
         # The replica serving the request may not own this MCP, so it has no
         # local handle. Resolve the target from the DB for a per-MCP hint
         # instead of falling back to the ambiguous workspace-level check.

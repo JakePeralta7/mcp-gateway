@@ -385,6 +385,26 @@ class Gatekeeper:
         list[types.ResourceTemplate],
         list[types.Prompt],
     ]:
+        (
+            agent,
+            resources,
+            templates,
+            prompts,
+            _r_ttl,
+            _t_ttl,
+        ) = await self._visible_primitives_with_hints(principal)
+        return agent, resources, templates, prompts
+
+    async def _visible_primitives_with_hints(
+        self, principal: AgentPrincipal
+    ) -> tuple[
+        Any | None,
+        list[types.Resource],
+        list[types.ResourceTemplate],
+        list[types.Prompt],
+        list[int | None],
+        list[int | None],
+    ]:
         """The agent's visible primitives inventories (and its agent row).
 
         Phase-1 rule (T29 section 4.1), intersection of:
@@ -408,11 +428,13 @@ class Gatekeeper:
         async with self.db_factory() as db:
             agent = await get_agent_with_grants(db, principal.agent_id)
             if agent is None:
-                return None, [], [], []
+                return None, [], [], [], [], []
             grant = await resolve_grant(db, agent)
         resources: list[types.Resource] = []
         templates: list[types.ResourceTemplate] = []
         prompts: list[types.Prompt] = []
+        resources_ttl_candidates: list[int | None] = []
+        templates_ttl_candidates: list[int | None] = []
         for handle in self.manager.connected_handles():
             if handle.mcp.workspace_id != principal.workspace_id:
                 continue
@@ -422,9 +444,12 @@ class Gatekeeper:
             if caps is None:
                 continue
             if getattr(caps, "resources", None) is not None:
+                contributed_r = False
+                contributed_t = False
                 for resource in getattr(handle, "resources", None) or []:
                     if not is_namespaceable_uri(resource.uri):
                         continue
+                    contributed_r = True
                     resources.append(
                         resource.model_copy(
                             update={
@@ -437,6 +462,7 @@ class Gatekeeper:
                 for template in getattr(handle, "resource_templates", None) or []:
                     if not is_namespaceable_uri(template.uri_template):
                         continue
+                    contributed_t = True
                     templates.append(
                         template.model_copy(
                             update={
@@ -445,6 +471,12 @@ class Gatekeeper:
                                 )
                             }
                         )
+                    )
+                if contributed_r:
+                    resources_ttl_candidates.append(getattr(handle, "resources_list_ttl_ms", None))
+                if contributed_t:
+                    templates_ttl_candidates.append(
+                        getattr(handle, "resource_templates_list_ttl_ms", None)
                     )
             if getattr(caps, "prompts", None) is not None:
                 for prompt in getattr(handle, "prompts", None) or []:
@@ -462,7 +494,14 @@ class Gatekeeper:
         resources.sort(key=lambda resource: resource.uri)
         templates.sort(key=lambda template: template.uri_template)
         prompts.sort(key=lambda prompt: prompt.name)
-        return agent, resources, templates, prompts
+        return (
+            agent,
+            resources,
+            templates,
+            prompts,
+            resources_ttl_candidates,
+            templates_ttl_candidates,
+        )
 
     async def list_visible_resources(
         self, principal: AgentPrincipal | None
@@ -482,6 +521,36 @@ class Gatekeeper:
         if agent is None or self._effective_exposure_mode(agent) == "search":
             return [], []
         return resources, templates
+
+    async def list_resources_with_hints(
+        self, principal: AgentPrincipal | None
+    ) -> tuple[
+        list[types.Resource], list[types.ResourceTemplate], int, CacheScope, int, CacheScope
+    ]:
+        """Visible resources/templates plus aggregated result cache hints.
+
+        Same visibility/zeroing rule as list_visible_resources. TTLs follow
+        the T27a aggregate (minimum over contributing handles, a handle
+        with no captured hint counting as 0; scope always private because
+        the lists are RBAC-filtered per agent). Resources and templates
+        aggregate over their own contributing handles. Search mode and
+        unknown principals return empty lists with 0/private hints.
+        """
+        if principal is None:
+            return [], [], 0, "private", 0, "private"
+        (
+            agent,
+            resources,
+            templates,
+            _prompts,
+            r_candidates,
+            t_candidates,
+        ) = await self._visible_primitives_with_hints(principal)
+        if agent is None or self._effective_exposure_mode(agent) == "search":
+            return [], [], 0, "private", 0, "private"
+        r_ttl, r_scope = aggregate_cache_hints(r_candidates)
+        t_ttl, t_scope = aggregate_cache_hints(t_candidates)
+        return resources, templates, r_ttl, r_scope, t_ttl, t_scope
 
     async def list_visible_prompts(self, principal: AgentPrincipal | None) -> list[types.Prompt]:
         """Visible prompts for one agent; serving seam (T31).
