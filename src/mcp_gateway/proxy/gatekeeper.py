@@ -9,21 +9,15 @@ read-only), so stateful tools are never cached.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import mcp.types as types
 from mcp.types import CallToolResult, TextContent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mcp_gateway.db.approvals import expire_pending_approval
-from mcp_gateway.db.enums import ApprovalStatus
-from mcp_gateway.db.models import ToolApproval
-from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.mcps.handle import McpHandle
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.primitives import (
@@ -39,10 +33,10 @@ from mcp_gateway.mcps.primitives import (
     parse_namespaced_uri,
 )
 from mcp_gateway.mcps.tool_annotations import annotation_value, classify_tool_class
-from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
-from mcp_gateway.proxy.approval_notifier import notifier
-from mcp_gateway.proxy.audit import current_audit_context, details, hash_args, record_audit
+from mcp_gateway.metrics import record_cache_hit, record_cache_miss
+from mcp_gateway.proxy.audit import current_audit_context, hash_args
 from mcp_gateway.proxy.cache import TTLCache
+from mcp_gateway.proxy.hitl_approvals import HITL_POLL_INTERVAL, HitlApprovalService
 from mcp_gateway.proxy.rbac import (
     AgentPrincipal,
     get_agent_with_grants,
@@ -63,8 +57,6 @@ from mcp_gateway.proxy.tools_list import (
     sort_tools,
     with_cache_hints,
 )
-from mcp_gateway.proxy.webhook import send_approval_request
-from mcp_gateway.security.approval_tokens import sign_approval_token
 from mcp_gateway.security.rate_limit import (
     AGENT_TOOL_CALLS_SCOPE,
     AGENT_TOOL_CALLS_WINDOW_SECONDS,
@@ -75,7 +67,6 @@ from mcp_gateway.security.rate_limit import (
 logger = logging.getLogger(__name__)
 
 HITL_TIMEOUT_SECONDS = 300.0  # 5 minutes default
-HITL_POLL_INTERVAL = 1.0  # 1 second
 
 # Slug pattern: lowercase alphanumeric and hyphens only
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
@@ -203,6 +194,13 @@ class Gatekeeper:
         self.cache_ttl_seconds = max(0.0, cfg.cache_ttl_seconds)
         self.hitl_timeout_seconds = max(1.0, cfg.hitl_timeout_seconds)
         self.public_base_url = cfg.public_base_url.rstrip("/")
+        self.hitl_approvals = HitlApprovalService(
+            manager,
+            db_factory,
+            timeout_seconds=self.hitl_timeout_seconds,
+            public_base_url=self.public_base_url,
+            poll_interval=HITL_POLL_INTERVAL,
+        )
         self.default_exposure_mode = (
             cfg.tool_exposure_mode if cfg.tool_exposure_mode in {"full", "search"} else "full"
         )
@@ -862,7 +860,7 @@ class Gatekeeper:
                         "policy_name": hitl_policy_name or "",
                     },
                 )
-                hitl_approval_id = await self._create_hitl_approval(
+                hitl_approval_id = await self.hitl_approvals.create_approval(
                     db=db,
                     agent_id=agent.id,
                     workspace_id=principal.workspace_id,
@@ -877,7 +875,6 @@ class Gatekeeper:
                 )
                 hitl_data = {
                     "handle": handle,
-                    "native": native,
                     "arguments": arguments,
                     "mcp_id": handle.mcp.id,
                     "tool_name": native.name,
@@ -885,14 +882,21 @@ class Gatekeeper:
 
         # If HITL was triggered, wait for approval outside the DB session
         if hitl_approval_id is not None and hitl_data is not None:
-            return await self._wait_for_hitl_approval(
+            # Built exactly as the service built it internally before the
+            # extraction (tool_class stays None on HITL outcomes).
+            wait_ctx = ToolCallContext(
+                hitl_data["mcp_id"],
+                hitl_data["tool_name"],
+                hash_args(hitl_data["arguments"]),
+                grant.policy_version,
+            )
+            return await self.hitl_approvals.wait_for_approval(
+                wait_ctx,
                 approval_id=hitl_approval_id,
                 handle=hitl_data["handle"],
-                native=hitl_data["native"],
                 arguments=hitl_data["arguments"],
                 mcp_id=hitl_data["mcp_id"],
                 tool_name=hitl_data["tool_name"],
-                policy_version=grant.policy_version,
             )
 
         if not handle.connected:
@@ -972,278 +976,6 @@ class Gatekeeper:
             },
         )
         return ctx.outcome(result, status, hitl_confirm_fallback=hitl_confirm_fallback)
-
-    async def _create_hitl_approval(
-        self,
-        db: Any,
-        agent_id: int,
-        workspace_id: int | None,
-        policy_id: int,
-        mcp_id: int,
-        tool_name: str,
-        arguments: dict[str, Any],
-        webhook_url: str,
-        agent_name: str,
-        mcp_name: str,
-        policy_name: str,
-    ) -> int:
-        """Create a HITL approval record and send webhook notification.
-
-        Runs within an active DB session. Returns the approval ID.
-        """
-        args_hash = hash_args(arguments)
-        now = datetime.now(UTC)
-        expires_at = now + timedelta(seconds=self.hitl_timeout_seconds)
-
-        approval = ToolApproval(
-            agent_id=agent_id,
-            policy_id=policy_id,
-            mcp_id=mcp_id,
-            tool_name=tool_name,
-            arguments=arguments,
-            args_hash=args_hash,
-            status=ApprovalStatus.PENDING,
-            webhook_url=webhook_url,
-            expires_at=expires_at,
-        )
-        db.add(approval)
-        await db.commit()
-        await db.refresh(approval)
-
-        # The request itself is an auditable event — decisions are recorded by
-        # the approval callbacks, but a request that never gets a decision must
-        # still leave a row in ClickHouse.
-        await record_audit(
-            operation="tool_approval_requested",
-            workspace_id=workspace_id,
-            details=details(
-                approval_id=approval.id,
-                agent_id=agent_id,
-                agent_name=agent_name,
-                mcp_id=mcp_id,
-                mcp_name=mcp_name,
-                tool_name=tool_name,
-                policy_id=policy_id,
-                policy_name=policy_name,
-                args_hash=args_hash,
-                expires_at=expires_at.isoformat(),
-            ),
-        )
-
-        # Send webhook notification with one-time signed decision links: the
-        # approval endpoints are unauthenticated, so the token (bound to id,
-        # action and expiry) is the only thing authorizing a decision.
-        base_url = self.public_base_url or "http://localhost:8000"
-        approve_token = await sign_approval_token(
-            db, approval_id=approval.id, action="approve", expires_at=expires_at
-        )
-        reject_token = await sign_approval_token(
-            db, approval_id=approval.id, action="reject", expires_at=expires_at
-        )
-        approve_url = f"{base_url}/api/approvals/{approval.id}/approve?token={approve_token}"
-        reject_url = f"{base_url}/api/approvals/{approval.id}/reject?token={reject_token}"
-
-        await send_approval_request(
-            webhook_url=webhook_url,
-            approval_id=approval.id,
-            agent_name=agent_name,
-            tool_name=tool_name,
-            mcp_name=mcp_name,
-            policy_name=policy_name,
-            arguments=arguments,
-            ip_address=current_audit_context().ip,
-            approve_url=approve_url,
-            reject_url=reject_url,
-            expires_at=expires_at.isoformat(),
-        )
-
-        logger.info(
-            "hitl_approval_created",
-            extra={
-                "approval_id": approval.id,
-                "agent_id": agent_id,
-                "agent_name": agent_name,
-                "mcp_id": mcp_id,
-                "mcp_name": mcp_name,
-                "tool": tool_name,
-                "policy_id": policy_id,
-                "policy_name": policy_name,
-                "expires_at": expires_at.isoformat(),
-            },
-        )
-
-        return approval.id
-
-    async def _wait_for_hitl_approval(
-        self,
-        approval_id: int,
-        handle: Any,
-        native: Any,
-        arguments: dict[str, Any],
-        mcp_id: int,
-        tool_name: str,
-        policy_version: str | None = None,
-    ) -> ToolCallOutcome:
-        """Poll for HITL approval decision using fresh DB sessions.
-
-        Does not hold a DB session during the polling wait.
-        """
-        ctx = ToolCallContext(mcp_id, tool_name, hash_args(arguments), policy_version)
-        loop = asyncio.get_running_loop()
-        start = loop.time()
-        deadline = start + self.hitl_timeout_seconds
-
-        async def _fetch_approval(db: Any) -> ToolApproval | None:
-            return await db.get(ToolApproval, approval_id)
-
-        def _record_decision(status: str) -> None:
-            record_hitl_approval(
-                workspace=getattr(handle, "ws_slug", "") or "",
-                status=status,
-                duration=loop.time() - start,
-            )
-
-        while loop.time() < deadline:
-            # Wake immediately when the decision lands on any replica (Postgres
-            # NOTIFY); the timeout keeps a bounded fallback poll so a missed
-            # notification cannot strand the caller.
-            event = notifier.subscribe(approval_id)
-            try:
-                timeout = max(0.0, min(HITL_POLL_INTERVAL, deadline - loop.time()))
-                await asyncio.wait_for(event.wait(), timeout=timeout)
-            except TimeoutError:
-                pass
-            finally:
-                notifier.unsubscribe(approval_id, event)
-
-            approval = await run_with_fresh_session(
-                self.db_factory, _fetch_approval, operation_name="fetch HITL approval"
-            )
-            if approval is None:
-                logger.error(
-                    "hitl_approval_not_found",
-                    extra={"approval_id": approval_id},
-                )
-                _record_decision("not_found")
-                return ctx.error("approval record not found", reason="approval_not_found")
-
-            if approval.status == ApprovalStatus.APPROVED:
-                logger.info(
-                    "hitl_approved",
-                    extra={
-                        "approval_id": approval_id,
-                        "mcp_id": mcp_id,
-                        "tool": tool_name,
-                    },
-                )
-                # Proceed with tool execution
-                if handle.connected:
-                    try:
-                        result = await self.manager.call_tool(
-                            handle,
-                            tool_name,
-                            arguments,
-                        )
-                        is_error = isinstance(result, CallToolResult) and result.is_error
-                        status = "error" if is_error else "ok"
-                        _record_decision("approved" if not is_error else "failed")
-                        return ctx.outcome(result, status)
-                    except Exception as exc:  # noqa: BLE001 - HITL errors surface as tool errors
-                        logger.error(
-                            "hitl_tool_call_error",
-                            extra={
-                                "approval_id": approval_id,
-                                "mcp_id": mcp_id,
-                                "tool": tool_name,
-                                "error": str(exc),
-                            },
-                        )
-                        # Mark approval as FAILED since tool execution failed after approval
-                        await self._mark_approval_failed(approval_id, str(exc))
-                        _record_decision("failed")
-                        return ctx.error(f"tool call failed: {exc}")
-                logger.warning(
-                    "hitl_mcp_unavailable",
-                    extra={
-                        "approval_id": approval_id,
-                        "mcp_id": mcp_id,
-                        "tool": tool_name,
-                    },
-                )
-                _record_decision("unavailable")
-                return ctx.unavailable("mcp is not connected after approval")
-            elif approval.status == ApprovalStatus.REJECTED:
-                logger.info(
-                    "hitl_rejected",
-                    extra={
-                        "approval_id": approval_id,
-                        "mcp_id": mcp_id,
-                        "tool": tool_name,
-                        "rejection_reason": approval.rejection_reason,
-                    },
-                )
-                reason = approval.rejection_reason or "tool call rejected by approver"
-                _record_decision("rejected")
-                return ctx.denied(reason, reason="hitl_rejected")
-            elif approval.status == ApprovalStatus.EXPIRED:
-                logger.info(
-                    "hitl_expired",
-                    extra={
-                        "approval_id": approval_id,
-                        "mcp_id": mcp_id,
-                        "tool": tool_name,
-                    },
-                )
-                _record_decision("expired")
-                return ctx.denied("tool call approval timed out", reason="hitl_timeout")
-            elif approval.status == ApprovalStatus.FAILED:
-                logger.warning(
-                    "hitl_approval_failed",
-                    extra={
-                        "approval_id": approval_id,
-                        "mcp_id": mcp_id,
-                        "tool": tool_name,
-                    },
-                )
-                _record_decision("failed")
-                return ctx.error(
-                    "previous tool execution failed after approval", reason="hitl_failed"
-                )
-
-        # Timeout - mark as expired
-        async def _mark_expired(db: Any) -> None:
-            # Only a still-pending row can expire. A concurrent approve/reject
-            # on another replica must not be overwritten by this timeout.
-            if await expire_pending_approval(db, approval_id):
-                await db.commit()
-
-        await run_with_fresh_session(
-            self.db_factory, _mark_expired, operation_name="mark HITL approval expired"
-        )
-
-        logger.warning(
-            "hitl_timeout",
-            extra={
-                "approval_id": approval_id,
-                "mcp_id": mcp_id,
-                "tool": tool_name,
-            },
-        )
-        _record_decision("timeout")
-        return ctx.denied("tool call approval timed out", reason="hitl_timeout")
-
-    async def _mark_approval_failed(self, approval_id: int, error: str) -> None:
-        """Mark a HITL approval as FAILED after tool execution error."""
-
-        async def _update_approval(db: Any) -> None:
-            approval = await db.get(ToolApproval, approval_id)
-            if approval and approval.status == ApprovalStatus.APPROVED:
-                approval.status = ApprovalStatus.FAILED
-                await db.commit()
-
-        await run_with_fresh_session(
-            self.db_factory, _update_approval, operation_name="mark HITL approval failed"
-        )
 
     @staticmethod
     def _cacheable(tool: types.Tool) -> bool:

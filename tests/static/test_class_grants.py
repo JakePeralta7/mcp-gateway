@@ -25,6 +25,7 @@ from mcp_gateway.mcps.tool_annotations import classify_tool_class
 from mcp_gateway.proxy import gatekeeper as gatekeeper_module
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
+from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
 from mcp_gateway.proxy.rbac import (
     AgentPrincipal,
     Grant,
@@ -250,7 +251,7 @@ async def test_webhook_present_confirm_true_still_hitls_unstripped(
         seen["create_arguments"] = kwargs["arguments"]
         return 99
 
-    async def _fake_wait(self: Any, **kwargs: Any) -> ToolCallOutcome:
+    async def _fake_wait(self: Any, _ctx: Any, **kwargs: Any) -> ToolCallOutcome:
         seen["wait_arguments"] = kwargs["arguments"]
         return ToolCallOutcome(
             CallToolResult(content=[TextContent(type="text", text="hitl-ok")]),
@@ -259,8 +260,8 @@ async def test_webhook_present_confirm_true_still_hitls_unstripped(
             "delete_file",
         )
 
-    monkeypatch.setattr(Gatekeeper, "_create_hitl_approval", _fake_create)
-    monkeypatch.setattr(Gatekeeper, "_wait_for_hitl_approval", _fake_wait)
+    monkeypatch.setattr(HitlApprovalService, "create_approval", _fake_create)
+    monkeypatch.setattr(HitlApprovalService, "wait_for_approval", _fake_wait)
     outcome = await gatekeeper.call_tool(_PRINCIPAL, _TOOL_NAME, {"confirm": True, "path": "x"})
     assert outcome.status == "ok"
     # Webhook path keeps HITL and does NOT strip confirm (stripping is

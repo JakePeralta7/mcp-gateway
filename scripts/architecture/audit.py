@@ -40,7 +40,13 @@ def main_py_path(root: Path) -> Path:
 _IDENTITY_DEPS = {"require_admin", "current_user_or_admin"}
 _AUDIT_ACTOR_KWARGS = {"actor_type", "actor_id", "actor_name"}
 # Every MCP request passes through AgentAuthMiddleware, which binds the agent.
-_MCP_IDENTITY_MODULES = {"proxy/gateway_server.py", "proxy/gatekeeper.py"}
+# hitl_approvals is only invoked from Gatekeeper.call_tool on that same path
+# (its tool_approval_requested audit row uses the request-bound identity).
+_MCP_IDENTITY_MODULES = {
+    "proxy/gateway_server.py",
+    "proxy/gatekeeper.py",
+    "proxy/hitl_approvals.py",
+}
 # These entry points intentionally audit an identity other than the session actor.
 _EXPLICIT_ACTOR_MODULES = {
     "api/admin_auth.py",

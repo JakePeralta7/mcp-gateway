@@ -118,14 +118,14 @@ def test_trusted_ca_mutations_are_audited(client: TestClient, tmp_path, monkeypa
 def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
     from mcp_gateway.db.models import Agent, Mcp, Policy, Workspace
     from mcp_gateway.db.session import session_factory
-    from mcp_gateway.proxy import gatekeeper as gatekeeper_module
+    from mcp_gateway.proxy import hitl_approvals as hitl_approvals_module
     from mcp_gateway.proxy.audit import audit_request_context, bind_audit_identity
-    from mcp_gateway.proxy.gatekeeper import Gatekeeper
+    from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
 
     async def _no_webhook(**kwargs) -> None:
         return None
 
-    monkeypatch.setattr(gatekeeper_module, "send_approval_request", _no_webhook)
+    monkeypatch.setattr(hitl_approvals_module, "send_approval_request", _no_webhook)
     bootstrap_and_login(client)
     assert session_factory is not None
 
@@ -153,7 +153,10 @@ def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
                 bind_audit_identity(
                     actor_type="agent", actor_id=str(agent.id), actor_name=agent.name
                 )
-                await Gatekeeper(manager=None, db_factory=None)._create_hitl_approval(
+                # Gatekeeper defaults (300s timeout, empty base URL), as before.
+                await HitlApprovalService(
+                    manager=None, db_factory=session_factory, timeout_seconds=300.0
+                ).create_approval(
                     db=db,
                     agent_id=agent.id,
                     workspace_id=ws.id,
