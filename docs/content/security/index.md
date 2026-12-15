@@ -488,8 +488,8 @@ at once.
 | --- | --- | --- | --- | --- |
 | none | unset (stdio) or `none` | `--network none` | nobody | No host, container, or internet reachability. Local-only stdio MCPs (`everything`, `memory`, `sequential-thinking`, `time`). |
 | gateway | unset (http) or the configured gateway network name (`mcp_gateway_network`, default `mcp-gateway-net`) | `mcp-gateway-net` | `app`, `jaeger`, gateway-tier MCPs | Full peering with the app and other gateway-tier MCPs plus NAT egress. Reserved for MCPs the app must reach or whose need is unknown (backward-compatible default). Today only `poznote` (http: the app dials it by container name). |
-| egress (open) | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` (`internal: false`, NAT) | open-egress MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: these MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. Nine shipped entries live here (see below). |
-| proxied | `proxied` (or the configured proxied network name, `mcp_proxied_network`, default `mcp-proxied-egress-net`) | `mcp-proxied-egress-net` (`internal: true`, **no NAT**) | `egress-proxy`, proxied-tier MCPs — **not** the app | No direct outbound route at all. The only path out is the allowlisting Squid proxy (`egress-proxy:3128`): CONNECT tunneling to allowlisted destinations on port 443 only, default-deny (403), never TLS interception. Three shipped entries live here (`github`, `huggingface`, `youtube-transcript`). |
+| egress (open) | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` (`internal: false`, NAT) | open-egress MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: these MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. Ten shipped entries live here (see below). |
+| proxied | `proxied` (or the configured proxied network name, `mcp_proxied_network`, default `mcp-proxied-egress-net`) | `mcp-proxied-egress-net` (`internal: true`, **no NAT**) | `egress-proxy`, proxied-tier MCPs — **not** the app | No direct outbound route at all. The only path out is the allowlisting Squid proxy (`egress-proxy:3128`): CONNECT tunneling to allowlisted destinations on port 443 only, default-deny (403), never TLS interception. Two shipped entries live here (`github`, `youtube-transcript`). |
 
 - The `socket-proxy` sits on **no** tier network (the implicit `default`
   network only, as before), so MCPs on any tier cannot reach the Docker
@@ -511,17 +511,22 @@ at once.
   catalog rows in an existing database are Postgres-authoritative: shipped
   YAML re-tiering takes effect for a deployment when its catalog rows are
   updated/reconciled, under the usual catalog-change approval. Deploy-time
-  reconciliation for the three proxied entries also needs their instance
+  reconciliation for the proxied entries also needs their instance
   env checked: any operator-set `HTTP_PROXY`/`HTTPS_PROXY` on those rows is
   ignored at launch (see below), not honored.
 - Assigning a new MCP: pick `none` for local-only stdio. Pick `proxied`
   only when the container's upstreams are a fixed, enumerable set of HTTPS
-  hosts **and** its HTTP client is proven/likely to honor
-  `HTTP_PROXY`/`HTTPS_PROXY` — then add the destinations to the proxy
-  allowlist (below) before relying on it. Pick `egress` (open) when the
+  hosts **and** its HTTP client is **proven** to honor
+  `HTTP_PROXY`/`HTTPS_PROXY` in its shipped source (the actual client
+  construction site audited at the pinned image vintage -- a bare client
+  construction with no env-disabling, or explicit proxy-env wiring;
+  library-default inference alone is not proof) - then add the
+  destinations to the proxy allowlist (below) before relying on it.
+  "Likely" cooperation is a candidate pending proof, not eligibility:
+  such entries stay on the open tier. Pick `egress` (open) when the
   container only dials out but cannot be allowlisted (arbitrary-fetch
-  class) or is not proven proxy-aware; its YAML comment must state the
-  reason. The gateway tier is only for MCPs the app must reach (http
+  class), is not proven proxy-aware, or is only a likely candidate; its
+  YAML comment must state the reason. The gateway tier is only for MCPs the app must reach (http
   transport — which therefore cannot use `egress` or `proxied`) or whose
   need is genuinely unknown. Unknown stays on the gateway tier rather than
   being guessed into isolation; re-tier explicitly in the catalog entry
@@ -536,10 +541,12 @@ mechanism as every other container env var. Operator- or instance-set
 proxy vars on this tier are **overridden with a warning log** — a
 different proxy would bypass the allowlist, and none would strand the MCP
 with no route out. Clients that ignore proxy env vars fail closed on the
-internal network (no NAT route), which is why migration requires evidence
-the client honors them; that is also why entries proven or suspected not
-to (browser automation, raw WebSocket clients, native-protocol drivers)
-stay on the open tier instead of being silently broken.
+internal network (no NAT route), which is why migration requires proof
+in the shipped source that the client honors them at the pinned image
+vintage; that is also why entries proven or suspected not to (browser
+automation, raw WebSocket clients, native-protocol drivers) -- and
+entries merely likely to honor them -- stay on the open tier instead of
+being silently broken.
 
 The allowlist lives in `docker/egress-proxy/squid.conf` (mounted read-only
 into the `egress-proxy` service): one `acl allowed_destinations dstdomain`

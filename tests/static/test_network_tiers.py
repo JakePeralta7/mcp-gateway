@@ -54,8 +54,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # Per-entry tier table (T24a inventory, split by T24b). Open egress tier
 # (literal "egress", NAT): stdio entries that cannot be allowlisted or are
 # not proven proxy-aware. Proxied tier (literal "proxied", internal): fixed
-# HTTPS upstreams with proxy-honoring clients (github, huggingface,
-# youtube-transcript). None tier: local-only stdio. Gateway tier: poznote,
+# HTTPS upstreams with PROVEN proxy-honoring clients (github,
+# youtube-transcript; huggingface is a likely-only candidate reverted to
+# open in T24b fix round 1). None tier: local-only stdio. Gateway tier: poznote,
 # whose http transport the gateway app must dial by container name.
 OPEN_EGRESS_TIER_KEYS = (
     "clickhouse",
@@ -63,12 +64,13 @@ OPEN_EGRESS_TIER_KEYS = (
     "duckduckgo",
     "fetch",
     "forgejo",
+    "huggingface",
     "playwright",
     "s3",
     "searxng",
     "truenas",
 )
-PROXIED_TIER_KEYS = ("github", "huggingface", "youtube-transcript")
+PROXIED_TIER_KEYS = ("github", "youtube-transcript")
 EGRESS_TIER_KEYS = (*OPEN_EGRESS_TIER_KEYS, *PROXIED_TIER_KEYS)
 NONE_TIER_KEYS = ("everything", "memory", "sequential-thinking", "time")
 GATEWAY_TIER_KEYS = ("poznote",)

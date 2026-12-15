@@ -2,13 +2,19 @@ key: huggingface
 name: Hugging Face
 description: "Hugging Face Hub (read-only): model, dataset and Space search and details, repo files/commits/refs, users, collections, and dataset-viewer rows."
 image: ghcr.io/jakeperalta7/huggingface-mcp:latest@sha256:2f7a10d6831b43b842777298b57c71dcdaf1808a95e226ad6e976a7158c36032
-# Tier: proxied (T24b). Fixed HTTPS upstreams by default
+# Tier: egress -- OPEN (T24a/T24b, deliberate). Candidate for the proxied
+# tier pending proof: destinations are fixed by default
 # (huggingface.co + datasets-server.huggingface.co:443, see HF_ENDPOINT
-# defaults below) and the Python httpx client honors proxy env
-# (trust_env), so this joins the internal proxied network via the
-# egress-proxy allowlist. An operator mirror override needs a matching
-# squid.conf ACL first, or requests fail closed. Was open egress in T24a.
-network: proxied
+# defaults below), but proxy cooperation is only LIKELY, not proven under
+# the shipped-source bar (T24b fix round 1): the shipped
+# src/huggingface_mcp/client.py:create_client (lines 62-73 at the pinned
+# vintage) constructs HfApi/HfFileSystem wrappers whose HTTP sessions are
+# built inside the third-party huggingface_hub library, and the shipped
+# code has no explicit proxy-env wiring (no httpx client at all). Library
+# defaults alone do not prove it, so this stays on the open NAT egress
+# tier until shipped-source proof or live-smoke verification. It was
+# briefly migrated to proxied in T24b and reverted in fix round 1.
+network: egress
 # Every tool is read-only, so the gateway tool cache may store results.
 # repo_id is a per-call argument (there is deliberately no HF_REPO): one MCP
 # serves many repos without reconnecting. Use a read-scoped token.

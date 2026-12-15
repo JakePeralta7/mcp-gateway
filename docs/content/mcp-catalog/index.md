@@ -131,8 +131,9 @@ lists available MCPs.
    and command.
 2. Declare every env var, marking credentials as `secret` with no `default`.
 3. Set `network` to the entry's tier: `proxied` for stdio MCPs with fixed
-   enumerable HTTPS upstreams and a proxy-honoring client (add the hosts
-   to `docker/egress-proxy/squid.conf` first), `egress` for other stdio
+   enumerable HTTPS upstreams and a client **proven** in shipped source
+   to honor proxy env (add the hosts to
+   `docker/egress-proxy/squid.conf` first), `egress` for other stdio
    MCPs that only dial out (arbitrary fetch, operator LAN/host upstream,
    or not proven proxy-aware — state why in the YAML comment),
    unset/`none` for local-only stdio, and the gateway network name only

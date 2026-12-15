@@ -24,8 +24,9 @@ LOCAL_STDIO_KEYS = ("everything", "memory", "sequential-thinking", "time")
 # Shipped stdio entries that need outbound connections (internet or an
 # operator-configured endpoint) but no app peering, re-tiered onto the
 # isolated egress tier in T24a (they previously named the gateway network).
-# T24b splits them: fixed-HTTPS + proxy-honoring clients (github,
-# huggingface, youtube-transcript) moved to the internal proxied tier;
+# T24b splits them: fixed-HTTPS + PROVEN proxy-honoring clients (github,
+# youtube-transcript) moved to the internal proxied tier (huggingface is
+# a likely-only candidate, reverted to open in fix round 1);
 # the rest stay on the open NAT egress tier (see test_egress_proxy.py).
 OPEN_EGRESS_STDIO_KEYS = (
     "clickhouse",
@@ -33,12 +34,13 @@ OPEN_EGRESS_STDIO_KEYS = (
     "duckduckgo",
     "fetch",
     "forgejo",
+    "huggingface",
     "playwright",
     "s3",
     "searxng",
     "truenas",
 )
-PROXIED_STDIO_KEYS = ("github", "huggingface", "youtube-transcript")
+PROXIED_STDIO_KEYS = ("github", "youtube-transcript")
 EGRESS_STDIO_KEYS = (*OPEN_EGRESS_STDIO_KEYS, *PROXIED_STDIO_KEYS)
 
 

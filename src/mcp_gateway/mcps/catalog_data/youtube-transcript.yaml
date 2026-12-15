@@ -2,10 +2,17 @@ key: youtube-transcript
 name: YouTube Transcript
 description: "Fetch YouTube video transcripts, timed captions, and metadata. No API key required."
 image: mcp/youtube-transcript:latest@sha256:90eefb4847542a7d52cbe32a43d74883c4bd1d4b6a8a9f0711670f4e7ead23bd
-# Tier: proxied (T24b). Fixed HTTPS upstreams (youtube.com /
-# www.youtube.com:443) and the requests-based client honors proxy env
-# (trust_env), so this joins the internal proxied network via the
-# egress-proxy allowlist. Was the open egress tier in T24a.
+# Tier: proxied (T24b, migration retained after fix-round-1 proof audit).
+# Fixed HTTPS upstreams (youtube.com / www.youtube.com:443). PROVEN to
+# honor proxy env in shipped source at the pinned vintage
+# (jkawamoto/mcp-youtube-transcript 0a42884, image revision label;
+# youtube-transcript-api 1.2.4 per its uv.lock): cli.py:34-35 binds
+# --http-proxy/--https-proxy to the HTTP_PROXY/HTTPS_PROXY envvars,
+# __init__.py:45 constructs a bare requests.Session() (no trust_env=False
+# anywhere) handed to the API at line 46, and the env-derived
+# GenericProxyConfig (__init__.py:189-190) is applied to both the requests
+# session proxies and yt-dlp's proxy param (lines 102-125). Outbound goes
+# only through the egress-proxy allowlist. Was the open egress tier in T24a.
 network: proxied
 # Explicit readOnlyHint: transcript/metadata reads never mutate state, so the
 # gateway tool cache may cache them (captions are effectively immutable).

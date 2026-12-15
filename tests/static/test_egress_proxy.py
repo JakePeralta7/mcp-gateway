@@ -15,9 +15,10 @@ Pins the T24b split without Docker or a database:
 - runtime ensure-network: the proxied network is created --internal (the
   Docker API default is internal=false) while other tier networks are
   created plain,
-- the per-entry migration table (github/huggingface/youtube-transcript
-  proxied; the other nine T24a egress entries stay open, reasoned in
-  their YAML comments), and
+- the per-entry migration table (github/youtube-transcript proxied --
+  proven cooperation only; huggingface reverted to open in fix round 1,
+  a likely-only candidate; the other T24a egress entries stay open,
+  reasoned in their YAML comments), and
 - the mcp_proxied_network config guardrails mirroring T24a's egress ones.
 """
 
@@ -52,13 +53,14 @@ from mcp_gateway.mcps.runtime import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SQUID_CONF = REPO_ROOT / "docker" / "egress-proxy" / "squid.conf"
 
-PROXIED_KEYS = ("github", "huggingface", "youtube-transcript")
+PROXIED_KEYS = ("github", "youtube-transcript")
 OPEN_KEYS = (
     "clickhouse",
     "dispatch",
     "duckduckgo",
     "fetch",
     "forgejo",
+    "huggingface",
     "playwright",
     "s3",
     "searxng",
@@ -68,9 +70,6 @@ OPEN_KEYS = (
 # Destinations the T24b inventory proves for the proxied tier (all HTTPS 443).
 EXPECTED_ALLOWLIST_DOMAINS = {
     "api.github.com",
-    "huggingface.co",
-    "datasets-server.huggingface.co",
-    "cdn-lfs.huggingface.co",
     "youtube.com",
     "www.youtube.com",
 }
