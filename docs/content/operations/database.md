@@ -74,6 +74,53 @@ Never rename, retype, or drop a column in the same release that stops using
 it. A rename is a pair of expand/contract steps (add new, backfill, switch,
 drop old).
 
+### Migration lint rules
+
+`scripts/migration_lint.py` (run standalone with
+`uv run python scripts/migration_lint.py` and service-free by
+`tests/static/test_migration_expand_contract.py`) statically checks each
+revision's `upgrade()` (and local helpers it calls) and fails on:
+
+- `op.drop_column` (`MIG001`), `op.drop_table` (`MIG002`),
+  `op.drop_constraint` (`MIG003`) — contract-stage only.
+- `op.alter_column` with `type_`/`type` (`MIG004`), `new_column_name`
+  (`MIG005`), or `nullable=False` (`MIG007`) — a retype, in-place rename,
+  or `NOT NULL` tightening is not expand-safe; add/backfill/switch, then
+  drop or tighten later.
+- `op.rename_table` (`MIG006`) — create the new table, dual-write/backfill,
+  switch, and drop the old table later.
+- `op.add_column` with `nullable=False` and no non-null `server_default`
+  (`MIG008`) — old replicas' inserts would omit the new column.
+- `op.create_index` on a table that existed before this revision
+  (`MIG009`) unless it passes `postgresql_concurrently=True` inside
+  `with op.get_context().autocommit_block():`:
+
+```python
+def upgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.create_index("ix_agents_legacy", "agents", ["legacy"], postgresql_concurrently=True)
+```
+
+Tables created in the same revision — the `0001_initial_schema` baseline or
+any additive new-table revision — are exempt from `MIG009`: the index cannot
+block writes on pre-existing rows, so plain in-transaction `create_index` is
+correct there.
+
+A destructive operation that is genuinely intentional (for example, a
+contract-stage revision after the old code is gone) must carry a line-scoped
+waiver with the rule id and a non-blank reason on the call's line or on the
+comment directly above the statement (no blank line between):
+
+```python
+# migration-lint: waive MIG001 -- unused since 0004; old release removed
+op.drop_column("agents", "legacy")
+```
+
+Unknown rule ids, malformed or blank-reason waivers, and stale waivers that
+do not suppress a flagged operation all fail. `downgrade()` is out of scope
+(it is not executed during a rolling upgrade), and raw SQL inside
+`op.execute(...)` is not parsed by the static check.
+
 ### Two heads
 
 Revision history must stay linear with a single head (guarded service-free by
