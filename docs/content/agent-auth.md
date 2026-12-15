@@ -80,13 +80,21 @@ both redirect URIs are required — the configuration is rejected without them):
 | `agent_auth_mode` | `api_key` or `oauth2` |
 | `oidc_issuer_url` | Provider issuer URL; also where discovery is fetched |
 | `oidc_audience` | Expected token audience |
-| `oidc_role_claim` | Claim used for role mapping |
+| `oidc_role_claim` | OIDC claim carrying group memberships for the human-login gate (default `groups`) |
+| `oidc_allowed_groups` | Issuer groups allowed to sign in via OIDC; unset/empty fails human OIDC login closed |
 | `oidc_client_id` | *Required in oauth2 mode.* Pre-registered provider client; enables the AS facade |
 | `oidc_client_secret` | Provider client secret |
 | `oidc_redirect_uri` | *Required in oauth2 mode.* Admin UI callback URL |
 | `oidc_agent_redirect_uri` | *Required in oauth2 mode.* MCP client callback URL for the AS facade |
 | `public_base_url` | Public base URL for agent MCP URLs and OAuth metadata |
 | `oidc_ssl_verify` | Verify the provider TLS certificate |
+
+Human OIDC login is additionally gated by group membership:
+`oidc_allowed_groups` lists the issuer groups whose members may sign in
+via OIDC, matched against the claim named by `oidc_role_claim` (the
+authorize leg requests the `groups` scope). With the list unset, human
+OIDC login fails closed. This gate never applies to agent authentication:
+`agent_auth_mode=api_key` is unchanged by it.
 
 OIDC values are stored in Postgres. The client secret is encrypted and
 write-only — it can be set or rotated in **Settings → SSO / OIDC** (and in the

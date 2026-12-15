@@ -292,7 +292,14 @@ class Settings(BaseSettings):
     # OIDC settings (only needed when agent_auth_mode == "oauth2")
     oidc_issuer_url: str = ""  # e.g. https://idp.example.com (discovery document URL)
     oidc_audience: str = "mcp-gateway"  # expected aud claim in JWT
-    oidc_role_claim: str = "groups"  # JWT claim containing user roles
+    oidc_role_claim: str = (
+        "groups"  # OIDC claim carrying group memberships for the human-login gate
+    )
+    # Human OIDC login gate: issuer groups (carried in oidc_role_claim)
+    # whose members may sign in via OIDC. Empty (default) fails human OIDC
+    # login closed; membership only, never a role mapping. Unrelated to
+    # agent_auth_mode (agent auth stays api_key unless flipped separately).
+    oidc_allowed_groups: list[str] = Field(default_factory=list)
     oidc_jwks_cache_ttl: int = 3600  # seconds to cache JWKS before refresh
     oidc_ssl_verify: bool = True  # set false only for dev with self-signed certs
 

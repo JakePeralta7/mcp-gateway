@@ -63,7 +63,8 @@ belongs to the AS facade, but it remains write-only.
 | --- | --- | --- |
 | `oidc_issuer_url` | *required* | Provider issuer URL |
 | `oidc_audience` | `mcp-gateway` | Expected token audience |
-| `oidc_role_claim` | `groups` | JWT claim for role mapping |
+| `oidc_role_claim` | `groups` | OIDC claim carrying group memberships for the human-login gate |
+| `oidc_allowed_groups` | *unset* | Issuer groups whose members may sign in via OIDC; unset/empty fails human OIDC login closed |
 | `oidc_jwks_cache_ttl` | `3600` | JWKS cache TTL (seconds); a `Cache-Control: max-age` from the issuer can only shorten it. A token failing against the cached keys (unknown `kid` or bad signature, e.g. after key rotation) triggers one refetch, rate-limited to at most one per 30 seconds |
 | `oidc_ssl_verify` | `true` | Verify provider TLS (set `false` for dev) |
 | `oidc_client_id` | *required in oauth2 mode* | Pre-registered provider client; enables the AS facade |
@@ -73,6 +74,33 @@ belongs to the AS facade, but it remains write-only.
 
 In `oauth2` mode the gateway rejects the configuration unless
 `oidc_client_id` and both redirect URIs are set.
+
+### Human OIDC login gate
+
+Human OIDC login (the admin UI sign-in) is membership-gated, independent of
+`agent_auth_mode`: only subjects whose issuer groups claim intersects
+`oidc_allowed_groups` are provisioned or logged in. The claim name is
+`oidc_role_claim` (default `groups`); the authorize leg requests the
+`groups` scope (`openid profile email groups`) so the issuer emits it.
+
+Operator checklist:
+
+1. At the issuer, create the group(s) that may sign in to this gateway and
+   grant this client access for those groups, so the `groups` claim is
+   emitted for members (for example with Pocket ID: create the group, then
+   allow it on this client's Access settings).
+2. In **Settings → SSO / OIDC**, set `oidc_allowed_groups` to the group
+   names exactly as the issuer emits them (matching is case-sensitive),
+   and confirm `oidc_role_claim` names the claim your issuer populates.
+   Restart the gateway to apply it (like the other SSO/OIDC settings,
+   this key takes effect on restart).
+3. Leave the gate unset only while OIDC login is disabled: with an issuer
+   and client configured but `oidc_allowed_groups` empty, every human OIDC
+   login fails closed (generic error, no account created, no session).
+
+The claim is a membership test only: it never grants roles or workspace
+memberships, and password login plus agent `api_key` auth
+(`agent_auth_mode=api_key`) are unaffected.
 
 ## Settings → Tools & discovery
 

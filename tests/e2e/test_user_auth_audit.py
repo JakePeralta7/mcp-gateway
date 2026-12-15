@@ -22,6 +22,9 @@ class _FakeJWTValidator:
             "name": "Audit User",
             "email": "audit-user@example.test",
             "nonce": "expected-nonce",
+            # T71 gate: the fake issuer user is a member of the configured
+            # allowed group, so the (unchanged) success path still applies.
+            "groups": ["operators"],
         }
 
     async def close(self) -> None:
@@ -34,6 +37,7 @@ def _mock_oidc(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "oidc_issuer_url", "https://issuer.test")
     monkeypatch.setattr(settings, "oidc_client_id", "gateway-client")
+    monkeypatch.setattr(settings, "oidc_allowed_groups", ["operators"])
 
     async def discovery(issuer: str, ssl_verify: bool = True) -> dict:
         return {

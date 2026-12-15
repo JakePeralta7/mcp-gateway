@@ -104,6 +104,9 @@ def test_oidc_rejects_discovery_with_mismatched_issuer(client: TestClient, monke
 
     monkeypatch.setattr(settings, "oidc_issuer_url", "https://issuer.test")
     monkeypatch.setattr(settings, "oidc_client_id", "gateway-client")
+    # T71: authorize refuses to start with an unconfigured groups gate, so
+    # configure one to reach the discovery check this test exercises.
+    monkeypatch.setattr(settings, "oidc_allowed_groups", ["operators"])
 
     async def _mismatched_discovery(self, url: str, *args, **kwargs) -> httpx.Response:
         assert url == "https://issuer.test/.well-known/openid-configuration"

@@ -40,6 +40,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "oidc_issuer_url": "",
     "oidc_audience": "mcp-gateway",
     "oidc_role_claim": "groups",
+    "oidc_allowed_groups": [],
     "oidc_jwks_cache_ttl": 3600,
     "oidc_ssl_verify": True,
     "oidc_client_id": "",
@@ -428,7 +429,16 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "oidc_audience", "string", "sso-oidc", "Expected audience of agent JWTs."
     ),
     "oidc_role_claim": _spec(
-        "oidc_role_claim", "string", "sso-oidc", "JWT claim that contains user roles."
+        "oidc_role_claim",
+        "string",
+        "sso-oidc",
+        "OIDC claim carrying group memberships for the human-login gate.",
+    ),
+    "oidc_allowed_groups": _spec(
+        "oidc_allowed_groups",
+        "string_list",
+        "sso-oidc",
+        "Issuer groups allowed to sign in via OIDC; empty fails human OIDC login closed.",
     ),
     "oidc_jwks_cache_ttl": _spec(
         "oidc_jwks_cache_ttl",
@@ -1040,6 +1050,7 @@ _WIZARD_METADATA: dict[str, tuple[str, int, dict[str, str] | None]] = {
     "oidc_redirect_uri": ("oidc", 5, _OAUTH_WHEN),
     "oidc_agent_redirect_uri": ("oidc", 6, _OAUTH_WHEN),
     "oidc_ssl_verify": ("oidc", 7, _OAUTH_WHEN),
+    "oidc_allowed_groups": ("oidc", 8, _OAUTH_WHEN),
     "clickhouse_url": ("audit", 1, None),
     "clickhouse_database": ("audit", 2, None),
     "clickhouse_user": ("audit", 3, None),

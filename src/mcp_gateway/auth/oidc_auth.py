@@ -12,6 +12,8 @@ import hmac
 import logging
 import secrets
 from base64 import urlsafe_b64encode
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlencode
 
 import httpx
@@ -33,6 +35,16 @@ from mcp_gateway.security.client_ip import client_ip_from_request
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth/oidc", tags=["oidc-auth"])
+
+# Generic failure detail for every human-login gate rejection: one shape
+# for unknown user, wrong group, missing/malformed claim and unconfigured
+# gate, so the response never oracles which check failed.
+_OIDC_LOGIN_FAILED_DETAIL = "OIDC login failed"
+_OIDC_BASE_SCOPES = ("openid", "profile", "email")
+# Requested on the authorize leg whenever the gate is configured (the
+# authorize leg refuses to start at all while it is not). Issuers emit the
+# membership claim under this scope; its claim name is oidc_role_claim.
+_OIDC_GATE_SCOPE = "groups"
 
 
 class OIDCConfigOut(BaseModel):
@@ -122,11 +134,69 @@ def _issuer_enabled() -> bool:
     return bool(settings.oidc_issuer_url and settings.oidc_client_id)
 
 
+def _configured_allowed_groups() -> frozenset[str]:
+    """Operator-configured OIDC login gate groups (empty = fail closed)."""
+    raw: object = settings.oidc_allowed_groups
+    values: set[str] = set()
+    if isinstance(raw, str):
+        values.update(part.strip() for part in raw.split(","))
+    elif isinstance(raw, (list, tuple, set, frozenset)):
+        for item in raw:
+            if isinstance(item, str):
+                values.add(item.strip())
+    values.discard("")
+    return frozenset(values)
+
+
+def _claim_group_values(value: object) -> frozenset[str] | None:
+    """Normalize a membership claim value, or None when malformed.
+
+    Accepted shapes: a list of strings (what Pocket ID emits) and a
+    space-delimited string. Anything else — including a list holding a
+    non-string — is malformed and rejects.
+    """
+    if isinstance(value, str):
+        return frozenset(value.split())
+    if isinstance(value, (list, tuple)):
+        if not all(isinstance(item, str) for item in value):
+            return None
+        return frozenset(item.strip() for item in value if item.strip())
+    return None
+
+
+def _oidc_groups_gate_reject_reason(claims: Mapping[str, Any]) -> str | None:
+    """Log-only gate outcome: None when the gate passes, else a reason token.
+
+    Only the claim named by ``oidc_role_claim`` counts — no other claim
+    (email, name, role-like fields) can substitute for membership. Values
+    match exactly (case-sensitive).
+    """
+    raw_claim_name: object = settings.oidc_role_claim
+    claim_name = raw_claim_name.strip() if isinstance(raw_claim_name, str) else ""
+    if not claim_name:
+        return "claim_name_unconfigured"
+    if not _configured_allowed_groups():
+        return "allowed_groups_unconfigured"
+    if claim_name not in claims:
+        return "claim_missing"
+    values = _claim_group_values(claims[claim_name])
+    if values is None:
+        return "claim_malformed"
+    if not values & _configured_allowed_groups():
+        return "not_a_member"
+    return None
+
+
 @router.get("/authorize")
 async def oidc_authorize() -> Response:
     """Redirect the browser to the OIDC provider's authorization endpoint."""
     if not _issuer_enabled():
         raise HTTPException(status_code=404, detail="OIDC not configured")
+    if not _configured_allowed_groups():
+        # Fail closed before any issuer round-trip: an enabled issuer with
+        # no gate configured would provision any authenticated user.
+        logger.warning("OIDC authorize rejected: allowed groups not configured")
+        raise HTTPException(status_code=403, detail=_OIDC_LOGIN_FAILED_DETAIL)
 
     try:
         discovery = await _fetch_discovery(settings.oidc_issuer_url, ssl_verify=None)
@@ -140,7 +210,7 @@ async def oidc_authorize() -> Response:
         "client_id": settings.oidc_client_id,
         "response_type": "code",
         "redirect_uri": settings.oidc_redirect_uri,
-        "scope": "openid profile email",
+        "scope": " ".join([*_OIDC_BASE_SCOPES, _OIDC_GATE_SCOPE]),
         "state": secrets.token_urlsafe(16),
         "nonce": nonce,
         "code_challenge": challenge,
@@ -207,6 +277,13 @@ async def oidc_callback(
     # or attacker-forged callback fails here, before any code exchange.
     if not state or not stored_state or not hmac.compare_digest(state, stored_state):
         raise HTTPException(status_code=400, detail="Invalid OIDC state parameter")
+
+    # Fail closed when the gate is unconfigured. Only when OIDC is enabled:
+    # with no issuer/client configured the disabled posture above/below is
+    # unchanged (the discovery fetch fails as it did before).
+    if _issuer_enabled() and not _configured_allowed_groups():
+        logger.warning("OIDC callback rejected: allowed groups not configured")
+        raise HTTPException(status_code=403, detail=_OIDC_LOGIN_FAILED_DETAIL)
 
     # Load provider endpoints (issuer-validated) before exchanging the code.
     try:
@@ -290,6 +367,26 @@ async def oidc_callback(
         raise HTTPException(
             status_code=502, detail="OIDC response missing preferred_username or sub"
         )
+
+    # Groups gate, before find-or-create and before any session exists: a
+    # rejection creates no account and logs nobody in, for existing and new
+    # subjects alike. Membership is read from the merged claim view where
+    # presence in the validated id_token wins over userinfo, matching the
+    # identity fields above.
+    merged_claims: dict[str, Any] = dict(userinfo)
+    merged_claims.update(id_token_claims)
+    reject_reason = _oidc_groups_gate_reject_reason(merged_claims)
+    if reject_reason is not None:
+        logger.warning("OIDC login rejected by groups gate (%s)", reject_reason)
+        await record_audit(
+            actor_type="user",
+            actor_id=None,
+            operation="user_login_failed",
+            status="error",
+            reason="oidc_groups_not_permitted",
+            details=details(username=preferred_username),
+        )
+        raise HTTPException(status_code=403, detail=_OIDC_LOGIN_FAILED_DETAIL)
 
     # Find or create user
     user = (
