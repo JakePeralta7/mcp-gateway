@@ -18,6 +18,10 @@ and their strategies are registered in `auth/registry.py`; an unknown
   when an agent is created or its key is rotated.
 - The agent record stores only a hash. Rotating a key invalidates the old one.
 - `Authorization: Bearer mcpk_...` is required on the MCP endpoint.
+- Keys do not expire, but the gateway flags keys 90 days old or more as due
+  for rotation (`rotation_due` in the agents API, plus a warning badge on
+  the Agents page). A due key still authenticates -- the reminder never
+  blocks it. See [Security](security/index.md) for the D9 policy.
 
 Use this mode for trusted internal deployments or local development.
 

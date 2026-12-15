@@ -63,6 +63,12 @@ class AgentOut(BaseModel):
     owner_username: str | None = None
     oidc_subject: str | None = None
     tool_exposure_mode: str | None = None
+    # Rotation-reminder facts (D9, reminder-only; see auth/key_reminders.py).
+    # Additive with defaults so older constructors/fixtures stay valid.
+    age_days: int = 0
+    days_until_expiry: int | None = None
+    rotation_due: bool = False
+    rotation_reasons: list[str] = Field(default_factory=list)
 
 
 class AgentCreateOut(AgentOut):

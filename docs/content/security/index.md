@@ -131,6 +131,33 @@ container.
 
 Agents see namespaced tool names: `{workspace_slug}__{mcp_slug}__{tool_name}`.
 
+## Agent API key rotation reminders (D9)
+
+Agent API keys never expire on a timer: expiry stays optional and there is
+no forced expiry anywhere. Instead the gateway flags keys that are due for
+rotation and leaves authentication exactly as it was -- **a due key still
+authenticates**, and a non-expiring key is never rejected for its age.
+Reminders are a nudge, never a gate.
+
+- Thresholds: a key is due when it is **90 days old** or when its expiry is
+  **within 30 days** (an already-expired key is reported as `expired`; its
+  validity is still decided by the auth layer, unchanged). Gateway agent
+  keys carry no expiry field today -- age is measured from the agent
+  record's `created_at`, the only timestamp the current schema stores for
+  the key -- so the in-service reminder is the age check and
+  `days_until_expiry` is `null`.
+- Surfacing: agent API responses carry `age_days`, `days_until_expiry`,
+  `rotation_due`, and `rotation_reasons` (`age_exceeded`, `expiring_soon`,
+  `expired`). The Agents page shows a warning badge naming the reason
+  (for example "Rotation due — 120 days old") on due keys.
+- Rotating: use the rotate-key action on the Agents page (the new key is
+  shown once; the old key stops working immediately, so update the
+  client's configuration right away), `POST /api/admin/agents/{id}/rotate-key`
+  for admins, or `POST /api/user/agents/{id}/rotate-key` on the user
+  self-service API.
+- Session cookies, CSRF tokens, approval tokens, and OIDC/JWT credentials
+  already hard-expire by design; they are not part of this reminder policy.
+
 ## GitHub MCP credential prep (D2): toolsets, fine-grained PAT, grant split
 
 Status: **in-repo preparation only (T16).** Nothing in this section has

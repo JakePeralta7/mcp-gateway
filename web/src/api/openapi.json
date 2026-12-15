@@ -27,6 +27,11 @@
       },
       "AgentCreateOut": {
         "properties": {
+          "age_days": {
+            "default": 0,
+            "title": "Age Days",
+            "type": "integer"
+          },
           "api_key": {
             "title": "Api Key",
             "type": "string"
@@ -40,6 +45,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "days_until_expiry": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Until Expiry"
           },
           "enabled": {
             "title": "Enabled",
@@ -142,6 +158,18 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "rotation_due": {
+            "default": false,
+            "title": "Rotation Due",
+            "type": "boolean"
+          },
+          "rotation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rotation Reasons",
+            "type": "array"
           },
           "tool_exposure_mode": {
             "anyOf": [
@@ -270,6 +298,11 @@
       },
       "AgentOut": {
         "properties": {
+          "age_days": {
+            "default": 0,
+            "title": "Age Days",
+            "type": "integer"
+          },
           "auth_type": {
             "default": "api_key",
             "title": "Auth Type",
@@ -279,6 +312,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "days_until_expiry": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Until Expiry"
           },
           "enabled": {
             "title": "Enabled",
@@ -381,6 +425,18 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "rotation_due": {
+            "default": false,
+            "title": "Rotation Due",
+            "type": "boolean"
+          },
+          "rotation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rotation Reasons",
+            "type": "array"
           },
           "tool_exposure_mode": {
             "anyOf": [

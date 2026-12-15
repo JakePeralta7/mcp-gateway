@@ -1575,6 +1575,11 @@ export interface components {
         };
         /** AgentCreateOut */
         AgentCreateOut: {
+            /**
+             * Age Days
+             * @default 0
+             */
+            age_days: number;
             /** Api Key */
             api_key: string;
             /**
@@ -1587,6 +1592,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Days Until Expiry */
+            days_until_expiry?: number | null;
             /** Enabled */
             enabled: boolean;
             /** Guid */
@@ -1611,6 +1618,13 @@ export interface components {
             policies?: components["schemas"]["PolicyOut"][];
             /** Revoked At */
             revoked_at?: string | null;
+            /**
+             * Rotation Due
+             * @default false
+             */
+            rotation_due: boolean;
+            /** Rotation Reasons */
+            rotation_reasons?: string[];
             /** Tool Exposure Mode */
             tool_exposure_mode?: string | null;
             /** Workspace Id */
@@ -1647,6 +1661,11 @@ export interface components {
         /** AgentOut */
         AgentOut: {
             /**
+             * Age Days
+             * @default 0
+             */
+            age_days: number;
+            /**
              * Auth Type
              * @default api_key
              */
@@ -1656,6 +1675,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Days Until Expiry */
+            days_until_expiry?: number | null;
             /** Enabled */
             enabled: boolean;
             /** Guid */
@@ -1680,6 +1701,13 @@ export interface components {
             policies?: components["schemas"]["PolicyOut"][];
             /** Revoked At */
             revoked_at?: string | null;
+            /**
+             * Rotation Due
+             * @default false
+             */
+            rotation_due: boolean;
+            /** Rotation Reasons */
+            rotation_reasons?: string[];
             /** Tool Exposure Mode */
             tool_exposure_mode?: string | null;
             /** Workspace Id */

@@ -1,4 +1,5 @@
 import { PageLayout } from "@ui/layout/PageLayout";
+import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
 import { CopyButton } from "@ui/ui/CopyButton";
@@ -24,6 +25,7 @@ import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/
 import { useWorkspace } from "../../contexts/workspace-context";
 import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
 import { AgentFormDialog } from "./agent-form-dialog";
+import { rotationReminderLabel } from "./rotation-reminder";
 
 export function AgentsPage() {
   const { workspace } = useWorkspace();
@@ -80,6 +82,17 @@ export function AgentsPage() {
     />
   );
 
+  // D9 reminder-only: a due key still authenticates; the badge just nudges
+  // the operator to use the rotate action.
+  const agentRotationBadge = (agent: AgentOut) => {
+    const label = rotationReminderLabel(agent);
+    return label ? (
+      <Badge variant="warning" className="mt-1">
+        {label}
+      </Badge>
+    ) : null;
+  };
+
   const agentActions = (agent: AgentOut) => (
     <div className="flex items-center justify-end gap-1">
       {canManageAgent(agent) ? (
@@ -123,12 +136,15 @@ export function AgentsPage() {
       id: "name",
       header: "Name",
       cell: (a) => (
-        <p className="font-medium text-fg">
-          {a.name}
-          {!isAdmin && a.owner_user_id === me.data?.id ? (
-            <span className="ml-1 text-xs font-normal text-fg-muted">· you</span>
-          ) : null}
-        </p>
+        <div>
+          <p className="font-medium text-fg">
+            {a.name}
+            {!isAdmin && a.owner_user_id === me.data?.id ? (
+              <span className="ml-1 text-xs font-normal text-fg-muted">· you</span>
+            ) : null}
+          </p>
+          {agentRotationBadge(a)}
+        </div>
       ),
     },
     {
@@ -269,6 +285,7 @@ export function AgentsPage() {
                   </>
                 }
               >
+                {agentRotationBadge(agent)}
                 {mcpUrl ? (
                   <div className="flex items-center gap-1 text-xs text-accent-600">
                     <span className="truncate" title={mcpUrl}>

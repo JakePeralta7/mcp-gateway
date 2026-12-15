@@ -6,6 +6,8 @@ audit recording and membership mutations have a single definition.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +22,7 @@ from mcp_gateway.api.schemas.policies import (
     PolicyPermissionOut,
 )
 from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
+from mcp_gateway.auth.key_reminders import rotation_reminder
 from mcp_gateway.config import get_public_base_url
 from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
 from mcp_gateway.mcps.catalog import entry_config, get_catalog
@@ -137,6 +140,9 @@ def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
     # own: the GUID is the /mcp/{guid} credential-bearing URL, so other users'
     # agents must not be enumerable there. Owners still see their own.
     guid = str(agent.guid) if agent.guid and include_guid else None
+    # D9 reminder-only: agents have no expires_at column today, so the
+    # reminder keys off created_at age (days_until_expiry stays None).
+    reminder = rotation_reminder(agent.created_at, None, datetime.now(UTC))
     return AgentOut(
         id=agent.id,
         name=agent.name,
@@ -154,6 +160,10 @@ def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
         owner_user_id=agent.owner_user_id,
         owner_username=agent.owner.username if agent.owner else None,
         tool_exposure_mode=agent.tool_exposure_mode,
+        age_days=reminder.age_days,
+        days_until_expiry=reminder.days_until_expiry,
+        rotation_due=reminder.rotation_due,
+        rotation_reasons=list(reminder.reasons),
     )
 
 
