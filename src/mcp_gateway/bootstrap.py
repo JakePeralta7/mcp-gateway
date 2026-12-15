@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mcp_gateway.logging_config import configure_logging
 from mcp_gateway.secrets import (
     SecretsError,
     encode_master_key,
@@ -110,6 +111,7 @@ async def _rewrap(old_path: Path, new_path: Path) -> None:
 
 
 def main() -> None:
+    configure_logging("INFO")
     parser = argparse.ArgumentParser(description="MCP Gateway bootstrap helper")
     parser.add_argument("--generate", action="store_true", help="print a new master key")
     parser.add_argument(

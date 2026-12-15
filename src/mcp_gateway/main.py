@@ -38,6 +38,7 @@ from mcp_gateway.config import bootstrap, settings
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.error_handlers import register_error_handlers
 from mcp_gateway.http_routes import HttpRouteContext, register_http_routes
+from mcp_gateway.logging_config import configure_logging, uvicorn_log_config
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerRuntime, get_runtime
 from mcp_gateway.middleware.registry import apply_middlewares
@@ -55,6 +56,15 @@ logger = logging.getLogger(__name__)
 # create_app callers), both before uvicorn accepts requests.
 ConfigStore.configure(bootstrap.master_key)
 
+# Install JSON logging before anything can emit. create_app() re-applies
+# it (the serving path preloads the DB config first, so log_level is the
+# DB value there), and installing ahead of init_telemetry keeps the OTEL
+# logging instrumentor's basicConfig from adding a plain-text handler
+# alongside the JSON one. The bare ``uvicorn`` CLI configures its own
+# plain handlers before importing this module; install_json_logging
+# routes those through the JSON formatter in place.
+configure_logging(settings.log_level)
+
 
 def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     from mcp_gateway.db.session import (  # per-app (tests swap the engine)
@@ -67,6 +77,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     # Settings snapshot so importing this module works without Postgres. The
     # lifespan owns init_db + config/catalog loading and refreshes Settings
     # before the server accepts requests.
+    configure_logging(settings.log_level)
     init_telemetry()
 
     if container_runtime is None:
@@ -236,6 +247,7 @@ def main() -> None:
         "mcp_gateway.main:app",
         host=settings.host,
         port=settings.port,
+        log_config=uvicorn_log_config(),
         log_level=settings.log_level,
     )
 

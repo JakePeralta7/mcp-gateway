@@ -51,9 +51,11 @@ class TraceIDFilter(logging.Filter):
         request_id = request_id_var.get()
         if request_id is not None:
             record.request_id = request_id
-        elif getattr(record, "request_id", None) is None:
+        else:
             # Omit the field entirely outside a request (rather than emitting
-            # an empty/null value), dropping a pre-stamped None alongside.
+            # an empty/null value or a caller-supplied ``extra=``): only the
+            # bound value may stamp the record, so the id can neither be
+            # spoofed nor leak in unbound.
             record.__dict__.pop("request_id", None)
         return True
 
@@ -148,6 +150,13 @@ class TraceIDMiddleware:
         state["request_id"] = request_id
 
         install_trace_id_filter()
+        # Re-run JSON install so handlers configured after import (e.g. a
+        # launcher's dictConfig) are routed through the JSON formatter;
+        # idempotent once everything is installed. Imported lazily to
+        # avoid a cycle (logging_config imports the context vars above).
+        from mcp_gateway.logging_config import install_json_logging
+
+        install_json_logging()
         token = trace_id_var.set(trace_id)
         request_token = request_id_var.set(request_id)
         response_started = False

@@ -196,9 +196,18 @@ summary path.
 
 ## Logs
 
-Logs are structured key/value records with an event name plus `trace_id`,
-`mcp_id`, `tool`, `approval_id`, and similar context. The logging instrumentor
-adds the active trace id when tracing is enabled.
+Logs are one JSON object per line (stderr, plus uvicorn's access lines on
+stdout) with the shared fleet field set: RFC 3339 UTC `timestamp`, `level`,
+`logger`, `service` (`mcp-gateway`), `version`, and `message`, plus `trace_id`
+and `request_id` while a request is being handled, caller `extra=` fields
+(context such as `mcp_id` or `approval_id` rides along there),
+`exception`/`stack` when present, and the OTEL trace-context fields
+(`otelTraceID`, `otelSpanID`, `otelTraceSampled`, `otelServiceName`) when the
+logging instrumentor stamped a valid span. Credential-shaped values are
+redacted at the source (message, extras, and exception text); the one
+exception is the first-admin setup-token line logged once per boot while
+setup is pending, which is how the operator retrieves the token. There is no
+plain-text opt-out setting: `log_level` only chooses verbosity.
 
 ## Related scaling behaviour
 

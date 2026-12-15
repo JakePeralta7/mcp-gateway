@@ -27,6 +27,7 @@ from mcp_gateway.auth.bootstrap import AlreadyBootstrappedError, create_first_ad
 from mcp_gateway.config import bootstrap
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db import session as db_session
+from mcp_gateway.logging_config import configure_logging
 from mcp_gateway.proxy.audit import details, record_audit
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ def _prompt_password() -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint; returns the process exit code."""
-    logging.basicConfig(level=logging.INFO)
+    configure_logging("INFO")
     parser = argparse.ArgumentParser(
         prog="python -m mcp_gateway.cli",
         description="mcp-gateway operator commands (host-exec is the authorization).",
