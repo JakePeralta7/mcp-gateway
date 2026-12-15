@@ -45,7 +45,21 @@ from mcp.types.version import LATEST_MODERN_VERSION, is_version_at_least
 # definition is typically ~1 KB, so a page stays well under 1 MB.
 TOOLS_LIST_PAGE_SIZE = 100
 
+# Same page-size bound for the resources/prompts lists (T30a substrate,
+# T29 G15): one shared bound keeps every agent-facing list's worst-case
+# page payload comparable.
+RESOURCES_LIST_PAGE_SIZE = TOOLS_LIST_PAGE_SIZE
+PROMPTS_LIST_PAGE_SIZE = TOOLS_LIST_PAGE_SIZE
+
 _CURSOR_DOMAIN = b"mcp-gateway/tools-list-cursor/v1"
+# Per-primitive cursor domains (T30a generalization): each list kind
+# derives its signing key under its own domain and stamps the domain in
+# the signed payload, so a cursor minted for one primitive can never
+# validate against another primitive's list -- even under a shared
+# explicit/fallback key, where key derivation alone would not separate.
+_RESOURCES_CURSOR_DOMAIN = b"mcp-gateway/resources-list-cursor/v1"
+_PROMPTS_CURSOR_DOMAIN = b"mcp-gateway/prompts-list-cursor/v1"
+
 _CURSOR_MAX_LEN = 1024
 _CURSOR_VERSION = 1
 
@@ -94,7 +108,7 @@ def _process_fallback_key() -> bytes:
     return _FALLBACK_KEY
 
 
-def derive_cursor_key(secret: str | None) -> bytes:
+def derive_cursor_key(secret: str | None, domain: bytes = _CURSOR_DOMAIN) -> bytes:
     """Derive a cursor signing key from a server secret.
 
     With a secret configured (the persisted ``approval_secret``, generated
@@ -108,7 +122,7 @@ def derive_cursor_key(secret: str | None) -> bytes:
     secret_provider), never snapshot at construction.
     """
     if secret:
-        return hmac.new(secret.encode("utf-8"), _CURSOR_DOMAIN, hashlib.sha256).digest()
+        return hmac.new(secret.encode("utf-8"), domain, hashlib.sha256).digest()
     return _process_fallback_key()
 
 
@@ -155,10 +169,13 @@ class CursorCodec:
         key: bytes | None = None,
         *,
         secret_provider: Callable[[], str | None] | None = None,
+        domain: bytes = _CURSOR_DOMAIN,
     ) -> None:
         self._key = key
         self._secret_provider = secret_provider
-        self._derived_cache: tuple[str, bytes] | None = None
+        self._domain = domain
+        self._domain_label = domain.decode("ascii")
+        self._derived_cache: tuple[tuple[str, bytes], bytes] | None = None
 
     def _resolve_key(self) -> bytes:
         if self._key is not None:
@@ -166,8 +183,9 @@ class CursorCodec:
         if self._secret_provider is not None:
             secret = self._secret_provider()
             if secret:
-                if self._derived_cache is None or self._derived_cache[0] != secret:
-                    self._derived_cache = (secret, derive_cursor_key(secret))
+                cache_key = (secret, self._domain)
+                if self._derived_cache is None or self._derived_cache[0] != cache_key:
+                    self._derived_cache = (cache_key, derive_cursor_key(secret, self._domain))
                 return self._derived_cache[1]
         return _process_fallback_key()
 
@@ -177,7 +195,7 @@ class CursorCodec:
 
     def encode(self, *, after: str, fingerprint: str) -> str:
         payload = json.dumps(
-            {"v": _CURSOR_VERSION, "after": after, "fp": fingerprint},
+            {"v": _CURSOR_VERSION, "after": after, "fp": fingerprint, "dom": self._domain_label},
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
@@ -207,7 +225,84 @@ class CursorCodec:
             or payload.get("fp") != fingerprint
         ):
             raise InvalidCursorError("cursor does not match this catalog")
+        # Domain separation: a cursor minted for another primitive's
+        # domain never validates here, even under a shared signing key.
+        # Payloads minted before per-primitive domains existed carry no
+        # "dom" and remain valid for the tools domain only.
+        dom = payload.get("dom")
+        if dom is not None:
+            if dom != self._domain_label:
+                raise InvalidCursorError("cursor does not match this catalog")
+        elif self._domain != _CURSOR_DOMAIN:
+            raise InvalidCursorError("cursor does not match this catalog")
         return payload["after"]
+
+
+def tools_cursor_codec(
+    key: bytes | None = None,
+    *,
+    secret_provider: Callable[[], str | None] | None = None,
+) -> CursorCodec:
+    """The tools/list cursor codec (pre-T30a behavior, unchanged)."""
+    return CursorCodec(key, secret_provider=secret_provider, domain=_CURSOR_DOMAIN)
+
+
+def resources_cursor_codec(
+    key: bytes | None = None,
+    *,
+    secret_provider: Callable[[], str | None] | None = None,
+) -> CursorCodec:
+    """The resources/list (+ templates/list) cursor codec (T30a substrate)."""
+    return CursorCodec(key, secret_provider=secret_provider, domain=_RESOURCES_CURSOR_DOMAIN)
+
+
+def prompts_cursor_codec(
+    key: bytes | None = None,
+    *,
+    secret_provider: Callable[[], str | None] | None = None,
+) -> CursorCodec:
+    """The prompts/list cursor codec (T30a substrate)."""
+    return CursorCodec(key, secret_provider=secret_provider, domain=_PROMPTS_CURSOR_DOMAIN)
+
+
+def paginate_items[T](
+    items: Sequence[T],
+    cursor: str | None,
+    *,
+    codec: CursorCodec,
+    page_size: int,
+    key: Callable[[T], str],
+) -> tuple[list[T], str | None]:
+    """Slice one page out of a key-sorted catalog (generic substrate).
+
+    ``items`` must already be sorted by ``key(item)`` (the key is the
+    namespaced URI/name the agent sees). Returns ``(page, next_cursor)``;
+    ``next_cursor`` is None on the last page.
+
+    Fingerprint semantics (T27a precedent, now stated for every
+    primitive): the cursor fingerprint binds to the visible KEY SET
+    only. If that set changes mid-walk (an item appears, disappears, or
+    stops being visible), the next page request fails closed with
+    ``InvalidCursorError`` instead of silently duplicating or skipping
+    items. Definition-only changes (same keys, changed
+    descriptions/schemas) do NOT invalidate the cursor: pages already
+    walked keep the old definition and later pages carry the new one,
+    so a long walk may mix definitions. That is the accepted tools/list
+    behavior and resources/prompts inherit it here.
+    """
+    if page_size < 1:
+        raise ValueError(f"page_size must be >= 1, got {page_size}")
+    keys = [key(item) for item in items]
+    fingerprint = catalog_fingerprint(keys)
+    start = 0
+    if cursor is not None:
+        after = codec.decode(cursor, fingerprint=fingerprint)
+        start = bisect_right(keys, after)
+    page = list(items[start : start + page_size])
+    next_cursor = None
+    if start + page_size < len(items):
+        next_cursor = codec.encode(after=keys[start + page_size - 1], fingerprint=fingerprint)
+    return page, next_cursor
 
 
 def paginate_tools(
@@ -224,19 +319,35 @@ def paginate_tools(
     page. A non-None ``cursor`` that does not decode for this exact
     catalog raises :class:`InvalidCursorError`.
     """
-    if page_size < 1:
-        raise ValueError(f"page_size must be >= 1, got {page_size}")
-    names = [tool.name for tool in tools]
-    fingerprint = catalog_fingerprint(names)
-    start = 0
-    if cursor is not None:
-        after = codec.decode(cursor, fingerprint=fingerprint)
-        start = bisect_right(names, after)
-    page = list(tools[start : start + page_size])
-    next_cursor = None
-    if start + page_size < len(tools):
-        next_cursor = codec.encode(after=page[-1].name, fingerprint=fingerprint)
-    return page, next_cursor
+    return paginate_items(
+        tools, cursor, codec=codec, page_size=page_size, key=lambda tool: tool.name
+    )
+
+
+def paginate_resources(
+    resources: Sequence[types.Resource],
+    cursor: str | None,
+    *,
+    codec: CursorCodec,
+    page_size: int = RESOURCES_LIST_PAGE_SIZE,
+) -> tuple[list[types.Resource], str | None]:
+    """One resources/list page; resources must be sorted by URI."""
+    return paginate_items(
+        resources, cursor, codec=codec, page_size=page_size, key=lambda resource: resource.uri
+    )
+
+
+def paginate_prompts(
+    prompts: Sequence[types.Prompt],
+    cursor: str | None,
+    *,
+    codec: CursorCodec,
+    page_size: int = PROMPTS_LIST_PAGE_SIZE,
+) -> tuple[list[types.Prompt], str | None]:
+    """One prompts/list page; prompts must be sorted by name."""
+    return paginate_items(
+        prompts, cursor, codec=codec, page_size=page_size, key=lambda prompt: prompt.name
+    )
 
 
 def aggregate_cache_hints(candidates: Iterable[int | None]) -> tuple[int, CacheScope]:

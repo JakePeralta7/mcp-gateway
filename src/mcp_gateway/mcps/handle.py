@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mcp import ClientSession
-from mcp.types import Tool
+from mcp.types import Prompt, Resource, ResourceTemplate, ServerCapabilities, Tool
 
 from mcp_gateway.db.models import Mcp
 
@@ -62,6 +62,26 @@ class McpHandle:
     # after a restart establishes a fresh baseline without firing. None =
     # never snapshotted; {} = snapshotted an empty tool list.
     tool_definition_hashes: dict[str, str] | None = None
+    # Primitives substrate (T30a; serving rides it in T30b/T31): negotiated
+    # downstream capabilities and captured resources/templates/prompts
+    # inventories (definitions only -- contents are never snapshotted).
+    # server_capabilities None = unknown/not captured, which visibility
+    # treats as not-advertised (fail-safe). Inventories hold downstream
+    # (original) definitions post-finalize-filtering, namespaced only at
+    # the gatekeeper seam, mirroring tools. primitives_capture_errors maps
+    # a degraded primitive ("capabilities" | "resources" |
+    # "resource_templates" | "prompts") to its recorded failure reason;
+    # a simply-not-advertised primitive is absent from it.
+    server_capabilities: ServerCapabilities | None = None
+    resources: list[Resource] = field(default_factory=list)
+    resource_templates: list[ResourceTemplate] = field(default_factory=list)
+    prompts: list[Prompt] = field(default_factory=list)
+    primitives_capture_errors: dict[str, str] = field(default_factory=dict)
+    # Per-resource-uri / per-prompt-name definition hashes from the last
+    # capture (rug-pull baseline; flip detection rides T30b, mirroring
+    # tool_definition_hashes). None = never snapshotted.
+    resource_definition_hashes: dict[str, str] | None = None
+    prompt_definition_hashes: dict[str, str] | None = None
     error: str | None = None
     diagnostic_code: str | None = None
     diagnostic_message: str | None = None

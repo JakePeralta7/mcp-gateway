@@ -29,6 +29,9 @@ from mcp.types import (
     CallToolResult,
     EmptyResult,
     PingRequest,
+    Prompt,
+    Resource,
+    ResourceTemplate,
     Tool,
     ToolAnnotations,
 )
@@ -63,6 +66,11 @@ from mcp_gateway.mcps.diagnostics import (
 )
 from mcp_gateway.mcps.env_secrets import config_with_stored_env, decrypt_env_from_storage
 from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
+from mcp_gateway.mcps.primitives import (
+    PrimitivesCapture,
+    capture_primitives,
+    is_namespaceable_uri,
+)
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerMount,
@@ -141,6 +149,13 @@ def _tool_definition_hash(tool: Tool) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _definition_hash(definition: Any) -> str:
+    """Hash one SDK definition model (rug-pull baseline, T30a storage)."""
+    payload = definition.model_dump(by_alias=True, exclude_none=True)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def diagnostic_for_exception(
     exc: Exception, cfg: ContainerConfig, phase: str, generic_code: str | None = None
 ) -> McpDiagnostic:
@@ -212,6 +227,10 @@ class McpManager:
         # cheap (schedule, never await a client) and never raise.
         self._tools_changed_hook: Callable[[], Any] | None = None
         self._tools_refresh_locks: dict[int, asyncio.Lock] = {}
+        # Same serialisation for primitives recapture (T30a), kept
+        # separate so a tools refresh and a primitives refresh against
+        # the same session never wait on each other's lock.
+        self._primitives_refresh_locks: dict[int, asyncio.Lock] = {}
 
     @property
     def started(self) -> bool:
@@ -752,6 +771,8 @@ class McpManager:
         ws_slug: str = "",
         *,
         tools_list_changed_handler: Callable[[], None] | None = None,
+        resources_list_changed_handler: Callable[[], None] | None = None,
+        prompts_list_changed_handler: Callable[[], None] | None = None,
     ) -> McpConnection:
         """Create the connection for ``Mcp.transport`` via the adapter spec.
 
@@ -773,6 +794,10 @@ class McpManager:
         )
         if tools_list_changed_handler is not None:
             conn.tools_list_changed_handler = tools_list_changed_handler
+        if resources_list_changed_handler is not None:
+            conn.resources_list_changed_handler = resources_list_changed_handler
+        if prompts_list_changed_handler is not None:
+            conn.prompts_list_changed_handler = prompts_list_changed_handler
         return conn
 
     def _schedule_tools_refresh(self, handle: McpHandle) -> None:
@@ -826,6 +851,41 @@ class McpManager:
                 list(listed.tools),
                 entry.tool_annotations if entry else {},
             )
+            return True
+
+    def _schedule_primitives_refresh(self, handle: McpHandle) -> None:
+        """Queue a downstream primitives recapture without blocking the read loop."""
+
+        def _log_failure(task: asyncio.Task[bool]) -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning(
+                    "downstream primitives refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=task.exception(),
+                )
+
+        asyncio.create_task(self._refresh_handle_primitives(handle)).add_done_callback(_log_failure)
+
+    async def _refresh_handle_primitives(self, handle: McpHandle) -> bool:
+        """Recapture resources/templates/prompts after downstream list_changed.
+
+        Rides the capture + finalize path used at connect, so a refresh
+        is indistinguishable from a reconnect that kept the session.
+        Capture failures degrade per primitive inside the finalize (the
+        handle keeps a recorded reason); only a dead/absent session
+        fails the refresh itself, exactly like the tools refresh -- the
+        watchdog/reconnect machinery owns recovery. Serialised per MCP
+        under its own lock.
+        """
+        session = handle.session
+        if session is None or handle.status != "connected":
+            return False
+        lock = self._primitives_refresh_locks.setdefault(handle.mcp.id, asyncio.Lock())
+        async with lock:
+            if handle.session is not session or handle.status != "connected":
+                return False
+            capture = await capture_primitives(session)
+            self._finalize_connected_primitives(handle, capture)
             return True
 
     def _http_address_mode(self) -> str:
@@ -899,6 +959,8 @@ class McpManager:
                 handle.container_name,
                 handle.ws_slug,
                 tools_list_changed_handler=lambda: self._schedule_tools_refresh(handle),
+                resources_list_changed_handler=lambda: self._schedule_primitives_refresh(handle),
+                prompts_list_changed_handler=lambda: self._schedule_primitives_refresh(handle),
             )
             async with conn.connect() as result:
                 handle.session = result.session
@@ -913,6 +975,7 @@ class McpManager:
                     result.tools,
                     entry.tool_annotations if entry else {},
                 )
+                self._finalize_connected_primitives(handle, result.primitives)
 
                 handle.status = "connected"
                 handle.phase = "connected"
@@ -1043,6 +1106,102 @@ class McpManager:
         # The handle's visible tool set just settled (initial connect or
         # downstream refresh): let per-session diffing see it.
         self._fire_tools_changed()
+
+    def _finalize_connected_primitives(self, handle: McpHandle, capture: PrimitivesCapture) -> None:
+        """Store a primitives capture on the handle (connect + refresh).
+
+        Mirrors ``_finalize_connected_tools`` filtering discipline:
+        fail-closed per item (schemeless resource URIs/templates and
+        empty prompt names are dropped with a warning; duplicates
+        collapse to the first occurrence), plus definition-hash
+        baselines for the T30b rug-pull tripwire. Deliberately does not
+        fire the tools-changed hook: nothing serves from this substrate
+        yet, and per-primitive change notification wiring rides the
+        serving tasks.
+        """
+        handle.server_capabilities = capture.server_capabilities
+        handle.resources = self._filter_namespaceable_resources(handle, capture.resources)
+        handle.resource_templates = self._filter_namespaceable_templates(
+            handle, capture.resource_templates
+        )
+        handle.prompts = self._filter_prompts(handle, capture.prompts)
+        handle.primitives_capture_errors = dict(capture.errors)
+        handle.resource_definition_hashes = {
+            resource.uri: _definition_hash(resource) for resource in handle.resources
+        }
+        handle.prompt_definition_hashes = {
+            prompt.name: _definition_hash(prompt) for prompt in handle.prompts
+        }
+
+    def _filter_namespaceable_resources(
+        self, handle: McpHandle, resources: list[Resource]
+    ) -> list[Resource]:
+        """Drop schemeless/duplicate resource URIs (fail-closed per item)."""
+        valid: list[Resource] = []
+        seen: set[str] = set()
+        for resource in resources:
+            if not is_namespaceable_uri(resource.uri):
+                logger.warning(
+                    "invalid_resource_uri_skipped",
+                    extra={
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "resource_uri": resource.uri,
+                        "reason": "resource URI has no parseable scheme: prefix",
+                    },
+                )
+                continue
+            if resource.uri in seen:
+                continue
+            seen.add(resource.uri)
+            valid.append(resource)
+        return valid
+
+    def _filter_namespaceable_templates(
+        self, handle: McpHandle, templates: list[ResourceTemplate]
+    ) -> list[ResourceTemplate]:
+        """Drop schemeless/duplicate template URIs (fail-closed per item)."""
+        valid: list[ResourceTemplate] = []
+        seen: set[str] = set()
+        for template in templates:
+            if not is_namespaceable_uri(template.uri_template):
+                logger.warning(
+                    "invalid_resource_template_skipped",
+                    extra={
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "resource_uri_template": template.uri_template,
+                        "reason": "resource template URI has no parseable scheme: prefix",
+                    },
+                )
+                continue
+            if template.uri_template in seen:
+                continue
+            seen.add(template.uri_template)
+            valid.append(template)
+        return valid
+
+    def _filter_prompts(self, handle: McpHandle, prompts: list[Prompt]) -> list[Prompt]:
+        """Drop empty/duplicate prompt names (fail-closed per item)."""
+        valid: list[Prompt] = []
+        seen: set[str] = set()
+        for prompt in prompts:
+            if not prompt.name:
+                logger.warning(
+                    "invalid_prompt_name_skipped",
+                    extra={
+                        "mcp_id": handle.mcp.id,
+                        "mcp_name": handle.mcp.name,
+                        "prompt_name": prompt.name,
+                        "reason": "prompt name is empty",
+                    },
+                )
+                continue
+            if prompt.name in seen:
+                continue
+            seen.add(prompt.name)
+            valid.append(prompt)
+        return valid
 
     def _filter_invalid_tool_names(
         self,

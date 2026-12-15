@@ -24,7 +24,20 @@ from mcp_gateway.db.approvals import expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.retry import run_with_fresh_session
+from mcp_gateway.mcps.handle import McpHandle
 from mcp_gateway.mcps.manager import McpManager
+from mcp_gateway.mcps.primitives import (
+    REASON_MALFORMED,
+    REASON_UNKNOWN_HANDLE,
+    REASON_WORKSPACE_MISMATCH,
+    InvalidPromptNameError,
+    InvalidResourceUriError,
+    is_namespaceable_uri,
+    namespace_prompt_name,
+    namespace_resource_uri,
+    parse_namespaced_prompt_name,
+    parse_namespaced_uri,
+)
 from mcp_gateway.mcps.tool_annotations import annotation_value, classify_tool_class
 from mcp_gateway.metrics import record_cache_hit, record_cache_miss, record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
@@ -361,6 +374,184 @@ class Gatekeeper:
     async def list_tools(self, principal: AgentPrincipal | None) -> list[types.Tool]:
         tools, _ttl_ms, _cache_scope = await self.list_catalog(principal)
         return tools
+
+    # -- resources/prompts substrate (T30a; serving rides it in T30b/T31) --
+
+    async def _visible_primitives(
+        self, principal: AgentPrincipal
+    ) -> tuple[
+        Any | None,
+        list[types.Resource],
+        list[types.ResourceTemplate],
+        list[types.Prompt],
+    ]:
+        """The agent's visible primitives inventories (and its agent row).
+
+        Phase-1 rule (T29 section 4.1), intersection of:
+
+        * workspace match (``handle.mcp.workspace_id`` is the principal's),
+        * lease-owned connected handle (``manager.connected_handles()``),
+        * downstream-advertised capability (the handle's captured
+          ``server_capabilities`` has ``resources`` / ``prompts`` present;
+          unknown capabilities are treated as not advertised), and
+        * whole-MCP wildcard grant only -- ``(mcp_id, "*")`` in the
+          agent's grant. Exact-tool grants and class grants expose NO
+          resources/prompts in phase 1: fail-safe for exactly the
+          sensitive high-privilege MCPs, which can only be granted
+          per-tool. Primitive-scoped grants are a separable follow-up.
+
+        Returned definitions are namespaced copies (gateway-visible
+        URIs/names), sorted by namespaced URI/name; stored handle
+        inventory is never mutated. Callers apply the search-mode gate
+        (see the public wrappers).
+        """
+        async with self.db_factory() as db:
+            agent = await get_agent_with_grants(db, principal.agent_id)
+            if agent is None:
+                return None, [], [], []
+            grant = await resolve_grant(db, agent)
+        resources: list[types.Resource] = []
+        templates: list[types.ResourceTemplate] = []
+        prompts: list[types.Prompt] = []
+        for handle in self.manager.connected_handles():
+            if handle.mcp.workspace_id != principal.workspace_id:
+                continue
+            if (handle.mcp.id, "*") not in grant.allowed:
+                continue
+            caps = getattr(handle, "server_capabilities", None)
+            if caps is None:
+                continue
+            if getattr(caps, "resources", None) is not None:
+                for resource in getattr(handle, "resources", None) or []:
+                    if not is_namespaceable_uri(resource.uri):
+                        continue
+                    resources.append(
+                        resource.model_copy(
+                            update={
+                                "uri": namespace_resource_uri(
+                                    handle.ws_slug, handle.slug, resource.uri
+                                )
+                            }
+                        )
+                    )
+                for template in getattr(handle, "resource_templates", None) or []:
+                    if not is_namespaceable_uri(template.uri_template):
+                        continue
+                    templates.append(
+                        template.model_copy(
+                            update={
+                                "uri_template": namespace_resource_uri(
+                                    handle.ws_slug, handle.slug, template.uri_template
+                                )
+                            }
+                        )
+                    )
+            if getattr(caps, "prompts", None) is not None:
+                for prompt in getattr(handle, "prompts", None) or []:
+                    if not prompt.name:
+                        continue
+                    prompts.append(
+                        prompt.model_copy(
+                            update={
+                                "name": namespace_prompt_name(
+                                    handle.ws_slug, handle.slug, prompt.name
+                                )
+                            }
+                        )
+                    )
+        resources.sort(key=lambda resource: resource.uri)
+        templates.sort(key=lambda template: template.uri_template)
+        prompts.sort(key=lambda prompt: prompt.name)
+        return agent, resources, templates, prompts
+
+    async def list_visible_resources(
+        self, principal: AgentPrincipal | None
+    ) -> tuple[list[types.Resource], list[types.ResourceTemplate]]:
+        """Visible (resources, templates) for one agent; serving seam (T30b).
+
+        Empty when the principal/agent is unknown, and in search
+        exposure mode: search mode zeroes primitives outright (the
+        fail-safe reading of T29 section 2.5 -- the tools search
+        threshold logic is tools-specific and must not let primitives
+        leak through a below-threshold catalog). Sorted by namespaced
+        URI / URI template.
+        """
+        if principal is None:
+            return [], []
+        agent, resources, templates, _prompts = await self._visible_primitives(principal)
+        if agent is None or self._effective_exposure_mode(agent) == "search":
+            return [], []
+        return resources, templates
+
+    async def list_visible_prompts(self, principal: AgentPrincipal | None) -> list[types.Prompt]:
+        """Visible prompts for one agent; serving seam (T31).
+
+        Same phase-1 rule and search-mode zeroing as
+        ``list_visible_resources``. Sorted by namespaced prompt name.
+        """
+        if principal is None:
+            return []
+        agent, _resources, _templates, prompts = await self._visible_primitives(principal)
+        if agent is None or self._effective_exposure_mode(agent) == "search":
+            return []
+        return prompts
+
+    def resolve_resource_owner(self, principal: AgentPrincipal, uri: str) -> tuple[McpHandle, str]:
+        """Resolve a namespaced resource URI to (owner handle, original URI).
+
+        Structural parse (``gw.{ws}.{mcp}+{original}``, slug-validated),
+        handle existence, and workspace match -- fail-closed with a
+        coded ``InvalidResourceUriError`` (``reason``: malformed /
+        unknown_handle / workspace_mismatch). The T30b serving layer
+        maps that error to ``MCPError(code=INVALID_PARAMS (-32602),
+        message="invalid resource uri")``, mirroring the gateway
+        server's invalid-cursor shape. Grant/capability/connected
+        checks are layered by the serving caller on top of this
+        identity resolution.
+        """
+        parsed = parse_namespaced_uri(uri)
+        if parsed is None:
+            raise InvalidResourceUriError(
+                f"malformed namespaced resource URI: {uri!r}", reason=REASON_MALFORMED
+            )
+        handle = self.manager.handle_by_namespace(parsed.ws_slug, parsed.mcp_slug)
+        if handle is None:
+            raise InvalidResourceUriError(
+                f"no MCP handle for namespaced resource URI: {uri!r}",
+                reason=REASON_UNKNOWN_HANDLE,
+            )
+        if handle.mcp.workspace_id != principal.workspace_id:
+            raise InvalidResourceUriError(
+                f"resource URI belongs to another workspace: {uri!r}",
+                reason=REASON_WORKSPACE_MISMATCH,
+            )
+        return handle, parsed.original_uri
+
+    def resolve_prompt_owner(self, principal: AgentPrincipal, name: str) -> tuple[McpHandle, str]:
+        """Resolve a namespaced prompt name to (owner handle, native name).
+
+        Prompt analog of ``resolve_resource_owner`` (tools-scheme
+        ``{ws}__{mcp}__{prompt}`` parse, handle existence, workspace
+        match), raising the coded ``InvalidPromptNameError`` family for
+        T31 to map to -32602 at the edge.
+        """
+        parsed = parse_namespaced_prompt_name(name)
+        if parsed is None:
+            raise InvalidPromptNameError(
+                f"malformed namespaced prompt name: {name!r}", reason=REASON_MALFORMED
+            )
+        handle = self.manager.handle_by_namespace(parsed.ws_slug, parsed.mcp_slug)
+        if handle is None:
+            raise InvalidPromptNameError(
+                f"no MCP handle for namespaced prompt name: {name!r}",
+                reason=REASON_UNKNOWN_HANDLE,
+            )
+        if handle.mcp.workspace_id != principal.workspace_id:
+            raise InvalidPromptNameError(
+                f"prompt name belongs to another workspace: {name!r}",
+                reason=REASON_WORKSPACE_MISMATCH,
+            )
+        return handle, parsed.original_name
 
     async def _handle_search(
         self,
