@@ -80,65 +80,13 @@ While the writer is degraded the audit APIs still return `503` exactly as
 before. `/readyz` carries the matching writer-health leg (see
 [Database](database.md#audit-readiness-leg)).
 
-Suggested alert thresholds (the repo ships no rules pipeline — copy the
-snippet into your own Prometheus/Alertmanager):
-
-| Signal | Warning | Critical | Rationale |
-| --- | --- | --- | --- |
-| `gateway_audit_spool_oldest_age_seconds` | `> 120` for 2m | `> 600` for 5m | Relay tick is 30s; a healthy store drains within a tick of recovery, so 120s = 4 missed ticks and 600s = 20 missed ticks |
-| `gateway_audit_spool_size` | `> 1000` for 5m | `> 10000` for 5m | Secondary signal (traffic-volume dependent); age above is primary |
-| `increase(gateway_audit_spool_write_failures_total[5m])` | `> 0` | `> 0` over 15m (sustained) | Any failed append loses its row outright |
-| `increase(gateway_audit_spool_replay_failure_total[5m])` | `> 5` | `> 50` | Retries run once per 30s tick and a poison row quarantines after 5 attempts, so repeated failures mean ClickHouse/schema trouble, not a transient blip |
-
-```yaml
-groups:
-  - name: gateway-audit-spool
-    rules:
-      - alert: AuditSpoolOldestAgeWarning
-        expr: gateway_audit_spool_oldest_age_seconds > 120
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Oldest spooled audit event is stuck ({{ $value }}s)"
-          description: "Spool replay is not draining; check ClickHouse and spool metrics."
-      - alert: AuditSpoolOldestAgeCritical
-        expr: gateway_audit_spool_oldest_age_seconds > 600
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Oldest spooled audit event critically stuck ({{ $value }}s)"
-          description: "Audit rows are invisible in the viewer until replay; see troubleshooting."
-      - alert: AuditSpoolPendingWarning
-        expr: gateway_audit_spool_size > 1000
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Audit spool backlog growing ({{ $value }} events pending)"
-      - alert: AuditSpoolPendingCritical
-        expr: gateway_audit_spool_size > 10000
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Audit spool backlog critical ({{ $value }} events pending)"
-      - alert: AuditSpoolWriteFailures
-        expr: increase(gateway_audit_spool_write_failures_total[5m]) > 0
-        for: 0m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Audit spool writes failing; rows are being lost"
-      - alert: AuditSpoolReplayFailures
-        expr: increase(gateway_audit_spool_replay_failure_total[5m]) > 50
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Audit spool replay failing repeatedly"
-```
+Alert rules and runbooks for these signals (plus scrape, readiness,
+tool-call error, MCP status, notifier, and HITL symptoms) live in
+[Alerting and runbooks](alerting.md). The thresholds this page used
+to suggest inline — spool oldest-age 120s/600s, pending 1000/10000,
+any write failure, replay failures over 50 in 5m — are preserved
+there as the starting rules; this repo ships no rules pipeline
+(DP9), so copy the rules into your own Prometheus/Alertmanager.
 
 ### MCP connection phases
 
@@ -234,5 +182,6 @@ plain-text opt-out setting: `log_level` only chooses verbosity.
 ## See also
 
 - [Configuration](configuration.md)
+- [Alerting and runbooks](alerting.md)
 - [Database](database.md)
 - [HITL approvals](../security/approvals.md)
