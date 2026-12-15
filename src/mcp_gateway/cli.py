@@ -3,6 +3,7 @@
 Usage::
 
     python -m mcp_gateway.cli create-admin [--username USER] [--password PASS]
+    python -m mcp_gateway.cli backup [--output-dir DIR] [--pg-dump-bin BIN]
 
 Host-exec access is the authorization (no env preseeding anywhere): the
 command bypasses the DB-backed setup token, runs the same atomic claim as
@@ -21,6 +22,7 @@ import getpass
 import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from mcp_gateway.audit.clickhouse import get_writer, set_writer
 from mcp_gateway.auth.bootstrap import AlreadyBootstrappedError, create_first_admin
@@ -113,7 +115,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--password",
         help="admin password (prompted when omitted; prefer the prompt)",
     )
+    backup = subparsers.add_parser(
+        "backup",
+        help="Write a pg_dump -Fc backup set (dump + manifest); see database.md.",
+    )
+    backup.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="backup output directory (default: GATEWAY_BACKUP_DIR, else <cwd>/data/backups)",
+    )
+    backup.add_argument(
+        "--pg-dump-bin",
+        default=None,
+        help=(
+            "pg_dump binary to run (default: GATEWAY_PG_DUMP_BIN, else pg_dump "
+            "on PATH; major must be >= the server major)"
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.command == "backup":
+        from mcp_gateway.backup import run_backup
+
+        return run_backup(args.output_dir, args.pg_dump_bin)
 
     if args.command != "create-admin":  # unreachable; argparse enforces the set
         parser.error(f"unknown command: {args.command}")

@@ -163,48 +163,172 @@ native-enum label after empty→head. Keep migrations in sync with the models.
 
 ## Backup
 
-### Postgres (primary data)
+### Postgres backup set (producer)
+
+The gateway ships a generic logical-backup producer. It runs `pg_dump -Fc`
+against the configured database while the app keeps running and writes a
+timestamped dump plus a JSON manifest into an operator-configured output
+directory:
 
 ```bash
-# Dump
-docker compose exec -T db pg_dump -U gateway gateway > backup.sql
-
-# Restore
-cat backup.sql | docker compose exec -T db psql -U gateway gateway
+uv run python -m mcp_gateway.cli backup --output-dir <backup-dir>
+# equivalent module entry point:
+uv run python -m mcp_gateway.backup --output-dir <backup-dir> --pg-dump-bin <pg_dump>
 ```
+
+Resolution rules (no path or tool is baked into the application):
+
+- Database DSN: `[bootstrap].database_url` from the bootstrap file
+  (`MCP_GATEWAY_BOOTSTRAP`, else `./bootstrap.toml`). The producer reads
+  **only** that value from the file — never the master key (see the pair
+  rule below). The database password reaches `pg_dump` through the
+  `PGPASSWORD` environment variable only: never argv, the manifest, or logs.
+- `pg_dump` binary: `--pg-dump-bin`, else `GATEWAY_PG_DUMP_BIN`, else
+  `pg_dump` on `PATH`. Its major version must be **>= the server major**;
+  this is checked, along with a readable single `alembic_version` stamp,
+  *before* the output directory is created, so a mismatch or an unstamped
+  database fails loudly and publishes nothing.
+- Output directory: `--output-dir`, else `GATEWAY_BACKUP_DIR`, else
+  `<cwd>/data/backups`.
+
+Each run writes `<stamp>-gateway.dump` and `<stamp>-manifest.json` (UTC
+stamp: SHA-256 and size of the dump, database name, Alembic head stamp read
+from the database, app version, and the `pg_dump`/server majors). The dump
+is staged under a temporary name and renamed into place; the manifest is
+renamed **last**, so a set without a manifest is incomplete and must not be
+restored. Failed runs remove everything they staged or published, and
+re-runs never clobber an earlier set.
+
+> **Shipped-image note:** the application image does not bundle `pg_dump`.
+> Run the producer where a compatible `postgresql-client` is installed
+> (for example on the host, with network reachability to the database), or
+> point `--pg-dump-bin` / `GATEWAY_PG_DUMP_BIN` at one. A missing or
+> too-old binary is a clear error, never a silent empty backup. Bundling a
+> matching-major client in the shipped image is a recorded follow-up.
 
 > **Warning:** the shipped Compose stack uses the local-development defaults
 > `gateway` / `gateway` for Postgres (see `compose.yaml` and
 > `bootstrap.toml.example`). Change the password — in `POSTGRES_PASSWORD`,
 > `bootstrap.toml`, and anywhere the DSN is copied — before any production or
-> shared deployment.
+> shared deployment. The producer backs up whatever DSN is configured; it
+> does not change these credentials.
 
-Or use `pg_dump`/`pg_restore` with custom format for large databases.
+### What is (and is not) in the set
 
-### ClickHouse (audit log)
+| In the backup set | Out of the backup set (and why) |
+| --- | --- |
+| Every Postgres table: workspaces/groups/memberships, the MCP and skill catalogs (entries, files, revisions), `mcps` rows including encrypted env values, agents, policies, approvals, `app_config`, `app_secrets` (ciphertext + hints), `trusted_cas`, sessions, leases, connection events, rate-limit counters | `bootstrap.toml` — separate custody, never copied by the producer (pair rule below) |
+| The JSON manifest (dump hash/size, stamps, versions, separate-custody item **names**, excluded-state dispositions) | **Audit spool** (`audit_spool_dir` setting) — a transient, per-replica replay buffer for audit rows that have not reached ClickHouse yet. It is transient by design and not a backup store; rows still only in the spool at backup time are outside the set (see consistency below) |
+| | **MCP env files** (`mcp_env_dir` setting) — transient per-launch files, deleted right after each MCP container launch and regenerated from the `mcps` rows (which are in the dump) at the next launch |
+| | **CA bundle file** (`ca_bundle_path` / `ca_bundle_volume` settings) — derived at boot from the `trusted_cas` rows, which are in the dump; regenerated on the restored instance |
+| | **ClickHouse audit rows** — a separate store, never part of the logical Postgres dump (disposition below) |
+| | Shipped catalog seed YAML in the application image — versioned with the app, not runtime state |
 
-```bash
-# ClickHouse doesn't have a simple dump/restore.
-# For backup, replicate to another ClickHouse or use:
-# clickhouse-backup (https://github.com/AlexAkulov/clickhouse-backup)
-```
+### The pair rule: the dump needs the bootstrap master key
 
-Audit rows are retained **90 days by default** (`audit_retention_days=90`).
-A positive value applies a ClickHouse table TTL (`ts + INTERVAL n DAY`) at
+Secrets at rest use envelope encryption (`mcp_gateway/secrets.py`): each
+value is sealed with a fresh data key, and the data key is wrapped with the
+`[bootstrap].master_key` from `bootstrap.toml`. That covers the
+`app_secrets` rows (for example the ClickHouse passwords, the OIDC client
+secret, and the CSRF/approval/webhook secrets) **and** the encrypted values
+inside `mcps.env` (`{"__enc": ...}` wrappers for catalog-declared secret env
+vars).
+
+**A dump restored without the matching master key is not a working
+restore:** the instance cannot decrypt its secret configuration or its
+encrypted MCP env values until the same key is placed next to the restored
+`[bootstrap].database_url`. Back the key up separately from every backup
+set (the manifest records it by name only), and restore the pair together.
+Losing the key permanently orphans the encrypted secrets in every dump that
+only that key seals; rotating it is done with
+`python -m mcp_gateway.bootstrap --rewrap`, not by editing dumps.
+
+### Restore
+
+1. **Verify the set.** Compute the dump's SHA-256 and compare it with
+   `dump.sha256` in `<stamp>-manifest.json`; a set without a manifest, or
+   with a mismatched hash, is incomplete — do not restore it.
+2. **Create the target database** (empty) on the target Postgres server.
+3. **Restore the dump:**
+
+   ```bash
+   pg_restore -h <host> -p <port> -U <user> -d <database> --no-owner <stamp>-gateway.dump
+   ```
+
+4. **Place the bootstrap file** for the restored instance: point
+   `[bootstrap].database_url` at the restored database and set
+   `[bootstrap].master_key` to the **same** value the source instance used
+   (by name; the file itself is never inside a backup set).
+5. **Check the head stamp.** `SELECT version_num FROM alembic_version`
+   must equal `database.alembic_version` in the manifest. (Startup runs
+   `alembic upgrade head`, so a stamp *older* than the running code upgrades
+   forward; a stamp *newer* than the bundled head means the code is too old
+   for this dump — deploy matching code first.)
+6. **Boot and probe.** Start the app against the restored database and
+   require `GET /readyz` to return ready (database and manager legs `ok`).
+7. **Spot-check:** the default workspace and the promoted MCP catalog
+   revision are present; secret configuration loads without decryption
+   errors (a wrong or missing master key surfaces here, at load); counts of
+   agents/MCPs match expectations for the backup time. Fix the pair (step 4)
+   before assuming data loss when decryption is the only failure.
+
+### Consistency and skew windows
+
+`pg_dump` takes a single-transaction (repeatable-read) snapshot, so the
+dump is internally consistent at one point in time and the app may stay
+live; concurrent writes simply appear or not as a whole. Long dumps hold
+that snapshot open for their duration.
+
+The exclusions create two bounded skew windows, both in the audit plane
+only (Postgres state is never skewed against itself):
+
+- **Spool → ClickHouse:** audit rows generated during the dump window are
+  either in ClickHouse or still in a replica's spool. The spool is excluded
+  (above), so on a disaster restore those still-spooled rows are the loss
+  window — they replay normally to ClickHouse on the live system, but a
+  restored instance has no spool to replay from.
+- **ClickHouse itself** is not snapshotted with Postgres at all (below), so
+  audit history and Postgres state are never expected to be point-in-time
+  consistent with each other after a restore.
+
+### ClickHouse (audit log) disposition
+
+Audit rows live **only** in ClickHouse — there is no Postgres audit table,
+so this producer's dump cannot contain them, and there is deliberately no
+ClickHouse backup in the producer. Retention bounds what must be decided:
+rows are retained **90 days by default** (`audit_retention_days=90`). A
+positive value applies a ClickHouse table TTL (`ts + INTERVAL n DAY`) at
 schema ensure on startup, so old monthly partitions expire automatically.
 Setting `audit_retention_days` to `0` is a deliberate retain-forever opt-out
 and does **not** remove an existing TTL — run
-`ALTER TABLE audit_logs REMOVE TTL` manually. By default rows include the
-**complete tool-call arguments** (`audit_arguments_mode=full`, decision D7);
-full arguments may include secrets or personal data, and the 90-day retention
-bounds that exposure — set `keys_hash` to store only argument keys plus their
-hash instead. Either way, treat ClickHouse as a sensitive store. Decided HITL
-approvals likewise purge their stored arguments after
-`approval_retention_days` (default 90; 0 keeps them indefinitely), MCP
-connection events are deleted after `connection_event_retention_days`
-(default 90), and the audit spool directory/files are created owner-only
-(`0700`/`0600`) where the platform supports mode bits.
+`ALTER TABLE audit_logs REMOVE TTL` manually.
 
+The operator decision is therefore explicit and generic: **accept loss
+under the TTL** (audit history older than the retention window is gone by
+design, and a disaster loses at most the un-replicated remainder), or
+**replicate/back up ClickHouse separately** with operator-chosen tooling if
+audit history must outlive the TTL or a disaster must preserve all of it.
+Either way, treat ClickHouse as a sensitive store: by default rows include
+the **complete tool-call arguments** (`audit_arguments_mode=full`, decision
+D7); full arguments may include secrets or personal data, and the 90-day
+retention bounds that exposure — set `keys_hash` to store only argument
+keys plus their hash instead. Decided HITL approvals likewise purge their
+stored arguments after `approval_retention_days` (default 90; 0 keeps them
+indefinitely), MCP connection events are deleted after
+`connection_event_retention_days` (default 90), and the audit spool
+directory/files are created owner-only (`0700`/`0600`) where the platform
+supports mode bits.
+
+### Operator tooling (scheduling, encryption, shipping)
+
+Scheduling the producer, encrypting finished sets at rest, shipping them
+off-host, and alerting on missing/aged sets are deliberately **not** done
+by the producer — they belong to whatever external backup tooling the
+operator runs, which picks up completed sets (a set is complete exactly
+when its manifest has been renamed into place). Treat every set as
+sensitive: it contains plaintext application configuration plus
+encrypted-at-rest secrets that are only as safe as the separately custodied
+master key paired with them.
 #### Persisted-adoption checklist (finite retention defaults)
 
 These are **code defaults for fresh deployments**. An existing deployment
