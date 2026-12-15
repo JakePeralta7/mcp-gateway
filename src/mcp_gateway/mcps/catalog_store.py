@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.db.models import CatalogRevision, CatalogState, Mcp, PolicyPermission
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
+from mcp_gateway.db.retention import trim_old_catalog_revisions
 from mcp_gateway.db.revisioned import (
     CATALOG_RESOURCE,
     STATE_ID,
@@ -91,6 +92,28 @@ def _missing_catalog() -> Exception:
 
 def _catalog_conflict(expected: int, actual: int) -> Exception:
     return CatalogRevisionConflict(expected, actual)
+
+
+def _catalog_revision_keep() -> int:
+    """Effective ``catalog_revision_retention`` window (DP8).
+
+    The knob is hot-reloadable (`restart_required=False`): read the effective
+    DB value when the config store is available (the app_factory retention
+    sweep pattern), falling back to the startup `Settings` snapshot.
+    """
+    from mcp_gateway.config import settings
+
+    fallback = int(settings.catalog_revision_retention)
+    try:
+        from mcp_gateway.config_store import ConfigStore
+
+        store = ConfigStore.instance()
+    except RuntimeError:
+        return fallback
+    value = store.get_effective("catalog_revision_retention", fallback)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return fallback
+    return int(value)
 
 
 class CatalogPreflightError(CatalogError):
@@ -442,6 +465,7 @@ class CatalogStore:
                             revision_row.id,
                             "; ".join(preflight.errors),
                         )
+                        await self._trim_revisions_locked(db)
                         return "rejected"
                     if fresh_install:
                         await self._apply_snapshot_locked(db, payload, actor="bootstrap")
@@ -466,6 +490,7 @@ class CatalogStore:
                             revision_row.id,
                             len(payload),
                         )
+                        await self._trim_revisions_locked(db)
                         return "promoted"
                     logger.info(
                         "Staged catalog revision %d (%d entries); promote via "
@@ -474,6 +499,7 @@ class CatalogStore:
                         len(payload),
                         revision_row.id,
                     )
+                    await self._trim_revisions_locked(db)
                     return "staged"
         except IntegrityError:
             logger.warning(
@@ -666,6 +692,7 @@ class CatalogStore:
         if outcome is None:
             raise RuntimeError("promote produced no outcome")
         if applied:
+            await self._trim_revisions_after_promote(factory)
             await self.reload(factory)
         return outcome
 
@@ -706,8 +733,45 @@ class CatalogStore:
         if outcome is None:
             raise RuntimeError("rollback produced no outcome")
         if applied:
+            await self._trim_revisions_after_promote(factory)
             await self.reload(factory)
         return outcome
+
+    async def _trim_revisions_locked(self, db: AsyncSession) -> None:
+        """Best-effort retention trim inside the caller transaction.
+
+        Runs in a savepoint so a trim failure rolls back only the trim;
+        the capture/promotion around it still commits (and startup sync
+        re-derives the capture next boot regardless).
+        """
+        keep = _catalog_revision_keep()
+        if keep <= 0:
+            return
+        try:
+            async with db.begin_nested():
+                await trim_old_catalog_revisions(db, keep_previous=keep)
+        except Exception:  # noqa: BLE001 - retention must not fail the capture
+            logger.exception("catalog_revision_trim_failed")
+
+    async def _trim_revisions_after_promote(
+        self, factory: async_sessionmaker[AsyncSession]
+    ) -> None:
+        """Best-effort retention trim after a committed promotion/rollback.
+
+        The promotion is already applied when this runs (its transaction
+        committed), so a trim failure is logged and swallowed rather than
+        failing the promote the operator just completed; the next
+        promotion or startup-sync capture retries the trim.
+        """
+        keep = _catalog_revision_keep()
+        if keep <= 0:
+            return
+        try:
+            async with factory() as db:
+                async with db.begin():
+                    await trim_old_catalog_revisions(db, keep_previous=keep)
+        except Exception:  # noqa: BLE001 - retention must not fail the promote
+            logger.exception("catalog_revision_trim_failed")
 
     async def _lock_catalog_state(
         self,

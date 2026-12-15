@@ -59,8 +59,9 @@ If ClickHouse is unavailable:
    duplicating rows. A row that keeps failing is retried across drains and
    quarantined to a `<spool>.dead` file after 5 failed attempts instead of
    blocking the queue forever; malformed spool lines are skipped and
-   counted. Set `audit_spool_max_mb` (> 0) to cap spool growth during a
-   long outage: the oldest rows are then dropped (loud log + metric).
+   counted. The spool is capped at `audit_spool_max_mb` MiB per replica
+   (default 100; 0 = unbounded): beyond the cap during a long outage the
+   oldest rows are dropped (loud log + metric).
 3. The app still boots (compose uses `service_started`, not
    `service_healthy`), and the audit viewer returns `503`.
 4. A failed insert opens a circuit breaker for 30 seconds: rows then spool

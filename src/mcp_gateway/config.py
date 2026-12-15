@@ -222,10 +222,11 @@ class Settings(BaseSettings):
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.
     audit_spool_dir: str = "/var/lib/mcp-gateway/spool"
-    # Spool byte cap in MiB: 0 = unbounded (historic behaviour). Beyond the
-    # cap the oldest spooled rows are dropped (loud log + metric) so a long
-    # ClickHouse outage cannot fill the disk with spool files.
-    audit_spool_max_mb: int = 0
+    # Spool byte cap in MiB per replica: 100 by default, 0 = unbounded
+    # (deliberate opt-out; the persisted value on pre-existing installs).
+    # Beyond the cap the oldest spooled rows are dropped (loud log + metric)
+    # so a long ClickHouse outage cannot fill the disk with spool files.
+    audit_spool_max_mb: int = 100
     # Audit retention: 90 days by default (D7). 0 is a deliberate operator
     # opt-out meaning retain forever. When > 0 the writer applies a
     # ClickHouse TTL at schema ensure (startup / relay recovery); returning
@@ -241,6 +242,13 @@ class Settings(BaseSettings):
     approval_retention_days: int = 90
     # Days to retain mcp_connection_events rows; defaults to 90, 0 = forever.
     connection_event_retention_days: int = 90
+    # MCP catalog revisions retained beyond the currently promoted revision
+    # (DP8: promoted + 5). Older eligible revisions are trimmed on the
+    # catalog lifecycle path (promote/rollback and startup-sync capture);
+    # the promoted revision, the one-step-rollback pointer, the latest
+    # revision and any revision with an in-flight HITL re-check are always
+    # kept. 0 disables trimming (keep all revisions).
+    catalog_revision_retention: int = 5
 
     session_cookie_name: str = "mcp_admin_session"
     # M6: Session cookie secure flag. Should be True in production (behind HTTPS).

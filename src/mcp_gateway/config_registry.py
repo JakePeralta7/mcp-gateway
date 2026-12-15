@@ -118,11 +118,12 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "clickhouse_reader_user": "",
     "clickhouse_reader_password": "",
     "audit_spool_dir": "/var/lib/mcp-gateway/spool",
-    "audit_spool_max_mb": 0,
+    "audit_spool_max_mb": 100,
     "audit_retention_days": 90,
     "audit_arguments_mode": "full",
     "approval_retention_days": 90,
     "connection_event_retention_days": 90,
+    "catalog_revision_retention": 5,
     "environment": "development",
     "otel_exporter_otlp_endpoint": "",
     "otel_exporter_otlp_protocol": "grpc",
@@ -924,7 +925,8 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "audit_spool_max_mb",
         "int",
         "monitoring-audit",
-        "Max audit spool size in MiB (0 = unbounded). Beyond the cap the "
+        "Max audit spool size in MiB per replica (default 100; 0 = "
+        "unbounded, a deliberate opt-out). Beyond the cap the "
         "oldest spooled rows are dropped (loud log + metric) so a long "
         "ClickHouse outage cannot fill the disk; dropping is data loss.",
         minimum=0,
@@ -965,6 +967,20 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "Days to retain MCP connection events (default 90; 0 = forever). "
         "Older rows are deleted by the periodic retention sweep.",
         minimum=0,
+        restart_required=False,
+    ),
+    "catalog_revision_retention": _spec(
+        "catalog_revision_retention",
+        "int",
+        "mcp-servers",
+        "MCP catalog revisions retained beyond the currently promoted "
+        "revision (default 5; 0 = keep all revisions). Older eligible "
+        "revisions are deleted on promotion/rollback and at startup-sync "
+        "capture; the promoted revision, the one-step-rollback revision, "
+        "the latest revision and revisions with an in-flight HITL re-check "
+        "are always kept.",
+        minimum=0,
+        maximum=1000,
         restart_required=False,
     ),
     "environment": _spec(

@@ -465,6 +465,9 @@ def test_fresh_store_seeds_90_day_retention_defaults(
     assert session.config_rows["approval_retention_days"] == 90
     assert session.config_rows["connection_event_retention_days"] == 90
     assert session.config_rows["audit_arguments_mode"] == "full"
+    # T68c finite caps seed on fresh installs too.
+    assert session.config_rows["audit_spool_max_mb"] == 100
+    assert session.config_rows["catalog_revision_retention"] == 5
 
 
 def test_persisted_zero_retention_is_not_overwritten_by_seeding(
@@ -495,3 +498,28 @@ def test_persisted_zero_retention_is_not_overwritten_by_seeding(
     assert "audit_retention_days" not in session.added_config_keys
     assert "approval_retention_days" not in session.added_config_keys
     assert "connection_event_retention_days" not in session.added_config_keys
+
+
+def test_persisted_unbounded_spool_survives_but_missing_catalog_key_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # T68c adoption asymmetry: an existing install persisted
+    # ``audit_spool_max_mb=0`` (unbounded) and keeps it until an operator
+    # adopts the finite default, while the new ``catalog_revision_retention``
+    # key has no persisted row yet, so seeding inserts the code default (5).
+    from mcp_gateway.db.models import ConfigState
+    from mcp_gateway.db.revisioned import STATE_ID
+
+    _clear_legacy_env(monkeypatch)
+    persisted = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
+    persisted["audit_spool_max_mb"] = 0
+    del persisted["catalog_revision_retention"]
+    session = _FakeSeedSession(
+        config_rows=persisted,
+        state=ConfigState(id=STATE_ID, revision=1),
+    )
+    _run_seed(session)
+    assert session.config_rows["audit_spool_max_mb"] == 0
+    assert "audit_spool_max_mb" not in session.added_config_keys
+    assert session.config_rows["catalog_revision_retention"] == 5
+    assert "catalog_revision_retention" in session.added_config_keys

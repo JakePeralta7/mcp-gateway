@@ -88,7 +88,11 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   D7 default (complete arguments, bounded by the 90-day retention; `keys_hash` stores keys + hash only).
   Existing deployments keep persisted values until an operator sets 90. Knobs
   (Settings): `clickhouse_url`, `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb`
-  (0 = unbounded; beyond the cap the oldest spooled rows are dropped, loud log + metric).
+  (default 100 MiB per replica, 0 = unbounded opt-out; beyond the cap the oldest spooled rows are
+  dropped, loud log + metric). Catalog revisions are trimmed to the promoted revision +
+  `catalog_revision_retention` newest eligible revisions (default 5; 0 = keep all) on the catalog
+  lifecycle path — see `db/retention.py` and the persisted-adoption checklist in
+  `docs/content/operations/database.md`.
   Operation facts live once in `audit/schema.py` (`DATASETS` / `EventSpec`, including viewer summary
   rules); `api/audit_log.py` renders from `summarize_audit_row()` and never branches on operation
   prefixes. `scripts/check_architecture.py --audit` checks operation/identity/summary completeness

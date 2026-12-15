@@ -282,9 +282,12 @@ class CatalogRevision(TimestampMixin, Base):
     ``rejected`` (preflight failed; live rows untouched), or ``superseded``
     (formerly promoted, since replaced). ``preflight_errors``, ``diff`` and
     ``hitl_impact`` hold the preflight result computed at stage time and
-    refreshed at promote time. Revisions are keep-all (no retention cap);
-    snapshots are small JSONB documents, and a retention policy is a
-    follow-up if growth ever matters. ``McpCatalogEntry.revision`` remains
+    refreshed at promote time. Retention (DP8): the promoted revision
+    plus the newest ``catalog_revision_retention`` eligible revisions are
+    kept (default 5, 0 = keep all); older eligible revisions are trimmed on
+    the catalog lifecycle path (see ``db.retention.trim_old_catalog_revisions``).
+    The promoted/previous pointers, the latest revision and revisions with
+    an in-flight re-check are pinned. ``McpCatalogEntry.revision`` remains
     the per-row optimistic-concurrency counter and is unrelated.
     """
 

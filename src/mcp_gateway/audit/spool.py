@@ -27,8 +27,9 @@ Drain is streaming and batched:
   forever. Malformed JSON lines are counted and skipped immediately.
 * Size tracking is incremental (rows/bytes counters updated on append,
   fold-back and compaction; seeded from the existing file at startup), so
-  ``size()`` is O(1). An optional byte cap (``audit_spool_max_mb``, 0 =
-  unbounded) drops the oldest rows when exceeded — see ``_enforce_cap_locked``.
+  ``size()`` is O(1). A byte cap (``audit_spool_max_mb``, default 100 MiB,
+  0 = unbounded) drops the oldest rows when exceeded — see
+  ``_enforce_cap_locked``.
 * Pending-state metrics (events/bytes/oldest-age gauges) are published from
   the same incremental counters at mutation seams and on the relay tick via
   ``publish_pending()``; a ``/metrics`` scrape never scans the spool. The
