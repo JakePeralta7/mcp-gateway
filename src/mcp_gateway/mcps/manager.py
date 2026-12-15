@@ -1199,12 +1199,18 @@ class McpManager:
         Reads only this replica's running handles: the connected handle's
         finalized tool list (names after connect-time filtering, classes
         via T17 ``classify_tool_class`` on the catalog-annotation-overlaid
-        tools). A missing or not-yet-connected handle returns an
+        tools). Lease-gated exactly like ``connected_handles``: a handle
+        this replica no longer owns may be a stale session from before
+        the lease moved (reconcile leaves non-owned handles untouched),
+        so it is reported unavailable instead of being read as current.
+        A missing or not-yet-connected handle likewise returns an
         unavailable reason -- never a fabricated empty map. The handle's
         tools are replaced only inside ``_finalize_connected_tools``
         before the status flips to connected, so a connected read here is
         always a settled post-connect list.
         """
+        if not self._is_owned(mcp_id):
+            return None, "owned by another replica (lease held elsewhere)"
         handle = self._handles.get(mcp_id)
         if handle is None:
             return None, (

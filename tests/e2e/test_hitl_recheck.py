@@ -331,6 +331,71 @@ async def test_revision_get_recomputes_diff_against_current_promoted(
     assert stored["everything"]["fields"]["image"]["from"] != _V2
 
 
+async def test_stale_connected_handle_owned_elsewhere_is_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lease-loss split-brain guard (fix round 1): a connected handle this
+    replica no longer owns must read unavailable pre- and post-promote,
+    never as a settled current tool list."""
+    from mcp_gateway.mcps.manager import McpManager
+
+    bootstrap_and_login(client)
+    workspace = get_workspace(client)
+    mcp = create_mcp(
+        client, "stale-owner-mcp", workspace["id"], catalog_key="everything", enabled=False
+    )
+    await _add_grants(
+        workspace["id"],
+        mcp["id"],
+        [PolicyPermission(tool_name="dangerous_tool", requires_hitl=True)],
+    )
+
+    manager = McpManager(runtime=object())  # type: ignore[arg-type]
+    stale = _FakeHandle([_FakeTool("dangerous_tool", destructive=True)])
+    manager._handles[mcp["id"]] = stale  # type: ignore[assignment]
+    manager._owned_ids = set()  # lease moved to another replica
+    ticks = {"count": 0}
+
+    async def _tick() -> None:
+        # Real reconcile leaves non-owned handles untouched.
+        ticks["count"] += 1
+
+    manager.tick = _tick  # type: ignore[method-assign]
+
+    # Direct seam: stale connected handle is unavailable, not a tool map.
+    tools, reason = manager.capture_tool_map(mcp["id"])
+    assert tools is None
+    assert reason is not None and "owned by another replica" in reason
+    # Owned control: same handle reads its map once ownership is restored.
+    manager._owned_ids = {mcp["id"]}
+    assert manager.capture_tool_map(mcp["id"]) == ({"dangerous_tool": "destructive"}, None)
+    manager._owned_ids = set()
+
+    from mcp_gateway.api import catalog as catalog_api
+
+    monkeypatch.setattr(catalog_api, "get_manager", lambda request: manager)
+    await _stage_v2(monkeypatch)
+    staged_id = _list_revisions(client)["revisions"][-1]["id"]
+
+    resp = client.post(
+        f"/api/admin/mcp-catalog/revisions/{staged_id}/promote",
+        params={"expected_revision": _catalog_revision(client)},
+    )
+    assert resp.status_code == 200, resp.text
+    # False assurance would be complete + no findings over the stale list.
+    assert resp.json()["hitl_recheck_status"] == "unavailable"
+    assert ticks["count"] == 1
+
+    entry = _detail(client, staged_id)["hitl_recheck_report"]["mcps"][0]
+    assert entry["status"] == "unavailable"
+    assert entry["pre_tools"] is None
+    assert "owned by another replica" in entry["pre_reason"]
+    assert entry["post_tools"] is None
+    assert "owned by another replica" in entry["post_reason"]
+    assert entry["dead_hitl_grants"] == []
+    assert entry["flagged"] is False
+
+
 def test_recheck_endpoints_require_admin_auth(client: TestClient) -> None:
     assert client.get("/api/admin/mcp-catalog/revisions").status_code in (401, 403)
     resp = client.post(
