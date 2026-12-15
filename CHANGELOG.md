@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Generic `pg_dump` backup producer with a fail-closed manifest pair rule and restore documentation (T69-Gateway).
+- Prometheus symptom-based alert rules and operator runbooks for the gateway (T67-Gateway).
+- JSON log formatter using the fleet log vocabulary, with source redaction (T65b).
+- Audit spool metrics, alarms, and read visibility (T28b).
+- Per-role ClickHouse credentials, with an audit readiness leg on `/readyz` that stays unavailable until the failure stamp clears (T28a).
+- Prompts serving (list/get) with `prompts/list_changed`, forwarding downstream prompt changes via the listen driver (T31).
+- Resources serving (list/read/templates/subscribe) with `resources/list_changed`, subscribe rollback, and listen-driver lifecycle handling (T30b).
+- Primitives substrate: capability/inventory capture, URI namespacing, and per-agent visibility, with bounded page walks (T30a).
+- Per-session `tools/list_changed` propagation, including the sessionful recovery contract (T27b).
+- Deterministic paginated `tools/list` with `ttlMs`/`cacheScope` passthrough (T27a).
+- Staged catalog revisions with preflight-gated promote/rollback, HITL post-promotion recheck, and a catalog revisions admin UI (T25a/T25b).
+- Network tiers for launched MCPs, plus an allowlist egress proxy and internal proxied tier (T24a/T24b).
+- Agent key rotation reminders at a 90-day age threshold, with `key_issued_at` so rotation resets the reminder clock (T22a).
+- Class-based grants with HITL confirm fallback (T17/D5).
+- `X-Request-ID` echoed on the admin API and bound to logs.
+- Unified `/readyz` checks body, JSON 404 responses for unknown API paths, and an app healthcheck.
+- Vite `preloadError` handler that reloads on stale-chunk load failures.
+- Alembic expand/contract migration lint for migration safety (T60a).
+- Repository governance files: `CODEOWNERS` and a pull request template (T78-M).
+
+### Changed
+
+- Finite audit spool cap default (counting `.dead` entries) and a catalog revision retention window, with staged catalog revisions pinned (T68c).
+- Database connection pools gained explicit timeouts, a finite recycle default, and a connection budget (T64b).
+- Audit retention default is now 90 days, with full tool arguments pinned (D7).
+- GitHub MCP catalog entry migrated to ghcr v2.3.0 (50 tools, including Actions).
+- Audit, configured-MCP, policy, and revision state moved to URL search params in the web UI.
+- Policy form dialog piloted on a React Hook Form + Zod bridge in the web UI (T56).
+- Web `apiFetch` forwards abort signals, applies a fetch timeout and retry policy, and classifies body-read failures (timeout/network/caller abort).
+- Framework errors now use a uniform error shape; HTTP transport without a target fails fast.
+
+### Fixed
+
+- Catalog recheck is lease-gated against stale handles (T25b fix).
+- Cursor signing key is resolved lazily from `approval_secret` (T27a fix).
+- Class grants round-trip through the policy editor; `'*'` and `tool_class` grants are rejected (T17 fix).
+- MCP containers in volume mode fall back to the default CA bundle path when the manager bundle path is unset.
+
+### Removed
+
+- Runtime API documentation endpoints are disabled.
+
+### Security
+
+- OIDC groups-claim allowlist gate for human login; group membership is evaluated from validated `id_token` claims only (T71).
+- Signed, session-bound double-submit CSRF protection for cookie writes (D6).
+- Catalog and infra images digest-pinned, with a floating-`latest` allowlist; ClickHouse pinned by digest with its write flags surfaced in the catalog (T21a/D3).
+- LAN-direct deployment hardening: non-root app user and read-only rootfs.
+- Framework errors no longer leak internal exception detail (`str(exc)` dropped from error responses).
+- Cross-owner resource template leak fixed in resources serving (T30b fix).
