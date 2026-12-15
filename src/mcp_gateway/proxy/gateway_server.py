@@ -31,7 +31,6 @@ from mcp_gateway.proxy.tools_list import (
     TOOLS_LIST_PAGE_SIZE,
     CursorCodec,
     InvalidCursorError,
-    derive_cursor_key,
     finalize_tools_page,
     paginate_tools,
 )
@@ -59,13 +58,18 @@ class GatewayServer:
         self.manager = manager
         self.db_factory = db_factory
         self._tools_list_page_size = tools_list_page_size
-        # Cursor signing key: derived from the persisted approval_secret
-        # when configured (shared across replicas, survives restarts),
-        # else a per-process random key (see proxy/tools_list).
+        # Cursor signing key, resolved lazily at encode/decode time (the
+        # security/approval_tokens.py pattern: read the secret at call
+        # time, never snapshot it at construction): derived from the
+        # persisted approval_secret whenever settings carries one (shared
+        # across replicas, survives restarts, rotation fails closed),
+        # else the process-wide random fallback from proxy/tools_list.
+        # An explicit cursor_key (tests) pins one fixed key instead.
         self._cursor_codec = CursorCodec(
-            cursor_key
-            if cursor_key is not None
-            else derive_cursor_key(app_settings.approval_secret or None)
+            cursor_key,
+            secret_provider=(
+                None if cursor_key is not None else lambda: app_settings.approval_secret or None
+            ),
         )
         self.gatekeeper = Gatekeeper(
             manager,

@@ -23,6 +23,7 @@ from mcp.types.version import (
 )
 from mcp_types.methods import serialize_server_result
 
+from mcp_gateway.config import settings as app_settings
 from mcp_gateway.proxy import gatekeeper as gatekeeper_module
 from mcp_gateway.proxy import gateway_server as gateway_server_module
 from mcp_gateway.proxy.gatekeeper import Gatekeeper
@@ -102,7 +103,7 @@ def _gateway(
     *,
     settings: ProxySettings | None = None,
     page_size: int = TOOLS_LIST_PAGE_SIZE,
-    cursor_key: bytes = b"test-cursor-key",
+    cursor_key: bytes | None = b"test-cursor-key",
 ) -> tuple[GatewayServer, _FakeManager]:
     agent = SimpleNamespace(
         id=5, name="agent", workspace_id=1, policies=[], tool_exposure_mode=None
@@ -327,6 +328,60 @@ async def test_cursor_invalidated_by_catalog_change(
     # Re-fetching from the beginning works against the new catalog.
     fresh = await _list(server)
     assert [tool.name for tool in fresh.tools] == ["ws__alpha__a"]
+
+
+def test_codec_picks_up_secret_lazily() -> None:
+    """A codec built before any secret exists derives from the secret
+    once settings carries one (call-time resolution, no snapshot)."""
+    holder: dict[str, str] = {}
+    codec = CursorCodec(secret_provider=lambda: holder.get("secret"))
+    holder["secret"] = "secret-a"
+    cursor = codec.encode(after="ws__alpha__a", fingerprint="fp")
+    fresh = CursorCodec(secret_provider=lambda: holder.get("secret"))
+    assert fresh.decode(cursor, fingerprint="fp") == "ws__alpha__a"
+
+
+def test_codec_secret_rotation_fails_closed() -> None:
+    holder = {"secret": "secret-a"}
+    codec = CursorCodec(secret_provider=lambda: holder.get("secret"))
+    cursor = codec.encode(after="ws__alpha__a", fingerprint="fp")
+    holder["secret"] = "secret-b"
+    with pytest.raises(InvalidCursorError):
+        codec.decode(cursor, fingerprint="fp")
+
+
+def test_codec_random_fallback_stable_across_instances() -> None:
+    """No secret anywhere: one process-wide random key, generated once,
+    so independent codec instances in this process verify each other."""
+    first = CursorCodec(secret_provider=lambda: None)
+    cursor = first.encode(after="ws__alpha__a", fingerprint="fp")
+    assert CursorCodec(secret_provider=lambda: None).decode(cursor, fingerprint="fp") == (
+        "ws__alpha__a"
+    )
+    assert CursorCodec().decode(cursor, fingerprint="fp") == "ws__alpha__a"
+
+
+async def test_handler_cursor_survives_secret_pickup_then_rotation(
+    monkeypatch: pytest.MonkeyPatch, _principal: Any
+) -> None:
+    """GatewayServer built with no approval_secret configured must pick
+    the secret up lazily once settings carries it, and a later rotation
+    must fail outstanding cursors closed with -32602 (not silently
+    re-key them onto the random construction-time fallback)."""
+    handles = [_handle(7, "alpha", [_tool("a"), _tool("b"), _tool("c")])]
+    monkeypatch.setattr(app_settings, "approval_secret", "")
+    server, _manager = _gateway(monkeypatch, handles, page_size=1, cursor_key=None)
+
+    monkeypatch.setattr(app_settings, "approval_secret", "secret-a")
+    first = await _list(server)
+    assert first.next_cursor is not None
+    second = await _list(server, cursor=first.next_cursor)
+    assert [tool.name for tool in second.tools] == ["ws__alpha__b"]
+
+    monkeypatch.setattr(app_settings, "approval_secret", "secret-b")
+    with pytest.raises(MCPError) as excinfo:
+        await _list(server, cursor=first.next_cursor)
+    assert excinfo.value.error.code == -32602
 
 
 def test_codec_rejects_wrong_fingerprint_and_key() -> None:

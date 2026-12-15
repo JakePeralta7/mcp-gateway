@@ -31,8 +31,9 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Literal
 
 import mcp.types as types
@@ -78,20 +79,37 @@ def catalog_fingerprint(names: Sequence[str]) -> str:
     return hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()
 
 
-def derive_cursor_key(secret: str | None) -> bytes:
-    """Signing key for cursors.
+# Per-process random fallback key, generated exactly once on first use
+# and shared by every codec in this process (see CursorCodec._resolve_key).
+_FALLBACK_KEY: bytes | None = None
+_FALLBACK_KEY_LOCK = threading.Lock()
 
-    When a server secret is configured (the persisted ``approval_secret``,
-    generated once by ConfigStore and shared by every replica) the cursor
-    key is derived from it under a domain separator, so cursors survive
-    restarts and work across replicas. Without one (direct construction,
-    e.g. unit tests) fall back to a per-process random key: cursors then
-    fail closed after a restart and the client re-fetches from page one,
-    which the spec sanctions for invalid cursors.
+
+def _process_fallback_key() -> bytes:
+    global _FALLBACK_KEY
+    if _FALLBACK_KEY is None:
+        with _FALLBACK_KEY_LOCK:
+            if _FALLBACK_KEY is None:
+                _FALLBACK_KEY = secrets.token_bytes(32)
+    return _FALLBACK_KEY
+
+
+def derive_cursor_key(secret: str | None) -> bytes:
+    """Derive a cursor signing key from a server secret.
+
+    With a secret configured (the persisted ``approval_secret``, generated
+    once by ConfigStore and shared by every replica) the key is derived
+    under a domain separator, so cursors survive restarts and work across
+    replicas. Without one, returns the process-wide random fallback key
+    (generated once, then stable): cursors then fail closed after a
+    restart and the client re-fetches from page one, which the spec
+    sanctions for invalid cursors. Callers that read the secret from
+    mutable settings should resolve lazily per operation (CursorCodec
+    secret_provider), never snapshot at construction.
     """
     if secret:
         return hmac.new(secret.encode("utf-8"), _CURSOR_DOMAIN, hashlib.sha256).digest()
-    return secrets.token_bytes(32)
+    return _process_fallback_key()
 
 
 class InvalidCursorError(ValueError):
@@ -119,13 +137,42 @@ class CursorCodec:
     or repeat its own tools and mask catalog changes. Signing plus the
     catalog fingerprint make any tampering (or a catalog change between
     pages) a coded invalid-cursor error instead.
+
+    Key resolution is per operation, mirroring
+    ``security/approval_tokens`` reading ``settings.approval_secret`` at
+    call time: an explicit ``key`` wins; otherwise ``secret_provider()``
+    is consulted on every encode/decode and, when it returns a secret,
+    the signing key is derived from it at that moment (so construction
+    ordering vs config preload cannot strand the gateway on a random
+    key, and secret rotation fails old cursors closed). Only when no
+    secret is present does resolution fall back to the process-wide
+    random key, generated exactly once and reused for the process
+    lifetime -- never regenerated per call or per codec instance.
     """
 
-    def __init__(self, key: bytes) -> None:
+    def __init__(
+        self,
+        key: bytes | None = None,
+        *,
+        secret_provider: Callable[[], str | None] | None = None,
+    ) -> None:
         self._key = key
+        self._secret_provider = secret_provider
+        self._derived_cache: tuple[str, bytes] | None = None
+
+    def _resolve_key(self) -> bytes:
+        if self._key is not None:
+            return self._key
+        if self._secret_provider is not None:
+            secret = self._secret_provider()
+            if secret:
+                if self._derived_cache is None or self._derived_cache[0] != secret:
+                    self._derived_cache = (secret, derive_cursor_key(secret))
+                return self._derived_cache[1]
+        return _process_fallback_key()
 
     def _sign(self, payload_b64: str) -> str:
-        mac = hmac.new(self._key, payload_b64.encode("ascii"), hashlib.sha256)
+        mac = hmac.new(self._resolve_key(), payload_b64.encode("ascii"), hashlib.sha256)
         return _b64url_encode(mac.digest())
 
     def encode(self, *, after: str, fingerprint: str) -> str:
