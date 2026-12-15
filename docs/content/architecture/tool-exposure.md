@@ -179,8 +179,12 @@ Semantics worth knowing:
   catalog annotations, definition-change tripwire) and the per-session
   diff above decides who is notified. Resource list changes are
   forwarded the same way (the gateway serves namespaced
-  resources/templates lists with per-session resources/list_changed);
-  prompts list changes are not forwarded (prompts are not served yet).
+  resources/templates lists with per-session resources/list_changed).
+  Prompt list changes are forwarded the same way (the gateway serves
+  namespaced prompts/list + prompts/get with per-session
+  prompts/list_changed; embedded/linked URIs in prompt results must
+  pass the prompt owner's resource visibility rule and are rewritten
+  to namespaced URIs, else the whole get is rejected).
 - **Delivery by era.** Legacy clients (<=2025-11-25) receive the
   notification on their session's standalone stream. Modern clients
   (2026-07-28) receive the same notification on a

@@ -10,6 +10,7 @@ context (see proxy/http_transport.py and middleware/audit_context.py).
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextvars
 import json
 import logging
@@ -19,7 +20,12 @@ from typing import Any
 import mcp.types as types
 from mcp.server.lowlevel.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
-from mcp.server.subscriptions import ListenHandler, ResourcesListChanged, ToolsListChanged
+from mcp.server.subscriptions import (
+    ListenHandler,
+    PromptsListChanged,
+    ResourcesListChanged,
+    ToolsListChanged,
+)
 from mcp.shared.exceptions import MCPError
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -27,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from mcp_gateway.config import settings as app_settings
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.primitives import (
+    InvalidPromptNameError,
     InvalidResourceUriError,
     is_namespaceable_uri,
     namespace_resource_uri,
@@ -48,14 +55,17 @@ from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.resource_subscriptions import ResourceSubscriptionRegistry
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
 from mcp_gateway.proxy.tools_list import (
+    PROMPTS_LIST_PAGE_SIZE,
     RESOURCES_LIST_PAGE_SIZE,
     TOOLS_LIST_PAGE_SIZE,
     CursorCodec,
     InvalidCursorError,
     finalize_tools_page,
     paginate_items,
+    paginate_prompts,
     paginate_resources,
     paginate_tools,
+    prompts_cursor_codec,
     resources_cursor_codec,
 )
 from mcp_gateway.telemetry import record_tool_call_span
@@ -88,12 +98,13 @@ class _GatewayLowlevelServer(Server):
         experimental_capabilities: dict[str, dict[str, Any]] | None = None,
         extensions: dict[str, dict[str, Any]] | None = None,
     ) -> InitializationOptions:
-        options = notification_options or NotificationOptions()
         forced = NotificationOptions(
-            prompts_changed=options.prompts_changed,
-            # Resources list_changed is emitted by this gateway (legacy
-            # standalone + modern listen streams), so the legacy flag is
-            # forced on exactly like tools_changed (T30b honesty).
+            # Prompts/resources list_changed are emitted by this gateway
+            # (legacy standalone + modern listen streams), so both legacy
+            # flags are forced on exactly like tools_changed (T30b/T31
+            # honesty -- registering the handlers without this would
+            # advertise listChanged=False while actually emitting).
+            prompts_changed=True,
             resources_changed=True,
             tools_changed=True,
         )
@@ -127,6 +138,11 @@ class _GatewayLowlevelServer(Server):
         subscribe=False. Legacy derivation is untouched: subscribe follows
         the registered legacy subscribe handler (implemented), and
         list_changed follows the forced NotificationOptions above.
+
+        Prompts need no such override: the modern prompts capability has
+        no subscribe flag, its listChanged derives from the same listen
+        handler, and this gateway genuinely emits PromptsListChanged on
+        listen streams (T31) -- so the SDK derivation is honest as-is.
         """
         capabilities = super().get_capabilities(
             notification_options,
@@ -152,6 +168,7 @@ class GatewayServer:
         cursor_key: bytes | None = None,
         tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
         resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
+        prompts_list_page_size: int = PROMPTS_LIST_PAGE_SIZE,
         list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
         **legacy: Any,  # old keyword arguments stay supported
     ) -> None:
@@ -161,10 +178,13 @@ class GatewayServer:
             raise ValueError(
                 f"resources_list_page_size must be >= 1, got {resources_list_page_size}"
             )
+        if prompts_list_page_size < 1:
+            raise ValueError(f"prompts_list_page_size must be >= 1, got {prompts_list_page_size}")
         self.manager = manager
         self.db_factory = db_factory
         self._tools_list_page_size = tools_list_page_size
         self._resources_list_page_size = resources_list_page_size
+        self._prompts_list_page_size = prompts_list_page_size
         # Cursor signing key, resolved lazily at encode/decode time (the
         # security/approval_tokens.py pattern: read the secret at call
         # time, never snapshot it at construction): derived from the
@@ -179,6 +199,11 @@ class GatewayServer:
         # Resources/templates lists paginate under their own signing domain
         # (T30a substrate): a tools cursor can never validate here.
         self._resources_cursor_codec = resources_cursor_codec(
+            cursor_key, secret_provider=_secret_provider
+        )
+        # Prompts list paginates under its own domain-separated codec
+        # (T30a substrate): a tools/resources cursor can never validate.
+        self._prompts_cursor_codec = prompts_cursor_codec(
             cursor_key, secret_provider=_secret_provider
         )
         self.gatekeeper = Gatekeeper(
@@ -220,6 +245,17 @@ class GatewayServer:
         set_updated_hook = getattr(manager, "set_resource_updated_hook", None)
         if callable(set_updated_hook):
             set_updated_hook(self._on_downstream_resource_updated)
+        # Prompts serving (T31): a third ListChangedNotifier over the
+        # visible namespaced prompt-name set (same seams as tools and
+        # resources). The manager fires the prompts hook from the same
+        # seams; fakes predating it simply never fire.
+        self._prompts_list_changed = ListChangedNotifier(
+            self._visible_prompt_names,
+            coalesce_window_seconds=list_changed_coalesce_window_seconds,
+        )
+        set_prompts_hook = getattr(manager, "set_prompts_changed_hook", None)
+        if callable(set_prompts_hook):
+            set_prompts_hook(self._on_manager_prompts_changed)
 
         async def _call_tool(
             _ctx: Any, params: types.CallToolRequestParams
@@ -265,6 +301,11 @@ class GatewayServer:
             on_read_resource=self._read_resource,
             on_subscribe_resource=self._subscribe_resource,
             on_unsubscribe_resource=self._unsubscribe_resource,
+            # Prompts serving (T31): same handlers serve both eras (the
+            # SDK sieve strips modern-only result fields for legacy
+            # clients; GetPromptResult carries no cache hints at all).
+            on_list_prompts=self._list_prompts,
+            on_get_prompt=self._get_prompt,
             # Modern-era (2026-07-28) change delivery: clients open a
             # subscriptions/listen stream instead of receiving bare
             # notifications on a standalone channel (the SDK drops those
@@ -797,6 +838,453 @@ class GatewayServer:
             ),
         )
 
+    # -- prompts serving (T31) ------------------------------------------
+
+    async def _list_prompts(
+        self, _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListPromptsResult:
+        """Session-visible namespaced prompts with substrate pagination.
+
+        Visibility is the T30a phase-1 rule (owner-advertised prompts
+        behind the whole-MCP wildcard grant/workspace gate, search mode
+        zeroed) via ``gatekeeper.list_visible_prompts``; definitions pass
+        through from the captured inventory with no downstream call.
+        Prompts carry no captured cache hints (T30a), so the result
+        advertises 0/private. An invalid cursor is a coded -32602.
+        """
+        principal = current_principal.get()
+        prompts = await self.gatekeeper.list_visible_prompts(principal)
+        if principal is not None:
+            self._register_prompt_session(
+                _ctx, principal, visible=[prompt.name for prompt in prompts]
+            )
+        cursor = _params.cursor if _params is not None else None
+        try:
+            page, next_cursor = paginate_prompts(
+                prompts,
+                cursor,
+                codec=self._prompts_cursor_codec,
+                page_size=self._prompts_list_page_size,
+            )
+        except InvalidCursorError:
+            raise MCPError(code=types.INVALID_PARAMS, message="invalid cursor") from None
+        return types.ListPromptsResult(
+            prompts=page, next_cursor=next_cursor, ttl_ms=0, cache_scope="private"
+        )
+
+    async def _get_prompt(
+        self, _ctx: Any, params: types.GetPromptRequestParams
+    ) -> types.GetPromptResult:
+        """prompts/get with rechecked visibility and the G20 embedded gate.
+
+        Mapping (T30b conventions, mirrored from resources/read):
+        * malformed / unknown-handle / workspace-mismatch name
+          -> -32602 "invalid prompt name", data {"name": namespaced}
+        * not visible at call time (search mode, grant revoked)
+          -> -32602 "prompt not found", data {"name": namespaced}
+          (indistinguishable from absence: no visibility oracle;
+          downstream is never called in this case)
+        * downstream -32602 (unknown prompt / bad arguments downstream)
+          -> -32602 "prompt not found", data {"name": namespaced}
+        * G20 embedded/linked gate failure (see
+          ``_rewrite_embedded_contents``)
+          -> -32602 "prompt contains inaccessible embedded resource",
+          data {"name": namespaced, "uri": offending}
+        * other downstream MCPError / exception / InputRequiredResult /
+          disconnected handle -> -32603, data {"name": namespaced}
+        Every outcome is audited (namespaced name + embedded URIs/byte
+        counts, never message bodies); prompts/list is not audited.
+        """
+        namespaced_name = params.name
+        arguments = params.arguments
+        principal = current_principal.get()
+        started = time.perf_counter()
+
+        def _latency() -> int:
+            return int((time.perf_counter() - started) * 1000)
+
+        if principal is None:
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="unauthenticated",
+                data={"name": namespaced_name},
+            )
+        self._register_prompt_session(_ctx, principal)
+        try:
+            handle, native_name = self.gatekeeper.resolve_prompt_owner(principal, namespaced_name)
+        except InvalidPromptNameError as exc:
+            await self._record_prompt_audit(
+                principal,
+                outcome="denied",
+                reason=exc.reason,
+                handle=None,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="invalid prompt name",
+                data={"name": namespaced_name},
+            ) from None
+        visible_names = {
+            prompt.name for prompt in await self.gatekeeper.list_visible_prompts(principal)
+        }
+        if namespaced_name not in visible_names:
+            await self._record_prompt_audit(
+                principal,
+                outcome="denied",
+                reason="not_visible",
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="prompt not found",
+                data={"name": namespaced_name},
+            )
+        if not handle.connected or handle.session is None:
+            await self._record_prompt_audit(
+                principal,
+                outcome="unavailable",
+                reason="mcp_unavailable",
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="mcp unavailable",
+                data={"name": namespaced_name},
+            )
+        try:
+            downstream = await self.manager.get_prompt(handle, native_name, arguments)
+        except MCPError as exc:
+            if exc.code == types.INVALID_PARAMS:
+                await self._record_prompt_audit(
+                    principal,
+                    outcome="unavailable",
+                    reason="downstream_not_found",
+                    handle=handle,
+                    namespaced_name=namespaced_name,
+                    arguments=arguments,
+                    latency_ms=_latency(),
+                )
+                raise MCPError(
+                    code=types.INVALID_PARAMS,
+                    message="prompt not found",
+                    data={"name": namespaced_name},
+                ) from None
+            logger.warning("downstream prompt get failed", exc_info=True)
+            await self._record_prompt_audit(
+                principal,
+                outcome="unavailable",
+                reason="downstream_error",
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="prompt get failed",
+                data={"name": namespaced_name},
+            ) from None
+        except Exception:  # noqa: BLE001 - downstream faults surface coded, never raw
+            logger.warning("downstream prompt get failed", exc_info=True)
+            await self._record_prompt_audit(
+                principal,
+                outcome="unavailable",
+                reason="downstream_error",
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="prompt get failed",
+                data={"name": namespaced_name},
+            ) from None
+        if isinstance(downstream, types.InputRequiredResult):
+            await self._record_prompt_audit(
+                principal,
+                outcome="unavailable",
+                reason="input_required",
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+            )
+            raise MCPError(
+                code=types.INTERNAL_ERROR,
+                message="input required is not supported",
+                data={"name": namespaced_name},
+            )
+        try:
+            messages, embedded = await self._rewrite_embedded_contents(
+                principal, handle, downstream.messages
+            )
+        except _PromptEmbeddedDenied as exc:
+            await self._record_prompt_audit(
+                principal,
+                outcome="denied",
+                reason=exc.reason,
+                handle=handle,
+                namespaced_name=namespaced_name,
+                arguments=arguments,
+                latency_ms=_latency(),
+                embedded=exc.embedded,
+                offending_uri=exc.offending_uri,
+            )
+            raise MCPError(
+                code=types.INVALID_PARAMS,
+                message="prompt contains inaccessible embedded resource",
+                data={"name": namespaced_name, "uri": exc.offending_uri},
+            ) from None
+        result = types.GetPromptResult(
+            description=downstream.description,
+            messages=messages,
+            result_type=downstream.result_type,
+        )
+        await self._record_prompt_audit(
+            principal,
+            outcome="ok",
+            reason=None,
+            handle=handle,
+            namespaced_name=namespaced_name,
+            arguments=arguments,
+            latency_ms=_latency(),
+            result=result,
+            embedded=embedded,
+        )
+        return result
+
+    @staticmethod
+    def _embedded_candidate(handle: Any, raw_uri: str) -> tuple[str, str]:
+        """Resolve one downstream embedded/linked URI to (candidate, original).
+
+        Owner-pair rule (the T30b template fix, applied to prompt
+        results): a bare original URI is owned by the prompt's handle
+        (rendering is server-local), but an already-namespaced URI
+        claiming a different owner is cross-owner and denied outright --
+        even when that other owner is visible to the caller. A
+        same-owner namespaced URI is unwrapped idempotently. Schemeless
+        originals cannot be rewritten for read-back and are denied.
+        """
+        parsed = parse_namespaced_uri(raw_uri)
+        if parsed is not None:
+            if (parsed.ws_slug, parsed.mcp_slug) != (handle.ws_slug, handle.slug):
+                raise _PromptEmbeddedDenied("embedded_cross_owner", raw_uri)
+            original_uri = parsed.original_uri
+        else:
+            original_uri = raw_uri
+        if not is_namespaceable_uri(original_uri):
+            raise _PromptEmbeddedDenied("embedded_not_namespaceable", raw_uri)
+        candidate = namespace_resource_uri(handle.ws_slug, handle.slug, original_uri)
+        return candidate, original_uri
+
+    @staticmethod
+    def _embedded_candidate_visible(
+        resources: list[types.Resource],
+        templates: list[types.ResourceTemplate],
+        handle: Any,
+        candidate: str,
+        original_uri: str,
+    ) -> bool:
+        """Owner-pair visibility over a freshly fetched visible set.
+
+        True when the namespaced candidate is a visible static resource,
+        or the stripped original matches one of the PROMPT OWNER's
+        visible templates (templates owned by other MCPs never
+        authorize, exactly like ``_is_visible_resource``). The visible
+        sets already carry the grant/workspace/capability/search gates
+        from ``list_resources_with_hints``.
+        """
+        if any(resource.uri == candidate for resource in resources):
+            return True
+        for template in templates:
+            template_parsed = parse_namespaced_uri(template.uri_template)
+            if template_parsed is None:
+                continue
+            if (template_parsed.ws_slug, template_parsed.mcp_slug) != (
+                handle.ws_slug,
+                handle.slug,
+            ):
+                continue
+            if template_matches(template_parsed.original_uri, original_uri):
+                return True
+        return False
+
+    async def _rewrite_embedded_contents(
+        self,
+        principal: AgentPrincipal,
+        handle: Any,
+        messages: list[types.PromptMessage],
+    ) -> tuple[list[types.PromptMessage], list[tuple[str, int, str]]]:
+        """Walk every message content under the G20 embedded gate.
+
+        Text/image/audio contents pass through untouched. Every
+        EmbeddedResource/ResourceLink URI must resolve to the prompt
+        owner's namespace (owner-pair rule), be namespaceable, and pass
+        the resources/read visibility rule at call time; accepted URIs
+        are rewritten with the prompt owner's prefix for read-back. Any
+        failure rejects the whole get (fail-closed, no silent strip).
+        Returns the rewritten messages plus (namespaced_uri, byte_count,
+        kind) rows for auditing -- bodies are never returned here.
+        """
+        rewritten: list[types.PromptMessage] = []
+        embedded: list[tuple[str, int, str]] = []
+        visible: tuple[list[types.Resource], list[types.ResourceTemplate]] | None = None
+        try:
+            for message in messages:
+                content = message.content
+                if isinstance(content, types.EmbeddedResource):
+                    raw_uri = str(content.resource.uri)
+                    candidate, original_uri = self._embedded_candidate(handle, raw_uri)
+                    if visible is None:
+                        (
+                            resources,
+                            templates,
+                            *_hints,
+                        ) = await self.gatekeeper.list_resources_with_hints(principal)
+                        visible = (resources, templates)
+                    if not self._embedded_candidate_visible(
+                        visible[0], visible[1], handle, candidate, original_uri
+                    ):
+                        raise _PromptEmbeddedDenied("embedded_not_visible", candidate)
+                    embedded.append((candidate, _embedded_byte_count(content.resource), "embedded"))
+                    new_resource = content.resource.model_copy(update={"uri": candidate})
+                    new_embedded = content.model_copy(update={"resource": new_resource})
+                    rewritten.append(message.model_copy(update={"content": new_embedded}))
+                elif isinstance(content, types.ResourceLink):
+                    raw_uri = str(content.uri)
+                    candidate, original_uri = self._embedded_candidate(handle, raw_uri)
+                    if visible is None:
+                        (
+                            resources,
+                            templates,
+                            *_hints,
+                        ) = await self.gatekeeper.list_resources_with_hints(principal)
+                        visible = (resources, templates)
+                    if not self._embedded_candidate_visible(
+                        visible[0], visible[1], handle, candidate, original_uri
+                    ):
+                        raise _PromptEmbeddedDenied("embedded_not_visible", candidate)
+                    size = content.size
+                    byte_count = size if isinstance(size, int) and size >= 0 else 0
+                    embedded.append((candidate, byte_count, "link"))
+                    new_link = content.model_copy(update={"uri": candidate})
+                    rewritten.append(message.model_copy(update={"content": new_link}))
+                else:
+                    rewritten.append(message)
+        except _PromptEmbeddedDenied as exc:
+            exc.embedded = list(embedded)
+            raise
+        return rewritten, embedded
+
+    async def _visible_prompt_names(self, principal: AgentPrincipal) -> list[str]:
+        """Current visible prompt names (notifier provider)."""
+        prompts = await self.gatekeeper.list_visible_prompts(principal)
+        return [prompt.name for prompt in prompts]
+
+    def _prompt_sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
+        """Build the send callable for one prompts/list_changed session."""
+        protocol_version = getattr(ctx, "protocol_version", None)
+        if protocol_version in MODERN_PROTOCOL_VERSIONS:
+            bus = self._list_changed_bus
+            principal_key = (principal.agent_id, principal.workspace_id)
+
+            async def _send_modern() -> None:
+                await bus.publish_for(principal_key, PromptsListChanged())
+
+            return _send_modern
+        session = ctx.session
+
+        async def _send_legacy() -> None:
+            await session.send_prompt_list_changed()
+
+        return _send_legacy
+
+    def _register_prompt_session(
+        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
+    ) -> None:
+        """Attach this request connection to the prompts notifier (best-effort)."""
+        session = getattr(ctx, "session", None)
+        if session is None:
+            return
+        try:
+            self._prompts_list_changed.register(
+                session_key(session),
+                principal,
+                self._prompt_sender_for(ctx, principal),
+                visible=visible,
+            )
+        except Exception:  # noqa: BLE001 - registration must never fail a request
+            logger.debug("prompts list_changed registration failed", exc_info=True)
+
+    def _on_manager_prompts_changed(self) -> None:
+        """Manager hook: lease-owned handle prompt sets may have changed."""
+        self._prompts_list_changed.schedule_check()
+
+    async def _record_prompt_audit(
+        self,
+        principal: AgentPrincipal,
+        *,
+        outcome: str,
+        reason: str | None,
+        handle: Any,
+        namespaced_name: str,
+        arguments: dict[str, str] | None,
+        latency_ms: int,
+        result: Any = None,
+        embedded: list[tuple[str, int, str]] | None = None,
+        offending_uri: str | None = None,
+    ) -> None:
+        """Audit one prompts/get outcome (never message bodies, T29 4.3).
+
+        Success rows enumerate the namespaced embedded/linked URIs with
+        per-item byte counts (plus the serialized result size, like
+        resource reads); G20 denials additionally name the offending URI
+        and its hash. ``details`` drops None values, so outcomes with no
+        embedded content carry no embedded keys.
+        """
+        if outcome == "denied":
+            operation, status = "prompt_get_denied", "denied"
+        elif outcome == "unavailable":
+            operation, status = "prompt_get_unavailable", "error"
+        else:
+            operation, status = "prompt_get", outcome
+        await record_audit(
+            operation=operation,
+            status=status,
+            reason=reason,
+            workspace_id=principal.workspace_id,
+            details=details(
+                mcp_id=handle.mcp.id if handle is not None else None,
+                mcp_name=handle.mcp.name if handle is not None else None,
+                prompt=namespaced_name,
+                prompt_hash=hash_args({"name": namespaced_name}),
+                duration_ms=(latency_ms if operation == "prompt_get" else None),
+                result_bytes=(_result_bytes(result) if operation == "prompt_get" else None),
+                embedded_uris=([uri for uri, _bytes, _kind in embedded] if embedded else None),
+                embedded_byte_counts=(
+                    [count for _uri, count, _kind in embedded] if embedded else None
+                ),
+                embedded_total_bytes=(
+                    sum(count for _uri, count, _kind in embedded) if embedded else None
+                ),
+                offending_uri=offending_uri,
+                offending_uri_hash=(
+                    hash_args({"uri": offending_uri}) if offending_uri is not None else None
+                ),
+                arguments={"name": namespaced_name, "arguments": arguments},
+            ),
+        )
+
     # -- tools/list_changed session registry (T27b) ----------------------
 
     async def _visible_names(self, principal: AgentPrincipal) -> list[str]:
@@ -870,6 +1358,7 @@ class GatewayServer:
         """Await pending list_changed checks (tests / shutdown drain)."""
         await self._list_changed.flush()
         await self._resources_list_changed.flush()
+        await self._prompts_list_changed.flush()
 
     async def _record_call_audit(
         self,
@@ -932,6 +1421,43 @@ class GatewayServer:
         )
 
 
+class _PromptEmbeddedDenied(Exception):
+    """G20 gate rejection for one embedded/linked URI (fail-closed, T31).
+
+    Carries the machine-readable ``reason`` (embedded_cross_owner /
+    embedded_not_namespaceable / embedded_not_visible), the offending URI
+    as reported to the agent in the coded error ``data`` (the namespaced
+    candidate for visibility failures, the raw URI otherwise), and the
+    (namespaced_uri, byte_count, kind) rows already accepted before the
+    failure, for the denial audit row.
+    """
+
+    def __init__(self, reason: str, offending_uri: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.offending_uri = offending_uri
+        self.embedded: list[tuple[str, int, str]] = []
+
+
+def _embedded_byte_count(resource: Any) -> int:
+    """Egress size of one embedded resource body (never the body itself).
+
+    Text contents count their UTF-8 length; blob contents count the
+    decoded base64 length (the raw string length when undecodable).
+    """
+    if isinstance(resource, types.TextResourceContents):
+        return len(resource.text.encode("utf-8"))
+    if isinstance(resource, types.BlobResourceContents):
+        blob = resource.blob
+        if isinstance(blob, bytes):
+            return len(blob)
+        try:
+            return len(base64.b64decode(blob, validate=True))
+        except Exception:  # noqa: BLE001 - size is best-effort, like _result_bytes
+            return len(str(blob).encode("utf-8"))
+    return 0
+
+
 def _result_bytes(result: Any) -> int | None:
     """Serialized size of a tool result, for cost/volume analysis."""
     try:
@@ -949,6 +1475,7 @@ def build_gateway_server(
     cursor_key: bytes | None = None,
     tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
     resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
+    prompts_list_page_size: int = PROMPTS_LIST_PAGE_SIZE,
     list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
     **legacy: Any,
 ) -> GatewayServer:
@@ -960,6 +1487,7 @@ def build_gateway_server(
         cursor_key=cursor_key,
         tools_list_page_size=tools_list_page_size,
         resources_list_page_size=resources_list_page_size,
+        prompts_list_page_size=prompts_list_page_size,
         list_changed_coalesce_window_seconds=list_changed_coalesce_window_seconds,
         **legacy,
     )

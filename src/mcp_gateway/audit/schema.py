@@ -73,6 +73,12 @@ DATASETS: dict[str, EventSpec] = {
     "resource_read_unavailable": EventSpec(
         "resource_activity", "resource", "unavailable", "resource"
     ),
+    # Prompt gets are data egress when messages embed resources: the audit
+    # row (namespaced embedded URIs + byte counts, never bodies) is the
+    # control (T31, G20).
+    "prompt_get": EventSpec("prompt_activity", "prompt", "get", "prompt"),
+    "prompt_get_denied": EventSpec("prompt_activity", "prompt", "deny", "prompt"),
+    "prompt_get_unavailable": EventSpec("prompt_activity", "prompt", "unavailable", "prompt"),
     # Authentication
     "admin_login": EventSpec("authentication", "authentication", "login", "admin_user"),
     "admin_login_failed": EventSpec("authentication", "authentication", "login", "admin_user"),
@@ -210,6 +216,9 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "resource_read_unavailable": SummarySpec(
         kind="generic", subject="resource", name_keys=("uri",)
     ),
+    "prompt_get": SummarySpec(kind="generic", subject="prompt", name_keys=("prompt",)),
+    "prompt_get_denied": SummarySpec(kind="generic", subject="prompt", name_keys=("prompt",)),
+    "prompt_get_unavailable": SummarySpec(kind="generic", subject="prompt", name_keys=("prompt",)),
     "admin_login": SummarySpec(kind="login", subject="admin user", verb="logged in"),
     "admin_login_failed": SummarySpec(kind="login", subject="admin user", verb="failed login"),
     "admin_logout": SummarySpec(kind="login", subject="admin user", verb="logged out"),
@@ -323,6 +332,7 @@ _SUBJECT_LABELS = {
     "setup": "setup",
     "approval": "approval",
     "resource": "resource",
+    "prompt": "prompt",
 }
 
 _NAME_KEYS = {
@@ -732,6 +742,13 @@ def _object_identity(
         if mcp_id is not None and uri:
             return f"{mcp_id}:{uri}", str(uri)
         return (str(uri) if uri else None), (str(uri) if uri else None)
+
+    if spec.object_type == "prompt":
+        mcp_id = det.get("mcp_id")
+        prompt = det.get("prompt") or (det.get("arguments") or {}).get("name")
+        if mcp_id is not None and prompt:
+            return f"{mcp_id}:{prompt}", str(prompt)
+        return (str(prompt) if prompt else None), (str(prompt) if prompt else None)
 
     return None, None
 

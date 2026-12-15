@@ -48,7 +48,8 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
     """Buffer a JSON POST body, returning its owner-routing name and a replay.
 
     The ownership check needs the namespaced tool name for tools/call
-    (or the namespaced resource URI for resources read/subscribe, T30b);
+    (the namespaced resource URI for resources read/subscribe, T30b, or
+    the namespaced prompt name for prompts/get, T31);
     the SDK still needs the body, so it is replayed verbatim to the inner app.
     """
     chunks: list[bytes] = []
@@ -102,6 +103,13 @@ async def _json_tool_name(receive: Receive) -> tuple[str | None, Receive]:
             params = payload.get("params")
             if isinstance(params, dict) and isinstance(params.get("uri"), str):
                 name = params["uri"]
+        elif isinstance(payload, dict) and payload.get("method") == "prompts/get":
+            # T31 owner routing (G14): the namespaced prompt name carries
+            # the owner in the tools scheme ({ws}__{mcp}__{prompt}), which
+            # the owner-hint builder parses exactly like a tool name.
+            params = payload.get("params")
+            if isinstance(params, dict) and isinstance(params.get("name"), str):
+                name = params["name"]
     return name, replay
 
 

@@ -37,6 +37,7 @@ from mcp.shared.subscriptions import ResourcesListChanged, ResourceUpdated
 from mcp.types import (
     CallToolResult,
     EmptyResult,
+    GetPromptResult,
     InputRequiredResult,
     PingRequest,
     Prompt,
@@ -272,6 +273,7 @@ class McpManager:
         # fired alongside the tools hook) and a resource-updated observer
         # (downstream resource-updated fan-out). Both stay cheap/sync.
         self._resources_changed_hook: Callable[[], Any] | None = None
+        self._prompts_changed_hook: Callable[[], Any] | None = None
         self._resource_updated_hook: Callable[[McpHandle, str], None] | None = None
         # Downstream resource subscriptions the agent edge currently wants,
         # per MCP id (original URIs). Owned by the gateway subscription
@@ -309,6 +311,16 @@ class McpManager:
         """
         self._resources_changed_hook = hook
 
+    def set_prompts_changed_hook(self, hook: Callable[[], Any] | None) -> None:
+        """Register the prompts/list_changed observer (T31).
+
+        Fired from the same manager seams as the tools/resources hooks
+        (see ``_fire_tools_changed`` / ``_finalize_connected_primitives``):
+        per-session diffing over the visible prompt-name set silences
+        no-ops, so fan-out costs one recompute per registered session.
+        """
+        self._prompts_changed_hook = hook
+
     def set_resource_updated_hook(self, hook: Callable[[McpHandle, str], None] | None) -> None:
         """Register the downstream resource-updated observer (T30b G5).
 
@@ -341,15 +353,17 @@ class McpManager:
             asyncio.create_task(result).add_done_callback(_log_failure)
 
     def _fire_tools_changed(self) -> None:
-        """Notify tools + resources observers (single manager seam, T30b).
+        """Notify tools + resources + prompts observers (single seam).
 
         Every site that fires the tools hook (connect finalise, refresh,
-        disconnect, reconcile tail) also fires the resources hook: grant-
-        or lease-only visibility changes are only visible at those seams,
-        and each notifier diffs its own visible set before sending.
+        disconnect, reconcile tail) also fires the resources and prompts
+        hooks (T30b/T31): grant- or lease-only visibility changes are only
+        visible at those seams, and each notifier diffs its own visible
+        set before sending.
         """
         self._invoke_hook(self._tools_changed_hook, "tools_changed")
         self._invoke_hook(self._resources_changed_hook, "resources_changed")
+        self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
 
     def _fire_resource_updated(self, handle: McpHandle, original_uri: str) -> None:
         """Notify the resource-updated observer; never raise into the tee."""
@@ -1249,9 +1263,10 @@ class McpManager:
         handle.resources_list_cache_scope = capture.resources_cache_scope
         handle.resource_templates_list_ttl_ms = capture.resource_templates_ttl_ms
         handle.resource_templates_list_cache_scope = capture.resource_templates_cache_scope
-        # The handle visible resource set just settled (initial connect
-        # or downstream refresh): let per-session diffing see it.
+        # The handle visible resource/prompt sets just settled (initial
+        # connect or downstream refresh): let per-session diffing see them.
         self._invoke_hook(self._resources_changed_hook, "resources_changed")
+        self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
 
     def _filter_namespaceable_resources(
         self, handle: McpHandle, resources: list[Resource]
@@ -1676,6 +1691,21 @@ class McpManager:
         if not handle.connected or handle.session is None:
             raise RuntimeError(f"mcp {handle.mcp.name} is not connected")
         return await handle.session.read_resource(uri, allow_input_required=True)
+
+    async def get_prompt(
+        self, handle: McpHandle, name: str, arguments: dict[str, str] | None
+    ) -> GetPromptResult | InputRequiredResult:
+        """Downstream prompts/get (T31); MRTR surfaces, gateway maps it.
+
+        Called with allow_input_required=True so an InputRequiredResult
+        returns to the serving layer (which maps it to a coded error --
+        the gateway has no sampling/elicitation callbacks to complete it)
+        instead of raising the SDK RuntimeError. ``arguments`` are the
+        caller's prompt arguments, passed through verbatim.
+        """
+        if not handle.connected or handle.session is None:
+            raise RuntimeError(f"mcp {handle.mcp.name} is not connected")
+        return await handle.session.get_prompt(name, arguments, allow_input_required=True)
 
     async def downstream_subscribe_resource(self, handle: McpHandle, uri: str) -> None:
         """Subscribe the downstream session to one ORIGINAL uri (refcounted up).

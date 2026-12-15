@@ -894,7 +894,7 @@ def test_tools_cursor_codec_unchanged_shape() -> None:
 # -- edge handlers: resources land in T30b; prompts stay absent until T31 --------
 
 
-def test_agent_edge_resource_handlers_registered_prompts_absent() -> None:
+def test_agent_edge_resource_handlers_registered_prompts_registered() -> None:
     class _Manager:
         def connected_handles(self) -> list[Any]:
             return []
@@ -917,7 +917,7 @@ def test_agent_edge_resource_handlers_registered_prompts_absent() -> None:
         "prompts/list",
         "prompts/get",
     ):
-        assert server.server.get_request_handler(method) is None, method
+        assert server.server.get_request_handler(method) is not None, method
     assert server.server.get_request_handler("tools/list") is not None
 
     modern_caps = server.server.get_capabilities(protocol_version="2026-07-28")
@@ -926,9 +926,13 @@ def test_agent_edge_resource_handlers_registered_prompts_absent() -> None:
     # listen streams, subscribe (resourceSubscriptions) is not served.
     assert modern_caps.resources.list_changed is True
     assert modern_caps.resources.subscribe is False
-    assert modern_caps.prompts is None
+    # Prompts served since T31; detailed honesty asserts live in
+    # test_prompts_serving.py.
+    assert modern_caps.prompts is not None
+    assert modern_caps.prompts.list_changed is True
     legacy_caps = server.server.create_initialization_options().capabilities
     assert legacy_caps.resources is not None
     assert legacy_caps.resources.list_changed is True
     assert legacy_caps.resources.subscribe is True
-    assert legacy_caps.prompts is None
+    assert legacy_caps.prompts is not None
+    assert legacy_caps.prompts.list_changed is True

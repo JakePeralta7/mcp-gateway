@@ -671,8 +671,12 @@ def test_capability_honesty_per_era(monkeypatch: pytest.MonkeyPatch) -> None:
     assert legacy_caps.resources is not None
     assert legacy_caps.resources.list_changed is True
     assert legacy_caps.resources.subscribe is True
-    assert modern_caps.prompts is None
-    assert legacy_caps.prompts is None
+    # Prompts are served since T31 (detailed honesty asserts live in
+    # test_prompts_serving.py); resources assertions above are unchanged.
+    assert modern_caps.prompts is not None
+    assert modern_caps.prompts.list_changed is True
+    assert legacy_caps.prompts is not None
+    assert legacy_caps.prompts.list_changed is True
     from mcp_types.methods import validate_client_request
 
     with pytest.raises(KeyError):
