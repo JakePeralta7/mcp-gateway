@@ -128,6 +128,12 @@ gateway_audit_spool_dropped_total = Counter(
     registry=registry,
 )
 
+gateway_audit_spool_dead_dropped_total = Counter(
+    "gateway_audit_spool_dead_dropped_total",
+    "Quarantined (.dead) spool rows dropped by the spool byte cap (oldest first)",
+    registry=registry,
+)
+
 gateway_audit_spool_bad_lines_total = Counter(
     "gateway_audit_spool_bad_lines_total",
     "Malformed JSON lines skipped during audit spool replay",
@@ -330,6 +336,11 @@ def record_audit_spool_quarantined() -> None:
 def record_audit_spool_dropped(count: int) -> None:
     """Count spool rows dropped by the byte cap (oldest first)."""
     gateway_audit_spool_dropped_total.inc(max(0, count))
+
+
+def record_audit_spool_dead_dropped(count: int) -> None:
+    """Count quarantined (.dead) rows dropped by the byte cap (oldest first)."""
+    gateway_audit_spool_dead_dropped_total.inc(max(0, count))
 
 
 def record_audit_spool_bad_line() -> None:

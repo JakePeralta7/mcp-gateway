@@ -39,6 +39,7 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 | `gateway_audit_spool_replay_failure_total` | counter | — | Failed spool replay insert attempts (incl. a quarantined row's final attempt) |
 | `gateway_audit_spool_quarantined_total` | counter | — | Poison spool rows moved to `<spool>.dead` after 5 failed replay attempts |
 | `gateway_audit_spool_dropped_total` | counter | — | Spool rows dropped by the `audit_spool_max_mb` cap (oldest first) |
+| `gateway_audit_spool_dead_dropped_total` | counter | — | Quarantined (`.dead`) spool rows dropped by the `audit_spool_max_mb` cap budget (oldest first; .dead is sacrificed before active rows) |
 | `gateway_audit_spool_bad_lines_total` | counter | — | Malformed JSON lines skipped during spool replay |
 | `gateway_audit_breaker_spooled_total` | counter | — | Rows spooled without a ClickHouse attempt while the circuit breaker was open (30s window after a failed insert) |
 | `gateway_audit_schema_drift_issues` | gauge | — | `audit_logs` schema drift issues at last schema ensure (0 = in sync); > 0 with a type mismatch means writes spool until the column type is fixed and the gateway is restarted (drift rechecks only at startup ensure) |

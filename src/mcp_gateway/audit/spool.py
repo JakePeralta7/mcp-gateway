@@ -28,8 +28,13 @@ Drain is streaming and batched:
 * Size tracking is incremental (rows/bytes counters updated on append,
   fold-back and compaction; seeded from the existing file at startup), so
   ``size()`` is O(1). A byte cap (``audit_spool_max_mb``, default 100 MiB,
-  0 = unbounded) drops the oldest rows when exceeded — see
-  ``_enforce_cap_locked``.
+  0 = unbounded) covers the active file plus the ``.dead`` quarantine
+  file as one budget (active + draining + dead ≤ cap + one-row slack at
+  every enforcement point) and drops the oldest rows when exceeded — see
+  ``_enforce_cap_locked`` / ``_enforce_dead_cap_locked``. The .dead file
+  is sacrificed first (its budget is what the active/draining segments
+  leave unused), so a poison stream cannot grow the spool directory
+  without bound.
 * Pending-state metrics (events/bytes/oldest-age gauges) are published from
   the same incremental counters at mutation seams and on the relay tick via
   ``publish_pending()``; a ``/metrics`` scrape never scans the spool. The
@@ -65,6 +70,7 @@ except ImportError:  # pragma: no cover - exercised on Windows dev machines
 
 from mcp_gateway.metrics import (
     record_audit_spool_bad_line,
+    record_audit_spool_dead_dropped,
     record_audit_spool_dropped,
     record_audit_spool_quarantined,
     record_audit_spool_replay_failure,
@@ -305,6 +311,10 @@ class SpoolRelay:
         self._lock_released = False
         self._malformed_lines_total = 0
         self._active_rows, self._active_bytes, first_epoch = self._count_active()
+        try:
+            self._dead_bytes = self._dead_path().stat().st_size
+        except OSError:
+            self._dead_bytes = 0
         if self._active_rows > 0:
             self._active_since = first_epoch if first_epoch is not None else self._clock()
         self.recover_inflight()
@@ -476,8 +486,14 @@ class SpoolRelay:
         again. Dropping is data loss by design (a long ClickHouse outage
         must not fill the disk): it is logged loudly and counted in
         ``gateway_audit_spool_dropped_total``. Disabled when the cap is 0.
+        The ``.dead`` budget is re-enforced after active compaction and
+        also when the active file is within cap, because active growth
+        shrinks the .dead budget (see ``_enforce_dead_cap_locked``).
         """
-        if self._max_bytes <= 0 or self._active_bytes <= self._max_bytes:
+        if self._max_bytes <= 0:
+            return
+        if self._active_bytes <= self._max_bytes:
+            self._enforce_dead_cap_locked()
             return
         target = int(self._max_bytes * _CAP_TARGET_FRACTION)
         try:
@@ -487,6 +503,7 @@ class SpoolRelay:
             self._active_rows = 0
             self._active_bytes = 0
             self._active_since = None
+            self._enforce_dead_cap_locked()
             return
         kept: list[bytes] = []
         kept_bytes = 0
@@ -519,6 +536,63 @@ class SpoolRelay:
             logger.warning(
                 "audit_spool_cap_dropped_oldest",
                 extra={"dropped": dropped_rows, "cap_bytes": self._max_bytes},
+            )
+        self._enforce_dead_cap_locked()
+
+    def _enforce_dead_cap_locked(self) -> None:
+        """Drop oldest ``.dead`` rows when the quarantine file exceeds its budget.
+
+        Caller must hold ``self._lock``. The cap is one combined budget for
+        the spool directory segments: the .dead budget is what the active
+        and draining segments leave unused (``cap - active - draining``,
+        floored at 0), so poison rows are sacrificed before real pending
+        audit rows. Compaction rewrites .dead keeping the newest rows up
+        to half the budget (always at least the newest row), mirroring the
+        active compaction. Precise bound after enforcement: active +
+        draining + dead <= cap + one row (the newest-line slack a segment
+        can exceed its target by). Dropping is logged loudly and counted
+        in ``gateway_audit_spool_dead_dropped_total``. Disabled at cap 0.
+        """
+        if self._max_bytes <= 0:
+            return
+        reserved = self._active_bytes + self._draining_bytes
+        budget = max(0, self._max_bytes - reserved)
+        if self._dead_bytes <= budget:
+            return
+        dead_path = self._dead_path()
+        try:
+            with dead_path.open("rb") as fh:
+                lines = fh.readlines()
+        except FileNotFoundError:
+            self._dead_bytes = 0
+            return
+        target = int(budget * _CAP_TARGET_FRACTION)
+        kept: list[bytes] = []
+        kept_bytes = 0
+        for line in reversed(lines):
+            if kept_bytes + len(line) > target and kept:
+                break
+            kept.append(line)
+            kept_bytes += len(line)
+        dropped_rows = sum(1 for line in lines[: len(lines) - len(kept)] if line.strip())
+        tmp = dead_path.with_name(dead_path.name + ".tmp")
+        with _open_private(tmp, append=False, binary=True) as fh:
+            for line in reversed(kept):
+                fh.write(line if line.endswith(b"\n") else line + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dead_path)
+        _fsync_dir(dead_path.parent)
+        self._dead_bytes = sum(len(line) for line in kept)
+        if dropped_rows:
+            _safe_metrics(record_audit_spool_dead_dropped, dropped_rows)
+            logger.warning(
+                "audit_spool_dead_cap_dropped_oldest",
+                extra={
+                    "dropped": dropped_rows,
+                    "cap_bytes": self._max_bytes,
+                    "reserved_bytes": reserved,
+                },
             )
 
     # -- checkpoint / attempts sidecars ------------------------------------
@@ -716,11 +790,14 @@ class SpoolRelay:
         the dead file is a forensic record, not an exactly-once stream.
         """
         dead = self._dead_path()
+        written = raw_line if raw_line.endswith(b"\n") else raw_line + b"\n"
         with self._lock:
             with _open_private(dead, append=True, binary=True) as fh:
-                fh.write(raw_line if raw_line.endswith(b"\n") else raw_line + b"\n")
+                fh.write(written)
                 fh.flush()
                 os.fsync(fh.fileno())
+            self._dead_bytes += len(written)
+            self._enforce_dead_cap_locked()
         _safe_metrics(record_audit_spool_quarantined)
         logger.error(
             "audit_spool_row_quarantined",

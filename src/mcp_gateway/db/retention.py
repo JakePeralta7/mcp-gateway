@@ -23,8 +23,9 @@ eligible revisions and deletes older ones. Unlike the two sweeps above it
 does not commit (the caller owns the transaction) and it runs on the
 catalog lifecycle path (promotion/rollback, startup-sync capture), not on
 the periodic loop. The promoted pointer, the one-step-rollback pointer,
-the latest revision (the startup-sync hash anchor) and any revision with
-an in-flight HITL re-check are pinned and never deleted.
+the latest revision (the startup-sync hash anchor), staged revisions
+(operator work product awaiting promotion) and any revision with an
+in-flight HITL re-check are pinned and never deleted.
 
 Index note: ``mcp_connection_events.ts`` is indexed, so its sweep is cheap.
 ``tool_approvals`` has no ``created_at``/``approved_at`` index yet, so the
@@ -44,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import CatalogRevision, CatalogState, McpConnectionEvent, ToolApproval
 from mcp_gateway.db.revisioned import STATE_ID
+from mcp_gateway.mcps.catalog_revisions import STATE_STAGED
 from mcp_gateway.mcps.hitl_recheck import RECHECK_PENDING
 
 logger = logging.getLogger(__name__)
@@ -142,9 +144,12 @@ def select_catalog_revision_trim_ids(
     of the rest (oldest first). Eligible means not pinned: the promoted
     revision, the one-step-rollback (`previous`) revision, the latest
     revision (the startup-sync hash anchor, so an unchanged catalog is not
-    re-captured) and any revision whose post-promotion HITL re-check is
-    still in flight (promoted at some point and ``pending``) are never
-    returned. ``keep_previous`` <= 0 disables trimming (keep all).
+    re-captured), ``staged`` revisions (operator work product awaiting a
+    promotion decision — never silently deleted) and any revision whose
+    post-promotion HITL re-check is still in flight (promoted at some point
+    and ``pending``) are never returned. The window therefore applies to
+    the non-staged eligible pool (``superseded``/``rejected``). ``keep_previous``
+    <= 0 disables trimming (keep all).
     """
     if keep_previous <= 0 or not rows:
         return []
@@ -156,6 +161,7 @@ def select_catalog_revision_trim_ids(
         row
         for row in rows
         if int(row.id) not in pinned_ids
+        and row.state != STATE_STAGED
         and not (row.promoted_at is not None and row.hitl_recheck_status == RECHECK_PENDING)
     ]
     eligible.sort(key=lambda row: int(row.id), reverse=True)
@@ -191,9 +197,15 @@ async def trim_old_catalog_revisions(db: AsyncSession, *, keep_previous: int) ->
     )
     if not trim_ids:
         return 0
+    trimmed_states = {int(row.id): row.state for row in rows if int(row.id) in set(trim_ids)}
     await db.execute(delete(CatalogRevision).where(CatalogRevision.id.in_(trim_ids)))
     logger.info(
         "catalog_revisions_trimmed",
-        extra={"count": len(trim_ids), "keep_previous": int(keep_previous)},
+        extra={
+            "count": len(trim_ids),
+            "keep_previous": int(keep_previous),
+            "trimmed_ids": trim_ids,
+            "trimmed_states": trimmed_states,
+        },
     )
     return len(trim_ids)

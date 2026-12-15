@@ -101,6 +101,45 @@ def test_spool_disabled_cap_is_unbounded(tmp_path: Path) -> None:
     assert _metric("gateway_audit_spool_dropped_total") - dropped_before == 0
 
 
+def test_dead_quarantine_growth_stays_within_cap_budget(tmp_path: Path) -> None:
+    # Fix round 1: .dead shares the cap budget with the active spool, so a
+    # sustained poison stream cannot grow the spool directory unboundedly.
+    # Precise bound asserted at rest (active drained empty):
+    # active + .dead <= cap + one row (newest-line slack).
+    import asyncio
+    import json
+
+    path = tmp_path / "spool.jsonl"
+    relay = SpoolRelay(path, max_bytes=300)
+
+    class _FailWriter:
+        async def _do_insert(self, row: dict) -> None:
+            raise RuntimeError("clickhouse rejects this row")
+
+    writer = _FailWriter()
+    line_len = len((json.dumps({"id": "0", "pad": "x" * 60}) + "\n").encode("utf-8"))
+    dropped_before = _metric("gateway_audit_spool_dead_dropped_total")
+    for i in range(8):
+        assert relay.write({"id": str(i), "pad": "x" * 60})
+        for _ in range(5):  # 5th failed drain quarantines the row to .dead
+            asyncio.run(relay.drain(writer))  # type: ignore[arg-type]
+    dead_path = path.with_name(path.name + ".dead")
+    dead_ids = [
+        str(json.loads(line)["id"])
+        for line in dead_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    active_bytes = relay.pending_snapshot().pending_bytes
+    dead_bytes = dead_path.stat().st_size
+    assert active_bytes == 0
+    assert dead_bytes <= 300 + line_len
+    # Oldest .dead content is what gets sacrificed; newest forms a suffix.
+    assert dead_ids == [str(i) for i in range(int(dead_ids[0]), 8)]
+    assert "0" not in dead_ids
+    assert dead_ids[-1] == "7"
+    assert _metric("gateway_audit_spool_dead_dropped_total") - dropped_before > 0
+
+
 # -- catalog trim selection (pure) ---------------------------------------------
 
 
@@ -153,18 +192,33 @@ def test_trim_never_deletes_revision_with_inflight_recheck() -> None:
 
 
 def test_trim_never_deletes_latest_revision_anchor() -> None:
-    rows = [_row(i, state="staged") for i in range(1, 9)]
+    rows = [_row(i) for i in range(1, 9)]
     deleted = _trim(rows, promoted=3)
     assert deleted == [1]
     assert 8 not in deleted  # latest: startup-sync hash anchor
     assert 3 not in deleted  # promoted
 
 
-def test_trim_eligible_pool_includes_staged_and_rejected() -> None:
+def test_trim_pins_staged_but_rejected_is_eligible() -> None:
+    # Staged revisions are operator work product awaiting promotion and are
+    # never trimmed (fix round 1); rejected revisions stay in the pool.
     rows = [_row(i) for i in range(1, 9)]
     rows[0] = _row(1, state="staged")
     rows[1] = _row(2, state="rejected")
-    assert _trim(rows, promoted=8) == [1, 2]
+    # Eligible excl. promoted/latest=8 and staged=1: 2..7 (6), keep newest 5.
+    assert _trim(rows, promoted=8) == [2]
+
+
+def test_trim_staged_older_than_window_survives() -> None:
+    rows = [_row(i) for i in range(1, 11)]
+    rows[0] = _row(1, state="staged")
+    rows[1] = _row(2, state="staged")
+    # Superseded beyond the window still trims; both staged rows survive
+    # even though they predate every kept superseded revision.
+    deleted = _trim(rows, promoted=10)
+    assert deleted == [3, 4]
+    assert 1 not in deleted
+    assert 2 not in deleted
 
 
 def test_trim_disabled_keeps_everything() -> None:
@@ -214,13 +268,22 @@ def _state(promoted, previous):  # type: ignore[no-untyped-def]
     return SimpleNamespace(promoted_revision_id=promoted, previous_promoted_revision_id=previous)
 
 
-def test_trim_async_deletes_beyond_window_without_committing() -> None:
+def test_trim_async_deletes_beyond_window_without_committing(caplog) -> None:  # type: ignore[no-untyped-def]
     import asyncio
+    import logging
 
     rows = [_row(i) for i in range(1, 10)]
     session = _FakeTrimSession([_ScalarResult(_state(9, 8)), _RowsResult(rows), object()])
-    deleted = asyncio.run(trim_old_catalog_revisions(session, keep_previous=5))  # type: ignore[arg-type]
+    with caplog.at_level(logging.INFO, logger="mcp_gateway.db.retention"):
+        deleted = asyncio.run(trim_old_catalog_revisions(session, keep_previous=5))  # type: ignore[arg-type]
     assert deleted == 2
+    # Trimmed ids/states are logged at trim time (fix round 1).
+    trim_records = [r for r in caplog.records if r.getMessage() == "catalog_revisions_trimmed"]
+    assert len(trim_records) == 1
+    assert trim_records[0].trimmed_ids == [1, 2]  # type: ignore[attr-defined]
+    # JSON formatter stringifies dict keys; normalize before comparing.
+    logged_states = {str(k): v for k, v in trim_records[0].trimmed_states.items()}  # type: ignore[attr-defined]
+    assert logged_states == {"1": "superseded", "2": "superseded"}
     assert len(session.statements) == 3
     delete_stmt = session.statements[2]
     compiled = delete_stmt.compile()

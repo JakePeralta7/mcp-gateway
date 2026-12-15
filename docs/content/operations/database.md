@@ -227,13 +227,17 @@ SELECT key, value FROM app_config WHERE key IN (
 | `approval_retention_days` | `90` (Security & approvals) | Next retention sweep (15-minute loop) purges stored arguments to `{}` for decided approvals older than 90 days; row metadata is kept, pending approvals are never purged | Log `approval_arguments_purged`; no decided approval older than 90 days still has arguments: `SELECT count(*) FROM tool_approvals WHERE arguments <> '{}' AND status::text <> 'pending' AND COALESCE(approved_at, created_at) < now() - interval '90 days';` | Set `0` stops future purges; arguments already purged are not restored |
 | `connection_event_retention_days` | `90` (MCP servers) | Next retention sweep deletes connection events older than 90 days | Log `connection_events_purged`; `SELECT count(*) FROM mcp_connection_events WHERE ts < now() - interval '90 days';` returns 0 | Set `0` stops future deletions; deleted rows are not restored |
 | `audit_spool_max_mb` | `100` (Monitoring & audit), then restart replicas (restart-required) | Writer rebuilds at startup with the cap; the first append or fold-back over the cap compacts the spool keeping the newest half-cap of rows and drops the oldest (loud log + metric) | `gateway_audit_spool_bytes` stays at/below ~100 MiB, `gateway_audit_spool_dropped_total` increases, log `audit_spool_cap_dropped_oldest` | Set `0` and restart to stop dropping; dropped rows are lost |
-| `catalog_revision_retention` | `5` (MCP servers) | New key: a missing row is seeded with `5` on first boot after upgrade, so review the revision list before the first promotion afterwards (set `0` first to defer). First trim runs at the next promotion/rollback or startup-sync capture of a changed catalog and deletes eligible revisions beyond promoted + 5 in that transaction | `GET /api/admin/mcp-catalog/revisions`; `SELECT count(*) FROM mcp_catalog_revisions;`; log `catalog_revisions_trimmed` | Set `0` stops future trims; deleted revision snapshots are not restored (restore from backup if needed) |
+| `catalog_revision_retention` | `5` (MCP servers) | New key: a missing row is seeded with `5` on first boot after upgrade, so review the revision list before the first promotion afterwards (set `0` first to defer). First trim runs at the next promotion/rollback or startup-sync capture of a changed catalog and deletes eligible (superseded/rejected) revisions beyond promoted + 5 in that transaction; staged revisions are never trimmed | `GET /api/admin/mcp-catalog/revisions`; `SELECT count(*) FROM mcp_catalog_revisions;`; log `catalog_revisions_trimmed` | Set `0` stops future trims; deleted revision snapshots are not restored (restore from backup if needed) |
 
 Catalog trim pins (never deleted, on top of the window): the currently
 promoted revision, the one-step-rollback (`previous_promoted_revision_id`)
-revision, the latest revision (startup-sync hash anchor) and any revision
-whose post-promotion HITL re-check is still in flight. The spool `.dead`
-quarantine file is operator-inspected and is not counted by the spool cap.
+revision, the latest revision (startup-sync hash anchor), **staged
+revisions** (awaiting an operator promotion decision — never trimmed)
+and any revision whose post-promotion HITL re-check is still in flight.
+Only superseded/rejected revisions beyond the window are deleted; the
+trim log (`catalog_revisions_trimmed`) carries the deleted ids and their
+states. The spool `.dead` quarantine file shares the spool cap budget
+with the active file (see the `audit_spool_max_mb` row).
 
 ### Least-privilege ClickHouse roles
 

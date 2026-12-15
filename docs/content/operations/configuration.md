@@ -100,7 +100,7 @@ In `oauth2` mode the gateway rejects the configuration unless
 | `mcp_http_request_timeout_seconds` | `30` | Outbound HTTP MCP request timeout |
 | `mcp_http_sse_read_timeout_seconds` | `300` | SSE read timeout |
 | `connection_event_retention_days` | `90` | Retain MCP connection events this many days (default 90; 0 = forever, a deliberate opt-out); older rows are deleted by the periodic retention sweep |
-| `catalog_revision_retention` | `5` | MCP catalog revisions retained beyond the currently promoted revision (default 5; 0 = keep all); older eligible revisions are trimmed on promotion/rollback and at startup-sync capture — the promoted revision, the one-step-rollback revision, the latest revision and in-flight HITL re-checks are always kept |
+| `catalog_revision_retention` | `5` | MCP catalog revisions retained beyond the currently promoted revision (default 5; 0 = keep all); older eligible (superseded/rejected) revisions are trimmed on promotion/rollback and at startup-sync capture — the promoted revision, the one-step-rollback revision, the latest revision, staged revisions and in-flight HITL re-checks are always kept |
 
 ## Settings → Containers & resources
 
@@ -203,7 +203,7 @@ recreate.
 | `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
 | `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL); created on startup when missing (the OS temp dir is only a fallback if creation fails) |
-| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (code default for new installs; 0 = unbounded, a deliberate opt-out); beyond the cap the oldest spooled rows are dropped with a loud log + `gateway_audit_spool_dropped_total` metric (data loss by design) |
+| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (code default for new installs; 0 = unbounded, a deliberate opt-out); the active spool and the `.dead` quarantine file share one budget — beyond the cap the oldest rows are dropped (.dead first) with a loud log + `gateway_audit_spool_dropped_total` / `gateway_audit_spool_dead_dropped_total` metrics (data loss by design) |
 | `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
 | `rbac_cache_ttl` | `30` | Grant cache TTL backstop in seconds (policy/agent changes also invalidate other replicas immediately via Postgres `NOTIFY` on channel `mcp_gateway_policy_grants`) |
 | `db_retry_max_attempts` | `3` | Transient DB retry count |

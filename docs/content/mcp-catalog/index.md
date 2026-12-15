@@ -28,10 +28,13 @@ content hash differs from the latest revision, captures an immutable
 revision — full snapshot, hash, source (`startup-sync`), and the preflight
 result — in `mcp_catalog_revisions`. Retention is finite (DP8): the
 promoted revision plus the newest `catalog_revision_retention` eligible
-revisions are kept (default 5; 0 = keep all), and older eligible revisions
-are trimmed on promotion/rollback and at startup-sync capture. The
-promoted revision, the one-step-rollback revision, the latest revision
-and any revision with an in-flight HITL re-check are always kept.
+revisions are kept (default 5; 0 = keep all). Eligible means superseded
+or rejected — those beyond the window are trimmed on
+promotion/rollback and at startup-sync capture (trimmed ids/states are
+logged). The promoted revision, the one-step-rollback revision, the
+latest revision, **staged revisions (never trimmed — they are operator
+work product awaiting a promotion decision)** and any revision with an
+in-flight HITL re-check are always kept.
 Snapshots are small JSONB documents per catalog change, not per boot: an
 unchanged catalog captures nothing. See the persisted-adoption checklist
 in [Database](../operations/database.md#persisted-adoption-checklist-finite-retention-defaults)

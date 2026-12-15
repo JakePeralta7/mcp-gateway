@@ -286,8 +286,8 @@ class CatalogRevision(TimestampMixin, Base):
     plus the newest ``catalog_revision_retention`` eligible revisions are
     kept (default 5, 0 = keep all); older eligible revisions are trimmed on
     the catalog lifecycle path (see ``db.retention.trim_old_catalog_revisions``).
-    The promoted/previous pointers, the latest revision and revisions with
-    an in-flight re-check are pinned. ``McpCatalogEntry.revision`` remains
+    The promoted/previous pointers, the latest revision, staged revisions
+    and revisions with an in-flight re-check are pinned. ``McpCatalogEntry.revision`` remains
     the per-row optimistic-concurrency counter and is unrelated.
     """
 

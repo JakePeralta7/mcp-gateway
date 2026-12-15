@@ -226,6 +226,8 @@ class Settings(BaseSettings):
     # (deliberate opt-out; the persisted value on pre-existing installs).
     # Beyond the cap the oldest spooled rows are dropped (loud log + metric)
     # so a long ClickHouse outage cannot fill the disk with spool files.
+    # The cap is a combined budget for the active spool and the `.dead`
+    # quarantine file; .dead rows are sacrificed first (see audit/spool.py).
     audit_spool_max_mb: int = 100
     # Audit retention: 90 days by default (D7). 0 is a deliberate operator
     # opt-out meaning retain forever. When > 0 the writer applies a
@@ -246,8 +248,8 @@ class Settings(BaseSettings):
     # (DP8: promoted + 5). Older eligible revisions are trimmed on the
     # catalog lifecycle path (promote/rollback and startup-sync capture);
     # the promoted revision, the one-step-rollback pointer, the latest
-    # revision and any revision with an in-flight HITL re-check are always
-    # kept. 0 disables trimming (keep all revisions).
+    # revision, staged revisions and any revision with an in-flight HITL
+    # re-check are always kept. 0 disables trimming (keep all revisions).
     catalog_revision_retention: int = 5
 
     session_cookie_name: str = "mcp_admin_session"

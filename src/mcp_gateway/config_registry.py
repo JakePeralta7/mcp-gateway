@@ -928,7 +928,8 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "Max audit spool size in MiB per replica (default 100; 0 = "
         "unbounded, a deliberate opt-out). Beyond the cap the "
         "oldest spooled rows are dropped (loud log + metric) so a long "
-        "ClickHouse outage cannot fill the disk; dropping is data loss.",
+        "ClickHouse outage cannot fill the disk; dropping is data loss. "
+        "The .dead quarantine file shares this budget and is dropped first.",
         minimum=0,
     ),
     "audit_retention_days": _spec(
@@ -977,8 +978,8 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "revision (default 5; 0 = keep all revisions). Older eligible "
         "revisions are deleted on promotion/rollback and at startup-sync "
         "capture; the promoted revision, the one-step-rollback revision, "
-        "the latest revision and revisions with an in-flight HITL re-check "
-        "are always kept.",
+        "the latest revision, staged revisions and revisions with an "
+        "in-flight HITL re-check are always kept.",
         minimum=0,
         maximum=1000,
         restart_required=False,

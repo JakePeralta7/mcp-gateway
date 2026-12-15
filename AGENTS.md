@@ -89,7 +89,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   Existing deployments keep persisted values until an operator sets 90. Knobs
   (Settings): `clickhouse_url`, `clickhouse_database`, `audit_spool_dir`, `audit_spool_max_mb`
   (default 100 MiB per replica, 0 = unbounded opt-out; beyond the cap the oldest spooled rows are
-  dropped, loud log + metric). Catalog revisions are trimmed to the promoted revision +
+  dropped, loud log + metric; the `.dead` quarantine file shares the same cap budget and is
+  dropped first). Catalog revisions are trimmed to the promoted revision +
   `catalog_revision_retention` newest eligible revisions (default 5; 0 = keep all) on the catalog
   lifecycle path — see `db/retention.py` and the persisted-adoption checklist in
   `docs/content/operations/database.md`.
