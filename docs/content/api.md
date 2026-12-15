@@ -33,7 +33,7 @@ and `pnpm check:api` fail.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/healthz` | Liveness (process up; no dependency checks) |
-| `GET` | `/readyz` | Readiness: database ping + MCP manager started (`503` with a `reason` when not ready) |
+| `GET` | `/readyz` | Readiness: database ping + MCP manager started + ClickHouse audit writer state (`503` with a `reason` when not ready; an unconfigured audit leg does not fail readiness) |
 | `GET` | `/api/health` | Status plus per-MCP manager state |
 | `GET` | `/metrics` | Prometheus metrics (unauthenticated) |
 

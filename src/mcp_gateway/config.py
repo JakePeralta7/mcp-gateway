@@ -209,6 +209,15 @@ class Settings(BaseSettings):
     # (see operations/database.md). The password is a write-only secret.
     clickhouse_user: str = ""
     clickhouse_password: str = ""
+    # Per-role ClickHouse credentials (T28a). Each specific pair wins for
+    # its role; an unset pair falls back to the legacy pair above (see
+    # ``resolve_clickhouse_credentials``). Passwords are write-only secrets.
+    clickhouse_bootstrap_user: str = ""
+    clickhouse_bootstrap_password: str = ""
+    clickhouse_writer_user: str = ""
+    clickhouse_writer_password: str = ""
+    clickhouse_reader_user: str = ""
+    clickhouse_reader_password: str = ""
     # Directory for the fail-open audit spool (JSONL file written when
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.
@@ -495,6 +504,31 @@ class Settings(BaseSettings):
                 "Enable session_cookie_secure in the Settings UI."
             )
         return self.session_cookie_secure
+
+    def clickhouse_credentials(self, role: str) -> tuple[str, str]:
+        """Resolved (user, password) for one ClickHouse role.
+
+        ``role`` is ``bootstrap``, ``writer`` or ``reader``. Resolution is
+        the registry's ``resolve_clickhouse_credentials``: a named specific
+        pair wins for its role, otherwise the legacy ``clickhouse_user`` /
+        ``clickhouse_password`` pair applies unchanged.
+        """
+        from mcp_gateway.config_registry import resolve_clickhouse_credentials
+
+        pairs = {
+            "bootstrap": (self.clickhouse_bootstrap_user, self.clickhouse_bootstrap_password),
+            "writer": (self.clickhouse_writer_user, self.clickhouse_writer_password),
+            "reader": (self.clickhouse_reader_user, self.clickhouse_reader_password),
+        }
+        if role not in pairs:
+            raise ValueError(f"unknown clickhouse role {role!r}")
+        specific_user, specific_password = pairs[role]
+        return resolve_clickhouse_credentials(
+            specific_user,
+            specific_password,
+            self.clickhouse_user,
+            self.clickhouse_password,
+        )
 
     # --- Validation -------------------------------------------------------
 

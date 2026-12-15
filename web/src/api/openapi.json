@@ -9924,7 +9924,7 @@
     },
     "/readyz": {
       "get": {
-        "description": "Unauthenticated readiness probe: DB ping + manager started.\n\nReturns 200 ``{\"status\":\"ready\",\"checks\":{...}}`` when every leg is\n``ok`` and 503 with ``{\"status\":\"not_ready\",\"reason\":...,\"checks\":{...}}``\notherwise (``database_unavailable`` takes precedence over\n``manager_not_started``, preserving the historical ``reason`` values).\nThe database ping is bounded at 2s; the handler never raises, so a load\nbalancer can drain this replica without killing the process (liveness\nstays green via /healthz).",
+        "description": "Unauthenticated readiness probe: DB ping + manager started + audit.\n\nReturns 200 ``{\"status\":\"ready\",\"checks\":{...}}`` when the database and\nmanager legs are ``ok`` and the audit leg is not ``unavailable``, and\n503 with ``{\"status\":\"not_ready\",\"reason\":...,\"checks\":{...}}``\notherwise (``database_unavailable`` takes precedence over\n``manager_not_started`` over ``audit_unavailable``, preserving the\nhistorical ``reason`` values). An ``audit`` leg of ``not_configured``\ndoes not fail readiness: ClickHouse audit is fail-open and optional at\nthe process level, so a deployment without a writer still serves.\nThe database ping is bounded at 2s and the audit leg is a synchronous\nstate read, so the handler never hangs or raises (cancellation still\npropagates), and a load balancer can drain this replica without\nkilling the process (liveness stays green via /healthz).",
         "operationId": "readyz_readyz_get",
         "responses": {
           "200": {

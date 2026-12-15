@@ -109,6 +109,12 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "clickhouse_database": "gateway",
     "clickhouse_user": "",
     "clickhouse_password": "",
+    "clickhouse_bootstrap_user": "",
+    "clickhouse_bootstrap_password": "",
+    "clickhouse_writer_user": "",
+    "clickhouse_writer_password": "",
+    "clickhouse_reader_user": "",
+    "clickhouse_reader_password": "",
     "audit_spool_dir": "/var/lib/mcp-gateway/spool",
     "audit_spool_max_mb": 0,
     "audit_retention_days": 90,
@@ -833,6 +839,54 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "ClickHouse password for audit logs (empty for a passwordless user).",
         secret=True,
     ),
+    "clickhouse_bootstrap_user": _spec(
+        "clickhouse_bootstrap_user",
+        "string",
+        "monitoring-audit",
+        "ClickHouse bootstrap user (CREATE DATABASE/TABLE + TTL ALTER at "
+        "schema ensure). Empty falls back to clickhouse_user.",
+    ),
+    "clickhouse_bootstrap_password": _spec(
+        "clickhouse_bootstrap_password",
+        "string",
+        "monitoring-audit",
+        "ClickHouse bootstrap password. Empty falls back to "
+        "clickhouse_password only when clickhouse_bootstrap_user is also "
+        "empty; a named bootstrap user never borrows the legacy password.",
+        secret=True,
+    ),
+    "clickhouse_writer_user": _spec(
+        "clickhouse_writer_user",
+        "string",
+        "monitoring-audit",
+        "ClickHouse writer user (audit INSERTs, spool replay, and the "
+        "dedupe SELECT on the write path). Empty falls back to "
+        "clickhouse_user.",
+    ),
+    "clickhouse_writer_password": _spec(
+        "clickhouse_writer_password",
+        "string",
+        "monitoring-audit",
+        "ClickHouse writer password. Empty falls back to "
+        "clickhouse_password only when clickhouse_writer_user is also "
+        "empty; a named writer user never borrows the legacy password.",
+        secret=True,
+    ),
+    "clickhouse_reader_user": _spec(
+        "clickhouse_reader_user",
+        "string",
+        "monitoring-audit",
+        "ClickHouse reader user (admin audit viewer queries). Empty falls back to clickhouse_user.",
+    ),
+    "clickhouse_reader_password": _spec(
+        "clickhouse_reader_password",
+        "string",
+        "monitoring-audit",
+        "ClickHouse reader password. Empty falls back to "
+        "clickhouse_password only when clickhouse_reader_user is also "
+        "empty; a named reader user never borrows the legacy password.",
+        secret=True,
+    ),
     "audit_spool_dir": _spec(
         "audit_spool_dir",
         "string",
@@ -967,6 +1021,33 @@ SECRET_KEYS: frozenset[str] = frozenset(k for k, s in CONFIG_SPECS.items() if s.
 
 def spec_for(key: str) -> ConfigSpec | None:
     return CONFIG_SPECS.get(key)
+
+
+ClickhouseRole = Literal["bootstrap", "writer", "reader"]
+
+CLICKHOUSE_ROLES: tuple[ClickhouseRole, ...] = ("bootstrap", "writer", "reader")
+
+
+def resolve_clickhouse_credentials(
+    specific_user: str,
+    specific_password: str,
+    legacy_user: str,
+    legacy_password: str,
+) -> tuple[str, str]:
+    """Resolve one ClickHouse role's (user, password) pair.
+
+    A named specific user wins as a pair: its password is the specific
+    password (possibly empty for a passwordless account) and the legacy
+    password is never borrowed for a different identity. With no specific
+    user, a specific password alone is a password rotation for the legacy
+    identity. With neither set, the legacy pair applies unchanged, so
+    single-credential deployments behave byte-identically.
+    """
+    if specific_user.strip():
+        return (specific_user.strip(), specific_password)
+    if specific_password:
+        return (legacy_user.strip(), specific_password)
+    return (legacy_user.strip(), legacy_password)
 
 
 def sections() -> list[str]:

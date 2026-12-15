@@ -165,49 +165,101 @@ Settings — seeding never overwrites a stored row.
 
 The ad-hoc query API is admin-only and every statement is wrapped in a 1000-row
 cap, but application guards are not a substitute for database grants. In
-production, avoid the `default` account. The gateway authenticates with one
-identity — `clickhouse_user` / `clickhouse_password` in Settings (empty user =
-the server default user, empty password = a passwordless account) — and that
-single identity currently serves schema bootstrap at startup, audit writes,
-spool-replay duplicate checks, and the admin audit viewer queries. Create the
-roles and grants below as a ClickHouse admin (replace the `<...-password>`
-placeholders; never commit real values):
+production, avoid the `default` account. The gateway authenticates with three
+separate identities in Settings, one per role:
+
+| Role | Settings pair | Used for | Required ClickHouse grants |
+| --- | --- | --- | --- |
+| Bootstrap | `clickhouse_bootstrap_user` / `clickhouse_bootstrap_password` | `CREATE DATABASE`, `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, TTL `ALTER`, `system.columns` drift check, `SHOW CREATE TABLE` at startup/recovery | `CREATE DATABASE ON *.*`; `CREATE TABLE ON <db>.*`; `ALTER, SELECT ON <db>.audit_logs`; `SELECT ON system.columns` |
+| Writer | `clickhouse_writer_user` / `clickhouse_writer_password` | Audit `INSERT`s, spool-replay inserts, and the dedupe `SELECT id ... WHERE id IN (...)` on the write path | `INSERT, SELECT ON <db>.audit_logs` (no DDL) |
+| Reader | `clickhouse_reader_user` / `clickhouse_reader_password` | Admin audit viewer and ad-hoc query API `SELECT`s | `SELECT ON <db>.audit_logs` only |
+
+`<db>` is the configured `clickhouse_database` (default `gateway`). No role
+needs `TRUNCATE` or `DROP`. The three clients are constructed separately, so
+a wrong-role credential cannot silently substitute: the reader identity has
+no `INSERT` grant to abuse, and the writer identity has no DDL grant. A
+reader failure degrades only the audit viewer (503 there); it does not stop
+writes. A bootstrap or writer failure degrades the writer to spooled
+(fail-open) and flips the readiness audit leg to `unavailable` (below).
+
+Resolution rule: a specific pair wins for its role; an unset pair falls back
+to the legacy `clickhouse_user` / `clickhouse_password` pair for that role,
+independently per role — so a deployment that sets only the legacy pair
+behaves exactly as before. A named specific user never borrows the legacy
+password: an empty specific password means a passwordless account for that
+user (set the password explicitly for a passworded user). Setting only a
+specific password rotates the legacy user's password. Passwords are
+write-only secrets (encrypted at rest, never returned by a read API). The
+pairs are restart-required: the writer (and its three clients) is built at
+startup, so restart the replicas after changing them — the CLI builds its
+own writer per invocation and picks new values up on its next run.
+
+Create the users and grants as a ClickHouse admin (replace the
+`<...-password>` placeholders and `<db>`; never commit real values):
 
 ```sql
--- One-time provisioning / DDL identity.
+-- Bootstrap identity: schema DDL only (no INSERT).
 CREATE USER IF NOT EXISTS gateway_bootstrap
   IDENTIFIED WITH sha256_password BY '<bootstrap-password>';
 GRANT CREATE DATABASE ON *.* TO gateway_bootstrap;
-GRANT CREATE, ALTER, INSERT, SELECT ON gateway.audit_logs TO gateway_bootstrap;
+GRANT CREATE TABLE ON <db>.* TO gateway_bootstrap;
+GRANT ALTER, SELECT ON <db>.audit_logs TO gateway_bootstrap;
 GRANT SELECT ON system.columns TO gateway_bootstrap;
 
--- Steady-state gateway identity: configure this pair in Settings
--- (clickhouse_user=gateway_writer, clickhouse_password=<writer-password>).
+-- Writer identity: inserts + dedupe reads (no DDL).
 CREATE USER IF NOT EXISTS gateway_writer
   IDENTIFIED WITH sha256_password BY '<writer-password>';
-GRANT CREATE DATABASE ON *.* TO gateway_writer;
-GRANT CREATE, ALTER, INSERT, SELECT ON gateway.audit_logs TO gateway_writer;
-GRANT SELECT ON system.columns TO gateway_writer;
+GRANT INSERT, SELECT ON <db>.audit_logs TO gateway_writer;
 
--- Read-only identity for direct/BI access to audit_logs.
+-- Reader identity: admin viewer + ad-hoc queries (read-only).
 CREATE USER IF NOT EXISTS gateway_reader
   IDENTIFIED WITH sha256_password BY '<reader-password>';
-GRANT SELECT ON gateway.audit_logs TO gateway_reader;
+GRANT SELECT ON <db>.audit_logs TO gateway_reader;
 ```
 
-Why the steady-state identity also carries DDL today: every replica, at
-startup and on relay recovery, runs `CREATE DATABASE IF NOT EXISTS`,
-`CREATE TABLE IF NOT EXISTS`, a `system.columns` lookup, and idempotent
-`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` — and replays spooled rows with a
-`SELECT ... WHERE id = ...` duplicate check before inserting. Until that
-schema bootstrap moves to an explicit migration step, the configured identity
-needs those grants or the writer stays degraded and spools to disk forever
-(fail-open, but no rows reach ClickHouse). No role above needs `TRUNCATE` or
-`DROP`. The gateway viewer shares the configured writer identity rather than
-`gateway_reader`; giving the viewer its own credential is future work, so on
-the gateway side the audit-query SQL guard (single read-only SELECT over the
-unqualified `audit_logs` table, dollar-quoted heredocs rejected) remains the
-boundary for ad-hoc queries.
+Migration from a single-user deployment:
+
+1. Create the three users and grants above as a ClickHouse admin. Leave the
+   legacy identity and its grants in place.
+2. In **Settings → Monitoring & audit**, set all three specific pairs
+   (`clickhouse_bootstrap_*`, `clickhouse_writer_*`, `clickhouse_reader_*`),
+   then restart the gateway replicas (rolling restart is fine).
+3. Verify: `GET /readyz` reports `"audit": "ok"`; perform an audited action
+   and confirm the row appears in the audit viewer (reader path) and that
+   the spool drains (writer path). Watch the log for
+   `clickhouse_audit_table_ready` without a following
+   `clickhouse_audit_degraded`.
+4. Optional cleanup, after a rollback window: clear the legacy
+   `clickhouse_user` / `clickhouse_password` pair (unused once all three
+   specific pairs are set) and restart, then revoke/drop the old ClickHouse
+   user as a ClickHouse admin. To roll back instead, clear the specific
+   pairs, restore the legacy pair, and restart — no ClickHouse-side change
+   is needed while the legacy grants remain.
+
+#### Audit readiness leg
+
+`GET /readyz` carries an `audit` leg alongside `database` and `manager`
+(`/healthz` is untouched liveness and never reads this state):
+
+| `checks.audit` | Meaning | Effect on readiness |
+| --- | --- | --- |
+| `ok` | Writer client exists, schema ready, no blocking drift, circuit breaker closed | Contributes to 200 |
+| `unavailable` | Writer degraded/spooling (no client, schema not ready, blocking drift, breaker open, or writer closing), or the state probe failed | 503 with `reason: "audit_unavailable"` (database/manager reasons take precedence) |
+| `not_configured` | No audit writer is installed in this process | Does **not** fail readiness (200 when database and manager are `ok`) |
+
+The leg is a synchronous state read — no ClickHouse query per probe — so it
+is bounded by construction and never raises. Note it reflects *writer*
+health: a reader-only credential failure leaves it `ok` while the audit
+viewer returns 503.
+
+Every replica, at startup and on relay recovery, runs `CREATE DATABASE IF NOT
+EXISTS`, `CREATE TABLE IF NOT EXISTS`, a `system.columns` lookup, and
+idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` — all as the bootstrap
+identity — and replays spooled rows with a dedupe `SELECT` before inserting,
+as the writer identity. The ad-hoc query guard still applies on top of the
+reader grants (single read-only SELECT over the unqualified `audit_logs`
+table, dollar-quoted heredocs rejected); the grants are the second boundary,
+not a replacement for the guard.
 
 For a fresh Compose volume you can also set the `default` user's password via
 the host environment (`CLICKHOUSE_PASSWORD=... docker compose up -d`), which

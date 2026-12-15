@@ -73,7 +73,7 @@ def test_url_without_credentials_never_leaks_password() -> None:
     assert "s3cret" not in redacted
 
 
-def test_writer_threads_credentials_into_both_clients(
+def test_writer_threads_credentials_into_role_clients(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
@@ -99,13 +99,18 @@ def test_writer_threads_credentials_into_both_clients(
     )
     asyncio.run(writer._create_client())
 
-    # Bootstrap (unbound) and bound clients both carry the identity; the
-    # bound one additionally selects the configured database.
-    assert len(calls) == 2
+    # T28a: the legacy pair now threads into three clients — the unbound
+    # bootstrap client (CREATE DATABASE), the bound bootstrap client
+    # (schema DDL), and the bound writer client (inserts/dedupe). With no
+    # per-role pairs set, every role resolves to the legacy pair. The
+    # reader client is created lazily on first admin query, not here.
+    assert len(calls) == 3
     for call in calls:
         assert call["username"] == "gateway_writer"
         assert call["password"] == "s3cret"
+    assert "database" not in calls[0]
     assert calls[1]["database"] == "gateway"
+    assert calls[2]["database"] == "gateway"
 
 
 @pytest.mark.parametrize(

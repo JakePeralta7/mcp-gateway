@@ -69,7 +69,7 @@ def test_readyz_is_public_and_ready_when_db_and_manager_up(client: TestClient) -
     assert resp.status_code == 200
     assert resp.json() == {
         "status": "ready",
-        "checks": {"database": "ok", "manager": "ok"},
+        "checks": {"database": "ok", "manager": "ok", "audit": "ok"},
     }
     assert resp.headers["cache-control"] == "no-store"
 
@@ -81,7 +81,7 @@ def test_readyz_503_when_manager_not_started(client: TestClient, app, monkeypatc
     assert resp.json() == {
         "status": "not_ready",
         "reason": "manager_not_started",
-        "checks": {"database": "ok", "manager": "unavailable"},
+        "checks": {"database": "ok", "manager": "unavailable", "audit": "ok"},
     }
     assert resp.headers["cache-control"] == "no-store"
     # Liveness is unaffected: /healthz stays 200 so the process is not restarted.

@@ -151,8 +151,14 @@ default to 30 seconds.)
 | --- | --- | --- |
 | `clickhouse_url` | `http://clickhouse:8123` | ClickHouse HTTP endpoint for audit logs |
 | `clickhouse_database` | `gateway` | ClickHouse database for audit logs (plain identifier only) |
-| `clickhouse_user` | `""` | ClickHouse user for audit logs; empty uses the server default user |
-| `clickhouse_password` | `""` (secret) | ClickHouse password for audit logs; empty for a passwordless user |
+| `clickhouse_user` | `""` | Legacy ClickHouse user for audit logs, used by any role without a specific pair; empty uses the server default user |
+| `clickhouse_password` | `""` (secret) | Legacy ClickHouse password for audit logs; empty for a passwordless user |
+| `clickhouse_bootstrap_user` | `""` | ClickHouse bootstrap user (schema DDL at startup/recovery); empty falls back to `clickhouse_user` |
+| `clickhouse_bootstrap_password` | `""` (secret) | ClickHouse bootstrap password; empty falls back to `clickhouse_password` only when the bootstrap user is also empty |
+| `clickhouse_writer_user` | `""` | ClickHouse writer user (audit inserts, spool replay, dedupe reads); empty falls back to `clickhouse_user` |
+| `clickhouse_writer_password` | `""` (secret) | ClickHouse writer password; empty falls back to `clickhouse_password` only when the writer user is also empty |
+| `clickhouse_reader_user` | `""` | ClickHouse reader user (admin audit viewer queries); empty falls back to `clickhouse_user` |
+| `clickhouse_reader_password` | `""` (secret) | ClickHouse reader password; empty falls back to `clickhouse_password` only when the reader user is also empty |
 | `audit_retention_days` | `90` | Retain ClickHouse audit rows this many days (default 90; 0 = forever, a deliberate opt-out). When > 0, a table TTL (`ts + INTERVAL n DAY`) is applied at schema ensure on startup; returning to 0 does **not** remove an existing TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually |
 | `audit_arguments_mode` | `full` | `full` stores complete tool-call argument values in audit rows (the D7 default; values may include secrets/PII, now bounded by the 90-day `audit_retention_days` default); `keys_hash` stores only argument keys plus their hash (applies to ClickHouse rows and the spool); approvals keep their arguments while pending/decided regardless |
 | `environment` | `development` | `deployment.environment` resource attribute |

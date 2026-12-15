@@ -65,6 +65,7 @@ from clickhouse_connect.driver.asyncclient import AsyncClient
 
 from mcp_gateway.audit.schema import cap_details, normalize_event
 from mcp_gateway.audit.spool import SpoolRelay, canonical_uuid
+from mcp_gateway.config_registry import resolve_clickhouse_credentials
 from mcp_gateway.metrics import (
     record_audit_breaker_spooled,
     record_audit_write,
@@ -288,15 +289,42 @@ class ClickHouseAuditWriter:
         retention_days: int = 90,
         arguments_mode: str = "full",
         spool_max_bytes: int = 0,
+        bootstrap_user: str = "",
+        bootstrap_password: str = "",
+        writer_user: str = "",
+        writer_password: str = "",
+        reader_user: str = "",
+        reader_password: str = "",
     ) -> None:
         self._url = url
         self._database = database
-        self._user = user
-        self._password = password
+        # Per-role credentials (T28a): each specific pair wins for its role,
+        # an unset pair falls back to the legacy user/password pair, so a
+        # single-credential deployment resolves every role to that pair.
+        # ``user``/``password`` stay the legacy pair for existing callers.
+        self._bootstrap_user, self._bootstrap_password = resolve_clickhouse_credentials(
+            bootstrap_user, bootstrap_password, user, password
+        )
+        self._writer_user, self._writer_password = resolve_clickhouse_credentials(
+            writer_user, writer_password, user, password
+        )
+        self._reader_user, self._reader_password = resolve_clickhouse_credentials(
+            reader_user, reader_password, user, password
+        )
+        # Back-compat aliases: the primary (writer) identity.
+        self._user = self._writer_user
+        self._password = self._writer_password
         self._retention_days = int(retention_days)
         self._arguments_mode = arguments_mode
         self._spool = SpoolRelay(spool_path, max_bytes=spool_max_bytes)
+        # Writer client (INSERTs + dedupe SELECTs), bootstrap client
+        # (schema DDL at ensure/recovery), and a lazily created reader
+        # client (admin queries). ``_client`` is the writer client and
+        # stays the test-injection seam for writers built without
+        # ``_create_client`` (see ``_schema_client``).
         self._client: AsyncClient | None = None
+        self._bootstrap_client: AsyncClient | None = None
+        self._reader_client: AsyncClient | None = None
         self._schema_ready = False
         self._relay_task: asyncio.Task[None] | None = None
         # Schema drift detected at the last ensure (issue strings, see
@@ -348,17 +376,33 @@ class ClickHouseAuditWriter:
         if not self._schema_ready:
             await self._ensure_schema()
 
+    def _connect_kwargs(self, user: str, password: str) -> dict[str, Any]:
+        """``get_async_client`` kwargs for one role's credentials."""
+        return {
+            "connect_timeout": _HTTP_TIMEOUT_SECONDS,
+            "send_receive_timeout": _HTTP_TIMEOUT_SECONDS,
+            **_parse_url(self._url, user=user, password=password),
+        }
+
+    def _schema_client(self) -> AsyncClient | None:
+        """Client for schema DDL: the bootstrap client when one was created.
+
+        Falls back to the writer client so test-injected writers (which set
+        ``_client`` directly and never call ``_create_client``) keep working;
+        the real ``_create_client`` path always sets the bootstrap client.
+        """
+        return self._bootstrap_client if self._bootstrap_client is not None else self._client
+
     async def _create_client(self) -> None:
         # The database must exist before a client can bind to it, so a fresh
         # ClickHouse is bootstrapped with an unbound client first (this also
-        # lets a wiped server self-heal on the next relay tick).
-        connect_kwargs: dict[str, Any] = {
-            "connect_timeout": _HTTP_TIMEOUT_SECONDS,
-            "send_receive_timeout": _HTTP_TIMEOUT_SECONDS,
-            **_parse_url(self._url, user=self._user, password=self._password),
-        }
+        # lets a wiped server self-heal on the next relay tick). CREATE
+        # DATABASE and all later schema DDL run as the bootstrap identity;
+        # the steady-state writer client below only inserts and dedupes.
+        bootstrap_kwargs = self._connect_kwargs(self._bootstrap_user, self._bootstrap_password)
+        writer_kwargs = self._connect_kwargs(self._writer_user, self._writer_password)
         bootstrap = await asyncio.wait_for(
-            clickhouse_connect.get_async_client(**connect_kwargs),
+            clickhouse_connect.get_async_client(**bootstrap_kwargs),
             timeout=_OP_TIMEOUT_SECONDS,
         )
         try:
@@ -368,10 +412,61 @@ class ClickHouseAuditWriter:
             )
         finally:
             await self._close_client(bootstrap)
-        self._client = await asyncio.wait_for(
-            clickhouse_connect.get_async_client(database=self._database, **connect_kwargs),
+        bootstrap_client: AsyncClient | None = None
+        try:
+            bootstrap_client = await asyncio.wait_for(
+                clickhouse_connect.get_async_client(database=self._database, **bootstrap_kwargs),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+            self._bootstrap_client = bootstrap_client
+            self._client = await asyncio.wait_for(
+                clickhouse_connect.get_async_client(database=self._database, **writer_kwargs),
+                timeout=_OP_TIMEOUT_SECONDS,
+            )
+        except BaseException:
+            # Never leak a half-built pair: close whatever was created and
+            # leave both slots empty so the next relay tick retries cleanly.
+            # Cancellation propagates after cleanup, exactly as a failure.
+            if bootstrap_client is not None:
+                await self._close_client(bootstrap_client)
+            self._bootstrap_client = None
+            self._client = None
+            raise
+
+    async def _get_reader_client(self) -> AsyncClient:
+        """Return the reader client, creating it on first use.
+
+        Lazy so wrong reader credentials degrade only admin reads (503),
+        never writer init. Creation is bounded like every other operation;
+        concurrent first-use races keep the first client and close the loser.
+        """
+        if self._reader_client is not None:
+            return self._reader_client
+        reader_kwargs = self._connect_kwargs(self._reader_user, self._reader_password)
+        client = await asyncio.wait_for(
+            clickhouse_connect.get_async_client(database=self._database, **reader_kwargs),
             timeout=_OP_TIMEOUT_SECONDS,
         )
+        if self._reader_client is None:
+            self._reader_client = client
+            return client
+        await self._close_client(client)
+        return self._reader_client
+
+    def audit_readiness(self) -> str:
+        """Readiness state for the /readyz audit leg; never touches ClickHouse.
+
+        ``ok`` only when a writer client exists, the schema is ready, no
+        blocking schema drift is recorded, the circuit breaker is closed,
+        and the writer is not closing. Anything else is ``unavailable``
+        (degraded/spooling). ``not_configured`` is the health layer's
+        verdict when no writer is installed at all.
+        """
+        if self._closed or self._client is None or not self._schema_ready:
+            return "unavailable"
+        if self._drift_blocking or self._breaker_open():
+            return "unavailable"
+        return "ok"
 
     async def _ensure_schema(self) -> list[str]:
         """Create the audit_logs table; flips ``_schema_ready`` on success.
@@ -384,12 +479,13 @@ class ClickHouseAuditWriter:
         """
         if self._schema_ready:
             return list(self.schema_drift)
-        if self._client is None:
+        client = self._schema_client()
+        if client is None:
             raise RuntimeError("ClickHouse client not initialised")
         self.schema_drift = []
         self._drift_blocking = False
         try:
-            await asyncio.wait_for(self._client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
+            await asyncio.wait_for(client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
             issues = await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
             self.schema_drift = issues
             self._drift_blocking = any(issue.startswith("type_mismatch:") for issue in issues)
@@ -411,7 +507,7 @@ class ClickHouseAuditWriter:
                 )
             ttl_ddl = _ttl_ddl(self._retention_days)
             if ttl_ddl is not None:
-                await asyncio.wait_for(self._client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS)
+                await asyncio.wait_for(client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS)
                 logger.info(
                     "clickhouse_audit_ttl_applied",
                     extra={"retention_days": self._retention_days},
@@ -450,11 +546,12 @@ class ClickHouseAuditWriter:
 
     async def _table_has_ttl(self) -> bool:
         """Best-effort: True when SHOW CREATE TABLE contains a TTL clause."""
-        if self._client is None:
+        client = self._schema_client()
+        if client is None:
             return False
         try:
             result = await asyncio.wait_for(
-                self._client.query(f"SHOW CREATE TABLE {_TABLE}"),
+                client.query(f"SHOW CREATE TABLE {_TABLE}"),
                 timeout=_OP_TIMEOUT_SECONDS,
             )
         except Exception:
@@ -488,10 +585,27 @@ class ClickHouseAuditWriter:
             logger.debug("clickhouse_audit_client_close_failed", exc_info=True)
 
     async def _invalidate_client(self) -> None:
-        """Discard a client bound to a missing database so it can be recreated."""
-        client, self._client = self._client, None
+        """Discard every client bound to a missing database for recreation.
+
+        Writer, bootstrap and reader clients are all bound to the same
+        database, so a missing-database error invalidates all three; the
+        next relay tick recreates writer+bootstrap, and the reader client
+        is recreated lazily on its next query.
+        """
+        clients = [
+            client
+            for client in (self._client, self._bootstrap_client, self._reader_client)
+            if client is not None
+        ]
+        self._client = None
+        self._bootstrap_client = None
+        self._reader_client = None
         self._schema_ready = False
-        await self._close_client(client)
+        # Dedupe aliased clients (test injection may share one object).
+        await asyncio.gather(
+            *(self._close_client(client) for client in {id(c): c for c in clients}.values()),
+            return_exceptions=True,
+        )
 
     async def _ensure_columns(self) -> list[str]:
         """Reconcile audit_logs columns against ``_COLUMN_DDL``; return drift.
@@ -504,9 +618,10 @@ class ClickHouseAuditWriter:
         but not in the expected schema are ``extra_column:<name>`` (harmless:
         inserts name their columns explicitly).
         """
-        if self._client is None:
+        client = self._schema_client()
+        if client is None:
             raise RuntimeError("ClickHouse client not initialised")
-        result = await self._client.query(
+        result = await client.query(
             "SELECT name, type FROM system.columns "
             "WHERE database = {db:String} AND table = 'audit_logs'",
             parameters={"db": self._database},
@@ -515,7 +630,7 @@ class ClickHouseAuditWriter:
         issues: list[str] = []
         for name, ddl in _COLUMN_DDL.items():
             if name not in existing:
-                await self._client.command(
+                await client.command(
                     f"ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS {name} {ddl}"
                 )
                 logger.info("clickhouse_audit_column_added", extra={"column": name})
@@ -567,8 +682,18 @@ class ClickHouseAuditWriter:
         self._closed = True
         self._schema_ready = False
         await self._flush_pending()
-        client, self._client = self._client, None
-        await self._close_client(client)
+        clients = [
+            client
+            for client in (self._client, self._bootstrap_client, self._reader_client)
+            if client is not None
+        ]
+        self._client = None
+        self._bootstrap_client = None
+        self._reader_client = None
+        await asyncio.gather(
+            *(self._close_client(client) for client in {id(c): c for c in clients}.values()),
+            return_exceptions=True,
+        )
         # Release the spool's cross-process flock last, after any remainder
         # has been spooled by _flush_pending above.
         spool_close = getattr(self._spool, "close", None)
@@ -692,6 +817,8 @@ class ClickHouseAuditWriter:
 
     async def _existing_ids(self, row_ids: list[str]) -> set[str]:
         """Return the subset of *row_ids* already present in ClickHouse.
+
+        Runs on the writer client (writer role needs SELECT for dedupe).
 
         One ``SELECT id ... WHERE id IN (...)`` per chunk of 500 ids, instead
         of a per-row ``SELECT count()`` full scan (audit_logs is a plain
@@ -1155,12 +1282,18 @@ class ClickHouseAuditWriter:
             await self._invalidate_client()
 
     async def query(self, sql: str, params: dict | None = None) -> list[dict]:
-        """Execute a SELECT and return rows as a list of dicts."""
+        """Execute a SELECT as the reader identity; rows as a list of dicts.
+
+        Readiness still gates on the writer/schema state exactly as before
+        (a degraded writer 503s the viewer), but the SELECT itself runs on
+        the separate reader client, so reader credentials can never write.
+        """
         if self._client is None or not self._schema_ready:
             raise AuditStoreUnavailable("audit store unavailable")
         try:
+            client = await self._get_reader_client()
             result = await asyncio.wait_for(
-                self._client.query(sql, parameters=params or {}),
+                client.query(sql, parameters=params or {}),
                 timeout=_OP_TIMEOUT_SECONDS,
             )
         except Exception as exc:

@@ -80,7 +80,12 @@ class _ExplodingManager:
         raise RuntimeError("manager probe exploded")
 
 
-def _build_client(tmp_path, monkeypatch, *, engine, manager):
+class _ExplodingAuditWriter:
+    def audit_readiness(self) -> str:
+        raise RuntimeError("audit probe exploded")
+
+
+def _build_client(tmp_path, monkeypatch, *, engine, manager, audit_writer=None):
     from mcp_gateway import frontend
     from mcp_gateway.api import health as health_module
 
@@ -98,6 +103,9 @@ def _build_client(tmp_path, monkeypatch, *, engine, manager):
     app.include_router(health_module.router)
     app.include_router(frontend.router)
     app.state.manager = manager
+    # Present-but-None exercises the not_configured audit leg
+    # deterministically, independent of the clickhouse writer singleton.
+    app.state.audit_writer = audit_writer
     return TestClient(app), health_module
 
 
@@ -128,7 +136,7 @@ def test_readyz_ready_shape_and_no_store(tmp_path, monkeypatch) -> None:
     assert resp.status_code == 200
     assert resp.json() == {
         "status": "ready",
-        "checks": {"database": "ok", "manager": "ok"},
+        "checks": {"database": "ok", "manager": "ok", "audit": "not_configured"},
     }
     assert resp.headers["cache-control"] == "no-store"
     # The catch-all must not shadow the canonical probe with SPA HTML.
@@ -147,7 +155,7 @@ def test_readyz_database_failure_populates_checks(tmp_path, monkeypatch) -> None
     assert resp.json() == {
         "status": "not_ready",
         "reason": "database_unavailable",
-        "checks": {"database": "unavailable", "manager": "ok"},
+        "checks": {"database": "unavailable", "manager": "ok", "audit": "not_configured"},
     }
     assert resp.headers["cache-control"] == "no-store"
 
@@ -164,7 +172,7 @@ def test_readyz_engine_not_configured(tmp_path, monkeypatch) -> None:
     assert resp.json() == {
         "status": "not_ready",
         "reason": "database_unavailable",
-        "checks": {"database": "not_configured", "manager": "ok"},
+        "checks": {"database": "not_configured", "manager": "ok", "audit": "not_configured"},
     }
 
 
@@ -180,7 +188,7 @@ def test_readyz_manager_not_started(tmp_path, monkeypatch) -> None:
     assert resp.json() == {
         "status": "not_ready",
         "reason": "manager_not_started",
-        "checks": {"database": "ok", "manager": "unavailable"},
+        "checks": {"database": "ok", "manager": "unavailable", "audit": "not_configured"},
     }
 
 
@@ -193,7 +201,11 @@ def test_readyz_manager_missing_is_not_configured(tmp_path, monkeypatch) -> None
     )
     resp = client.get("/readyz")
     assert resp.status_code == 503
-    assert resp.json()["checks"] == {"database": "ok", "manager": "not_configured"}
+    assert resp.json()["checks"] == {
+        "database": "ok",
+        "manager": "not_configured",
+        "audit": "not_configured",
+    }
     assert resp.json()["reason"] == "manager_not_started"
 
 
@@ -211,7 +223,7 @@ def test_readyz_never_raises_when_deps_explode(tmp_path, monkeypatch) -> None:
     assert resp.json() == {
         "status": "not_ready",
         "reason": "database_unavailable",
-        "checks": {"database": "unavailable", "manager": "unavailable"},
+        "checks": {"database": "unavailable", "manager": "unavailable", "audit": "not_configured"},
     }
 
 
@@ -232,6 +244,90 @@ def test_readyz_database_ping_bounded_at_two_seconds(tmp_path, monkeypatch) -> N
     assert resp.status_code == 503
     assert resp.json()["checks"]["database"] == "unavailable"
     assert elapsed < 2.0
+
+
+def test_readyz_audit_ok_when_writer_healthy(tmp_path, monkeypatch) -> None:
+    # The fake carries only audit_readiness (no query/ping surface): a
+    # healthy verdict comes from writer state, never a live CH probe.
+    client, _health = _build_client(
+        tmp_path,
+        monkeypatch,
+        engine=_FakeEngine("ok"),
+        manager=SimpleNamespace(started=True),
+        audit_writer=SimpleNamespace(audit_readiness=lambda: "ok"),
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "ready",
+        "checks": {"database": "ok", "manager": "ok", "audit": "ok"},
+    }
+
+
+def test_readyz_audit_unavailable_fails_readiness(tmp_path, monkeypatch) -> None:
+    client, _health = _build_client(
+        tmp_path,
+        monkeypatch,
+        engine=_FakeEngine("ok"),
+        manager=SimpleNamespace(started=True),
+        audit_writer=SimpleNamespace(audit_readiness=lambda: "unavailable"),
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "status": "not_ready",
+        "reason": "audit_unavailable",
+        "checks": {"database": "ok", "manager": "ok", "audit": "unavailable"},
+    }
+    assert resp.headers["cache-control"] == "no-store"
+    # Liveness stays green: readiness failure must not restart-loop.
+    assert client.get("/healthz").status_code == 200
+
+
+def test_readyz_audit_not_configured_does_not_fail(tmp_path, monkeypatch) -> None:
+    client, _health = _build_client(
+        tmp_path,
+        monkeypatch,
+        engine=_FakeEngine("ok"),
+        manager=SimpleNamespace(started=True),
+        audit_writer=None,
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["checks"]["audit"] == "not_configured"
+    assert resp.json()["status"] == "ready"
+
+
+def test_readyz_audit_writer_explodes_never_raises(tmp_path, monkeypatch) -> None:
+    client, _health = _build_client(
+        tmp_path,
+        monkeypatch,
+        engine=_FakeEngine("ok"),
+        manager=SimpleNamespace(started=True),
+        audit_writer=_ExplodingAuditWriter(),
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "audit_unavailable"
+    assert resp.json()["checks"]["audit"] == "unavailable"
+
+
+def test_readyz_reason_precedence_database_over_audit(tmp_path, monkeypatch) -> None:
+    client, _health = _build_client(
+        tmp_path,
+        monkeypatch,
+        engine=_FakeEngine("fail"),
+        manager=SimpleNamespace(started=True),
+        audit_writer=SimpleNamespace(audit_readiness=lambda: "unavailable"),
+    )
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "database_unavailable"
+    assert resp.json()["checks"] == {
+        "database": "unavailable",
+        "manager": "ok",
+        "audit": "unavailable",
+    }
 
 
 @pytest.mark.parametrize("path", ["/api/unknown", "/api/v1/readyz", "/api/nope/deeper", "/api"])

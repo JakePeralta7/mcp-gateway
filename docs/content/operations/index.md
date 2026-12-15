@@ -193,8 +193,11 @@ landing on the owner:
   request succeeds unchanged. `initialize`/`tools/list` on a non-owner whose
   workspace it does not own at all are rejected the same way.
 - Gate balancer membership on `GET /readyz` (200 only when the database
-  answers and the MCP manager has started), not `/healthz`, which is
-  liveness-only and stays 200 while a replica is not yet able to serve.
+  answers, the MCP manager has started, and the ClickHouse audit writer is
+  not degraded — an `audit` leg of `not_configured` does not fail
+  readiness; see the readiness table in [Database](database.md)), not
+  `/healthz`, which is liveness-only and stays 200 while a replica is not
+  yet able to serve.
 
 ## Documentation
 
