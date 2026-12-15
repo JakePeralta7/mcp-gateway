@@ -63,6 +63,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "mcp_env_dir": "/var/lib/mcp-gateway/env",
     "mcp_gateway_network": "mcp-gateway-net",
     "mcp_egress_network": "mcp-egress-net",
+    "mcp_proxied_network": "mcp-proxied-egress-net",
     "ca_bundle_volume": "",
     "ca_bundle_path": "",
     "mcp_http_connect_timeout_seconds": 60.0,
@@ -273,6 +274,7 @@ UI_HIDDEN_KEYS: frozenset[str] = frozenset(
         "mcp_env_dir",
         "mcp_gateway_network",
         "mcp_egress_network",
+        "mcp_proxied_network",
         "port",
         "rbac_cache_ttl",
         "setup_completed",
@@ -574,6 +576,13 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "mcp-servers",
         "Docker network for egress-tier MCPs with outbound egress only "
         "(no gateway-app attachment; T24a).",
+    ),
+    "mcp_proxied_network": _spec(
+        "mcp_proxied_network",
+        "string",
+        "mcp-servers",
+        "Internal Docker network for proxied-egress MCPs; outbound only via "
+        "the egress-proxy allowlist service (no gateway-app attachment; T24b).",
     ),
     "ca_bundle_volume": _spec(
         "ca_bundle_volume",

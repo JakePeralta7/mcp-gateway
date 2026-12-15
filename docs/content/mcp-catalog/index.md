@@ -28,14 +28,18 @@ reconcile; no app restart is required.
 - `network` selects exactly one tier (see
   [Security → Network tiers](../security/index.md)): unset
   (stdio) or `none` launches with `--network none`; `egress` (or the
-  configured `mcp_egress_network` name) joins the isolated egress network
-  the app is not attached to; the configured gateway network
-  (`mcp_gateway_network`) joins the gateway tier shared with the app. For
-  `stdio` entries unset/`none` means no network — use `egress` for
-  outbound-only MCPs. For `http` entries an unset network joins the gateway
-  tier and `egress` is rejected (the app must reach the container).
-  `host`, `bridge`, `default`, infrastructure networks, and arbitrary
-  names are rejected. All pre-T24a literals resolve exactly as before.
+  configured `mcp_egress_network` name) joins the open egress network
+  (NAT, app not attached); `proxied` (or the configured
+  `mcp_proxied_network` name) joins the internal proxied network (no NAT;
+  outbound only through the `egress-proxy` allowlist); the configured
+  gateway network (`mcp_gateway_network`) joins the gateway tier shared
+  with the app. For `stdio` entries unset/`none` means no network — use
+  `proxied` for allowlistable HTTPS upstreams, `egress` for other
+  outbound-only MCPs. For `http` entries an unset network joins the
+  gateway tier and both egress tiers are rejected (the app must reach
+  the container). `host`, `bridge`, `default`, infrastructure networks,
+  and arbitrary names are rejected. All pre-T24b literals resolve exactly
+  as before (including T24a's open `egress`).
 - Env var names must be unique and non-blank. `${VAR}` references in env
   values resolve only against the MCP's own env vars — never the gateway
   process environment.
@@ -59,7 +63,7 @@ reconcile; no app restart is required.
 | `container_port` | Required for `http` |
 | `path` | HTTP path of the MCP endpoint |
 | `publish` | Publish the port to the host (stdio-host gateways) |
-| `network` | Tier: unset/`none` (no network), `egress`, or the configured gateway network name only |
+| `network` | Tier: unset/`none` (no network), `egress` (open), `proxied` (internal, allowlisted), or the configured gateway network name only |
 | `headers` | HTTP headers, with `${ENV_VAR}` interpolation |
 
 The admin API also returns `source` (`builtin` or `custom`), `seed_hash`,
@@ -95,7 +99,7 @@ transport: stdio
 # container_port: 8080  # required if transport: http
 # path: /mcp
 # publish: false
-# network: none  # tiers: none (default stdio) | egress | gateway network name
+# network: none  # tiers: none (default stdio) | egress | proxied | gateway network name
 headers:
   X-Custom-Header: "value"
 ```
@@ -126,10 +130,13 @@ lists available MCPs.
 1. `POST /api/admin/mcp-catalog` with a unique key, name, description, image,
    and command.
 2. Declare every env var, marking credentials as `secret` with no `default`.
-3. Set `network` to the entry's tier: `egress` for stdio MCPs that only
-   dial out (internet or operator LAN/host upstream), unset/`none` for
-   local-only stdio, and the gateway network name only when the app must
-   reach the container (http) or the need is unknown.
+3. Set `network` to the entry's tier: `proxied` for stdio MCPs with fixed
+   enumerable HTTPS upstreams and a proxy-honoring client (add the hosts
+   to `docker/egress-proxy/squid.conf` first), `egress` for other stdio
+   MCPs that only dial out (arbitrary fetch, operator LAN/host upstream,
+   or not proven proxy-aware — state why in the YAML comment),
+   unset/`none` for local-only stdio, and the gateway network name only
+   when the app must reach the container (http) or the need is unknown.
 4. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
 5. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
 

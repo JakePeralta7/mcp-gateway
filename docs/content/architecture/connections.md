@@ -63,11 +63,17 @@ servers.
 - The container launches with `--network none` by default, so it cannot reach
   the host, other containers, or the internet. A catalog entry that needs
   outbound access (a web fetch/search server, or one dialling an
-  operator-configured LAN/internet endpoint) opts into exactly one tier
-  (T24a): `network: egress` joins the isolated egress network the app is
-  not attached to (outbound only, no app peering), while naming
-  `<mcp_gateway_network>` joins the gateway tier shared with the app
-  (app-reachable or unknown-need entries; the backward-compatible default).
+  operator-configured LAN/internet endpoint) opts into exactly one tier:
+  `network: egress` joins the open egress network the app is not attached
+  to (T24a NAT, outbound only, no app peering); `network: proxied` joins
+  the internal proxied network (T24b, no NAT) whose only outbound path is
+  the allowlisting `egress-proxy` service, with `HTTP_PROXY`/`HTTPS_PROXY`
+  injected into the container env at launch (operator-set proxy vars are
+  overridden with a warning); naming `<mcp_gateway_network>` joins the
+  gateway tier shared with the app (app-reachable or unknown-need entries;
+  the backward-compatible default). Tier networks are created on demand
+  (`ensure_network`); the proxied network is created `--internal` so the
+  runtime-created form matches the compose declaration.
   `disable_network: true` remains an explicit opt-out. Legacy launch
   snapshots naming `bridge`/`host` are clamped to `none` at launch and
   can never widen into a different tier.
@@ -89,8 +95,8 @@ client. Declared in the catalog with `transport: http` and `container_port`.
 
 HTTP entries join the gateway tier (`mcp_gateway_network`, default
 `mcp-gateway-net`). The gateway and HTTP MCPs share that network so they
-can resolve each other by container name; http entries cannot use the
-egress tier because the app is not attached to it.
+can resolve each other by container name; http entries cannot use
+either egress tier because the app is not attached to them.
 
 ### Environment delivery (`mcp_env_delivery`)
 

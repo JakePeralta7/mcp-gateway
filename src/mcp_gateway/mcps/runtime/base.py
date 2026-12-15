@@ -34,6 +34,28 @@ EGRESS_NETWORK_TIER = "egress"
 #: declared in the shipped ``compose.yaml``.
 DEFAULT_EGRESS_NETWORK = "mcp-egress-net"
 
+#: Catalog tier keyword for the proxied egress tier (T24b). An entry declaring
+#: ``network: proxied`` joins an internal network with no NAT route; its only
+#: outbound path is the allowlisting Squid forward proxy (``egress-proxy``
+#: service, CONNECT tunneling to allowlisted destinations on port 443 only).
+#: The ``egress`` keyword above keeps its T24a meaning (open NAT bridge), so
+#: every T24a literal and persisted snapshot resolves exactly as before.
+PROXIED_NETWORK_TIER = "proxied"
+
+#: Default proxied-tier network name, matching the ``mcp-proxied-egress-net``
+#: network declared in the shipped ``compose.yaml`` (internal: true).
+DEFAULT_PROXIED_NETWORK = "mcp-proxied-egress-net"
+
+#: Compose service name of the egress forward proxy. Proxied-tier containers
+#: reach it by this DNS name on the proxied network (see ``EGRESS_PROXY_URL``).
+EGRESS_PROXY_SERVICE = "egress-proxy"
+
+#: Port the egress forward proxy listens on (Squid http_port).
+EGRESS_PROXY_PORT = 3128
+
+#: Proxy URL injected into proxied-tier containers' environment at launch.
+EGRESS_PROXY_URL = f"http://{EGRESS_PROXY_SERVICE}:{EGRESS_PROXY_PORT}"
+
 
 def env_file_paths(argv: Iterable[str]) -> list[Path]:
     """Return the env-file paths referenced by a built ``docker/podman run`` argv.
@@ -396,7 +418,9 @@ class ContainerRuntime(Protocol):
     async def ensure_network(self, name: str) -> None:
         """Create the user-defined network ``name`` if it does not exist.
 
-        Built-in network modes are a no-op.
+        Built-in network modes are a no-op. The proxied-tier network is
+        created internal so its runtime-created form matches the
+        ``internal: true`` compose declaration (no NAT outside Docker).
         """
         ...
 

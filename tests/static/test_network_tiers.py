@@ -2,8 +2,8 @@
 
 Pins the tier model end to end without Docker or a database:
 
-- compose topology (app absent from the egress network; socket-proxy on no
-  tier network; the egress network is a non-internal bridge in T24a),
+- compose topology (app absent from the egress networks; socket-proxy on no
+  tier network; the open egress network is a non-internal bridge),
 - catalog enum validation (the egress tier is accepted at every write path
   sharing the validator; bogus literals are rejected; legacy literals still
   resolve to their pre-T24a tiers; http entries may not use egress),
@@ -15,7 +15,9 @@ Pins the tier model end to end without Docker or a database:
 Tier mapping (catalog ``network`` literal -> actual Docker network):
 unset stdio / ``none`` -> ``none``; unset http / the configured gateway
 network name -> gateway tier; ``egress`` / the configured egress network
-name -> egress tier. See ``resolve_catalog_network`` in catalog.py.
+name -> open egress tier; ``proxied`` / the configured proxied network
+name -> proxied tier (T24b). See ``resolve_catalog_network`` in catalog.py
+and test_egress_proxy.py for the proxy tier.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from mcp_gateway.mcps.catalog import (
     entry_config,
     gateway_network_name,
     get_catalog,
+    proxied_network_name,
     resolve_catalog_network,
 )
 from mcp_gateway.mcps.catalog_store import CatalogError, validate_and_build
@@ -48,24 +51,25 @@ from mcp_gateway.mcps.runtime import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Per-entry tier table (T24a inventory). Egress tier: stdio entries whose
-# only network need is outbound to an internet API or an operator LAN/host
-# upstream — no app peering. None tier: local-only stdio. Gateway tier:
-# poznote, whose http transport the gateway app must dial by container name.
-EGRESS_TIER_KEYS = (
+# Per-entry tier table (T24a inventory, split by T24b). Open egress tier
+# (literal "egress", NAT): stdio entries that cannot be allowlisted or are
+# not proven proxy-aware. Proxied tier (literal "proxied", internal): fixed
+# HTTPS upstreams with proxy-honoring clients (github, huggingface,
+# youtube-transcript). None tier: local-only stdio. Gateway tier: poznote,
+# whose http transport the gateway app must dial by container name.
+OPEN_EGRESS_TIER_KEYS = (
     "clickhouse",
     "dispatch",
     "duckduckgo",
     "fetch",
     "forgejo",
-    "github",
-    "huggingface",
     "playwright",
     "s3",
     "searxng",
     "truenas",
-    "youtube-transcript",
 )
+PROXIED_TIER_KEYS = ("github", "huggingface", "youtube-transcript")
+EGRESS_TIER_KEYS = (*OPEN_EGRESS_TIER_KEYS, *PROXIED_TIER_KEYS)
 NONE_TIER_KEYS = ("everything", "memory", "sequential-thinking", "time")
 GATEWAY_TIER_KEYS = ("poznote",)
 
@@ -103,7 +107,8 @@ def test_compose_defines_egress_tier_network_as_open_bridge() -> None:
     egress = networks["mcp-egress-net"]
     assert egress["name"] == "mcp-egress-net" == egress_network_name()
     assert egress.get("driver") == "bridge"
-    # T24a: NAT egress stays open; T24b internalizes behind the proxy.
+    # T24a/T24b: the open egress tier keeps NAT (proxied tier internalizes
+    # on its own network; see test_egress_proxy.py).
     assert egress.get("internal") is False
     assert "mcp-gateway-net" in networks
     assert networks["mcp-gateway-net"]["name"] == gateway_network_name()
@@ -145,12 +150,18 @@ def test_existing_service_network_memberships_unchanged() -> None:
 
 def test_per_entry_tier_table_is_pinned() -> None:
     assert set(CATALOG) == {*EGRESS_TIER_KEYS, *NONE_TIER_KEYS, *GATEWAY_TIER_KEYS}
-    for key in EGRESS_TIER_KEYS:
+    for key in OPEN_EGRESS_TIER_KEYS:
         entry = get_catalog(key)
         assert entry is not None, key
         assert not entry.is_http, key
         assert entry.network == "egress", key
         assert entry_config(entry, {}).network == egress_network_name(), key
+    for key in PROXIED_TIER_KEYS:
+        entry = get_catalog(key)
+        assert entry is not None, key
+        assert not entry.is_http, key
+        assert entry.network == "proxied", key
+        assert entry_config(entry, {}).network == proxied_network_name(), key
     for key in NONE_TIER_KEYS:
         entry = get_catalog(key)
         assert entry is not None, key
@@ -171,7 +182,15 @@ def test_per_entry_tier_table_is_pinned() -> None:
 
 @pytest.mark.parametrize(
     "network",
-    [None, "none", "egress", "mcp-egress-net", "mcp-gateway-net"],
+    [
+        None,
+        "none",
+        "egress",
+        "mcp-egress-net",
+        "proxied",
+        "mcp-proxied-egress-net",
+        "mcp-gateway-net",
+    ],
 )
 def test_catalog_accepts_every_tier_literal(network: str | None) -> None:
     model = CatalogEntryModel.model_validate(_payload(network=network))
@@ -199,7 +218,9 @@ def test_catalog_store_accepts_egress_and_rejects_bogus() -> None:
         validate_and_build(_payload(network="arbitrary-net"))
 
 
-@pytest.mark.parametrize("network", ["egress", "mcp-egress-net"])
+@pytest.mark.parametrize(
+    "network", ["egress", "mcp-egress-net", "proxied", "mcp-proxied-egress-net"]
+)
 def test_http_entry_may_not_use_egress_tier_on_any_write_path(network: str) -> None:
     payload = _payload(transport="http", container_port=8045, network=network)
     with pytest.raises(ValidationError, match="egress"):
@@ -231,9 +252,12 @@ def test_catalog_egress_keyword_survives_network_renames(
 ) -> None:
     monkeypatch.setattr(settings, "mcp_gateway_network", "gw-custom-net")
     monkeypatch.setattr(settings, "mcp_egress_network", "eg-custom-net")
-    # The keyword is rename-proof, like "none".
+    monkeypatch.setattr(settings, "mcp_proxied_network", "px-custom-net")
+    # The keywords are rename-proof, like "none".
     assert CatalogEntryModel.model_validate(_payload(network="egress")).network == "egress"
+    assert CatalogEntryModel.model_validate(_payload(network="proxied")).network == "proxied"
     assert resolve_catalog_network("egress", is_http=False) == "eg-custom-net"
+    assert resolve_catalog_network("proxied", is_http=False) == "px-custom-net"
     assert (
         CatalogEntryModel.model_validate(_payload(network="eg-custom-net")).network
         == "eg-custom-net"
@@ -253,6 +277,8 @@ def test_catalog_egress_keyword_survives_network_renames(
         ("mcp-gateway-net", False, "mcp-gateway-net"),
         ("egress", False, "mcp-egress-net"),
         ("mcp-egress-net", False, "mcp-egress-net"),
+        ("proxied", False, "mcp-proxied-egress-net"),
+        ("mcp-proxied-egress-net", False, "mcp-proxied-egress-net"),
         (None, True, "mcp-gateway-net"),
         ("none", True, "none"),
         ("mcp-gateway-net", True, "mcp-gateway-net"),
@@ -281,6 +307,8 @@ def test_legacy_literals_resolve_exactly_as_before_renames(
         ("mcp-gateway-net", "mcp-gateway-net"),
         ("mcp-egress-net", "mcp-egress-net"),
         ("egress", "mcp-egress-net"),
+        ("mcp-proxied-egress-net", "mcp-proxied-egress-net"),
+        ("proxied", "mcp-proxied-egress-net"),
         ("none", "none"),
     ],
 )
@@ -299,7 +327,9 @@ def test_stdio_legacy_snapshot_cannot_widen_to_any_tier(network: str) -> None:
     assert _argv_networks(argv) == ["none"]
 
 
-@pytest.mark.parametrize("network", ["mcp-gateway-net", "mcp-egress-net", "egress"])
+@pytest.mark.parametrize(
+    "network", ["mcp-gateway-net", "mcp-egress-net", "egress", "proxied", "mcp-proxied-egress-net"]
+)
 def test_disable_network_wins_over_every_tier(network: str) -> None:
     cfg = ContainerConfig(image="example/mcp", network=network, disable_network=True)
     argv = DockerContainerRuntime().run_argv(cfg, "mcp-gw-ws-test")
@@ -323,6 +353,8 @@ def _http_cfg(network: str) -> ContainerConfig:
         # the gateway tier, and never launch it where the app cannot go.
         ("mcp-egress-net", "none"),
         ("egress", "none"),
+        ("mcp-proxied-egress-net", "none"),
+        ("proxied", "none"),
         ("bridge", "none"),
         ("host", "none"),
     ],

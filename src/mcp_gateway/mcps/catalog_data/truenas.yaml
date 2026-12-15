@@ -5,9 +5,11 @@ description: "TrueNAS management over the WebSocket JSON-RPC API: pools, dataset
 # on :latest (supply-chain policy; digest fetched live at pin time).
 high_privilege: true
 image: ghcr.io/jakeperalta7/truenas-mcp:latest@sha256:15c3ad91737b25aae1893059e2e368f9f8700f637265b9551ec2e58232a2dde6
-# Tier: egress (T24a). The WebSocket API endpoint is the operator-
-# configured TRUENAS_URL (usually a LAN NAS), unreachable with none;
-# stdio needs no app peering, so this joins the isolated egress network.
+# Tier: egress -- OPEN (T24a/T24b, deliberate exception). TRUENAS_URL is
+# an operator LAN NAS over wss, and the websockets client does not read
+# proxy env by default (proxying needs an explicit proxy= argument), so
+# this proven non-cooperator stays on the open NAT egress tier. App
+# isolation still applies.
 network: egress
 # The upstream stdio image starts `truenas-mcp` as its ENTRYPOINT, so no command
 # override, persistent volume or HTTP fields are needed. TRUENAS_LOCAL is

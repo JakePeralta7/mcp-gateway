@@ -104,9 +104,11 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   Addressing: `mcp_http_address_mode` (auto|network|published); env delivered via a private
   0600 env-file by default (`mcp_env_delivery`). http entries join
   `mcp_gateway_network` (default `mcp-gateway-net`). stdio MCPs launch with `--network none`
-  by default; a catalog entry naming the gateway network (the only non-`none` value the
-  catalog allowlist permits) opts into egress, and legacy snapshot networks are clamped to
-  `none` at launch argv construction.
+  by default; catalog tiers are `none`, gateway (network name), `egress` (open NAT,
+  app not attached), and `proxied` (internal network, egress only via the allowlisting
+  `egress-proxy` Squid service — proxy env injected at launch, operator proxy vars
+  overridden with a warning; allowlist in `docker/egress-proxy/squid.conf`), and legacy
+  snapshot networks are clamped to `none` at launch argv construction.
 - Trusted CAs load from DB at startup; the bundle is shared with MCPs via named volume
   `mcp-gateway-ca` (`/etc/mcp-gateway`; `ca_bundle_volume`, or `ca_bundle_path` bare-metal).
 - DB schema owned by the ORM (`db/models.py`) and materialised through Alembic: the app runs

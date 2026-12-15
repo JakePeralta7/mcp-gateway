@@ -2,10 +2,13 @@ key: huggingface
 name: Hugging Face
 description: "Hugging Face Hub (read-only): model, dataset and Space search and details, repo files/commits/refs, users, collections, and dataset-viewer rows."
 image: ghcr.io/jakeperalta7/huggingface-mcp:latest@sha256:2f7a10d6831b43b842777298b57c71dcdaf1808a95e226ad6e976a7158c36032
-# Tier: egress (T24a). The Hub and datasets-server APIs need internet
-# egress and stdio needs no app peering, so this joins the isolated
-# egress network instead of the gateway tier.
-network: egress
+# Tier: proxied (T24b). Fixed HTTPS upstreams by default
+# (huggingface.co + datasets-server.huggingface.co:443, see HF_ENDPOINT
+# defaults below) and the Python httpx client honors proxy env
+# (trust_env), so this joins the internal proxied network via the
+# egress-proxy allowlist. An operator mirror override needs a matching
+# squid.conf ACL first, or requests fail closed. Was open egress in T24a.
+network: proxied
 # Every tool is read-only, so the gateway tool cache may store results.
 # repo_id is a per-call argument (there is deliberately no HF_REPO): one MCP
 # serves many repos without reconnecting. Use a read-scoped token.

@@ -5,10 +5,10 @@ description: "Generic S3-compatible object storage (RustFS, MinIO, R2, B2, AWS):
 # float on :latest (supply-chain policy; digest fetched live at pin time).
 high_privilege: true
 image: ghcr.io/jakeperalta7/s3-mcp:latest@sha256:ddad13419a487a45593667f3b67418a2242006e1441227e085b21d23607644c4
-# Tier: egress (T24a). S3 endpoints (AWS or an operator/self-hosted
-# store) are reached over outbound connections; stdio needs no app
-# peering, so this joins the isolated egress network instead of the
-# gateway tier.
+# Tier: egress -- OPEN (T24a/T24b, deliberate exception). Endpoints vary
+# per deployment (AWS region hosts or a custom S3_ENDPOINT_URL store),
+# so they are not enumerable from this repo and no fixed allowlist can
+# be written today. Stays on the open NAT tier. App isolation applies.
 network: egress
 env:
   - name: S3_ENDPOINT_URL

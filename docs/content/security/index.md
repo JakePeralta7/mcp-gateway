@@ -477,7 +477,7 @@ the daemon-visible `mcp_env_dir` and removed after the container starts. The
 shipped Compose stack mounts that directory at the same absolute path on the
 host and in the app; `argv` delivery remains an explicit, less-safe override.
 
-## Network tiers (T24a)
+## Network tiers (T24a + T24b)
 
 Spawned MCP containers join **exactly one** Docker network — their catalog
 tier. The launch path enforces this (a single `--network` value per
@@ -488,37 +488,73 @@ at once.
 | --- | --- | --- | --- | --- |
 | none | unset (stdio) or `none` | `--network none` | nobody | No host, container, or internet reachability. Local-only stdio MCPs (`everything`, `memory`, `sequential-thinking`, `time`). |
 | gateway | unset (http) or the configured gateway network name (`mcp_gateway_network`, default `mcp-gateway-net`) | `mcp-gateway-net` | `app`, `jaeger`, gateway-tier MCPs | Full peering with the app and other gateway-tier MCPs plus NAT egress. Reserved for MCPs the app must reach or whose need is unknown (backward-compatible default). Today only `poznote` (http: the app dials it by container name). |
-| egress | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` | egress-tier MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: egress MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. All 12 shipped stdio entries that need outbound connections live here. |
+| egress (open) | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` (`internal: false`, NAT) | open-egress MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: these MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. Nine shipped entries live here (see below). |
+| proxied | `proxied` (or the configured proxied network name, `mcp_proxied_network`, default `mcp-proxied-egress-net`) | `mcp-proxied-egress-net` (`internal: true`, **no NAT**) | `egress-proxy`, proxied-tier MCPs — **not** the app | No direct outbound route at all. The only path out is the allowlisting Squid proxy (`egress-proxy:3128`): CONNECT tunneling to allowlisted destinations on port 443 only, default-deny (403), never TLS interception. Three shipped entries live here (`github`, `huggingface`, `youtube-transcript`). |
 
 - The `socket-proxy` sits on **no** tier network (the implicit `default`
   network only, as before), so MCPs on any tier cannot reach the Docker
   daemon proxy. `db`/`clickhouse` likewise stay off every tier. No
-  compose service attaches to the egress network (the app must not), and
-  Compose does not create unattached networks, so the gateway runtime
-  creates `mcp-egress-net` on demand at the first egress-tier launch;
-  the compose declaration pins its name/driver/internal contract.
-- Backward compatibility: every pre-T24a literal (unset, `none`, the gateway
-  network name) resolves exactly as it did before. Only an explicit
-  `network: egress` re-tiers an entry, and stored `container_json` snapshots
-  launch on the tier they name or not at all (`none`/legacy names such as
-  `bridge`/`host` clamp to `none`; a snapshot can never widen into a
-  different tier). Live catalog rows in an existing database are
-  Postgres-authoritative: shipped YAML re-tiering takes effect for a
-  deployment when its catalog rows are updated/reconciled, under the usual
-  catalog-change approval — until then existing rows keep resolving on the
-  gateway tier.
-- Assigning a new MCP: pick `none` for local-only stdio; `egress` when the
-  container only dials out to an internet or operator LAN/host upstream
-  (the default for new outbound stdio MCPs); the gateway tier only when the
-  app must reach the container (http transport — which therefore cannot use
-  `egress`) or when the need is genuinely unknown. Unknown stays on the
-  gateway tier rather than being guessed into isolation; re-tier explicitly
-  in the catalog entry (with a comment) once the need is known.
-- T24b note: in T24a the egress network is an ordinary open bridge
-  (`internal: false`) — the tier removes *peering* with the app, it does
-  not yet filter *destinations*. Filtering outbound traffic through an
-  allowlist egress proxy is T24b; do not treat the egress tier alone as an
-  egress allowlist.
+  compose service attaches to the open egress network (the app must not),
+  and Compose does not create unattached networks, so the gateway runtime
+  creates `mcp-egress-net` on demand at the first open-egress launch. The
+  proxied network is created by Compose (the `egress-proxy` service
+  attaches to it), and the runtime's `ensure_network` also creates it —
+  with `--internal` — on demand if missing, matching the compose
+  declaration either way.
+- Backward compatibility: every pre-T24b literal (unset, `none`, the gateway
+  network name, `egress`, the configured `mcp_egress_network` name)
+  resolves exactly as it did before — `egress` keeps its T24a open-NAT
+  meaning, so stored rows and `container_json` snapshots behave as they did
+  under T24a. Only an explicit `network: proxied` puts an entry on the
+  internal network, and a snapshot can never widen into a different tier
+  (`none`/legacy names such as `bridge`/`host` clamp to `none`). Live
+  catalog rows in an existing database are Postgres-authoritative: shipped
+  YAML re-tiering takes effect for a deployment when its catalog rows are
+  updated/reconciled, under the usual catalog-change approval. Deploy-time
+  reconciliation for the three proxied entries also needs their instance
+  env checked: any operator-set `HTTP_PROXY`/`HTTPS_PROXY` on those rows is
+  ignored at launch (see below), not honored.
+- Assigning a new MCP: pick `none` for local-only stdio. Pick `proxied`
+  only when the container's upstreams are a fixed, enumerable set of HTTPS
+  hosts **and** its HTTP client is proven/likely to honor
+  `HTTP_PROXY`/`HTTPS_PROXY` — then add the destinations to the proxy
+  allowlist (below) before relying on it. Pick `egress` (open) when the
+  container only dials out but cannot be allowlisted (arbitrary-fetch
+  class) or is not proven proxy-aware; its YAML comment must state the
+  reason. The gateway tier is only for MCPs the app must reach (http
+  transport — which therefore cannot use `egress` or `proxied`) or whose
+  need is genuinely unknown. Unknown stays on the gateway tier rather than
+  being guessed into isolation; re-tier explicitly in the catalog entry
+  (with a comment) once the need is known.
+
+### Egress proxy and allowlist (T24b)
+
+Proxied-tier containers get `HTTP_PROXY`/`HTTPS_PROXY` (plus lowercase
+twins) pointing at `http://egress-proxy:3128` and a loopback `NO_PROXY`
+injected at launch by the gateway, delivered through the same env-file
+mechanism as every other container env var. Operator- or instance-set
+proxy vars on this tier are **overridden with a warning log** — a
+different proxy would bypass the allowlist, and none would strand the MCP
+with no route out. Clients that ignore proxy env vars fail closed on the
+internal network (no NAT route), which is why migration requires evidence
+the client honors them; that is also why entries proven or suspected not
+to (browser automation, raw WebSocket clients, native-protocol drivers)
+stay on the open tier instead of being silently broken.
+
+The allowlist lives in `docker/egress-proxy/squid.conf` (mounted read-only
+into the `egress-proxy` service): one `acl allowed_destinations dstdomain`
+line per proven destination, grouped under its entry comment, with
+CONNECT restricted to port 443 and a final `http_access deny all`. To
+extend it: inventory the entry's destinations first (fixed hosts and ports
+only — plain-HTTP or non-443 ports need an explicit justification comment
+in the config), add the ACL lines, then restart/reload the proxy at deploy
+time (`docker compose restart egress-proxy` — a separate approval step,
+like any stack change). Rotating the proxy image pin is the usual
+supply-chain procedure: re-probe the `ubuntu/squid` digest, update
+`compose.yaml`, and verify the service answers on 3128 from the proxied
+network before relying on proxied-tier MCPs. Until a live smoke matrix is
+run at deploy (one tool call per proxied entry plus one denied-destination
+check per entry), treat proxied-tier connectivity as config-verified only.
 ## Docker access
 
 The shipped compose stack never mounts the raw Docker socket into the app. A

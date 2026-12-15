@@ -2,9 +2,11 @@ key: playwright
 name: Playwright
 description: "Browser automation with Playwright: navigate pages, take screenshots, run scripts."
 image: mcp/playwright:latest@sha256:8771dc4666e7c11440bfc6a0c6b00480e9a15b8891b45f29a52d7d995f8d1492
-# Tier: egress (T24a). The browser loads pages over outbound internet
-# egress and stdio needs no app peering, so this joins the isolated
-# egress network instead of the gateway tier.
+# Tier: egress -- OPEN (T24a/T24b, deliberate exception). Proven
+# non-cooperator: Chromium/Playwright ignores HTTP_PROXY env (proxying
+# needs an explicit --proxy-server launch option the server does not
+# map from env), and the browser loads arbitrary pages anyway. It stays
+# on the open NAT egress tier. App isolation still applies.
 network: egress
 # readOnlyHint: false is explicit: browser automation mutates page/session
 # state and is not idempotent, so results must never be cached.

@@ -191,7 +191,8 @@ recreate.
 | `compose_project` | *optional* | Compose label for spawned MCP containers |
 | `mcp_env_dir` | `/var/lib/mcp-gateway/env` | Shared directory for private MCP env files |
 | `mcp_gateway_network` | `mcp-gateway-net` | Docker network shared with HTTP MCPs (gateway tier) |
-| `mcp_egress_network` | `mcp-egress-net` | Docker network for egress-tier MCPs; the app is NOT attached (T24a) — must differ from `mcp_gateway_network` |
+| `mcp_egress_network` | `mcp-egress-net` | Docker network for open-egress-tier MCPs (NAT); the app is NOT attached (T24a) — must differ from `mcp_gateway_network` and `mcp_proxied_network` |
+| `mcp_proxied_network` | `mcp-proxied-egress-net` | Internal Docker network for proxied-egress MCPs; outbound only via the `egress-proxy` allowlist service; the app is NOT attached (T24b) |
 | `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
 | `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL); created on startup when missing (the OS temp dir is only a fallback if creation fails) |

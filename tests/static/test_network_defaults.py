@@ -24,20 +24,22 @@ LOCAL_STDIO_KEYS = ("everything", "memory", "sequential-thinking", "time")
 # Shipped stdio entries that need outbound connections (internet or an
 # operator-configured endpoint) but no app peering, re-tiered onto the
 # isolated egress tier in T24a (they previously named the gateway network).
-EGRESS_STDIO_KEYS = (
+# T24b splits them: fixed-HTTPS + proxy-honoring clients (github,
+# huggingface, youtube-transcript) moved to the internal proxied tier;
+# the rest stay on the open NAT egress tier (see test_egress_proxy.py).
+OPEN_EGRESS_STDIO_KEYS = (
     "clickhouse",
     "dispatch",
     "duckduckgo",
     "fetch",
     "forgejo",
-    "github",
-    "huggingface",
     "playwright",
     "s3",
     "searxng",
     "truenas",
-    "youtube-transcript",
 )
+PROXIED_STDIO_KEYS = ("github", "huggingface", "youtube-transcript")
+EGRESS_STDIO_KEYS = (*OPEN_EGRESS_STDIO_KEYS, *PROXIED_STDIO_KEYS)
 
 
 def _argv_networks(argv: list[str]) -> list[str]:
@@ -63,12 +65,18 @@ def test_shipped_catalog_classification() -> None:
         assert not entry.is_http, key
         assert entry.network is None, key
         assert entry_config(entry, {}).network == "none", key
-    for key in EGRESS_STDIO_KEYS:
+    for key in OPEN_EGRESS_STDIO_KEYS:
         entry = get_catalog(key)
         assert entry is not None, key
         assert not entry.is_http, key
         assert entry.network == "egress", key
         assert entry_config(entry, {}).network == settings.mcp_egress_network, key
+    for key in PROXIED_STDIO_KEYS:
+        entry = get_catalog(key)
+        assert entry is not None, key
+        assert not entry.is_http, key
+        assert entry.network == "proxied", key
+        assert entry_config(entry, {}).network == settings.mcp_proxied_network, key
 
 
 def test_http_entry_keeps_gateway_network() -> None:
@@ -93,13 +101,22 @@ def test_default_stdio_entry_launches_without_network(key: str) -> None:
     assert _run_network(cfg) == ["none"]
 
 
-@pytest.mark.parametrize("key", EGRESS_STDIO_KEYS)
+@pytest.mark.parametrize("key", OPEN_EGRESS_STDIO_KEYS)
 def test_opted_in_stdio_entry_launches_on_egress_network(key: str) -> None:
     entry = get_catalog(key)
     assert entry is not None
     cfg = entry_config(entry, {})
     assert cfg.disable_network is False
     assert _run_network(cfg) == [settings.mcp_egress_network]
+
+
+@pytest.mark.parametrize("key", PROXIED_STDIO_KEYS)
+def test_proxied_stdio_entry_launches_on_proxied_network(key: str) -> None:
+    entry = get_catalog(key)
+    assert entry is not None
+    cfg = entry_config(entry, {})
+    assert cfg.disable_network is False
+    assert _run_network(cfg) == [settings.mcp_proxied_network]
 
 
 def test_container_config_default_network_is_none() -> None:

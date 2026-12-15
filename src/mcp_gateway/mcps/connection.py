@@ -42,7 +42,9 @@ from mcp_gateway.mcps.diagnostics import (
 from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.runtime import (
     DEFAULT_EGRESS_NETWORK,
+    DEFAULT_PROXIED_NETWORK,
     EGRESS_NETWORK_TIER,
+    PROXIED_NETWORK_TIER,
     ContainerConfig,
     ContainerRuntime,
     ContainerStartFailed,
@@ -381,23 +383,32 @@ class StdioMcpConnection(McpConnection):
     async def _open_transport(self) -> AsyncIterator[tuple[Any, Any]]:
         async with AsyncExitStack() as stack:
             with self._timed_phase("run"):
-                # A stdio entry that opted into a tier network (gateway or
-                # egress, T24a) needs it to exist before
+                # A stdio entry that opted into a tier network (gateway,
+                # egress, or proxied) needs it to exist before
                 # `docker run --network <name>`. Compose pre-creates the
-                # gateway network (the app is attached), but no service
-                # attaches to the egress network, so this ensure is what
-                # creates the egress tier on first use.
-                # Only the two configured tier names are ensured here, so a
+                # gateway network (the app is attached) and, since T24b, the
+                # proxied network (the egress-proxy service attaches to it,
+                # internal: true), but no service attaches to the open
+                # egress network, so this ensure is what creates that tier
+                # on first use; for the proxied tier it is the fallback that
+                # must also create the network internal (ensure_network in
+                # the runtime handles the flag).
+                # Only the configured tier names are ensured here, so a
                 # legacy snapshot naming an arbitrary network cannot create
                 # one at launch (the runtime clamp launches it with none).
                 gateway = (settings.mcp_gateway_network or "").strip()
                 egress = (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
-                tier_networks = {n for n in (gateway, egress) if n}
-                # A snapshot may still carry the tier keyword; resolve it to
+                proxied = (settings.mcp_proxied_network or "").strip() or DEFAULT_PROXIED_NETWORK
+                tier_networks = {n for n in (gateway, egress, proxied) if n}
+                # A snapshot may still carry a tier keyword; resolve it to
                 # the configured name the runtime clamp will launch on.
-                network = (
-                    egress if self.cfg.network.strip() == EGRESS_NETWORK_TIER else self.cfg.network
-                )
+                keyword = self.cfg.network.strip()
+                if keyword == EGRESS_NETWORK_TIER:
+                    network = egress
+                elif keyword == PROXIED_NETWORK_TIER:
+                    network = proxied
+                else:
+                    network = self.cfg.network
                 if not self.cfg.disable_network and network in tier_networks:
                     await self.runtime.ensure_network(network)
                 await self.runtime.remove(self.name)

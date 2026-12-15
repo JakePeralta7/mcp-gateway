@@ -85,6 +85,47 @@ services:
       - default
     restart: unless-stopped
 
+  # Allowlisting forward proxy for the proxied egress tier (T24b). Squid
+  # (Canonical's maintained ubuntu/squid image) does CONNECT tunneling
+  # only -- never TLS interception -- to the fixed destinations in
+  # docker/egress-proxy/squid.conf, port 443 only, default-deny. Attached
+  # to default (its own NAT/DNS egress to allowlisted upstreams) and the
+  # internal proxied network (the only network proxied-tier MCPs can
+  # reach). NO published ports: MCP containers reach it by service DNS
+  # name (egress-proxy:3128, injected as HTTP_PROXY/HTTPS_PROXY at launch).
+  # The image entrypoint runs as root only to hand over to squid, which
+  # drops to the proxy user; pinning user 13:13 (the image's proxy uid/gid,
+  # verified in its /etc/passwd at pin time) lets cap_drop ALL stand and
+  # keeps every process unprivileged. read_only rootfs: the entrypoint's
+  # snakeoil-cert creation no-ops (unredirected failure is non-fatal);
+  # squid needs only /tmp (pid/coredump) and /var/log/squid (the log files
+  # entrypoint.sh tails to stdout) writable -- both tmpfs, cache is off.
+  egress-proxy:
+    # Digest-pinned manifest-list digest of the `latest` track (probe
+    # transcript in the T24b report). Moving tracks is a deliberate
+    # upgrade, not a digest refresh.
+    image: ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    user: "13:13"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/log/squid:uid=13,gid=13,mode=0750
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    volumes:
+      - ./docker/egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - default
+      - mcp-proxied-egress-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
   app:
     build: .
     image: mcp-gateway:local
@@ -175,20 +216,31 @@ networks:
   # comment) and stays on default only.
   mcp-gateway-net:
     name: mcp-gateway-net
-  # Egress tier (T24a): isolated bridge for stdio MCPs that need outbound
-  # connections (internet APIs or operator LAN hosts) but no peering with
-  # the gateway app. The app service is deliberately NOT attached here, so
-  # egress-tier containers cannot resolve or dial the app, Jaeger, the
-  # socket-proxy, or gateway-tier HTTP MCPs; they keep only NAT outbound
-  # egress. T24a leaves this network open (internal: false); T24b will
-  # internalize it behind the egress proxy/allowlist. MCP containers join
-  # exactly one tier network. No compose service attaches to this network
-  # (by design), and Compose does not create unattached networks, so the
-  # gateway runtime creates it on demand at the first egress-tier launch
-  # (ensure_network in the stdio connection path) with this same name and
-  # default bridge settings; this declaration pins the name/driver/internal
-  # contract in the versioned topology.
+  # Open egress tier (T24a, unchanged by T24b): isolated NAT bridge for
+  # stdio MCPs that need outbound connections (internet APIs or operator
+  # LAN hosts) but no peering with the gateway app, and that either cannot
+  # be meaningfully allowlisted (arbitrary-fetch class) or are not proven
+  # to honor proxy env vars. The app service is deliberately NOT attached
+  # here, so these containers cannot resolve or dial the app, Jaeger, the
+  # socket-proxy, or gateway-tier HTTP MCPs; they keep NAT outbound
+  # egress. MCP containers join exactly one tier network. No compose
+  # service attaches to this network (by design), and Compose does not
+  # create unattached networks, so the gateway runtime creates it on
+  # demand at the first open-egress launch (ensure_network in the stdio
+  # connection path) with this same name and default bridge settings.
   mcp-egress-net:
     name: mcp-egress-net
     driver: bridge
     internal: false
+  # Proxied egress tier (T24b): internal bridge (no NAT) for stdio MCPs
+  # with fixed, enumerable HTTPS upstreams whose client honors proxy env
+  # vars. The app is deliberately NOT attached; the only outbound path is
+  # the egress-proxy service (attached here), reached via the proxy env
+  # vars injected at launch. Compose creates this network because the
+  # proxy attaches to it; the gateway runtime's ensure_network also
+  # creates it --internal on demand if missing (e.g. bare-metal launches),
+  # matching this declaration.
+  mcp-proxied-egress-net:
+    name: mcp-proxied-egress-net
+    driver: bridge
+    internal: true

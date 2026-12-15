@@ -30,7 +30,10 @@ from pydantic import (
 from mcp_gateway.config import settings
 from mcp_gateway.mcps.runtime import (
     DEFAULT_EGRESS_NETWORK,
+    DEFAULT_PROXIED_NETWORK,
     EGRESS_NETWORK_TIER,
+    EGRESS_PROXY_URL,
+    PROXIED_NETWORK_TIER,
     ContainerConfig,
     HttpTarget,
     validate_absolute_path,
@@ -111,7 +114,7 @@ class McpCatalogEntry:
         return frozenset(v.name for v in self.env if v.secret)
 
 
-# --- network tiers (T24a) ------------------------------------------------
+# --- network tiers (T24a + T24b) -------------------------------------------
 #
 # A catalog entry declares its tier with the network field. Literal -> tier
 # -> actual Docker network (resolved by resolve_catalog_network):
@@ -120,11 +123,17 @@ class McpCatalogEntry:
 #   gateway network name      -> gateway tier -> configured gateway network
 #   egress keyword or configured egress network name
 #                             -> egress tier  -> configured egress network
-# Every pre-T24a literal (unset, none, gateway name) resolves exactly as
-# before; only an explicit egress re-tiers an entry. The app is NOT attached
-# to the egress-tier network in compose.yaml, so egress MCPs keep NAT
-# outbound reachability but cannot dial the app, Jaeger, or gateway-tier
-# HTTP MCPs.
+#                                (open NAT bridge, T24a meaning unchanged)
+#   proxied keyword or configured proxied network name
+#                             -> proxied tier -> configured proxied network
+#                                (internal: true, no NAT; T24b)
+# Every pre-T24b literal (unset, none, gateway name, egress/name) resolves
+# exactly as before; only an explicit proxied re-tiers an entry onto the
+# internal network. The app is NOT attached to either egress network in
+# compose.yaml: open-egress MCPs keep NAT outbound reachability but cannot
+# dial the app, Jaeger, or gateway-tier HTTP MCPs, while proxied-tier MCPs
+# have no direct outbound route at all and must use the egress-proxy
+# service (proxy env injected at launch, see apply_egress_proxy_env).
 
 
 def gateway_network_name() -> str:
@@ -137,9 +146,29 @@ def egress_network_name() -> str:
     return (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
 
 
+def proxied_network_name() -> str:
+    """The configured proxied-tier Docker network name (T24b, internal)."""
+    return (settings.mcp_proxied_network or "").strip() or DEFAULT_PROXIED_NETWORK
+
+
 def _is_egress_literal(value: str) -> bool:
     """Whether a catalog network literal names the egress tier."""
     return value == EGRESS_NETWORK_TIER or value == egress_network_name()
+
+
+def _is_proxied_literal(value: str) -> bool:
+    """Whether a catalog network literal names the proxied tier (T24b)."""
+    return value == PROXIED_NETWORK_TIER or value == proxied_network_name()
+
+
+def is_proxied_tier_network(value: str) -> bool:
+    """Whether a launch-spec network value names the proxied tier.
+
+    Accepts the ``proxied`` keyword and the configured proxied network name,
+    mirroring the runtime snapshot clamp, so both catalog-resolved specs and
+    stored snapshots are recognized.
+    """
+    return _is_proxied_literal(value.strip())
 
 
 def resolve_catalog_network(network: str | None, *, is_http: bool) -> str:
@@ -156,11 +185,11 @@ def resolve_catalog_network(network: str | None, *, is_http: bool) -> str:
         value = network.strip()
         if value == "none":
             return "none"
-        if _is_egress_literal(value):
+        if _is_egress_literal(value) or _is_proxied_literal(value):
             raise ValueError(
-                "network 'egress' is not supported for http transport: the "
-                "gateway app is not attached to the egress-tier network and "
-                "could not reach the container; use the gateway network"
+                "network 'egress'/'proxied' is not supported for http transport: "
+                "the gateway app is not attached to the egress-tier networks "
+                "and could not reach the container; use the gateway network"
             )
         return gateway_network_name()
     if network is None:
@@ -168,6 +197,8 @@ def resolve_catalog_network(network: str | None, *, is_http: bool) -> str:
     value = network.strip()
     if value == "none":
         return "none"
+    if _is_proxied_literal(value):
+        return proxied_network_name()
     if _is_egress_literal(value):
         return egress_network_name()
     return gateway_network_name()
@@ -238,9 +269,10 @@ class _EntryModel(BaseModel):
     @classmethod
     def _network_allowed(cls, v: str | None) -> str | None:
         # A catalog entry may only join no network ("none", or unset, which
-        # entry_config maps per transport), the shared gateway network, or
-        # (T24a) the isolated egress tier via the "egress" keyword / its
-        # configured network name. "host"/"bridge"/"default", infra networks
+        # entry_config maps per transport), the shared gateway network, the
+        # isolated egress tier (T24a, "egress" keyword / configured name), or
+        # the internal proxied tier (T24b, "proxied" keyword / configured
+        # name). "host"/"bridge"/"default", infra networks
         # (e.g. the socket-proxy's), and arbitrary names would let an MCP
         # escape its isolation onto host or infrastructure networks. This
         # model is the shared validator for shipped YAML, the admin API
@@ -250,16 +282,20 @@ class _EntryModel(BaseModel):
         v = v.strip()
         gateway = gateway_network_name()
         egress = egress_network_name()
-        allowed = {"none", EGRESS_NETWORK_TIER}
+        proxied = proxied_network_name()
+        allowed = {"none", EGRESS_NETWORK_TIER, PROXIED_NETWORK_TIER}
         if gateway:
             allowed.add(gateway)
         if egress:
             allowed.add(egress)
+        if proxied:
+            allowed.add(proxied)
         if v not in allowed:
             raise ValueError(
-                f"network {v!r} is not allowed: must be unset, 'none', the "
-                f"egress tier {EGRESS_NETWORK_TIER!r}, or a configured tier "
-                f"network (gateway {gateway!r} / egress {egress!r})"
+                f"network {v!r} is not allowed: must be unset, 'none', an "
+                f"egress tier ({EGRESS_NETWORK_TIER!r} / {PROXIED_NETWORK_TIER!r}), "
+                f"or a configured tier network (gateway {gateway!r} / "
+                f"egress {egress!r} / proxied {proxied!r})"
             )
         return v
 
@@ -272,12 +308,15 @@ class _EntryModel(BaseModel):
         if (
             self.transport == "http"
             and self.network is not None
-            and _is_egress_literal(self.network.strip())
+            and (
+                _is_egress_literal(self.network.strip())
+                or _is_proxied_literal(self.network.strip())
+            )
         ):
             raise ValueError(
-                "network 'egress' is not supported for http transport: the "
-                "gateway app is not attached to the egress-tier network and "
-                "could not reach the container; use the gateway network"
+                "network 'egress'/'proxied' is not supported for http transport: "
+                "the gateway app is not attached to the egress-tier networks "
+                "and could not reach the container; use the gateway network"
             )
         return self
 
@@ -431,6 +470,58 @@ def merge_env(entry: McpCatalogEntry, env: dict[str, str]) -> dict[str, str]:
     return merged
 
 
+#: Proxy env vars forced on the proxied tier (T24b), both cases: Go's
+#: ProxyFromEnvironment and most HTTP libraries read either spelling.
+PROXY_ENV_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+
+#: Loopback hosts that must never be sent to the egress proxy.
+PROXY_LOOPBACK_NO_PROXY = ("localhost", "127.0.0.1", "::1")
+
+
+def apply_egress_proxy_env(cfg: ContainerConfig) -> ContainerConfig:
+    """Inject egress-proxy env vars for a proxied-tier launch spec (T24b).
+
+    On the proxied tier the internal network has no NAT route, so the proxy
+    is the container's only outbound path: HTTP_PROXY/HTTPS_PROXY (and the
+    lowercase twins) are forced to the egress-proxy service URL and NO_PROXY
+    is set to loopback (merged with any operator-supplied entries). An
+    operator- or instance-supplied proxy value on this tier is overridden
+    with a warning log -- never silently honored, because a different proxy
+    (or none) would either bypass the allowlist or strand the MCP with no
+    route out. Gateway/none/open-egress tiers, http specs, and
+    disable_network specs pass through unchanged. The manager applies this
+    in its launch path (mirroring CA-trust injection), so the injected vars
+    ride the same env-file/argv delivery as every other container env var
+    and are never baked into stored launch snapshots.
+    """
+    if cfg.disable_network or cfg.http is not None:
+        return cfg
+    if not is_proxied_tier_network(cfg.network):
+        return cfg
+    new_env = dict(cfg.env)
+    for key in PROXY_ENV_VARS:
+        existing = new_env.get(key)
+        if existing is not None and existing != EGRESS_PROXY_URL:
+            logger.warning(
+                "ignoring operator-set %s=%r on proxied tier for %s; forcing egress proxy %s",
+                key,
+                existing,
+                cfg.image_ref(),
+                EGRESS_PROXY_URL,
+            )
+        new_env[key] = EGRESS_PROXY_URL
+    for key in ("NO_PROXY", "no_proxy"):
+        entries = [e.strip() for e in new_env.get(key, "").split(",") if e.strip()]
+        merged = [
+            *PROXY_LOOPBACK_NO_PROXY,
+            *(e for e in entries if e not in PROXY_LOOPBACK_NO_PROXY),
+        ]
+        new_env[key] = ",".join(merged)
+    if new_env == cfg.env:
+        return cfg
+    return cfg.model_copy(update={"env": new_env})
+
+
 def http_target(entry: McpCatalogEntry) -> HttpTarget:
     """Build the :class:`HttpTarget` for an http-transport catalog entry.
 
@@ -455,7 +546,8 @@ def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> C
     The catalog ``network`` literal resolves through
     :func:`resolve_catalog_network` to exactly one tier network: stdio
     entries default to no network, gateway-tier entries join the shared
-    gateway network, egress-tier entries join the isolated egress network,
+    gateway network, egress-tier entries join the isolated (open NAT)
+    egress network, proxied-tier entries join the internal proxied network,
     and http entries join the gateway network (the only network kind that
     resolves container names for the gateway to dial); ``disable_network``
     remains an explicit opt-out.

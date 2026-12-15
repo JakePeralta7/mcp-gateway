@@ -25,7 +25,9 @@ from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from .base import (
     BUILTIN_NETWORKS,
     DEFAULT_EGRESS_NETWORK,
+    DEFAULT_PROXIED_NETWORK,
     EGRESS_NETWORK_TIER,
+    PROXIED_NETWORK_TIER,
     ContainerConfig,
     ContainerRuntimeTimeout,
     ContainerStartFailed,
@@ -180,24 +182,27 @@ class CliContainerRuntime:
 
     @staticmethod
     def _launch_network(cfg: ContainerConfig) -> str:
-        """Resolve the single ``--network`` value for a launch (T24a tiers).
+        """Resolve the single ``--network`` value for a launch (T24 tiers).
 
         A stdio MCP joins its catalog tier only: the gateway network, the
         egress-tier network (by configured name or the ``egress`` keyword),
-        or no network. Everything else (``disable_network``, ``none``, and
-        legacy snapshot values such as ``bridge``/``host``/custom names)
-        launches with no network, so an old ``container_json`` snapshot can
-        never widen into a tier it did not name (``none`` cannot become
-        egress, gateway cannot become egress, and vice versa). HTTP MCPs
-        keep only the gateway network (or an explicit ``none`` for
+        the proxied-tier network (by configured name or the ``proxied``
+        keyword, T24b), or no network. Everything else (``disable_network``,
+        ``none``, and legacy snapshot values such as ``bridge``/``host``/
+        custom names) launches with no network, so an old
+        ``container_json`` snapshot can never widen into a tier it did not
+        name (``none`` cannot become egress/proxied, gateway cannot become
+        egress/proxied, egress cannot become proxied, and vice versa). HTTP
+        MCPs keep only the gateway network (or an explicit ``none`` for
         published-port addressing) because the gateway must reach them; an
-        HTTP snapshot naming egress or a legacy network fails safe to
-        ``none`` instead of widening onto the gateway tier.
+        HTTP snapshot naming an egress tier or a legacy network fails safe
+        to ``none`` instead of widening onto the gateway tier.
         """
         if cfg.disable_network:
             return "none"
         gateway = (settings.mcp_gateway_network or "").strip()
         egress = (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
+        proxied = (settings.mcp_proxied_network or "").strip() or DEFAULT_PROXIED_NETWORK
         network = cfg.network.strip()
         if cfg.http is not None:
             if network == "none":
@@ -205,12 +210,16 @@ class CliContainerRuntime:
             if gateway and network == gateway:
                 return gateway
             return "none"
+        if network == PROXIED_NETWORK_TIER:
+            return proxied
         if network == EGRESS_NETWORK_TIER:
             return egress
         if gateway and network == gateway:
             return gateway
         if egress and network == egress:
             return egress
+        if proxied and network == proxied:
+            return proxied
         return "none"
 
     @staticmethod
@@ -425,10 +434,25 @@ class CliContainerRuntime:
     async def ensure_network(self, name: str) -> None:
         if name in BUILTIN_NETWORKS:
             return
+        # A tier keyword resolves to its configured network name, mirroring
+        # the connection path, so a direct keyword caller cannot create a
+        # literally-named "egress"/"proxied" network.
+        proxied = (settings.mcp_proxied_network or "").strip() or DEFAULT_PROXIED_NETWORK
+        if name == PROXIED_NETWORK_TIER:
+            name = proxied
+        elif name == EGRESS_NETWORK_TIER:
+            name = (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
         rc, _ = await self._run("network", "inspect", name)
         if rc == 0:
             return
-        rc, out = await self._run("network", "create", name)
+        # The proxied-tier network is internal (no NAT outside Docker):
+        # a runtime-created network must match the compose declaration,
+        # and Docker networks default to internal=false. The app is never
+        # attached, so this only affects the proxied MCPs and the proxy.
+        create_args = ["network", "create", name]
+        if name == proxied:
+            create_args = ["network", "create", "--internal", name]
+        rc, out = await self._run(*create_args)
         if rc != 0:
             # A concurrent manager tick may have won the race; re-check before
             # treating it as a failure.

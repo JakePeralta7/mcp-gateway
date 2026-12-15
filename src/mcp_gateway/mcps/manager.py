@@ -43,7 +43,12 @@ from mcp_gateway.mcps.ca_bundle import (
     ca_env_vars,
     default_bundle_path,
 )
-from mcp_gateway.mcps.catalog import McpCatalogEntry, entry_config, get_catalog
+from mcp_gateway.mcps.catalog import (
+    McpCatalogEntry,
+    apply_egress_proxy_env,
+    entry_config,
+    get_catalog,
+)
 from mcp_gateway.mcps.connection import (
     McpConnection,
     McpConnectionFailed,
@@ -622,6 +627,21 @@ class McpManager:
         logger.debug("Injecting CA trust bundle %s into %s", path, cfg.image_ref())
         return cfg.model_copy(update=updates)
 
+    def _with_egress_proxy(self, cfg: ContainerConfig) -> ContainerConfig:
+        """Force egress-proxy env vars onto proxied-tier launches (T24b).
+
+        The proxied network is internal (no NAT), so the allowlisting
+        egress-proxy service is the container's only outbound path. Unlike
+        CA-trust injection above (where explicit catalog/user values win),
+        operator-set proxy vars on this tier are overridden with a warning
+        (see apply_egress_proxy_env): honoring a different proxy would
+        bypass the allowlist, and honoring none would strand the MCP.
+        Applied here, in the launch path shared by catalog-resolved and
+        snapshot-fallback specs, so the injected vars ride the same
+        env-file/argv delivery (runtime ``_env_argv``) as all other env.
+        """
+        return apply_egress_proxy_env(cfg)
+
     def _launch_config(
         self,
         mcp: Mcp,
@@ -642,6 +662,7 @@ class McpManager:
         if cfg is None:
             cfg = self._container_config(mcp)
         cfg = self._with_ca_trust(cfg)
+        cfg = self._with_egress_proxy(cfg)
         persistent, data_path = self._catalog_persistence(mcp)
         if not include_persistent or not persistent or not data_path:
             return cfg

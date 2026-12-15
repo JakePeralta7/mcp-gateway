@@ -87,6 +87,49 @@ def validate_config_snapshot(values: Mapping[str, Any]) -> None:
             f"got {gateway_network!r}"
         )
 
+    # The proxied-tier network (T24b) follows the same rules: no built-in
+    # name, distinct from both the gateway and open-egress networks, and no
+    # tier keyword collision (a network literally named "egress"/"proxied"
+    # would make catalog resolution ambiguous). The gateway and egress
+    # names likewise must not be the "proxied" keyword.
+    proxied_network = value("mcp_proxied_network")
+    if isinstance(proxied_network, str) and proxied_network.strip().lower() in {
+        "none",
+        "bridge",
+        "host",
+        "default",
+        "egress",
+        "proxied",
+    }:
+        raise ValueError(
+            "mcp_proxied_network must not be a built-in network name or tier "
+            f"keyword ('none'/'bridge'/'host'/'default'/'egress'/'proxied'), "
+            f"got {proxied_network!r}"
+        )
+    for other_key, other in (
+        ("mcp_gateway_network", gateway_network),
+        ("mcp_egress_network", egress_network),
+    ):
+        if (
+            isinstance(proxied_network, str)
+            and isinstance(other, str)
+            and proxied_network.strip().lower() == other.strip().lower()
+        ):
+            raise ValueError(
+                "mcp_proxied_network must differ from "
+                f"{other_key} ({other!r}), got {proxied_network!r}"
+            )
+    if isinstance(gateway_network, str) and gateway_network.strip().lower() == "proxied":
+        raise ValueError(
+            "mcp_gateway_network must not be the proxied tier keyword 'proxied', "
+            f"got {gateway_network!r}"
+        )
+    if isinstance(egress_network, str) and egress_network.strip().lower() == "proxied":
+        raise ValueError(
+            "mcp_egress_network must not be the proxied tier keyword 'proxied', "
+            f"got {egress_network!r}"
+        )
+
     # clickhouse_database is interpolated into CREATE DATABASE as a bare
     # identifier (it cannot be a bind parameter), so only a plain identifier
     # is safe; anything else could break out of the statement.
@@ -360,9 +403,18 @@ class Settings(BaseSettings):
     # connections but no peering with the gateway app (T24a). The app service
     # is deliberately NOT attached to this network in compose.yaml, so
     # egress-tier containers cannot reach the app, Jaeger, or gateway-tier
-    # HTTP MCPs. In T24a this is an ordinary bridge with NAT egress; the
-    # T24b egress proxy will internalize it behind an allowlist.
+    # HTTP MCPs. This stays an ordinary bridge with open NAT egress (T24b
+    # keeps the T24a meaning): it serves entries that cannot be meaningfully
+    # allowlisted or are not proven to honor proxy env vars.
     mcp_egress_network: str = "mcp-egress-net"
+
+    # Internal proxied-egress network (T24b) for stdio MCPs whose upstreams
+    # are fixed, enumerable destinations and whose HTTP client honors
+    # HTTP_PROXY/HTTPS_PROXY. The network is internal (no NAT): the only
+    # outbound path is the allowlisting egress-proxy service, whose URL is
+    # injected into proxied-tier containers' env at launch. The app service
+    # is deliberately NOT attached here either.
+    mcp_proxied_network: str = "mcp-proxied-egress-net"
 
     # Budget for an HTTP MCP container to come up and accept connections.
     # A detached container reports "running" while its MCP server is still
