@@ -22,6 +22,16 @@ above it, no blank line between):
     # migration-lint: waive MIG001 -- the column was unused since 0001
     op.drop_column("agents", "legacy")
 
+The Alembic ``op`` binding is resolved per revision, not assumed to be the
+literal name ``op``: ``from alembic import op [as <alias>]``,
+``import alembic.op as <alias>``, ``import alembic [as <alias>]`` (``<alias>.op``),
+and simple assignments (``<alias> = op``) are all tracked. Operations on a
+``with <op>.batch_alter_table(<table>) as <batch>:`` receiver (``<batch>.drop_column``,
+``<batch>.alter_column``, ``<batch>.add_column``, ``<batch>.create_index``,
+``<batch>.drop_constraint``) are checked under the same rules. A single
+``alter_column`` call can raise several rules (rename + retype + NOT NULL);
+each rule needs its own matching waiver.
+
 ``downgrade()`` is not linted: it is not executed during a rolling upgrade
 and is already documented as an unsafe undo. Raw SQL in ``op.execute(...)``
 is not parsed by this static check.
@@ -146,7 +156,16 @@ def _enclosing_stmt(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.stmt 
     return None
 
 
-def _is_autocommit_block(node: ast.AST) -> bool:
+def _is_op_receiver(node: ast.AST, op_names: set[str], alembic_names: set[str]) -> bool:
+    """True if *node* denotes the Alembic operations object ``op``."""
+    if isinstance(node, ast.Name):
+        return node.id in op_names
+    if isinstance(node, ast.Attribute) and node.attr == "op":
+        return isinstance(node.value, ast.Name) and node.value.id in alembic_names
+    return False
+
+
+def _is_autocommit_block(node: ast.AST, op_names: set[str], alembic_names: set[str]) -> bool:
     if not isinstance(node, ast.Call):
         return False
     func = node.func
@@ -156,29 +175,117 @@ def _is_autocommit_block(node: ast.AST) -> bool:
     if not isinstance(inner, ast.Call):
         return False
     inner_func = inner.func
-    return isinstance(inner_func, ast.Attribute) and inner_func.attr == "get_context"
+    return (
+        isinstance(inner_func, ast.Attribute)
+        and inner_func.attr == "get_context"
+        and _is_op_receiver(inner_func.value, op_names, alembic_names)
+    )
 
 
-def _inside_autocommit_block(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> bool:
+def _inside_autocommit_block(
+    call: ast.Call,
+    parents: dict[ast.AST, ast.AST],
+    op_names: set[str],
+    alembic_names: set[str],
+) -> bool:
     current: ast.AST = call
     while current in parents:
         current = parents[current]
         if isinstance(current, (ast.With, ast.AsyncWith)):
             for item in current.items:
-                if _is_autocommit_block(item.context_expr):
+                if _is_autocommit_block(item.context_expr, op_names, alembic_names):
                     return True
     return False
 
 
-def _op_attr(call: ast.Call) -> str | None:
+def _resolve_op_names(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """Resolve ``op`` aliases from imports and simple assignments.
+
+    Seeds ``{"op"}`` (the conventional Alembic template name) and adds names
+    bound by ``from alembic import op [as x]``, ``import alembic.op as x``,
+    ``import alembic [as x]``, and ``x = <op receiver>`` assignments anywhere
+    in the file (iterated to a fixpoint for chained assignments).
+    """
+    op_names: set[str] = {"op"}
+    alembic_names: set[str] = {"alembic"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "alembic":
+            for alias in node.names:
+                if alias.name == "op":
+                    op_names.add(alias.asname or "op")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "alembic.op" and alias.asname:
+                    op_names.add(alias.asname)
+                elif alias.name == "alembic":
+                    alembic_names.add(alias.asname or "alembic")
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                targets = [node.targets[0]]
+                value = node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets = [node.target]
+                value = node.value
+            else:
+                continue
+            if value is None or not _is_op_receiver(value, op_names, alembic_names):
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in op_names:
+                    op_names.add(target.id)
+                    changed = True
+    return op_names, alembic_names
+
+
+def _classify_call(
+    call: ast.Call,
+    parents: dict[ast.AST, ast.AST],
+    op_names: set[str],
+    alembic_names: set[str],
+) -> tuple[str | None, str | None]:
+    """Classify a call as an ``op`` operation or a batch operation.
+
+    Returns ``(attr, batch_table)`` where ``batch_table`` is not ``None`` when
+    the receiver is bound by ``with <op>.batch_alter_table(<table>) as <recv>:``
+    (``"?"`` if the table argument is not a literal). ``(None, None)`` means
+    the call is on neither receiver.
+    """
     func = call.func
-    if (
-        isinstance(func, ast.Attribute)
-        and isinstance(func.value, ast.Name)
-        and func.value.id == "op"
-    ):
-        return func.attr
-    return None
+    if not isinstance(func, ast.Attribute):
+        return None, None
+    receiver = func.value
+    if _is_op_receiver(receiver, op_names, alembic_names):
+        return func.attr, None
+    if isinstance(receiver, ast.Name):
+        current: ast.AST = call
+        while current in parents:
+            current = parents[current]
+            if isinstance(current, (ast.With, ast.AsyncWith)):
+                for item in current.items:
+                    if not (
+                        isinstance(item.optional_vars, ast.Name)
+                        and item.optional_vars.id == receiver.id
+                    ):
+                        continue
+                    ctx = item.context_expr
+                    if not isinstance(ctx, ast.Call):
+                        continue
+                    ctx_func = ctx.func
+                    if (
+                        isinstance(ctx_func, ast.Attribute)
+                        and ctx_func.attr == "batch_alter_table"
+                        and _is_op_receiver(ctx_func.value, op_names, alembic_names)
+                    ):
+                        table = _literal_str(_call_arg(ctx, 0, ("table_name", "name")))
+                        return func.attr, table or "?"
+            if isinstance(current, ast.FunctionDef):
+                break
+    return None, None
 
 
 def _collect_comments(source: str) -> dict[int, str]:
@@ -259,87 +366,123 @@ def _leading_comment_lines(
         line_no -= 1
 
 
-def _call_suppresses(
+def _call_violations(
     attr: str,
     call: ast.Call,
+    *,
+    is_batch: bool,
+    batch_table: str | None,
     tables_created: set[str],
     parents: dict[ast.AST, ast.AST],
-) -> tuple[str, str] | None:
+    op_names: set[str],
+    alembic_names: set[str],
+) -> list[tuple[str, str]]:
+    """Return every rule violation for one op/batch call (possibly several).
+
+    For ``op`` calls the table/column arguments are positional as in the
+    Alembic API. For batch calls (``b.<op>(...)`` inside
+    ``batch_alter_table``) the table is implicit from the context manager and
+    the first positional argument is the column/constraint/index name.
+    """
+    violations: list[tuple[str, str]] = []
+    label = "batch" if is_batch else "op"
+
+    def table_arg() -> str:
+        if is_batch:
+            return batch_table or "?"
+        return _literal_str(_call_arg(call, 0, ("table_name",))) or "?"
+
     if attr == "drop_column":
-        table = _literal_str(_call_arg(call, 0, ("table_name",))) or "?"
-        column = _literal_str(_call_arg(call, 1, ("column_name",))) or "?"
-        return "MIG001", f"op.drop_column on {table}.{column}"
-    if attr == "drop_table":
-        table = _literal_str(_call_arg(call, 0, ("table_name",))) or "?"
-        return "MIG002", f"op.drop_table on {table}"
-    if attr == "drop_constraint":
+        table = table_arg()
+        if is_batch:
+            column = _literal_str(_call_arg(call, 0, ("column_name",))) or "?"
+        else:
+            column = _literal_str(_call_arg(call, 1, ("column_name",))) or "?"
+        violations.append(("MIG001", f"{label}.drop_column on {table}.{column}"))
+    elif attr == "drop_table":
+        table = table_arg()
+        violations.append(("MIG002", f"{label}.drop_table on {table}"))
+    elif attr == "drop_constraint":
         name = _literal_str(_call_arg(call, 0, ("constraint_name",))) or "?"
-        return "MIG003", f"op.drop_constraint on {name}"
-    if attr == "rename_table":
+        violations.append(("MIG003", f"{label}.drop_constraint on {name}"))
+    elif attr == "rename_table":
         old = _literal_str(_call_arg(call, 0, ("old_table_name",))) or "?"
         new = _literal_str(_call_arg(call, 1, ("new_table_name",))) or "?"
-        return "MIG006", f"op.rename_table {old} -> {new}"
-    if attr == "alter_column":
-        table = _literal_str(_call_arg(call, 0, ("table_name",))) or "?"
-        column = _literal_str(_call_arg(call, 1, ("column_name",))) or "?"
+        violations.append(("MIG006", f"{label}.rename_table {old} -> {new}"))
+    elif attr == "alter_column":
+        table = table_arg()
+        if is_batch:
+            column = _literal_str(_call_arg(call, 0, ("column_name",))) or "?"
+        else:
+            column = _literal_str(_call_arg(call, 1, ("column_name",))) or "?"
         keyword_names = {keyword.arg for keyword in call.keywords}
         if "new_column_name" in keyword_names:
-            return "MIG005", f"op.alter_column rename of {table}.{column}"
+            violations.append(("MIG005", f"{label}.alter_column rename of {table}.{column}"))
         if "type_" in keyword_names or "type" in keyword_names:
-            return "MIG004", f"op.alter_column type change on {table}.{column}"
+            violations.append(("MIG004", f"{label}.alter_column type change on {table}.{column}"))
         for keyword in call.keywords:
             if (
                 keyword.arg == "nullable"
                 and isinstance(keyword.value, ast.Constant)
                 and keyword.value.value is False
             ):
-                return "MIG007", f"op.alter_column sets {table}.{column} NOT NULL"
-        return None
-    if attr == "add_column":
-        if call.args and len(call.args) >= 2:
+                violations.append(
+                    ("MIG007", f"{label}.alter_column sets {table}.{column} NOT NULL")
+                )
+    elif attr == "add_column":
+        if is_batch:
+            column_node = (
+                call.args[0]
+                if call.args
+                else next((kw.value for kw in call.keywords if kw.arg == "column"), None)
+            )
+        elif call.args and len(call.args) >= 2:
             column_node = call.args[1]
         else:
-            column_node = next(
-                (keyword.value for keyword in call.keywords if keyword.arg == "column"), None
+            column_node = next((kw.value for kw in call.keywords if kw.arg == "column"), None)
+        if isinstance(column_node, ast.Call):
+            nullable = next(
+                (kw.value for kw in column_node.keywords if kw.arg == "nullable"),
+                None,
             )
-        if column_node is None or not isinstance(column_node, ast.Call):
-            return None
-        nullable = next(
-            (keyword.value for keyword in column_node.keywords if keyword.arg == "nullable"),
-            None,
-        )
-        if not (isinstance(nullable, ast.Constant) and nullable.value is False):
-            return None
-        server_default = next(
-            (keyword.value for keyword in column_node.keywords if keyword.arg == "server_default"),
-            None,
-        )
-        if server_default is not None and not (
-            isinstance(server_default, ast.Constant) and server_default.value in (None, False)
-        ):
-            return None
-        table = _literal_str(_call_arg(call, 0, ("table_name",))) or "?"
-        return "MIG008", f"op.add_column NOT NULL without server_default on {table}"
-    if attr == "create_index":
-        table = _literal_str(_call_arg(call, 1, ("table_name",)))
-        if table is not None and table in tables_created:
-            return None
+            if isinstance(nullable, ast.Constant) and nullable.value is False:
+                server_default = next(
+                    (kw.value for kw in column_node.keywords if kw.arg == "server_default"),
+                    None,
+                )
+                if server_default is None or (
+                    isinstance(server_default, ast.Constant)
+                    and server_default.value in (None, False)
+                ):
+                    table = table_arg()
+                    violations.append(
+                        ("MIG008", f"{label}.add_column NOT NULL without server_default on {table}")
+                    )
+    elif attr == "create_index":
+        if is_batch:
+            table_literal = batch_table
+            index_name = _literal_str(_call_arg(call, 0, ("index_name",))) or "?"
+        else:
+            table_literal = _literal_str(_call_arg(call, 1, ("table_name",)))
+            index_name = _literal_str(_call_arg(call, 0, ("index_name",))) or "?"
+        if table_literal is not None and table_literal in tables_created:
+            return violations
         concurrent = any(
             keyword.arg == "postgresql_concurrently"
             and isinstance(keyword.value, ast.Constant)
             and keyword.value.value is True
             for keyword in call.keywords
         )
-        if concurrent and _inside_autocommit_block(call, parents):
-            return None
-        index_name = _literal_str(_call_arg(call, 0, ("index_name",))) or "?"
-        table_label = table or "?"
-        return (
-            "MIG009",
-            f"op.create_index {index_name} on pre-existing table {table_label} "
-            "without postgresql_concurrently=True in autocommit_block()",
-        )
-    return None
+        if not (concurrent and _inside_autocommit_block(call, parents, op_names, alembic_names)):
+            table_label = table_literal or "?"
+            violations.append(
+                (
+                    "MIG009",
+                    f"{label}.create_index {index_name} on pre-existing table {table_label} "
+                    "without postgresql_concurrently=True in autocommit_block()",
+                )
+            )
+    return violations
 
 
 def lint_revision_source(source: str, filename: str = "<revision>") -> list[LintIssue]:
@@ -381,9 +524,11 @@ def lint_revision_source(source: str, filename: str = "<revision>") -> list[Lint
     calls.sort(key=lambda call: (call.lineno, call.col_offset))
 
     parents = _build_parents(tree)
+    op_names, alembic_names = _resolve_op_names(tree)
     tables_created: set[str] = set()
     for call in calls:
-        if _op_attr(call) == "create_table":
+        attr, batch_table = _classify_call(call, parents, op_names, alembic_names)
+        if attr == "create_table" and batch_table is None:
             table = _literal_str(_call_arg(call, 0, ("table_name", "name")))
             if table is not None:
                 tables_created.add(table)
@@ -399,6 +544,18 @@ def lint_revision_source(source: str, filename: str = "<revision>") -> list[Lint
             statement_spans.append((stmt, stmt.lineno, stmt.end_lineno or stmt.lineno))
 
     def statement_for_waiver(line_no: int) -> ast.stmt | None:
+        # A pure comment line attaches to the closest following statement whose
+        # leading comment block contains it. This matters for ops nested in a
+        # ``with`` block (batch_alter_table / autocommit_block), whose enclosing
+        # With span also contains the waiver line but is not the op statement.
+        if lines[line_no - 1].strip().startswith("#"):
+            candidates = [
+                stmt
+                for stmt, _start, _end in statement_spans
+                if line_no in set(_leading_comment_lines(stmt, lines, comments))
+            ]
+            if candidates:
+                return min(candidates, key=lambda stmt: stmt.lineno)
         best: ast.stmt | None = None
         best_width = sys.maxsize
         for stmt, start, end in statement_spans:
@@ -421,27 +578,34 @@ def lint_revision_source(source: str, filename: str = "<revision>") -> list[Lint
 
     used_waiver_ids: set[int] = set()
     for call in calls:
-        attr = _op_attr(call)
+        attr, batch_table = _classify_call(call, parents, op_names, alembic_names)
         if attr not in _OP_ATTRS:
             continue
-        violation = _call_suppresses(attr, call, tables_created, parents)
-        if violation is None:
-            continue
-        rule_id, message = violation
+        violations = _call_violations(
+            attr,
+            call,
+            is_batch=batch_table is not None,
+            batch_table=batch_table,
+            tables_created=tables_created,
+            parents=parents,
+            op_names=op_names,
+            alembic_names=alembic_names,
+        )
         stmt = _enclosing_stmt(call, parents)
-        matched_waiver: _Waiver | None = None
-        if stmt is not None:
-            for waiver, attached_stmt in waivers:
-                if id(waiver) in used_waiver_ids:
-                    continue
-                if attached_stmt is stmt and waiver.rule_id == rule_id:
-                    matched_waiver = waiver
-                    break
-        if matched_waiver is not None:
-            used_waiver_ids.add(id(matched_waiver))
-            continue
-        rationale = RULES[rule_id]
-        issues.append(LintIssue(filename, call.lineno, rule_id, f"{message} ({rationale})"))
+        for rule_id, message in violations:
+            matched_waiver: _Waiver | None = None
+            if stmt is not None:
+                for waiver, attached_stmt in waivers:
+                    if id(waiver) in used_waiver_ids:
+                        continue
+                    if attached_stmt is stmt and waiver.rule_id == rule_id:
+                        matched_waiver = waiver
+                        break
+            if matched_waiver is not None:
+                used_waiver_ids.add(id(matched_waiver))
+                continue
+            rationale = RULES[rule_id]
+            issues.append(LintIssue(filename, call.lineno, rule_id, f"{message} ({rationale})"))
 
     for waiver, attached_stmt in waivers:
         if id(waiver) in used_waiver_ids:

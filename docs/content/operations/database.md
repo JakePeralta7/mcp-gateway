@@ -101,6 +101,8 @@ def upgrade() -> None:
         op.create_index("ix_agents_legacy", "agents", ["legacy"], postgresql_concurrently=True)
 ```
 
+The Alembic `op` binding is resolved from imports and simple assignments, so `from alembic import op as aop`, `import alembic.op as aop`, and `ops = op` are checked the same way as plain `op`. The same rules apply to batch operations inside `with op.batch_alter_table("agents") as b:` (`b.drop_column(...)`, `b.alter_column(...)`, `b.add_column(...)`, `b.create_index(...)`, `b.drop_constraint(...)`). A single `alter_column` can violate several rules at once (rename + retype + NOT NULL); each rule needs its own waiver comment on or directly above the statement.
+
 Tables created in the same revision — the `0001_initial_schema` baseline or
 any additive new-table revision — are exempt from `MIG009`: the index cannot
 block writes on pre-existing rows, so plain in-transaction `create_index` is

@@ -329,3 +329,196 @@ def upgrade() -> None:
 """,
     )
     assert _codes(issues) == ["MIG001"]
+
+
+def test_aliased_op_import_is_checked(tmp_path: Path) -> None:
+    source = """
+from __future__ import annotations
+
+from alembic import op as aop
+
+revision = "0001"
+down_revision = None
+
+
+def upgrade() -> None:
+    aop.drop_column("agents", "legacy")
+"""
+    assert _codes(lint_revision_source(source, "0001_test.py")) == ["MIG001"]
+
+
+def test_op_assignment_alias_is_checked(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+def upgrade() -> None:
+    ops = op
+    ops.drop_table("legacy_table")
+""",
+    )
+    assert _codes(issues) == ["MIG002"]
+
+
+def test_import_alembic_op_as_alias_is_checked() -> None:
+    source = """
+from __future__ import annotations
+
+import alembic.op as aop
+
+
+def upgrade() -> None:
+    aop.drop_column("agents", "legacy")
+"""
+    assert _codes(lint_revision_source(source, "0001_test.py")) == ["MIG001"]
+
+
+def test_aliased_op_concurrent_index_in_autocommit_block_passes() -> None:
+    source = """
+from __future__ import annotations
+
+from alembic import op as aop
+
+
+def upgrade() -> None:
+    with aop.get_context().autocommit_block():
+        aop.create_index(
+            "ix_agents_legacy",
+            "agents",
+            ["legacy"],
+            unique=False,
+            postgresql_concurrently=True,
+        )
+"""
+    assert lint_revision_source(source, "0001_test.py") == []
+
+
+def test_batch_drop_column_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+def upgrade() -> None:
+    with op.batch_alter_table("agents") as b:
+        b.drop_column("legacy")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+    assert "batch.drop_column on agents.legacy" in issues[0].message
+
+
+def test_batch_create_index_on_preexisting_table_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+def upgrade() -> None:
+    with op.batch_alter_table("agents") as batch_op:
+        batch_op.create_index("ix_agents_legacy", ["legacy"], unique=False)
+""",
+    )
+    assert _codes(issues) == ["MIG009"]
+
+
+def test_batch_alter_column_reports_each_rule(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    with op.batch_alter_table("agents") as b:
+        b.alter_column("name", type_=sa.String(length=9), nullable=False)
+""",
+    )
+    assert _codes(issues) == ["MIG004", "MIG007"]
+
+
+def test_batch_waiver_with_reason_passes(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+def upgrade() -> None:
+    with op.batch_alter_table("agents") as b:
+        # migration-lint: waive MIG001 -- batch drop justified by contract stage
+        b.drop_column("legacy")
+""",
+    )
+    assert issues == []
+
+
+def test_batch_add_column_not_null_without_default_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    with op.batch_alter_table("agents") as b:
+        b.add_column(sa.Column("required", sa.String(length=20), nullable=False))
+""",
+    )
+    assert _codes(issues) == ["MIG008"]
+
+
+def test_rename_and_retype_waived_only_for_rename_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    # migration-lint: waive MIG005 -- rename justified here
+    op.alter_column(
+        "agents", "name", new_column_name="display_name", type_=sa.String(length=200)
+    )
+""",
+    )
+    assert _codes(issues) == ["MIG004"]
+
+
+def test_rename_and_retype_waived_for_both_rules_passes(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    # migration-lint: waive MIG005 -- rename justified here
+    # migration-lint: waive MIG004 -- retype justified here
+    op.alter_column(
+        "agents", "name", new_column_name="display_name", type_=sa.String(length=200)
+    )
+""",
+    )
+    assert issues == []
+
+
+def test_type_and_nullable_waived_only_for_type_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    # migration-lint: waive MIG004 -- retype justified here
+    op.alter_column("agents", "name", type_=sa.String(length=200), nullable=False)
+""",
+    )
+    assert _codes(issues) == ["MIG007"]
+
+
+def test_alter_column_all_three_rules_reported_without_waivers(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+def upgrade() -> None:
+    op.alter_column(
+        "agents",
+        "name",
+        new_column_name="display_name",
+        type_=sa.String(length=200),
+        nullable=False,
+    )
+""",
+    )
+    assert _codes(issues) == ["MIG004", "MIG005", "MIG007"]
