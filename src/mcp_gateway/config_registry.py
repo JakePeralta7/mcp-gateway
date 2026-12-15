@@ -83,8 +83,10 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "db_retry_base_delay_ms": 100,
     "db_retry_max_delay_ms": 5000,
     "db_pool_size": 5,
-    "db_max_overflow": 10,
-    "db_pool_recycle_seconds": -1,
+    "db_max_overflow": 5,
+    "db_pool_recycle_seconds": 3600,
+    "db_pool_timeout_seconds": 30,
+    "db_statement_timeout_ms": 60000,
     "max_request_size_mb": 50,
     "allowed_origins": [
         "http://localhost:5173",
@@ -271,6 +273,8 @@ UI_HIDDEN_KEYS: frozenset[str] = frozenset(
         "db_max_overflow",
         "db_pool_recycle_seconds",
         "db_pool_size",
+        "db_pool_timeout_seconds",
+        "db_statement_timeout_ms",
         "db_retry_base_delay_ms",
         "db_retry_max_attempts",
         "db_retry_max_delay_ms",
@@ -740,7 +744,7 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "int",
         "runtime",
         "Extra connections the main Postgres pool may open beyond db_pool_size.",
-        default=10,
+        default=5,
         minimum=0,
         maximum=200,
     ),
@@ -749,11 +753,34 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "int",
         "runtime",
         "Seconds before a pooled Postgres connection is recycled "
-        "(-1 = never). A finite value bounds connection age across a "
-        "Postgres failover.",
-        default=-1,
+        "(-1 = never; the pre-existing persisted value on older installs). "
+        "A finite value bounds connection age across a Postgres failover.",
+        default=3600,
         minimum=-1,
         maximum=86400,
+    ),
+    "db_pool_timeout_seconds": _spec(
+        "db_pool_timeout_seconds",
+        "int",
+        "runtime",
+        "Seconds a borrower waits for a pooled Postgres connection before "
+        "failing fast instead of queueing unboundedly when Postgres is "
+        "saturated (pool_timeout).",
+        default=30,
+        minimum=1,
+        maximum=600,
+    ),
+    "db_statement_timeout_ms": _spec(
+        "db_statement_timeout_ms",
+        "int",
+        "runtime",
+        "Per-connection Postgres statement_timeout in milliseconds for the "
+        "main pool (0 disables; always transmitted including 0, so a "
+        "server-global default cannot re-enable it). LISTEN and migration "
+        "connections always run with 0.",
+        default=60000,
+        minimum=0,
+        maximum=3600000,
     ),
     # --- Security & approvals ---------------------------------------------
     "max_request_size_mb": _spec(

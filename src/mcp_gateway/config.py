@@ -472,18 +472,29 @@ class Settings(BaseSettings):
     db_retry_max_attempts: int = 3
     db_retry_base_delay_ms: int = 100
     db_retry_max_delay_ms: int = 5000
-    # SQLAlchemy QueuePool sizing for the main engine. Defaults preserve the
-    # previous SQLAlchemy defaults exactly (pool_size=5, max_overflow=10,
-    # recycle disabled). LISTEN connections use dedicated NullPool engines in
-    # the notifiers, so they never drain this pool. Restart-required: the
-    # engine is built at import and rebuilt once DB-loaded pool knobs are known
-    # (serving preload, or the app lifespan for direct create_app callers).
+    # Explicit QueuePool budget for the main engine (fleet pattern, see
+    # docs/content/operations/database.md "Connection pooling" for the
+    # arithmetic against Postgres max_connections). LISTEN connections use
+    # dedicated NullPool engines in the notifiers, so they never drain this
+    # pool. Restart-required: the engine is built at import and rebuilt once
+    # DB-loaded pool knobs are known (serving preload, or the app lifespan
+    # for direct create_app callers). These are CODE defaults for new
+    # installs; a persisted DB row still wins on existing installs until an
+    # operator adopts the new value (the docs name the adoption step).
     db_pool_size: int = 5
-    db_max_overflow: int = 10
-    # Seconds before a pooled connection is recycled (-1 = never, the
-    # SQLAlchemy default). A finite value bounds how long a connection can
+    db_max_overflow: int = 5
+    # Seconds before a pooled connection is recycled (-1 = never, the old
+    # SQLAlchemy default and still the value persisted on pre-existing
+    # installs). The finite code default bounds how long a connection can
     # live across a Postgres failover/restart.
-    db_pool_recycle_seconds: int = -1
+    db_pool_recycle_seconds: int = 3600
+    # Seconds a borrower waits for a pooled connection before failing fast
+    # instead of queueing unboundedly when Postgres is saturated.
+    db_pool_timeout_seconds: int = 30
+    # Per-connection Postgres statement_timeout (ms) for the main pool;
+    # 0 disables. Always transmitted as a startup parameter, including "0"
+    # (see db/session.py), so a server-global default cannot silently apply.
+    db_statement_timeout_ms: int = 60_000
 
     # Public-facing base URL used in RFC 9728 Protected Resource Metadata.
     # Defaults to http://{host}:{port}; set this in production.

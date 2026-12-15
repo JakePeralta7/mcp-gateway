@@ -57,15 +57,33 @@ def upgrade_to_head(connection: Connection) -> None:
 
 
 async def init_schema(engine: AsyncEngine) -> None:
-    """Bring the schema up to head, serialised by a session advisory lock."""
-    async with engine.connect() as lock_conn:
-        await lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
-        await lock_conn.commit()  # end the startup txn; the session lock persists
-        try:
-            async with engine.connect() as conn:
-                await conn.run_sync(upgrade_to_head)
-        finally:
+    """Bring the schema up to head, serialised by a session advisory lock.
+
+    Runs on a dedicated migration-role engine derived from *engine*
+    (statement_timeout always transmitted as '0', so DDL and the
+    advisory-lock wait are never cancelled by the main pool's
+    per-statement timeout); the derived engine is disposed here. Falls
+    back to *engine* itself when no URL can be derived (fake engines in
+    unit tests).
+    """
+    from mcp_gateway.db.session import make_migration_engine
+
+    migration_engine = make_migration_engine(engine)
+    active_engine = migration_engine if migration_engine is not None else engine
+    try:
+        async with active_engine.connect() as lock_conn:
             await lock_conn.execute(
-                text("SELECT pg_advisory_unlock(:key)"), {"key": _MIGRATION_LOCK_KEY}
+                text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK_KEY}
             )
-            await lock_conn.commit()
+            await lock_conn.commit()  # end the startup txn; the session lock persists
+            try:
+                async with active_engine.connect() as conn:
+                    await conn.run_sync(upgrade_to_head)
+            finally:
+                await lock_conn.execute(
+                    text("SELECT pg_advisory_unlock(:key)"), {"key": _MIGRATION_LOCK_KEY}
+                )
+                await lock_conn.commit()
+    finally:
+        if migration_engine is not None:
+            await migration_engine.dispose()

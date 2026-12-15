@@ -208,9 +208,11 @@ recreate.
 | `db_retry_max_attempts` | `3` | Transient DB retry count |
 | `db_retry_base_delay_ms` | `100` | Base retry backoff |
 | `db_retry_max_delay_ms` | `5000` | Maximum retry backoff |
-| `db_pool_size` | `5` | Steady-state connections in the main Postgres pool (the SQLAlchemy default; LISTEN connections use dedicated NullPool engines and never drain this pool) |
-| `db_max_overflow` | `10` | Extra connections the main Postgres pool may open beyond `db_pool_size` |
-| `db_pool_recycle_seconds` | `-1` | Seconds before a pooled connection is recycled (`-1` = never); a finite value bounds connection age across a Postgres failover |
+| `db_pool_size` | `5` | Steady-state connections in the main Postgres pool (LISTEN connections use dedicated NullPool engines and never drain this pool; see the connection budget in [Database](database.md)) |
+| `db_max_overflow` | `5` | Extra connections the main Postgres pool may open beyond `db_pool_size` (code default for new installs; persisted installs keep their row until an operator adopts 5) |
+| `db_pool_recycle_seconds` | `3600` | Seconds before a pooled connection is recycled (`-1` = never, the persisted value on older installs until an operator adopts a finite value); bounds connection age across a Postgres failover |
+| `db_pool_timeout_seconds` | `30` | Seconds a borrower waits for a pooled connection before failing fast (pool_timeout) |
+| `db_statement_timeout_ms` | `60000` | Per-connection Postgres statement_timeout for the main pool in ms (0 disables; always transmitted including 0; LISTEN/migration connections always run with 0) |
 
 On Windows local Docker, set `docker_socket=npipe:////./pipe/docker_engine`
 through the config API or a deployment-time import. Docker's own `DOCKER_HOST`

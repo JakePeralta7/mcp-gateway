@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from logging.config import fileConfig
 
-from sqlalchemy import pool
+from sqlalchemy import make_url, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
@@ -48,10 +48,18 @@ def do_run_migrations(connection) -> None:
 
 
 async def run_migrations_online() -> None:
+    # Standalone alembic CLI is the migration role: always transmit
+    # statement_timeout='0' (Postgres only) so DDL is never cancelled by a
+    # server-global default. The app path injects its connection instead
+    # and never reaches this branch.
+    connect_kwargs: dict = {}
+    if make_url(settings.database_url).get_dialect().name == "postgresql":
+        connect_kwargs["connect_args"] = {"server_settings": {"statement_timeout": "0"}}
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        **connect_kwargs,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

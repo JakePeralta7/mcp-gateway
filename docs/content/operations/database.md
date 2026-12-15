@@ -355,14 +355,104 @@ models, and stamps the Alembic head per test.
 
 ## Connection pooling
 
-The app uses SQLAlchemy's async engine with a pool. Tuning (via runtime settings
-at `/api/admin/settings`):
+The app uses SQLAlchemy async engines with explicit pool settings (no SQLAlchemy
+implicit defaults) for every production role. Tuning is via runtime settings
+(restart-required; see the adoption note below):
 
 | Setting | Default |
 |---------|---------|
 | `db_retry_max_attempts` | 3 |
 | `db_retry_base_delay_ms` | 100 |
 | `db_retry_max_delay_ms` | 5000 |
+| `db_pool_size` | 5 |
+| `db_max_overflow` | 5 |
+| `db_pool_recycle_seconds` | 3600 |
+| `db_pool_timeout_seconds` | 30 |
+| `db_statement_timeout_ms` | 60000 (0 disables) |
+
+Every engine sets `pool_pre_ping=True`, so dead connections are detected at
+checkout. `pool_timeout` fails borrowers fast instead of queueing unboundedly
+when Postgres is saturated, and the finite `pool_recycle` bounds how long a
+connection can live across a Postgres restart/failover.
+
+### Per-role statement_timeout
+
+`statement_timeout` is set per connection as an asyncpg `server_settings`
+startup parameter. The value is **always transmitted, including '0'**: omitting
+the startup parameter would inherit any server-global `statement_timeout`
+(postgresql.conf / ALTER SYSTEM) and could cancel work the caller explicitly
+exempted. Roles:
+
+- **Main pool** (request/session work): `db_statement_timeout_ms` (default
+  60000ms; 0 disables it for the main pool only).
+- **LISTEN engines**: each replica runs 5 dedicated NullPool listen engines
+  (3 revisioned-resource notifiers + the HITL approval notifier + the grant-cache
+  notifier), each holding one long-lived LISTEN connection. They always transmit
+  '0' so an idle listener is never cancelled and a server-global default cannot
+  re-enable it. Revision fallback polls run short SELECTs on the same listen
+  engine (NullPool: a fresh connection per poll, released immediately —
+  transient checkouts, not pinned connections, so they are not counted as
+  steady-state in the budget below).
+- **Migration role**: startup `init_schema` runs Alembic DDL plus
+  the session advisory-lock wait (another replica may be mid-upgrade) on a
+  dedicated transient engine that always transmits '0'; the standalone
+  `alembic` CLI path does the same. Long DDL and lock waits legitimately exceed
+  any per-statement timeout and must never be cancelled mid-upgrade.
+- **HITL wait**: the approval wait itself holds no DB session (the poll loop
+  waits on an in-memory event woken by the approval LISTEN connection, then
+  fetches the approval row in a fresh short-lived session), so the main-pool
+  timeout cannot kill the wait; the LISTEN leg is covered by the LISTEN role
+  above.
+
+Test-only engines (explicit NullPool in the e2e harness) are unchanged and carry
+no `statement_timeout`; ClickHouse is a separate analytical plane with its own
+client and is not part of this Postgres budget.
+
+### Connection budget vs max_connections
+
+Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in
+`compose.yaml`). Worst case per replica is the main pool
+(`db_pool_size + db_max_overflow` = 10) plus its 5 LISTEN connections = **15**
+steady-state. Startup additionally opens up to 2 transient migration connections
+(advisory-lock connection + upgrade connection on the NullPool migration engine);
+the table conservatively counts those 2 as if simultaneous with a full steady-state
+pool, i.e. a bound of **17 per replica**:
+
+| Topology | Worst case | Share of 200 |
+|----------|------------|--------------|
+| 1 replica | 17 | 8.5% |
+| 2 replicas | 34 | 17% |
+| 4 replicas | 68 | 34% |
+| 8 replicas | 136 | 68% |
+
+Even 8 replicas stay under the ~70% ceiling (140 of 200), leaving headroom for
+admin/psql sessions and a concurrently running operator CLI process. Scaling
+beyond 8 replicas, or raising the pool sizes above, requires re-running this
+arithmetic and raising `max_connections` to match. On an external Postgres the
+operator sets `max_connections` by the same rule.
+
+> **Existing volumes:** `POSTGRES_INITDB_ARGS` is applied only when Postgres first
+> initialises an empty data directory. An existing `pgdata` volume keeps its
+> current `max_connections` (the Postgres image default of 100 when never set)
+> until an operator runs `ALTER SYSTEM SET max_connections = 200;` and restarts
+> the `db` service — or recreates the volume from a backup. This change does not
+> touch a live database.
+
+### Adopting the new defaults on existing installs
+
+The values above are **code defaults for new installs**. Persisted settings rows
+win on existing installs, and this change does not flip them:
+
+- An install whose persisted `db_pool_recycle_seconds` is -1 (never recycle, the old
+  default) keeps never-recycling until an operator sets it to 3600 (or another
+  finite value) and restarts/rebuilds the replicas.
+- An install with persisted `db_max_overflow` = 10 keeps 10 until an operator
+  sets it to 5 (the budget table above assumes 5) and restarts.
+- `db_pool_timeout_seconds` and `db_statement_timeout_ms` are new keys with no
+  persisted row on older installs, so their code defaults (30s / 60000ms) apply
+  at the next engine build (restart) without an adoption step.
+
+Fresh installs get the full new budget out of the box.
 
 ## Multi-replica deployments
 

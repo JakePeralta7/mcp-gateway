@@ -8,6 +8,10 @@ services:
       POSTGRES_USER: gateway
       POSTGRES_PASSWORD: gateway
       POSTGRES_DB: gateway
+      # Explicit connection budget (see docs/content/operations/database.md
+      # "Connection pooling"). Applied only on a fresh data directory;
+      # existing volumes need ALTER SYSTEM + db restart (documented there).
+      POSTGRES_INITDB_ARGS: "-c max_connections=200"
     ports:
       - "127.0.0.1:5433:5432"
     volumes:

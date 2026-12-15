@@ -25,18 +25,23 @@ def test_invalid_log_level_rejected() -> None:
         Settings(_env_file=None, log_level="verbose")
 
 
-def test_db_pool_defaults_match_sqlalchemy_queuepool_defaults() -> None:
-    # The pool knobs are explicit now; their defaults must preserve the exact
-    # behaviour the gateway had when pool sizing was left to SQLAlchemy
-    # (pool_size=5, max_overflow=10, pool_recycle=-1 = never). Registry and
-    # Settings defaults are locked together here and by check_architecture.
+def test_db_pool_defaults_are_the_explicit_fleet_budget() -> None:
+    # Every pool knob is explicit (no SQLAlchemy implicit defaults): the
+    # finite fleet budget documented in docs/content/operations/database.md
+    # (pool_size=5, max_overflow=5, recycle=3600, timeout=30,
+    # statement_timeout=60000ms). Registry and Settings defaults are locked
+    # together here and by check_architecture. These are CODE defaults;
+    # persisted rows on existing installs still win until an operator
+    # adopts the new values (documented adoption step).
     from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
 
     settings = Settings(_env_file=None)
     for key, expected in (
         ("db_pool_size", 5),
-        ("db_max_overflow", 10),
-        ("db_pool_recycle_seconds", -1),
+        ("db_max_overflow", 5),
+        ("db_pool_recycle_seconds", 3600),
+        ("db_pool_timeout_seconds", 30),
+        ("db_statement_timeout_ms", 60000),
     ):
         assert getattr(settings, key) == expected
         assert STATIC_DEFAULTS[key] == expected
