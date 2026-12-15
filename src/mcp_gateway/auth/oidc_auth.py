@@ -370,12 +370,13 @@ async def oidc_callback(
 
     # Groups gate, before find-or-create and before any session exists: a
     # rejection creates no account and logs nobody in, for existing and new
-    # subjects alike. Membership is read from the merged claim view where
-    # presence in the validated id_token wins over userinfo, matching the
-    # identity fields above.
-    merged_claims: dict[str, Any] = dict(userinfo)
-    merged_claims.update(id_token_claims)
-    reject_reason = _oidc_groups_gate_reject_reason(merged_claims)
+    # subjects alike. Membership is read ONLY from the validated (signed)
+    # id_token claims. Userinfo is unsigned in this flow and its subject is
+    # not bound to the token subject, so a userinfo groups value must never
+    # satisfy the gate — not even when the token omits the claim. (The
+    # identity fields above keep their pre-existing userinfo fallback; the
+    # gate deliberately does not.)
+    reject_reason = _oidc_groups_gate_reject_reason(id_token_claims)
     if reject_reason is not None:
         logger.warning("OIDC login rejected by groups gate (%s)", reject_reason)
         await record_audit(

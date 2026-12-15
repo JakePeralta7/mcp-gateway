@@ -91,8 +91,9 @@ both redirect URIs are required — the configuration is rejected without them):
 
 Human OIDC login is additionally gated by group membership:
 `oidc_allowed_groups` lists the issuer groups whose members may sign in
-via OIDC, matched against the claim named by `oidc_role_claim` (the
-authorize leg requests the `groups` scope). With the list unset, human
+via OIDC, matched against the `oidc_role_claim` claim in the validated
+ID token (the authorize leg requests the `groups` scope). With the list
+unset, human
 OIDC login fails closed. This gate never applies to agent authentication:
 `agent_auth_mode=api_key` is unchanged by it.
 

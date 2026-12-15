@@ -78,10 +78,11 @@ In `oauth2` mode the gateway rejects the configuration unless
 ### Human OIDC login gate
 
 Human OIDC login (the admin UI sign-in) is membership-gated, independent of
-`agent_auth_mode`: only subjects whose issuer groups claim intersects
-`oidc_allowed_groups` are provisioned or logged in. The claim name is
-`oidc_role_claim` (default `groups`); the authorize leg requests the
-`groups` scope (`openid profile email groups`) so the issuer emits it.
+`agent_auth_mode`: only subjects whose validated ID token's groups claim
+intersects `oidc_allowed_groups` are provisioned or logged in (userinfo
+values never satisfy the gate). The claim name is `oidc_role_claim`
+(default `groups`); the authorize leg requests the `groups` scope
+(`openid profile email groups`) so the issuer emits it in the ID token.
 
 Operator checklist:
 

@@ -263,12 +263,19 @@ def test_groups_claim_alone_does_not_satisfy_custom_claim_name(
     _assert_gate_rejected(_callback(client), client)
 
 
-def test_userinfo_claim_used_when_id_token_omits_it(client: TestClient, monkeypatch) -> None:
+def test_userinfo_groups_alone_do_not_satisfy_gate(client: TestClient, monkeypatch) -> None:
+    # Omission smuggling: the validated id_token omits the claim while the
+    # unsigned userinfo carries the allowed group. The gate reads validated
+    # id_token claims only, so this rejects with no user row and no session.
     _install_issuer(monkeypatch, userinfo_extra={"groups": [_ALLOWED]})
-    assert _callback(client).status_code == 302
+    resp = _callback(client)
+    _assert_gate_rejected(resp, client)
+    assert _USERNAME not in _admin_usernames(client)
 
 
-def test_id_token_claim_wins_over_userinfo(client: TestClient, monkeypatch) -> None:
+def test_id_token_groups_govern_regardless_of_userinfo(client: TestClient, monkeypatch) -> None:
+    # id_token groups=[other] rejects even though userinfo claims membership:
+    # under id_token-only gating the userinfo half is simply not consulted.
     _install_issuer(
         monkeypatch,
         id_extra={"groups": [_OTHER]},
