@@ -18,6 +18,92 @@ Changes are validated, audited, and hot-reloaded across replicas over Postgres
 `LISTEN/NOTIFY`. Existing MCPs pick up catalog changes on the next manager
 reconcile; no app restart is required.
 
+## Catalog revisions: stage, preflight, promote, rollback
+
+Startup catalog sync no longer writes shipped YAML straight into the live
+catalog. Every startup, the gateway resolves the catalog (the same seed-once
+resolution as before: tombstoned keys stay deleted, untouched builtin rows
+follow the shipped preset, drifted/custom rows are preserved) and, when its
+content hash differs from the latest revision, captures an immutable
+revision — full snapshot, hash, source (`startup-sync`), and the preflight
+result — in `mcp_catalog_revisions`. Revisions are keep-all; there is no
+retention cap yet (snapshots are small JSONB documents per catalog change,
+not per boot: an unchanged catalog captures nothing).
+
+Lifecycle:
+
+1. **Stage** — startup sync captures the resolved catalog. On an existing
+   deployment this is all that happens: live `mcp_catalog_entries` rows keep
+   serving the promoted revision, untouched.
+2. **Preflight** — before anything is applied, every snapshot entry is
+   validated with the existing write-path validators (`CatalogEntryModel`
+   schema shared by YAML, the admin API and DB rows; network-tier rules
+   including proxied-tier env sanity; the T21a digest-pin rule —
+   explicit tag + `@sha256:` pin — for shipped/builtin entries; env
+   reference sanity). The preflight also records a diff vs the currently
+   promoted revision (added/removed keys, field-level
+   image/network/command changes, env additions/removals/changes by name)
+   and a **HITL-impact list**: MCPs changed or removed by the snapshot that
+   hold `requires_hitl` grants (whole-tool and class grants) are listed so
+   operators see HITL coverage impact before promoting. In T25a this list
+   is informational only; T25b adds post-promotion tool-diff re-checks.
+   A failing preflight marks the revision `rejected` with reasons, leaves
+   live rows untouched, and surfaces the error (startup logs it; promote
+   returns `422` with the reasons) — there is no partial apply.
+3. **Promote** — `POST /api/admin/mcp-catalog/revisions/{id}/promote`
+   re-runs preflight, applies the snapshot through the existing catalog
+   row paths (upserts; removals tombstone the row, and MCPs whose entry
+   disappears fall back to their stored `container_json` snapshot via the
+   manager's existing orphan path), moves the promoted pointer, bumps the
+   catalog revision (cross-replica `LISTEN/NOTIFY` reload), and ticks the
+   manager so affected instances reconcile/restart with the new launch
+   specs. The previous promoted revision is recorded on the pointer.
+4. **Rollback** — `POST /api/admin/mcp-catalog/revisions/rollback`
+   promotes the previous revision (re-applying its snapshot, same
+   preflight/apply path). The pointer pair swaps, so a second rollback
+   toggles forward again.
+
+Startup semantics:
+
+- **Fresh install** (no catalog rows, no MCP rows): the first captured
+  revision is preflighted and auto-promoted — the historical seed-once
+  behavior, end to end.
+- **Existing deployment, changed catalog**: staged only. Live rows and
+  running MCPs are untouched until an explicit promote.
+- **Unchanged catalog**: no new revision, no restarts beyond today's
+  reconcile behavior.
+
+Pointer and concurrency: the single promoted-revision pointer
+(`promoted_revision_id` / `previous_promoted_revision_id`) lives on the
+`catalog_state` singleton row (id=1) — the same row every catalog write
+locks with `SELECT ... FOR UPDATE` via `db.revisioned.lock_revision`
+(the codebase's singleton pattern, cf. `setup_state`, `config_state`).
+Promote/rollback check `expected_revision` (and optionally
+`expected_promoted_revision_id`) under that lock; every pointer move bumps
+the catalog revision in the same transaction, so two concurrent promotes
+from the same expectation cannot both win — the loser gets `409` and
+applies nothing. Revision states are `staged`, `promoted`, `rejected`,
+and `superseded` (a formerly promoted revision replaced by a newer one;
+superseded revisions remain promotable, which is what rollback uses).
+
+Admin catalog CRUD (`POST/PUT/DELETE /api/admin/mcp-catalog`) is unchanged
+and remains immediate — it is an explicit operator write, validated and
+audited as before. Such edits join the next startup-sync resolution; they
+do not move the promoted pointer by themselves.
+
+> **Deploy step — first deploy after T25a (approved-deploy checklist):**
+> existing deployments stage the shipped catalog as a new revision on
+> first boot after upgrade and **require an operator promote** before it
+> goes live. The migration itself is expand-only and captures nothing;
+> the staged revision appears via startup sync (`GET
+> /api/admin/mcp-catalog/revisions`), its preflight diff vs the live
+> catalog is on the revision detail, and it must be promoted explicitly
+> (`POST .../revisions/{id}/promote` with the current `expected_revision`).
+> Deploying the new image alone changes nothing live — verify the staged
+> revision, review its diff/HITL impact, then promote (or leave it staged
+> and keep serving the current catalog; rollback to the pre-T25a behavior
+> is simply never promoting).
+
 ## Rules
 
 - Keys must be 2–100 lowercase letters, digits, hyphens or underscores and start
@@ -142,8 +228,12 @@ lists available MCPs.
 5. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
 
 To add a shipped preset for a *new* key, add a YAML file under
-`catalog_data/` and rebuild/restart; presets for keys already in the database
-are ignored. The API response marks edited built-ins as `drifted: true`.
+`catalog_data/` and rebuild/restart. Startup sync stages the resolved
+catalog as a new revision (see [Catalog revisions](#catalog-revisions-stage-preflight-promote-rollback)
+below) — it goes live only on promote, except on a fresh install. Presets
+for keys already in the database apply on promote only when the row is
+untouched; customized (`drifted`) rows are preserved. The API response
+marks edited built-ins as `drifted: true`.
 
 ## ClickHouse preset
 
@@ -184,6 +274,10 @@ tombstone.
 | `PUT` | `/api/admin/mcp-catalog/{key}` | Update an entry |
 | `DELETE` | `/api/admin/mcp-catalog/{key}` | Tombstone an entry |
 | `POST` | `/api/admin/mcp-catalog/reload` | Reload the in-process snapshot |
+| `GET` | `/api/admin/mcp-catalog/revisions` | List revisions plus promoted/previous pointer |
+| `GET` | `/api/admin/mcp-catalog/revisions/{id}` | Revision snapshot + preflight (errors, diff, HITL impact) |
+| `POST` | `/api/admin/mcp-catalog/revisions/{id}/promote` | Re-run preflight, apply snapshot, move pointer |
+| `POST` | `/api/admin/mcp-catalog/revisions/rollback` | Promote the previous promoted revision |
 
 Mutations require an `expected_revision` query parameter. A mismatch
 returns `409` so two admins cannot silently overwrite each other. Reads for

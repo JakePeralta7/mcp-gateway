@@ -510,14 +510,17 @@ def test_skill_catalog_entries_cascade_on_workspace_delete(fresh_db) -> None:
     assert asyncio.run(run()) == (0, 0)
 
 
-def test_upgrade_preserves_data_0001_to_head(fresh_db) -> None:
-    """Seeded rows survive upgrading from 0001 to head.
+def test_upgrade_preserves_data_0005_to_head(fresh_db) -> None:
+    """Seeded rows survive upgrading from 0005 to head (0006, T25a).
 
-    Today head is still ``0001``, so the second upgrade is a no-op stamp:
-    this test proves the harness (seed + snapshot + assertions) and becomes
-    a real data-preservation check as soon as a ``0002`` lands.
+    The seed uses current ORM models, so ``from_rev`` must be a revision
+    whose schema covers every seeded column. Pinned to 0005: 0004 added
+    ``policy_permissions.tool_class``/``high_privilege`` and 0005 added
+    ``agents.key_issued_at``, both of which broke the old 0001 pin (the
+    test failed at the 3727af5 baseline for exactly that reason). Seeding
+    at 0005 and upgrading to head exercises 0006 preservation for real.
     """
-    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0001"))
+    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0005"))
     assert before == after
     # One seeded row in every snapshotted table.
     assert {name: len(rows) for name, rows in after.items()} == {name: 1 for name in after}
@@ -541,6 +544,63 @@ def test_upgrade_preserves_data_0001_to_head(fresh_db) -> None:
     assert after["app_config"][0]["value"] == {"enabled": True, "level": 3}
     assert after["app_config"][0]["revision"] == 5
     assert after["app_secrets"][0]["ciphertext"] == "encrypted-preserve"
+
+
+def test_catalog_revisions_migration_round_trip(fresh_db) -> None:
+    """0006 downgrade drops revisions + pointer; re-upgrade restores shape."""
+
+    async def run() -> None:
+        await _drop_schema()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO mcp_catalog_revisions "
+                    "(content_hash, snapshot, source, state, preflight_errors, diff, hitl_impact) "
+                    "VALUES ('" + "a" * 64 + "', '[]', 'startup-sync', "
+                    "'promoted', '[]', '{}', '[]')"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO catalog_state "
+                    "(id, revision, promoted_revision_id) VALUES (1, 1, 1)"
+                )
+            )
+        async with _eng().connect() as conn:
+            await conn.run_sync(_downgrade, "0005")
+        async with _eng().connect() as conn:
+            tables = (
+                await conn.execute(
+                    text(
+                        "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename='mcp_catalog_revisions'"
+                    )
+                )
+            ).all()
+            assert tables == []
+            columns = (
+                await conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name='catalog_state' AND column_name LIKE '%promoted%'"
+                    )
+                )
+            ).all()
+            assert columns == []
+        # Re-upgrade restores the 0006 shape and the singleton row survives.
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().connect() as conn:
+            diffs = await conn.run_sync(_diffs)
+            assert diffs == [], diffs
+            revision = (
+                await conn.execute(text("SELECT revision FROM catalog_state WHERE id=1"))
+            ).scalar_one()
+            assert revision == 1
+
+    asyncio.run(run())
 
 
 def _downgrade(sync_conn, target: str = "0001") -> None:
