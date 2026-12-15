@@ -21,6 +21,8 @@ export const QUERY_KEYS = {
   mcpLogs: (id: number | null) => ["mcps", id, "logs"] as const,
   mcpCatalog: ["mcp", "catalog"] as const,
   adminCatalog: ["mcp", "catalog", "admin"] as const,
+  catalogRevisions: ["mcp", "catalog", "revisions"] as const,
+  catalogRevision: (id: number) => ["mcp", "catalog", "revisions", id] as const,
   mcpCatalogEntries: (scope: "global" | number) => ["mcp", "catalog", "entries", scope] as const,
   policies: (workspaceId: number) => ["policies", workspaceId] as const,
   adminPolicies: (workspaceId: number) => ["policies", workspaceId, "admin"] as const,

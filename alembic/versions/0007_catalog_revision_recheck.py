@@ -17,6 +17,7 @@ Create Date: 2026-12-15 01:00:00.000000
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -28,8 +29,6 @@ revision: str = "0007"
 down_revision: str | None = "0006"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
-
-import json
 
 _PRE_0007_UNAVAILABLE_REPORT = json.dumps(
     {

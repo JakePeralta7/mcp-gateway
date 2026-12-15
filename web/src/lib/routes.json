@@ -46,6 +46,11 @@
       "path": "/skills",
       "workspaceScoped": true
     },
+    {
+      "name": "catalogRevisionsRoute",
+      "parent": "adminLayoutRoute",
+      "path": "/mcps/revisions"
+    },
     { "name": "usersRoute", "parent": "adminLayoutRoute", "path": "/users" },
     { "name": "groupsRoute", "parent": "adminLayoutRoute", "path": "/groups" },
     { "name": "settingsLayoutRoute", "parent": "adminLayoutRoute", "path": "/settings" },
@@ -74,7 +79,13 @@
           "label": "Configured",
           "route": "mcpsConfiguredRoute"
         },
-        { "path": "/mcps/catalog", "label": "Catalog", "route": "mcpsCatalogRoute" }
+        { "path": "/mcps/catalog", "label": "Catalog", "route": "mcpsCatalogRoute" },
+        {
+          "path": "/mcps/revisions",
+          "label": "Revisions",
+          "route": "catalogRevisionsRoute",
+          "adminOnly": true
+        }
       ]
     },
     {

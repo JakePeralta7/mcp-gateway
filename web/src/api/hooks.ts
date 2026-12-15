@@ -247,6 +247,61 @@ export function useReloadCatalog() {
   });
 }
 
+export function useCatalogRevisions() {
+  return useQuery({
+    queryKey: QUERY_KEYS.catalogRevisions,
+    queryFn: ({ signal }) => api.listCatalogRevisions(signal),
+    retry: false,
+  });
+}
+
+export function useCatalogRevision(id: number | null) {
+  return useQuery({
+    queryKey: QUERY_KEYS.catalogRevision(id ?? 0),
+    queryFn: ({ signal }) => api.getCatalogRevision(id as number, signal),
+    enabled: id != null,
+    retry: false,
+  });
+}
+
+export function usePromoteCatalogRevision() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      expectedRevision,
+      expectedPromotedRevisionId,
+    }: {
+      id: number;
+      expectedRevision: number;
+      expectedPromotedRevisionId: number | null;
+    }) => api.promoteCatalogRevision(id, expectedRevision, expectedPromotedRevisionId),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.catalogRevisions });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
+  });
+}
+
+export function useRollbackCatalogRevision() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      expectedRevision,
+      expectedPromotedRevisionId,
+    }: {
+      expectedRevision: number;
+      expectedPromotedRevisionId: number | null;
+    }) => api.rollbackCatalogRevision(expectedRevision, expectedPromotedRevisionId),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.catalogRevisions });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.adminCatalog });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcpCatalog });
+    },
+  });
+}
+
 export function useMcpEvents(id: number | null) {
   return useQuery({
     queryKey: id == null ? QUERY_KEYS.mcpEventsNone : QUERY_KEYS.mcpEvents(id),

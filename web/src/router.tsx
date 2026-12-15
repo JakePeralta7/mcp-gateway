@@ -26,6 +26,10 @@ import { WorkspacesPage } from "./pages/workspaces/workspaces-page";
 // Recharts, Settings/Skills/MCPs-configured pull in large form trees.
 const AuditPage = lazyRouteComponent(() => import("./pages/audit/audit-page"), "AuditPage");
 const CatalogPage = lazyRouteComponent(() => import("./pages/mcps/catalog-page"), "CatalogPage");
+const CatalogRevisionsPage = lazyRouteComponent(
+  () => import("./pages/mcps/catalog-revisions-page"),
+  "CatalogRevisionsPage",
+);
 const ConfiguredPage = lazyRouteComponent(
   () => import("./pages/mcps/configured-page"),
   "ConfiguredPage",
@@ -160,6 +164,12 @@ const skillsRoute = createRoute({
   component: SkillsPage,
 });
 
+const catalogRevisionsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: "/mcps/revisions",
+  component: CatalogRevisionsPage,
+});
+
 const usersRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: "/users",
@@ -233,6 +243,7 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminLayoutRoute.addChildren([
       skillsRoute,
+      catalogRevisionsRoute,
       usersRoute,
       groupsRoute,
       settingsLayoutRoute.addChildren([settingsIndexRoute, settingsCARoute, settingsSectionRoute]),

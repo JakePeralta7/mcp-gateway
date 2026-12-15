@@ -12,6 +12,9 @@ import type {
   CacheStats,
   CatalogListOut,
   CatalogMutationOut,
+  CatalogPromoteOut,
+  CatalogRevisionDetailOut,
+  CatalogRevisionListOut,
   CompleteSetupIn,
   CompleteSetupOut,
   ConfigListOut,
@@ -216,6 +219,47 @@ export async function deleteCatalogEntry(key: string, expectedRevision: number):
 
 export async function reloadCatalog(): Promise<{ revision: number }> {
   return apiFetch("/api/admin/mcp-catalog/reload", { method: "POST" });
+}
+
+// --- Staged catalog revisions (T25a lifecycle, T25b re-check) ---
+
+export async function listCatalogRevisions(signal?: AbortSignal): Promise<CatalogRevisionListOut> {
+  return apiFetch("/api/admin/mcp-catalog/revisions", { signal });
+}
+
+export async function getCatalogRevision(
+  id: number,
+  signal?: AbortSignal,
+): Promise<CatalogRevisionDetailOut> {
+  return apiFetch(`/api/admin/mcp-catalog/revisions/${id}`, { signal });
+}
+
+function revisionPromoteQuery(
+  expectedRevision: number,
+  expectedPromotedRevisionId: number | null,
+): string {
+  const params = new URLSearchParams({ expected_revision: String(expectedRevision) });
+  if (expectedPromotedRevisionId !== null) {
+    params.set("expected_promoted_revision_id", String(expectedPromotedRevisionId));
+  }
+  return `?${params.toString()}`;
+}
+
+export async function promoteCatalogRevision(
+  id: number,
+  expectedRevision: number,
+  expectedPromotedRevisionId: number | null,
+): Promise<CatalogPromoteOut> {
+  const query = revisionPromoteQuery(expectedRevision, expectedPromotedRevisionId);
+  return apiFetch(`/api/admin/mcp-catalog/revisions/${id}/promote${query}`, { method: "POST" });
+}
+
+export async function rollbackCatalogRevision(
+  expectedRevision: number,
+  expectedPromotedRevisionId: number | null,
+): Promise<CatalogPromoteOut> {
+  const query = revisionPromoteQuery(expectedRevision, expectedPromotedRevisionId);
+  return apiFetch(`/api/admin/mcp-catalog/revisions/rollback${query}`, { method: "POST" });
 }
 
 export async function listPolicies(

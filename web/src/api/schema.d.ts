@@ -420,6 +420,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-catalog/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Catalog Revisions */
+        get: operations["list_catalog_revisions_api_admin_mcp_catalog_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mcp-catalog/revisions/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback Catalog Revision */
+        post: operations["rollback_catalog_revision_api_admin_mcp_catalog_revisions_rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mcp-catalog/revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalog Revision */
+        get: operations["get_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mcp-catalog/revisions/{revision_id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote Catalog Revision */
+        post: operations["promote_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-catalog/{key}": {
         parameters: {
             query?: never;
@@ -1953,10 +2021,123 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** CatalogPreflightOut */
+        CatalogPreflightOut: {
+            /** Diff */
+            diff: {
+                [key: string]: unknown;
+            };
+            /** Errors */
+            errors: string[];
+            /** Hitl Impact */
+            hitl_impact: {
+                [key: string]: unknown;
+            }[];
+            /** Ok */
+            ok: boolean;
+        };
+        /** CatalogPromoteOut */
+        CatalogPromoteOut: {
+            /** Content Hash */
+            content_hash: string;
+            /** Hitl Recheck At */
+            hitl_recheck_at?: string | null;
+            /** Hitl Recheck Report */
+            hitl_recheck_report?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Hitl Recheck Status
+             * @default pending
+             */
+            hitl_recheck_status: string;
+            /** Previous Promoted Revision Id */
+            previous_promoted_revision_id?: number | null;
+            /** Promoted Revision Id */
+            promoted_revision_id: number;
+            /** Revision */
+            revision: number;
+            /** Revision Id */
+            revision_id: number;
+            /** State */
+            state: string;
+        };
         /** CatalogReloadOut */
         CatalogReloadOut: {
             /** Revision */
             revision: number;
+        };
+        /** CatalogRevisionDetailOut */
+        CatalogRevisionDetailOut: {
+            /** Content Hash */
+            content_hash: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Current Promoted Revision Id */
+            current_promoted_revision_id?: number | null;
+            /** Diff */
+            diff?: {
+                [key: string]: unknown;
+            };
+            /** Hitl Recheck At */
+            hitl_recheck_at?: string | null;
+            /** Hitl Recheck Report */
+            hitl_recheck_report?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Hitl Recheck Status
+             * @default pending
+             */
+            hitl_recheck_status: string;
+            /** Id */
+            id: number;
+            preflight: components["schemas"]["CatalogPreflightOut"];
+            /** Promoted At */
+            promoted_at?: string | null;
+            /** Snapshot */
+            snapshot: {
+                [key: string]: unknown;
+            }[];
+            /** Source */
+            source: string;
+            /** State */
+            state: string;
+        };
+        /** CatalogRevisionListOut */
+        CatalogRevisionListOut: {
+            /** Previous Promoted Revision Id */
+            previous_promoted_revision_id?: number | null;
+            /** Promoted Revision Id */
+            promoted_revision_id?: number | null;
+            /** Revisions */
+            revisions: components["schemas"]["CatalogRevisionOut"][];
+        };
+        /** CatalogRevisionOut */
+        CatalogRevisionOut: {
+            /** Content Hash */
+            content_hash: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Hitl Recheck At */
+            hitl_recheck_at?: string | null;
+            /** Hitl Recheck Report */
+            hitl_recheck_report?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Hitl Recheck Status
+             * @default pending
+             */
+            hitl_recheck_status: string;
+            /** Id */
+            id: number;
+            /** Promoted At */
+            promoted_at?: string | null;
+            /** Source */
+            source: string;
+            /** State */
+            state: string;
         };
         /** CompleteSetupIn */
         CompleteSetupIn: {
@@ -4093,6 +4274,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogReloadOut"];
+                };
+            };
+        };
+    };
+    list_catalog_revisions_api_admin_mcp_catalog_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRevisionListOut"];
+                };
+            };
+        };
+    };
+    rollback_catalog_revision_api_admin_mcp_catalog_revisions_rollback_post: {
+        parameters: {
+            query: {
+                expected_revision: number;
+                expected_promoted_revision_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPromoteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRevisionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__promote_post: {
+        parameters: {
+            query: {
+                expected_revision: number;
+                expected_promoted_revision_id?: number | null;
+            };
+            header?: never;
+            path: {
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPromoteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

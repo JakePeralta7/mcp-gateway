@@ -45,8 +45,9 @@ Lifecycle:
    image/network/command changes, env additions/removals/changes by name)
    and a **HITL-impact list**: MCPs changed or removed by the snapshot that
    hold `requires_hitl` grants (whole-tool and class grants) are listed so
-   operators see HITL coverage impact before promoting. In T25a this list
-   is informational only; T25b adds post-promotion tool-diff re-checks.
+   operators see HITL coverage impact before promoting. The post-promotion
+   re-check (next section) verifies that impact against the new tool lists
+   once the promotion has relaunched.
    A failing preflight marks the revision `rejected` with reasons, leaves
    live rows untouched, and surfaces the error (startup logs it; promote
    returns `422` with the reasons) — there is no partial apply.
@@ -63,6 +64,95 @@ Lifecycle:
    preflight/apply path). The pointer pair swaps, so a second rollback
    toggles forward again.
 
+### Post-promotion HITL re-check (T25b)
+
+Promotion applies the snapshot first, so the re-check is **detection and
+operator guidance, not a promotion gate**: it runs after the applied
+catalog has relaunched affected MCPs and reports what changed in their
+tool lists relative to HITL-relevant grants. Blocking promotion on the
+findings would need a pre-launch tools dry-run design; that is a noted
+follow-up, not part of this lifecycle.
+
+How it works:
+
+- **Capture (before apply).** Inside the promote transaction, before the
+  snapshot is applied, the gateway captures for every affected MCP (an
+  `Mcp` row whose catalog key the diff adds, removes, or changes) its
+  running tool name-to-class map from the manager handle on this replica
+  (T17 classification from the finalized tool annotations), plus a
+  snapshot of all of that MCP's policy grants. The capture is persisted
+  in the revision's re-check report (`hitl_recheck_report`, status
+  `pending`) in the same transaction. A handle that is not running or
+  not connected on this replica is recorded as unavailable with a
+  reason — never as an empty tool list.
+- **Completion (after reconcile settles).** The promote/rollback API
+  then ticks the manager and polls the affected handles synchronously
+  for a short bound; handles still reconnecting continue in a
+  background follow-up (also bounded). Each MCP is compared pre- vs
+  post-promotion only when both maps are available. Findings per MCP:
+  tools removed/renamed that exact-name `requires_hitl` grants referenced
+  (the grant is silently dead); class-grant coverage changes (per-class
+  tool counts under class grants, including `requires_hitl` class
+  grants); and newly appearing tools that now match an existing
+  wildcard, class, or exact grant (coverage widened by an upstream
+  change), plus any tool whose class changed. The overall status is
+  `complete` only when every affected MCP was compared, `unavailable`
+  when at least one could not be (per-MCP reasons say why, e.g. owned by
+  another replica, never launched, or still reconnecting at the bound),
+  and `pending` until then. Promote/rollback responses include the
+  re-check outcome when it settles synchronously, else `pending`.
+- **Reads.** Revision `GET` list/detail include the re-check status,
+  timestamp, and report. Detail also recomputes the snapshot diff
+  against the **current** promoted pointer on read (fresh `diff` field),
+  while the stage-time preflight record (stored diff, errors, HITL
+  impact) is retained unchanged inside `preflight`. Reads never write.
+- **Multi-replica note.** Captures and post-promotion reads come from
+  the replica that served the promote. MCPs owned by other replicas read
+  as unavailable with that reason rather than comparing across replicas;
+  their owners reconcile from the catalog `NOTIFY` as usual.
+
+#### Promotion checklist
+
+1. **Review before promoting:** open the staged revision and check its
+   diff vs the current promoted revision and the stage-time HITL-impact
+   list (which MCPs with `requires_hitl` grants change).
+2. **Promote** with the current `expected_revision` (and
+   `expected_promoted_revision_id` from the loaded list). A `409` means
+   someone else promoted first — reload and re-review before retrying.
+3. **Wait for the re-check** in the promote response or the revision
+   detail (`hitl_recheck_status`): `pending` means affected MCPs are
+   still relaunching; `unavailable` needs step 5.
+4. **Act on findings** (per affected MCP):
+   - *Dead HITL grants* (tool removed/renamed): update the policy —
+     repoint the grant at the new tool name or remove it — or roll back
+     if the removal was not intended.
+   - *New tools under existing grants*: decide whether the widened
+     coverage is acceptable; otherwise tighten the grant (exact tool or
+     narrower class) or roll back.
+   - *Class-coverage growth*: a class grant (especially a HITL class
+     grant) now covers more destructive/write tools; confirm that is
+     intended or narrow the grant.
+5. **Unavailable:** check the MCP is enabled, launched, and owned by the
+   replica you promoted on (or promote/roll back from the owning
+   replica). The finding set for that MCP is explicitly not evidence of
+   "no change" — treat it as unchecked until a compared capture exists.
+6. **Roll back** (`POST .../revisions/rollback`, or the UI button) if
+   the promotion or an unfixable finding should not stand. Rollback runs
+   the identical capture-and-re-check cycle in the other direction.
+
+#### Operator UI
+
+Superadmins get **MCPs → Revisions** (`/mcps/revisions`): a revision
+list (state, short content hash, source, created/promoted times, current
+and previous pointer badges, re-check status), a detail view (fresh diff
+vs the current promoted revision, stage-time preflight and HITL impact,
+and the per-MCP re-check report), and **Promote revision** / **Roll
+back** actions. Promote is disabled on the already-promoted revision
+(with the reason shown); rollback is disabled when there is no previous
+promoted revision. Both send the loaded `expected_revision` and
+`expected_promoted_revision_id`; a `409` conflict surfaces as an error
+and refreshes the loaded state. Cookie + CSRF handling is the existing
+admin client.
 Startup semantics:
 
 - **Fresh install** (no catalog rows, no MCP rows): the first captured
@@ -91,7 +181,7 @@ and remains immediate — it is an explicit operator write, validated and
 audited as before. Such edits join the next startup-sync resolution; they
 do not move the promoted pointer by themselves.
 
-> **Deploy step — first deploy after T25a (approved-deploy checklist):**
+> **Deploy step - first deploy after T25a/T25b (approved-deploy checklist):**
 > existing deployments stage the shipped catalog as a new revision on
 > first boot after upgrade and **require an operator promote** before it
 > goes live. The migration itself is expand-only and captures nothing;
@@ -102,7 +192,12 @@ do not move the promoted pointer by themselves.
 > Deploying the new image alone changes nothing live — verify the staged
 > revision, review its diff/HITL impact, then promote (or leave it staged
 > and keep serving the current catalog; rollback to the pre-T25a behavior
-> is simply never promoting).
+> is simply never promoting). Deploying T25b (migration `0007`) is
+> likewise expand-only: it adds the re-check columns, and revisions
+> promoted before `0007` are marked re-check `unavailable` with that
+> reason (never a silent pending). Promotions after the upgrade capture
+> pre-promotion tool lists, so follow the promotion checklist above and
+> review the re-check report after every promote.
 
 ## Rules
 
@@ -274,10 +369,10 @@ tombstone.
 | `PUT` | `/api/admin/mcp-catalog/{key}` | Update an entry |
 | `DELETE` | `/api/admin/mcp-catalog/{key}` | Tombstone an entry |
 | `POST` | `/api/admin/mcp-catalog/reload` | Reload the in-process snapshot |
-| `GET` | `/api/admin/mcp-catalog/revisions` | List revisions plus promoted/previous pointer |
-| `GET` | `/api/admin/mcp-catalog/revisions/{id}` | Revision snapshot + preflight (errors, diff, HITL impact) |
-| `POST` | `/api/admin/mcp-catalog/revisions/{id}/promote` | Re-run preflight, apply snapshot, move pointer |
-| `POST` | `/api/admin/mcp-catalog/revisions/rollback` | Promote the previous promoted revision |
+| `GET` | `/api/admin/mcp-catalog/revisions` | List revisions plus promoted/previous pointer and re-check status/report |
+| `GET` | `/api/admin/mcp-catalog/revisions/{id}` | Snapshot + stage-time preflight (errors, stored diff, HITL impact), fresh diff vs current promoted pointer, re-check report |
+| `POST` | `/api/admin/mcp-catalog/revisions/{id}/promote` | Preflight, capture pre-promotion tools, apply snapshot, move pointer, tick + settle re-check |
+| `POST` | `/api/admin/mcp-catalog/revisions/rollback` | Promote the previous promoted revision (same capture/re-check cycle) |
 
 Mutations require an `expected_revision` query parameter. A mismatch
 returns `409` so two admins cannot silently overwrite each other. Reads for

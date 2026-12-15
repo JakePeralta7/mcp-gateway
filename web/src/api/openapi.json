@@ -1093,6 +1093,27 @@
             "title": "Content Hash",
             "type": "string"
           },
+          "hitl_recheck_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hitl Recheck At"
+          },
+          "hitl_recheck_report": {
+            "additionalProperties": true,
+            "title": "Hitl Recheck Report",
+            "type": "object"
+          },
+          "hitl_recheck_status": {
+            "default": "pending",
+            "title": "Hitl Recheck Status",
+            "type": "string"
+          },
           "previous_promoted_revision_id": {
             "anyOf": [
               {
@@ -1160,6 +1181,43 @@
               }
             ],
             "title": "Created At"
+          },
+          "current_promoted_revision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Promoted Revision Id"
+          },
+          "diff": {
+            "additionalProperties": true,
+            "title": "Diff",
+            "type": "object"
+          },
+          "hitl_recheck_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hitl Recheck At"
+          },
+          "hitl_recheck_report": {
+            "additionalProperties": true,
+            "title": "Hitl Recheck Report",
+            "type": "object"
+          },
+          "hitl_recheck_status": {
+            "default": "pending",
+            "title": "Hitl Recheck Status",
+            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -1261,6 +1319,27 @@
               }
             ],
             "title": "Created At"
+          },
+          "hitl_recheck_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hitl Recheck At"
+          },
+          "hitl_recheck_report": {
+            "additionalProperties": true,
+            "title": "Hitl Recheck Report",
+            "type": "object"
+          },
+          "hitl_recheck_status": {
+            "default": "pending",
+            "title": "Hitl Recheck Status",
+            "type": "string"
           },
           "id": {
             "title": "Id",

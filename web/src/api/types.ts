@@ -56,6 +56,73 @@ export type McpCatalogEntryOut = Schemas["McpCatalogEntryOut"];
 export type AdminCatalogEntryOut = Schemas["CatalogEntryOut"];
 export type CatalogListOut = Schemas["CatalogListOut"];
 export type CatalogMutationOut = Schemas["CatalogMutationOut"];
+export type CatalogRevisionOut = Schemas["CatalogRevisionOut"];
+export type CatalogRevisionListOut = Schemas["CatalogRevisionListOut"];
+export type CatalogRevisionDetailOut = Schemas["CatalogRevisionDetailOut"];
+export type CatalogPromoteOut = Schemas["CatalogPromoteOut"];
+export type CatalogPreflightOut = Schemas["CatalogPreflightOut"];
+
+/** HITL re-check report (T25b): the server persists a JSON dict on the
+ * revision; these interfaces narrow that dict for rendering. Fields are
+ * optional because a pending or pre-0007 report carries only a subset. */
+export interface HitlRecheckGrant {
+  policy_id: number | null;
+  tool_name: string | null;
+  tool_class: string | null;
+  requires_hitl: boolean;
+}
+
+export interface HitlRecheckMcp {
+  catalog_key: string;
+  mcp_id: number;
+  mcp_name: string;
+  status: string;
+  reason?: string | null;
+  pre_tools?: Record<string, string> | null;
+  pre_reason?: string | null;
+  post_tools?: Record<string, string> | null;
+  post_reason?: string | null;
+  grants?: HitlRecheckGrant[];
+  removed_tools?: string[];
+  added_tools?: string[];
+  class_changed_tools?: Array<{ tool_name: string; from_class: string; to_class: string }>;
+  dead_hitl_grants?: Array<{ policy_id: number | null; tool_name: string | null }>;
+  new_tools_under_grants?: Array<{
+    tool_name: string;
+    tool_class: string;
+    policy_id: number | null;
+    requires_hitl: boolean;
+    grant_kind: string;
+  }>;
+  class_coverage?: Array<{
+    tool_class: string;
+    requires_hitl: boolean;
+    policy_id: number | null;
+    pre_count: number;
+    post_count: number;
+    delta: number;
+    added_tools: string[];
+    removed_tools: string[];
+  }>;
+  flagged?: boolean;
+}
+
+export interface HitlRecheckReport {
+  version?: number;
+  status?: string;
+  reason?: string;
+  captured_at?: string | null;
+  completed_at?: string | null;
+  affected_catalog_keys?: string[];
+  mcps?: HitlRecheckMcp[];
+  summary?: {
+    affected_mcp_count?: number;
+    flagged_mcp_count?: number;
+    unavailable_mcp_count?: number;
+    dead_hitl_grant_count?: number;
+    new_tools_under_grants_count?: number;
+  };
+}
 export type McpConnectionEventOut = Schemas["McpConnectionEventOut"];
 export type PolicyPermissionIn = Schemas["PolicyPermissionIn"];
 export type PolicyIn = Schemas["PolicyIn"];
