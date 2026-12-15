@@ -5,8 +5,9 @@ and nothing here ever blocks authentication -- a token flagged due still
 works exactly as before; operators are only nudged to rotate it.
 
 Agent keys have no ``expires_at`` column today, so the live reminder keys
-off ``created_at`` age. The expiry branch exists so the same computation
-keeps working unchanged if an expiry field is ever added.
+off key age (``key_issued_at``, set at creation/rotation and backfilled
+from ``created_at`` by alembic 0005). The expiry branch exists so the same
+computation keeps working unchanged if an expiry field is ever added.
 """
 
 from __future__ import annotations

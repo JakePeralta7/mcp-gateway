@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,6 +94,7 @@ async def create_agent(
         workspace_id=body.workspace_id,
         api_key_hash=hash_token(raw_key),
         key_prefix=key_prefix(raw_key),
+        key_issued_at=datetime.now(UTC),
         enabled=body.enabled,
         auth_type=body.auth_type,
         owner_user_id=body.owner_user_id,
@@ -236,6 +239,7 @@ async def rotate_key(
     raw_key = generate_agent_api_key()
     agent.api_key_hash = hash_token(raw_key)
     agent.key_prefix = key_prefix(raw_key)
+    agent.key_issued_at = datetime.now(UTC)
     await db.commit()
     agent = await _load_agent(db, agent.id)
     if agent is None:

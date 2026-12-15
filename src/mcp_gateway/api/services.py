@@ -140,9 +140,12 @@ def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
     # own: the GUID is the /mcp/{guid} credential-bearing URL, so other users'
     # agents must not be enumerable there. Owners still see their own.
     guid = str(agent.guid) if agent.guid and include_guid else None
-    # D9 reminder-only: agents have no expires_at column today, so the
-    # reminder keys off created_at age (days_until_expiry stays None).
-    reminder = rotation_reminder(agent.created_at, None, datetime.now(UTC))
+    # D9 reminder-only: key age keys off key_issued_at (set at creation and
+    # rotation; alembic 0005 backfilled it from created_at). The fallback
+    # only guards a NULL value and yields the same age post-backfill.
+    # Agents have no expires_at column, so days_until_expiry stays None.
+    issued_at = agent.key_issued_at or agent.created_at
+    reminder = rotation_reminder(issued_at, None, datetime.now(UTC))
     return AgentOut(
         id=agent.id,
         name=agent.name,

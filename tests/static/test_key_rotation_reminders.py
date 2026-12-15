@@ -6,8 +6,10 @@ regression proof that a due-for-rotation agent key still authenticates
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
+from sqlalchemy import DateTime
 
 from mcp_gateway.api.services import agent_out
 from mcp_gateway.auth.key_reminders import rotation_reminder
@@ -122,7 +124,7 @@ def test_future_created_at_is_not_due() -> None:
 # -- serializer surfacing -----------------------------------------------------
 
 
-def _agent(created_at: datetime) -> Agent:
+def _agent(created_at: datetime, *, key_issued_at: datetime | None = None) -> Agent:
     agent = Agent(
         id=7,
         name="old-agent",
@@ -132,6 +134,7 @@ def _agent(created_at: datetime) -> Agent:
         enabled=True,
         auth_type="api_key",
         created_at=created_at,
+        key_issued_at=key_issued_at,
     )
     agent.policies = []
     return agent
@@ -173,3 +176,67 @@ async def test_auth_ignores_key_age(age_days: int) -> None:
     agent = _agent(datetime.now(UTC) - timedelta(days=age_days))
     agent.api_key_hash = hash_token(raw_key)
     assert await ApiKeyStrategy().authenticate(agent, raw_key) is True
+
+
+# -- key_issued_at: rotation resets the reminder clock (fix round 1) --------
+
+
+def test_rotation_resets_key_age_in_serializer() -> None:
+    now = datetime.now(UTC)
+    created_at = now - timedelta(days=365)
+    agent = _agent(created_at, key_issued_at=created_at)
+    before = agent_out(agent)
+    assert before.age_days == 365
+    assert before.rotation_due is True
+    assert before.rotation_reasons == ["age_exceeded"]
+    # Simulate the rotate handlers: only the key (and its issue time) change.
+    agent.key_issued_at = now
+    after = agent_out(agent)
+    assert after.age_days == 0
+    assert after.rotation_due is False
+    assert after.rotation_reasons == []
+    assert after.days_until_expiry is None
+    assert after.created_at == created_at
+
+
+def test_null_key_issued_at_falls_back_to_created_at() -> None:
+    # Post-backfill rows always carry key_issued_at; the fallback guards a
+    # NULL and yields the same age the backfill would have produced.
+    out = agent_out(_agent(datetime.now(UTC) - timedelta(days=120)))
+    assert out.age_days == 120
+    assert out.rotation_due is True
+
+
+def test_create_and_rotate_paths_set_key_issued_at() -> None:
+    src = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+    for name in ("api/agents.py", "api/user_agents.py"):
+        text = (src / name).read_text(encoding="utf-8")
+        assert "key_issued_at=datetime.now(UTC)" in text, name
+        assert "agent.key_issued_at = datetime.now(UTC)" in text, name
+
+
+def test_agent_key_issued_at_column_shape() -> None:
+    col = Agent.__table__.c.key_issued_at
+    assert col.nullable is True
+    assert isinstance(col.type, DateTime)
+    assert col.type.timezone is True
+
+
+def test_migration_0005_adds_and_backfills_key_issued_at() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg = Config()
+    cfg.set_main_option("script_location", str(repo_root / "alembic"))
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_heads() == ["0005"]
+    revision = script.get_revision("0005")
+    assert revision is not None
+    assert revision.down_revision == "0004"
+    source = (repo_root / "alembic" / "versions" / "0005_agent_key_issued_at.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'sa.Column("key_issued_at", sa.DateTime(timezone=True), nullable=True)' in source
+    assert "UPDATE agents SET key_issued_at = created_at WHERE key_issued_at IS NULL" in source
+    assert 'op.drop_column("agents", "key_issued_at")' in source

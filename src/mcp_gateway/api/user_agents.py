@@ -5,6 +5,8 @@ Users see only their own agents (scoped by owner_user_id).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -120,6 +122,7 @@ async def create_my_agent(
         workspace_id=body.workspace_id,
         api_key_hash=hash_token(raw_key),
         key_prefix=key_prefix(raw_key),
+        key_issued_at=datetime.now(UTC),
         enabled=body.enabled,
         auth_type=body.auth_type,
         # The caller is always the owner — a user cannot create an agent on
@@ -282,6 +285,7 @@ async def rotate_my_agent_key(
     raw_key = generate_agent_api_key()
     agent.api_key_hash = hash_token(raw_key)
     agent.key_prefix = key_prefix(raw_key)
+    agent.key_issued_at = datetime.now(UTC)
     await db.commit()
     agent = await _load_agent_for_user(db, agent_id, auth.user.id)
     if agent is None:

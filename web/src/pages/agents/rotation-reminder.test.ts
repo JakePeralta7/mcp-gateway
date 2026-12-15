@@ -57,4 +57,10 @@ describe("rotationReminderLabel", () => {
     expect(rotationReminderLabel({ ...base, rotation_due: false })).toBeNull();
     expect(rotationReminderLabel({ ...base, auth_type: "oidc" })).toBeNull();
   });
+
+  it("returns null for a freshly rotated key (age reset to 0, not due)", () => {
+    expect(
+      rotationReminderLabel({ ...base, age_days: 0, rotation_due: false, rotation_reasons: [] }),
+    ).toBeNull();
+  });
 });

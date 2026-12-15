@@ -500,6 +500,10 @@ class Agent(TimestampMixin, Base):
     )
     api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    # When the current API key was issued (set at creation and rotation);
+    # the D9 rotation reminder keys off this. Alembic 0005 backfilled it
+    # from created_at for pre-existing agents.
+    key_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     oidc_subject: Mapped[str | None] = mapped_column(
         String(255), unique=True, nullable=True, index=True
     )
