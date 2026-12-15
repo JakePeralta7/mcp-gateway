@@ -86,6 +86,11 @@ class CatalogRevisionOut(BaseModel):
     state: str
     created_at: str | None = None
     promoted_at: str | None = None
+    # T25b HITL re-check: pending until the post-promotion comparison
+    # settles, then complete or unavailable (reason inside the report).
+    hitl_recheck_status: str = "pending"
+    hitl_recheck_at: str | None = None
+    hitl_recheck_report: dict[str, Any] = Field(default_factory=dict)
 
 
 class CatalogRevisionListOut(BaseModel):
@@ -104,6 +109,10 @@ class CatalogPreflightOut(BaseModel):
 class CatalogRevisionDetailOut(CatalogRevisionOut):
     snapshot: list[dict[str, Any]]
     preflight: CatalogPreflightOut
+    # T25b: diff recomputed against the CURRENT promoted pointer on read
+    # (fresh; the stage-time record stays inside ``preflight.diff``).
+    diff: dict[str, Any] = Field(default_factory=dict)
+    current_promoted_revision_id: int | None = None
 
 
 class CatalogPromoteOut(BaseModel):
@@ -113,6 +122,10 @@ class CatalogPromoteOut(BaseModel):
     promoted_revision_id: int
     previous_promoted_revision_id: int | None = None
     revision: int
+    # Recheck outcome when it settled synchronously, else pending.
+    hitl_recheck_status: str = "pending"
+    hitl_recheck_at: str | None = None
+    hitl_recheck_report: dict[str, Any] = Field(default_factory=dict)
 
 
 def catalog_entry_out(entry: McpCatalogEntry, *, drifted: bool = False) -> CatalogEntryOut:

@@ -304,9 +304,10 @@ def test_catalog_revision_migration_chain_and_shape() -> None:
     cfg = Config()
     cfg.set_main_option("script_location", str(_REPO_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0006"]
+    assert script.get_heads() == ["0007"]
     revision = script.get_revision("0006")
     assert revision.down_revision == "0005"
+    assert script.get_revision("0007").down_revision == "0006"
 
     table = Base.metadata.tables["mcp_catalog_revisions"]
     assert set(table.columns.keys()) == {
@@ -319,6 +320,9 @@ def test_catalog_revision_migration_chain_and_shape() -> None:
         "diff",
         "hitl_impact",
         "promoted_at",
+        "hitl_recheck_status",
+        "hitl_recheck_at",
+        "hitl_recheck_report",
         "created_at",
         "updated_at",
     }

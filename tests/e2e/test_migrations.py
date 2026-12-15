@@ -611,6 +611,69 @@ def _downgrade(sync_conn, target: str = "0001") -> None:
     command.downgrade(cfg, target)
 
 
+def test_recheck_migration_round_trip(fresh_db) -> None:
+    """0007 downgrade drops only the re-check columns (row survives).
+
+    Re-upgrading re-adds them with defaults; the already-promoted row is
+    backfilled unavailable (no pre-0007 capture exists), exercising the
+    migration backfill.
+    """
+
+    async def run() -> None:
+        await _drop_schema()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO mcp_catalog_revisions "
+                    "(content_hash, snapshot, source, state, preflight_errors, diff, "
+                    "hitl_impact, promoted_at, hitl_recheck_status, hitl_recheck_at, "
+                    "hitl_recheck_report) VALUES ('" + "b" * 64 + "', '[]', 'startup-sync', "
+                    "'promoted', '[]', '{}', '[]', now(), 'complete', now(), "
+                    '\'{"version": 1, "status": "complete"}\')'
+                )
+            )
+        async with _eng().connect() as conn:
+            await conn.run_sync(_downgrade, "0006")
+        async with _eng().connect() as conn:
+            tables = (
+                await conn.execute(
+                    text(
+                        "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename='mcp_catalog_revisions'"
+                    )
+                )
+            ).all()
+            assert len(tables) == 1
+            columns = (
+                await conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name='mcp_catalog_revisions' "
+                        "AND column_name LIKE 'hitl_recheck%'"
+                    )
+                )
+            ).all()
+            assert columns == []
+            surviving = (
+                await conn.execute(text("SELECT count(*) FROM mcp_catalog_revisions"))
+            ).scalar_one()
+            assert surviving == 1
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().connect() as conn:
+            diffs = await conn.run_sync(_diffs)
+            assert diffs == [], diffs
+            status = (
+                await conn.execute(text("SELECT hitl_recheck_status FROM mcp_catalog_revisions"))
+            ).scalar_one()
+            # Backfill: promoted-before-0007 rows are unavailable, not pending.
+            assert status == "unavailable"
+
+    asyncio.run(run())
+
+
 def test_rate_limit_counters_migration_round_trip(fresh_db) -> None:
     """0002 creates rate_limit_counters, round-trips a row, and downgrades cleanly.
 

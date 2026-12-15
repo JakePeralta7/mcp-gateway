@@ -79,7 +79,11 @@ from mcp_gateway.mcps.runtime.registry import (
     resolve_transport_adapter,
     validate_transport_registry,
 )
-from mcp_gateway.mcps.tool_annotations import apply_annotations, false_to_true_flips
+from mcp_gateway.mcps.tool_annotations import (
+    apply_annotations,
+    classify_tool_class,
+    false_to_true_flips,
+)
 from mcp_gateway.metrics import (
     record_mcp_connection_event,
     set_mcp_status,
@@ -1188,6 +1192,29 @@ class McpManager:
 
     def handle(self, mcp_id: int) -> McpHandle | None:
         return self._handles.get(mcp_id)
+
+    def capture_tool_map(self, mcp_id: int) -> tuple[dict[str, str] | None, str | None]:
+        """Current tool name -> class map for one MCP (T25b re-check seam).
+
+        Reads only this replica's running handles: the connected handle's
+        finalized tool list (names after connect-time filtering, classes
+        via T17 ``classify_tool_class`` on the catalog-annotation-overlaid
+        tools). A missing or not-yet-connected handle returns an
+        unavailable reason -- never a fabricated empty map. The handle's
+        tools are replaced only inside ``_finalize_connected_tools``
+        before the status flips to connected, so a connected read here is
+        always a settled post-connect list.
+        """
+        handle = self._handles.get(mcp_id)
+        if handle is None:
+            return None, (
+                "no running handle on this replica "
+                "(MCP not launched here or owned by another replica)"
+            )
+        if not handle.connected:
+            detail = handle.error or handle.diagnostic_message or handle.status
+            return None, f"handle not connected (status={handle.status}: {detail})"
+        return {tool.name: classify_tool_class(tool) for tool in handle.tools}, None
 
     def status_all(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []

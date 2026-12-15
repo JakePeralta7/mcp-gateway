@@ -303,6 +303,15 @@ class CatalogRevision(TimestampMixin, Base):
     diff: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     hitl_impact: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # HITL post-promotion tool-diff re-check (T25b): pending from capture
+    # until the post-promotion comparison settles, then complete or
+    # unavailable (with per-MCP reasons inside the report). The report
+    # embeds the pre-promotion tool-map capture, so it is self-contained.
+    hitl_recheck_status: Mapped[str] = mapped_column(
+        String(16), default="pending", server_default=text("'pending'"), nullable=False
+    )
+    hitl_recheck_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hitl_recheck_report: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
 
 class McpCatalogEntry(TimestampMixin, Base):

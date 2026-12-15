@@ -18,9 +18,11 @@ operator write), as before T25a.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import re
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -59,6 +61,12 @@ from mcp_gateway.mcps.catalog_revisions import (
     preflight_snapshot,
     snapshot_hash,
     summarize_hitl_impact,
+)
+from mcp_gateway.mcps.hitl_recheck import (
+    RECHECK_COMPLETE,
+    RECHECK_UNAVAILABLE,
+    build_pending_report,
+    complete_report,
 )
 
 logger = logging.getLogger(__name__)
@@ -108,6 +116,14 @@ class CatalogRevisionNotFoundError(CatalogError):
     """No catalog revision with the requested id."""
 
 
+#: Synchronous per-MCP tool-map capture supplied by the API layer (backed
+#: by the manager's running handles): mcp_id -> (name -> class map or
+#: None, unavailable reason or None). Called inside the promote
+#: transaction, before the snapshot is applied, so the capture is always
+#: the pre-promotion tool list.
+ToolMapProvider = Callable[[int], "tuple[dict[str, str] | None, str | None]"]
+
+
 @dataclass(frozen=True)
 class PromoteOutcome:
     """Detached result of a promote/rollback (safe after the session closes)."""
@@ -118,6 +134,9 @@ class PromoteOutcome:
     promoted_revision_id: int
     previous_promoted_revision_id: int | None
     catalog_revision: int
+    hitl_recheck_status: str = "pending"
+    hitl_recheck_at: str | None = None
+    hitl_recheck_report: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -134,6 +153,14 @@ class CatalogRevisionInfo:
     preflight_errors: list[str]
     diff: dict[str, Any]
     hitl_impact: list[dict[str, Any]]
+    hitl_recheck_status: str = "pending"
+    hitl_recheck_at: str | None = None
+    hitl_recheck_report: dict[str, Any] = field(default_factory=dict)
+    # Detail reads only: diff recomputed against the CURRENT promoted
+    # pointer at read time (T25b folds the T25a stale-diff minor), plus
+    # that pointer. The stored stage-time diff stays in ``diff``.
+    current_diff: dict[str, Any] = field(default_factory=dict)
+    current_promoted_revision_id: int | None = None
 
 
 class CatalogKeyError(CatalogError):
@@ -421,6 +448,18 @@ class CatalogStore:
                         state.promoted_revision_id = revision_row.id
                         revision_row.state = STATE_PROMOTED
                         revision_row.promoted_at = datetime.now(UTC)
+                        # Fresh install: no MCP rows exist yet, so there is
+                        # nothing to re-check; record the empty completed
+                        # report instead of a forever-pending status (T25b).
+                        now_iso = datetime.now(UTC).isoformat()
+                        fresh_report = complete_report(
+                            build_pending_report([], captured_at=now_iso),
+                            {},
+                            completed_at=now_iso,
+                        )
+                        revision_row.hitl_recheck_status = str(fresh_report["status"])
+                        revision_row.hitl_recheck_at = datetime.now(UTC)
+                        revision_row.hitl_recheck_report = fresh_report
                         await bump_revision(db, CATALOG_RESOURCE, int(state.revision))
                         logger.info(
                             "Promoted initial catalog revision %d (%d entries)",
@@ -560,13 +599,33 @@ class CatalogStore:
     async def get_revision(
         self, revision_id: int, factory: async_sessionmaker[AsyncSession] | None = None
     ) -> CatalogRevisionInfo | None:
-        """One revision with snapshot + preflight result, or ``None``."""
+        """One revision with snapshot + preflight result, or ``None``.
+
+        The returned info also carries ``current_diff``: the snapshot
+        diffed against the CURRENT promoted pointer, recomputed on read
+        (T25b). The stored stage-time diff remains in ``diff`` untouched;
+        a read never writes.
+        """
         factory = factory or self._factory
         if factory is None:
             raise RuntimeError("session factory is not configured")
         async with factory() as db:
             row = await db.get(CatalogRevision, revision_id)
-            return _revision_info(row) if row is not None else None
+            if row is None:
+                return None
+            info = _revision_info(row)
+            state = await db.get(CatalogState, STATE_ID)
+            promoted_id = state.promoted_revision_id if state is not None else None
+            if state is not None:
+                baseline = await self._diff_baseline_for_promote(db, state)
+            else:
+                baseline = []
+            fresh_diff = diff_snapshots(baseline, list(row.snapshot or []))
+            return replace(
+                info,
+                current_diff=fresh_diff,
+                current_promoted_revision_id=promoted_id,
+            )
 
     async def promote(
         self,
@@ -576,6 +635,7 @@ class CatalogStore:
         expected_revision: int | None = None,
         expected_promoted_revision_id: int | None = None,
         factory: async_sessionmaker[AsyncSession] | None = None,
+        tool_map_provider: ToolMapProvider | None = None,
     ) -> PromoteOutcome:
         """Promote a staged/superseded revision through preflight + apply.
 
@@ -599,7 +659,7 @@ class CatalogStore:
                     db, expected_revision, expected_promoted_revision_id
                 )
                 outcome, failure, applied = await self._promote_locked(
-                    db, state, current, revision_id, actor
+                    db, state, current, revision_id, actor, tool_map_provider
                 )
         if failure is not None:
             raise CatalogPreflightError(failure.errors)
@@ -616,6 +676,7 @@ class CatalogStore:
         expected_revision: int | None = None,
         expected_promoted_revision_id: int | None = None,
         factory: async_sessionmaker[AsyncSession] | None = None,
+        tool_map_provider: ToolMapProvider | None = None,
     ) -> PromoteOutcome:
         """Promote the previous promoted revision (one-step rollback).
 
@@ -638,7 +699,7 @@ class CatalogStore:
                 if target_id is None:
                     raise CatalogError("no previous promoted catalog revision to roll back to")
                 outcome, failure, applied = await self._promote_locked(
-                    db, state, current, target_id, actor
+                    db, state, current, target_id, actor, tool_map_provider
                 )
         if failure is not None:
             raise CatalogPreflightError(failure.errors)
@@ -684,6 +745,7 @@ class CatalogStore:
         current: int,
         revision_id: int,
         actor: str,
+        tool_map_provider: ToolMapProvider | None = None,
     ) -> tuple[PromoteOutcome, PreflightResult | None, bool]:
         """Preflight + apply + pointer move under the singleton lock.
 
@@ -704,6 +766,13 @@ class CatalogStore:
                     promoted_revision_id=revision_id,
                     previous_promoted_revision_id=state.previous_promoted_revision_id,
                     catalog_revision=current,
+                    hitl_recheck_status=revision_row.hitl_recheck_status or "pending",
+                    hitl_recheck_at=(
+                        revision_row.hitl_recheck_at.isoformat()
+                        if revision_row.hitl_recheck_at
+                        else None
+                    ),
+                    hitl_recheck_report=copy.deepcopy(revision_row.hitl_recheck_report or {}),
                 ),
                 None,
                 False,
@@ -729,6 +798,17 @@ class CatalogStore:
                 preflight,
                 False,
             )
+        # T25b: capture the pre-promotion tool maps BEFORE applying, inside
+        # the same transaction, and persist them in the pending re-check
+        # report on this row. The post-promotion comparison (API layer,
+        # after the manager tick) reads only this persisted pre-image.
+        recheck_report = await self._capture_recheck_locked(db, diff, tool_map_provider)
+        revision_row.hitl_recheck_report = recheck_report
+        revision_row.hitl_recheck_status = str(recheck_report["status"])
+        recheck_done_at = (
+            datetime.now(UTC) if recheck_report["status"] == RECHECK_COMPLETE else None
+        )
+        revision_row.hitl_recheck_at = recheck_done_at
         await self._apply_snapshot_locked(db, payload, actor=actor)
         old_promoted_id = state.promoted_revision_id
         if old_promoted_id is not None and old_promoted_id != revision_id:
@@ -748,10 +828,141 @@ class CatalogStore:
                 promoted_revision_id=revision_id,
                 previous_promoted_revision_id=old_promoted_id,
                 catalog_revision=new_revision,
+                hitl_recheck_status=str(recheck_report["status"]),
+                hitl_recheck_at=(
+                    recheck_done_at.isoformat() if recheck_done_at is not None else None
+                ),
+                hitl_recheck_report=copy.deepcopy(recheck_report),
             ),
             None,
             True,
         )
+
+    async def _capture_recheck_locked(
+        self,
+        db: AsyncSession,
+        diff: dict[str, Any],
+        tool_map_provider: ToolMapProvider | None,
+    ) -> dict[str, Any]:
+        """Persist-ready pending re-check report with pre-promotion captures.
+
+        Affected MCPs are the Mcp rows whose catalog_key the diff
+        adds/removes/changes. Per MCP: the running tool name -> class map
+        from the provider (None + reason when no handle is running here --
+        never fabricated) and a snapshot of all the MCP's policy grants.
+        With no affected MCPs the report completes immediately (nothing
+        to compare); otherwise it stays pending for the API layer's
+        post-tick completion.
+        """
+        changed_keys = (
+            [str(c["key"]) for c in diff.get("changed", [])]
+            + [str(key) for key in diff.get("removed", [])]
+            + [str(key) for key in diff.get("added", [])]
+        )
+        captured_at = datetime.now(UTC).isoformat()
+        if not changed_keys:
+            return complete_report(
+                build_pending_report([], captured_at=captured_at),
+                {},
+                completed_at=captured_at,
+            )
+        mcp_rows = (
+            (
+                await db.execute(
+                    select(Mcp)
+                    .where(Mcp.catalog_key.in_(changed_keys))
+                    .order_by(Mcp.catalog_key, Mcp.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not mcp_rows:
+            return complete_report(
+                build_pending_report([], captured_at=captured_at),
+                {},
+                completed_at=captured_at,
+            )
+        perm_rows = (
+            (
+                await db.execute(
+                    select(PolicyPermission)
+                    .where(PolicyPermission.mcp_id.in_([m.id for m in mcp_rows]))
+                    .order_by(PolicyPermission.policy_id, PolicyPermission.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        grants_by_mcp: dict[int, list[dict[str, Any]]] = {}
+        for perm in perm_rows:
+            grants_by_mcp.setdefault(perm.mcp_id, []).append(
+                {
+                    "policy_id": perm.policy_id,
+                    "tool_name": perm.tool_name,
+                    "tool_class": perm.tool_class,
+                    "requires_hitl": bool(perm.requires_hitl),
+                }
+            )
+        affected: list[dict[str, Any]] = []
+        for mcp in mcp_rows:
+            tools: dict[str, str] | None
+            reason: str | None
+            if tool_map_provider is None:
+                tools, reason = (
+                    None,
+                    ("tool capture unavailable: no manager provider supplied for this promote"),
+                )
+            else:
+                try:
+                    tools, reason = tool_map_provider(mcp.id)
+                except Exception as exc:  # noqa: BLE001 - recorded, never fabricated
+                    logger.warning("recheck pre-capture failed for mcp %s", mcp.id, exc_info=True)
+                    tools, reason = None, f"tool capture failed: {exc}"
+            affected.append(
+                {
+                    "catalog_key": mcp.catalog_key,
+                    "mcp_id": mcp.id,
+                    "mcp_name": mcp.name,
+                    "tools": tools,
+                    "unavailable_reason": reason,
+                    "grants": grants_by_mcp.get(mcp.id, []),
+                }
+            )
+        return build_pending_report(affected, captured_at=captured_at)
+
+    async def complete_recheck(
+        self,
+        revision_id: int,
+        post_maps: dict[int, tuple[dict[str, str] | None, str | None]],
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> CatalogRevisionInfo:
+        """Finalize a pending re-check with post-promotion tool maps.
+
+        Idempotent: a revision whose re-check already settled (complete
+        or unavailable) is returned unchanged, so the API layer's sync
+        attempt and its background follow-up cannot double-finalize.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
+        async with factory() as db:
+            async with db.begin():
+                row = await db.get(CatalogRevision, revision_id)
+                if row is None:
+                    raise CatalogRevisionNotFoundError(f"catalog revision {revision_id} not found")
+                if row.hitl_recheck_status in (RECHECK_COMPLETE, RECHECK_UNAVAILABLE):
+                    return _revision_info(row)
+                report = complete_report(
+                    dict(row.hitl_recheck_report or {}),
+                    post_maps,
+                    completed_at=datetime.now(UTC).isoformat(),
+                )
+                row.hitl_recheck_report = report
+                row.hitl_recheck_status = str(report["status"])
+                row.hitl_recheck_at = datetime.now(UTC)
+                await db.flush()
+                return _revision_info(row)
 
     async def _diff_baseline_for_promote(
         self, db: AsyncSession, state: CatalogState
@@ -910,6 +1121,9 @@ def _revision_info(row: CatalogRevision) -> CatalogRevisionInfo:
         preflight_errors=list(row.preflight_errors or []),
         diff=dict(row.diff or {}),
         hitl_impact=list(row.hitl_impact or []),
+        hitl_recheck_status=row.hitl_recheck_status or "pending",
+        hitl_recheck_at=row.hitl_recheck_at.isoformat() if row.hitl_recheck_at else None,
+        hitl_recheck_report=copy.deepcopy(row.hitl_recheck_report or {}),
     )
 
 
