@@ -21,6 +21,7 @@ from mcp_gateway.mcps.handle import McpHandle
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.primitives import (
     PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST,
+    PRIMITIVES_CAPTURE_MAX_PAGES,
     InvalidPromptNameError,
     InvalidResourceUriError,
     PrimitivesCapture,
@@ -223,6 +224,41 @@ async def test_capture_repeated_cursor_aborts() -> None:
 
 def test_capture_bound_constant_is_stated() -> None:
     assert PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST == 10_000
+    # Page bound must cover the item bound so a legitimate
+    # one-item-per-page walk of a maximal inventory still completes.
+    assert PRIMITIVES_CAPTURE_MAX_PAGES == 10_000
+    assert PRIMITIVES_CAPTURE_MAX_PAGES >= PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST
+
+
+async def test_capture_endless_empty_pages_abort_via_page_bound() -> None:
+    class _EndlessEmptySession(_PagedSession):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self.page_calls = 0
+
+        async def list_resources(self, *, params: Any = None) -> types.ListResourcesResult:
+            self.page_calls += 1
+            return types.ListResourcesResult(resources=[], next_cursor=f"fresh-{self.page_calls}")
+
+    session = _EndlessEmptySession(capabilities=_caps(), prompts=[_prompt("ok")], fail=set())
+    capture = await capture_primitives(session)  # type: ignore[arg-type]
+    assert capture.resources == []
+    assert "exceeded the bound" in capture.errors["resources"]
+    assert "pages" in capture.errors["resources"]
+    assert session.page_calls == PRIMITIVES_CAPTURE_MAX_PAGES + 1
+    assert [p.name for p in capture.prompts] == ["ok"]
+
+
+async def test_capture_page_bound_param_degrades() -> None:
+    class _EndlessEmptySession(_PagedSession):
+        async def list_resources(self, *, params: Any = None) -> types.ListResourcesResult:
+            seen = params.cursor if params is not None else "start"
+            return types.ListResourcesResult(resources=[], next_cursor=f"c-{seen}")
+
+    session = _EndlessEmptySession(capabilities=_caps())
+    capture = await capture_primitives(session, max_pages_per_list=3)  # type: ignore[arg-type]
+    assert capture.resources == []
+    assert "bound of 3 pages" in capture.errors["resources"]
 
 
 # -- connect-path capture (connection template, fake ClientSession) ------------
@@ -326,6 +362,31 @@ async def test_connect_captures_primitives_both_eras(
             ]
             assert [p.name for p in result.primitives.prompts] == ["greet"]
             assert result.primitives.errors == {}
+
+
+async def test_connect_endless_empty_pages_never_blocks_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _EndlessSession(_FakeClientSession):
+        def __init__(self, read: Any, write: Any, **kwargs: Any) -> None:
+            super().__init__(read, write, **kwargs)
+            self.page_calls = 0
+
+        async def list_resources(self, *, params: Any = None) -> types.ListResourcesResult:
+            self.page_calls += 1
+            return types.ListResourcesResult(resources=[], next_cursor=f"fresh-{self.page_calls}")
+
+    monkeypatch.setattr(
+        connection_module,
+        "ClientSession",
+        lambda read, write, **kw: _EndlessSession(read, write),
+    )
+    conn = _FakeConnection(_FakeRuntime(), _cfg(), "mcp-gw-ws-fake", "ws", skip_preflight=True)
+    async with conn.connect() as result:
+        assert [t.name for t in result.tools] == ["echo"]
+        assert result.primitives.resources == []
+        assert "pages" in result.primitives.errors["resources"]
+        assert [p.name for p in result.primitives.prompts] == ["greet"]
 
 
 async def test_connect_capture_failure_never_blocks_tools(

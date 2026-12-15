@@ -53,6 +53,15 @@ logger = logging.getLogger(__name__)
 # downstream cannot make capture consume unbounded memory/time.
 PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST = 10_000
 
+# Page/request bound per list walk (fix round 1): the item bound plus the
+# repeated-cursor guard do not terminate against a downstream returning
+# zero-item pages with a fresh nextCursor each time -- and seen_cursors
+# would grow without bound. Equal to the item bound, so any legitimate
+# walk carrying at least one item per page completes within both bounds,
+# while empty-page loops abort and degrade like an item-bound breach.
+# Also caps seen_cursors growth at this many entries.
+PRIMITIVES_CAPTURE_MAX_PAGES = 10_000
+
 _SLUG_RE = re.compile(r"[a-z0-9-]+")
 _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*")
 _TEMPLATE_VAR_RE = re.compile(r"\{([^{}]+)\}")
@@ -331,20 +340,30 @@ async def _fetch_all_pages(
     attribute: str,
     label: str,
     max_items: int,
+    max_pages: int,
 ) -> list[Any]:
     """Walk one downstream paginated list to completion.
 
     Follows ``nextCursor`` until None, guarding against a cursor that
-    repeats (broken/hostile downstream loop) and against the total item
-    bound. Raises ``PrimitivesCaptureLimitError`` on either -- the
-    caller degrades that primitive rather than keeping a partial list.
+    repeats (broken/hostile downstream loop), the total item bound, and
+    the page/request bound (zero-item pages with ever-fresh cursors
+    terminate via the page bound). Raises
+    ``PrimitivesCaptureLimitError`` on any of them -- the caller
+    degrades that primitive rather than keeping a partial list.
     """
     items: list[Any] = []
     seen_cursors: set[str] = set()
     cursor: str | None = None
+    pages_walked = 0
     while True:
         params = types.PaginatedRequestParams(cursor=cursor) if cursor is not None else None
         result = await fetch_page(params=params)
+        pages_walked += 1
+        if pages_walked > max_pages:
+            raise PrimitivesCaptureLimitError(
+                f"{label} capture exceeded the bound of {max_pages} pages; "
+                "pagination aborted and the inventory is unavailable"
+            )
         items.extend(getattr(result, attribute))
         if len(items) > max_items:
             raise PrimitivesCaptureLimitError(
@@ -369,6 +388,7 @@ async def capture_primitives(
     session: PrimitivesSession,
     *,
     max_items_per_list: int = PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST,
+    max_pages_per_list: int = PRIMITIVES_CAPTURE_MAX_PAGES,
 ) -> PrimitivesCapture:
     """Snapshot one downstream's capabilities + primitive inventories.
 
@@ -414,6 +434,7 @@ async def capture_primitives(
                     attribute=attribute,
                     label=label,
                     max_items=max_items_per_list,
+                    max_pages=max_pages_per_list,
                 )
             except Exception as exc:  # noqa: BLE001 - per-primitive degrade, see docstring
                 capture.errors[key] = _failure_reason(exc)
@@ -428,6 +449,7 @@ async def capture_primitives(
                 attribute="prompts",
                 label="prompts",
                 max_items=max_items_per_list,
+                max_pages=max_pages_per_list,
             )
         except Exception as exc:  # noqa: BLE001 - per-primitive degrade, see docstring
             capture.errors["prompts"] = _failure_reason(exc)
