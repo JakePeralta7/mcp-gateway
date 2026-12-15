@@ -29,11 +29,37 @@ a transport rewrite. The agent-edge `tools/list` additionally sorts by
 namespaced name, paginates with signed opaque cursors (100/page,
 `-32602` on an invalid cursor), and passes modern `ttlMs`/`cacheScope`
 cache hints through (aggregated, always `private` for the per-agent
-filtered catalog) — see [Tool exposure](tool-exposure.md#toolslist-ordering-pagination-and-cache-hints). Known remaining gaps: modern
+filtered catalog) — see [Tool exposure](tool-exposure.md#toolslist-ordering-pagination-and-cache-hints). The gateway also emits per-session `tools/list_changed` notifications
+when an individual session's visible set changes \u2014 see
+[list_changed semantics](tool-exposure.md#toolslist_changed-notifications).
+Known remaining gaps: modern
 `InputRequiredResult` multi-round-trip calls are not driven by the gateway
 (the SDK raises on an unexpected input-required result during a proxied
 call), and downstream `ping` is legacy-only (modern liveness is a
 `server/discover` re-probe).
+
+### FastMCP/mcp private-API reliances
+
+The `<5` / `<3` version caps in `pyproject.toml` exist because the
+gateway leans on a small inventory of private or thinly-documented SDK
+surfaces. Each one is pinned by a behavioural contract test that fails
+loudly on a bump (`tests/static/test_fastmcp_contract.py`, plus surface
+checks in `tests/static/test_tool_search.py`):
+
+| Reliance | Site | Contract |
+|---|---|---|
+| `FastMCP._mcp_server` swap | `app_factory.build_mcp_starlette_app` | swapped server actually serves `tools/list` over ASGI |
+| `FastMCP.http_app(path=, transport=, stateless_http=)` kwargs | `app_factory` | call succeeds and mounts the route; sessionful mode assigns session ids |
+| Search transforms' `_search` (`BM25SearchTransform`, `RegexSearchTransform`) | `proxy/tool_search.py` | private coroutine yields the matching tool for both strategies |
+| `FastMCPTool(...)` whitelist + `to_mcp_tool` / search serializers | `proxy/tool_search.py` (`_to_fastmcp`) | title/inputSchema/outputSchema/annotations/icons/execution/`_meta` (incl. `gatewayCacheHints`) round-trip |
+| `ServerSession.send_tool_list_changed` + `ctx.session._connection.session_id` | `proxy/list_changed.py`, `proxy/gateway_server.py` | typed helper routes to the standalone outbound; connection key stable per session |
+| `Server.create_initialization_options` capability derivation + `on_subscriptions_listen` | `proxy/gateway_server.py` | `tools.listChanged` declared in legacy and modern eras |
+| `ClientSession(message_handler=...)` notification tee | `mcps/connection.py` | constructor kwarg present; validated `ToolListChangedNotification` delivered |
+| `ListenHandler(bus)` subscription protocol | `proxy/list_changed.py` | ack-first, per-principal filtered delivery on the listen stream |
+
+Adjacent non-SDK privates (`httpcore._backends` in `proxy/webhook.py`,
+httpx internals in `security/http_response_limit.py`) are outside this
+inventory but worth re-checking on any httpx bump.
 
 ## Container image supply chain
 

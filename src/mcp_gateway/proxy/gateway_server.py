@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import time
 from typing import Any
 
 import mcp.types as types
-from mcp.server.lowlevel.server import Server
+from mcp.server.lowlevel.server import NotificationOptions, Server
+from mcp.server.models import InitializationOptions
+from mcp.server.subscriptions import ListenHandler, ToolsListChanged
 from mcp.shared.exceptions import MCPError
+from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.config import settings as app_settings
@@ -25,6 +29,13 @@ from mcp_gateway.metrics import record_tool_call
 from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.cache import TTLCache
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome, _error_result
+from mcp_gateway.proxy.list_changed import (
+    LIST_CHANGED_COALESCE_WINDOW_SECONDS,
+    ListChangedNotifier,
+    PrincipalTaggedBus,
+    Sender,
+    session_key,
+)
 from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
 from mcp_gateway.proxy.tools_list import (
@@ -36,9 +47,45 @@ from mcp_gateway.proxy.tools_list import (
 )
 from mcp_gateway.telemetry import record_tool_call_span
 
+logger = logging.getLogger(__name__)
+
 current_principal: contextvars.ContextVar[AgentPrincipal | None] = contextvars.ContextVar(
     "mcp_principal", default=None
 )
+
+
+class _GatewayLowlevelServer(Server):
+    """Low-level server that honestly advertises ``tools.listChanged``.
+
+    The SDK derives the legacy capability from ``NotificationOptions``
+    threaded through ``create_initialization_options`` (default: no
+    list_changed), and the modern (2026-07-28) capability from whether a
+    ``subscriptions/listen`` handler is served. This server always emits
+    list_changed (standalone stream for legacy sessions, listen streams
+    for modern ones), so the legacy flag is forced on here; the modern
+    flag follows from the listen handler registration in ``GatewayServer``.
+    Declaring the capability the gateway does not deliver would be a
+    protocol lie in the other direction -- the sender paths are pinned by
+    the FastMCP contract tests.
+    """
+
+    def create_initialization_options(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+    ) -> InitializationOptions:
+        options = notification_options or NotificationOptions()
+        forced = NotificationOptions(
+            prompts_changed=options.prompts_changed,
+            resources_changed=options.resources_changed,
+            tools_changed=True,
+        )
+        return super().create_initialization_options(
+            forced,
+            experimental_capabilities,
+            extensions if extensions is not None else self.extensions,
+        )
 
 
 class GatewayServer:
@@ -51,6 +98,7 @@ class GatewayServer:
         settings: ProxySettings | None = None,
         cursor_key: bytes | None = None,
         tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
+        list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
         **legacy: Any,  # old keyword arguments stay supported
     ) -> None:
         if tools_list_page_size < 1:
@@ -77,6 +125,25 @@ class GatewayServer:
             cache,
             settings=resolve_proxy_settings(settings, **legacy),
         )
+        # Per-session tools/list_changed emission (T27b). The notifier
+        # diffs each registered session's RBAC-filtered visible set
+        # (recomputed through the gatekeeper) against the set it last
+        # listed; the manager fires the hook below whenever its
+        # lease-owned handle tool sets may have moved. Sessions live and
+        # die with this replica's connections -- no cross-replica fan-out.
+        self._list_changed_bus = PrincipalTaggedBus(
+            principal_provider=current_principal.get,
+            dedupe_window_seconds=list_changed_coalesce_window_seconds,
+        )
+        self._list_changed = ListChangedNotifier(
+            self._visible_names,
+            coalesce_window_seconds=list_changed_coalesce_window_seconds,
+        )
+        # Register the manager seam when the manager supports it (unit
+        # fakes predate the hook and simply never fire it).
+        set_hook = getattr(manager, "set_tools_changed_hook", None)
+        if callable(set_hook):
+            set_hook(self._on_manager_tools_changed)
 
         async def _call_tool(
             _ctx: Any, params: types.CallToolRequestParams
@@ -86,6 +153,9 @@ class GatewayServer:
             principal = current_principal.get()
             if principal is None:
                 return _error_result("unauthenticated")
+            # A calling session joins the list_changed registry (no
+            # baseline yet unless it listed first -- see list_changed).
+            self._register_session(_ctx, principal)
 
             started = time.perf_counter()
             outcome = await self.gatekeeper.call_tool(
@@ -104,11 +174,17 @@ class GatewayServer:
             )
             return outcome.result
 
-        self.server = Server(
+        self.server = _GatewayLowlevelServer(
             "mcp-gateway",
             version="0.1.0",
             on_list_tools=self._list_tools,
             on_call_tool=_call_tool,
+            # Modern-era (2026-07-28) change delivery: clients open a
+            # subscriptions/listen stream instead of receiving bare
+            # notifications on a standalone channel (the SDK drops those
+            # at this era). Serving the handler also flips the modern
+            # tools.listChanged capability on.
+            on_subscriptions_listen=ListenHandler(self._list_changed_bus),
         )
 
     async def _list_tools(
@@ -125,7 +201,13 @@ class GatewayServer:
         here for legacy clients (see proxy/tools_list). An invalid or
         foreign cursor is a coded -32602, never a silent full list.
         """
-        tools, ttl_ms, cache_scope = await self.gatekeeper.list_catalog(current_principal.get())
+        principal = current_principal.get()
+        tools, ttl_ms, cache_scope = await self.gatekeeper.list_catalog(principal)
+        if principal is not None:
+            # Baseline this session with the full (pre-pagination) set it
+            # is about to walk; a later refetch rebaselines and suppresses
+            # any pending notification for the same change.
+            self._register_session(_ctx, principal, visible=[tool.name for tool in tools])
         cursor = _params.cursor if _params is not None else None
         try:
             page, next_cursor = paginate_tools(
@@ -140,6 +222,79 @@ class GatewayServer:
         return types.ListToolsResult(
             tools=page, next_cursor=next_cursor, ttl_ms=ttl_ms, cache_scope=cache_scope
         )
+
+    # -- tools/list_changed session registry (T27b) ----------------------
+
+    async def _visible_names(self, principal: AgentPrincipal) -> list[str]:
+        """Current visible tool names for one principal (notifier provider).
+
+        Recomputed through the gatekeeper, so lease ownership, handle
+        tools, grants, and search-mode exposure all apply exactly as they
+        do for a fresh tools/list.
+        """
+        tools, _ttl_ms, _cache_scope = await self.gatekeeper.list_catalog(principal)
+        return [tool.name for tool in tools]
+
+    def _sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
+        """Build the send callable for one request context.
+
+        Modern-era sessions (2026-07-28) receive change events on the
+        ``subscriptions/listen`` streams they opened, filtered to their
+        principal by the tagged bus; legacy sessions receive the bare
+        notification on their connection's standalone stream via the
+        session's typed helper.
+        """
+        protocol_version = getattr(ctx, "protocol_version", None)
+        if protocol_version in MODERN_PROTOCOL_VERSIONS:
+            bus = self._list_changed_bus
+            principal_key = (principal.agent_id, principal.workspace_id)
+
+            async def _send_modern() -> None:
+                await bus.publish_for(principal_key, ToolsListChanged())
+
+            return _send_modern
+        session = ctx.session
+
+        async def _send_legacy() -> None:
+            await session.send_tool_list_changed()
+
+        return _send_legacy
+
+    def _register_session(
+        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
+    ) -> None:
+        """Attach this request's connection to the list_changed registry.
+
+        Best-effort by construction: contexts without a session (unit
+        fakes) and any sender-building failure leave the request path
+        untouched -- registration is an optimisation for idle sessions,
+        never a precondition for serving tools/list or tools/call.
+        """
+        session = getattr(ctx, "session", None)
+        if session is None:
+            return
+        try:
+            self._list_changed.register(
+                session_key(session),
+                principal,
+                self._sender_for(ctx, principal),
+                visible=visible,
+            )
+        except Exception:  # noqa: BLE001 - registration must never fail a request
+            logger.debug("list_changed session registration failed", exc_info=True)
+
+    def _on_manager_tools_changed(self) -> None:
+        """Manager hook: lease-owned handle tool sets may have changed.
+
+        Synchronous scheduling only -- the notifier coalesces bursts and
+        isolates per-session send failures, so the manager loop never
+        waits on a client.
+        """
+        self._list_changed.schedule_check()
+
+    async def flush_list_changed_notifications(self) -> None:
+        """Await pending list_changed checks (tests / shutdown drain)."""
+        await self._list_changed.flush()
 
     async def _record_call_audit(
         self,
@@ -218,6 +373,7 @@ def build_gateway_server(
     settings: ProxySettings | None = None,
     cursor_key: bytes | None = None,
     tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
+    list_changed_coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
     **legacy: Any,
 ) -> GatewayServer:
     return GatewayServer(
@@ -227,5 +383,6 @@ def build_gateway_server(
         settings=settings,
         cursor_key=cursor_key,
         tools_list_page_size=tools_list_page_size,
+        list_changed_coalesce_window_seconds=list_changed_coalesce_window_seconds,
         **legacy,
     )

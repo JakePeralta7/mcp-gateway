@@ -203,10 +203,19 @@ def build_mcp_starlette_app(
 
     # Create Starlette app with FastMCP's built-in Streamable HTTP transport
     # Path is relative to mount point, so use /{agent_guid}
+    # Sessionful (stateless_http=False, T27b): tools/list_changed can only
+    # reach a client between requests on its session's standalone stream
+    # (legacy era) or subscriptions/listen stream (modern era). In the
+    # SDK's stateless mode each request gets a throwaway connection whose
+    # outbound channel drops standalone notifications by construction, so
+    # per-session emission would silently no-op. Session state is
+    # per-replica in-memory (as are the manager's lease-owned sessions);
+    # a client whose session id lands on the wrong replica gets the
+    # SDK's 404 and re-initializes there.
     mcp_starlette_app = fastmcp_server.http_app(
         path="/{agent_guid}",
         transport="streamable-http",
-        stateless_http=True,
+        stateless_http=False,
     )
     # Agent-facing MCP endpoint (Streamable HTTP, Bearer agent API keys).
     # Middleware comes from the registry (target "mcp").

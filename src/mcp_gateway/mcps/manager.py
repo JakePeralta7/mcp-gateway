@@ -18,6 +18,7 @@ import logging
 import random
 import re
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -201,6 +202,14 @@ class McpManager:
         # handle keeps serving after another replica took the lease.
         self._owned_ids: set[int] | None = None
         self._started = False
+        # Single tools/list_changed seam (T27b): fired whenever this
+        # replica's lease-owned handle tool sets may have moved -- after
+        # connect finalisation (initial connect and downstream refresh),
+        # after disconnect, and when a run ends unexpectedly. The gateway
+        # server registers its per-session notifier here; the hook must
+        # stay cheap (schedule, never await a client) and never raise.
+        self._tools_changed_hook: Callable[[], Any] | None = None
+        self._tools_refresh_locks: dict[int, asyncio.Lock] = {}
 
     @property
     def started(self) -> bool:
@@ -209,6 +218,33 @@ class McpManager:
 
     def _is_owned(self, mcp_id: int) -> bool:
         return self._owned_ids is None or mcp_id in self._owned_ids
+
+    def set_tools_changed_hook(self, hook: Callable[[], Any] | None) -> None:
+        """Register the tools/list_changed observer (see ``_tools_changed_hook``)."""
+        self._tools_changed_hook = hook
+
+    def _fire_tools_changed(self) -> None:
+        """Notify the observer; never let it break the manager loop.
+
+        Sync hooks run inline (the gateway's schedules coalesced checks
+        and returns at once); awaitable results are scheduled as tasks
+        whose failures are logged, not raised.
+        """
+        hook = self._tools_changed_hook
+        if hook is None:
+            return
+        try:
+            result = hook()
+        except Exception:  # noqa: BLE001 - observer faults stay out of the loop
+            logger.warning("tools_changed hook raised; ignoring", exc_info=True)
+            return
+        if asyncio.iscoroutine(result):
+
+            def _log_failure(task: asyncio.Task[Any]) -> None:
+                if not task.cancelled() and task.exception() is not None:
+                    logger.warning("tools_changed hook task failed", exc_info=task.exception())
+
+            asyncio.create_task(result).add_done_callback(_log_failure)
 
     def set_ca_bundle_path(self, path: str | None) -> None:
         """Point new container launches at the given host CA bundle (or none).
@@ -508,6 +544,9 @@ class McpManager:
                 await self.runtime.remove_volume(handle.volume_name)
             except Exception:  # noqa: BLE001  (best-effort cleanup)
                 logger.debug("volume cleanup skipped for %s", handle.volume_name)
+        # The handle left (or is leaving) the serving set: its tools are
+        # no longer visible to any session on this replica.
+        self._fire_tools_changed()
 
     async def disconnect(self, handle: McpHandle) -> None:
         async with self._lock:
@@ -694,11 +733,23 @@ class McpManager:
         resolve_transport_adapter(mcp.transport)
 
     def _create_connection(
-        self, mcp: Mcp, cfg: ContainerConfig, name: str, ws_slug: str = ""
+        self,
+        mcp: Mcp,
+        cfg: ContainerConfig,
+        name: str,
+        ws_slug: str = "",
+        *,
+        tools_list_changed_handler: Callable[[], None] | None = None,
     ) -> McpConnection:
-        """Create the connection for ``Mcp.transport`` via the adapter spec."""
+        """Create the connection for ``Mcp.transport`` via the adapter spec.
+
+        ``tools_list_changed_handler`` (run-path only) is attached after
+        construction so transport adapter factories keep their existing
+        signatures; the connection template turns downstream
+        ``notifications/tools/list_changed`` messages into invocations.
+        """
         factory = resolve_transport_adapter(mcp.transport)
-        return factory(
+        conn = factory(
             self.runtime,
             cfg,
             name,
@@ -708,6 +759,62 @@ class McpManager:
             address_mode=self._http_address_mode(),
             in_container=self._runs_in_container(),
         )
+        if tools_list_changed_handler is not None:
+            conn.tools_list_changed_handler = tools_list_changed_handler
+        return conn
+
+    def _schedule_tools_refresh(self, handle: McpHandle) -> None:
+        """Queue a downstream tools refresh without blocking the read loop."""
+
+        def _log_failure(task: asyncio.Task[bool]) -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning(
+                    "downstream tools refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=task.exception(),
+                )
+
+        asyncio.create_task(self._refresh_handle_tools(handle)).add_done_callback(_log_failure)
+
+    async def _refresh_handle_tools(self, handle: McpHandle) -> bool:
+        """Re-list a connected downstream's tools after its list_changed.
+
+        Rides the exact connect-time finalisation path (invalid-name
+        filtering, catalog annotations, definition tripwire) so a refresh
+        is indistinguishable from a reconnect that kept the session. A
+        dead session simply fails the refresh -- the watchdog/reconnect
+        machinery owns recovery. Serialised per MCP so a burst of
+        downstream notifications collapses into sequential re-lists
+        against the same session.
+        """
+        session = handle.session
+        if session is None or handle.status != "connected":
+            return False
+        lock = self._tools_refresh_locks.setdefault(handle.mcp.id, asyncio.Lock())
+        async with lock:
+            if handle.session is not session or handle.status != "connected":
+                # Reconnected (or dropped) while waiting: the new connect's
+                # finalisation carries the fresh list.
+                return False
+            try:
+                listed = await session.list_tools()
+            except Exception:  # noqa: BLE001 - refresh failure must not kill the loop
+                logger.warning(
+                    "downstream tools refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=True,
+                )
+                return False
+            if handle.era == "modern":
+                handle.list_ttl_ms = getattr(listed, "ttl_ms", None)
+                handle.list_cache_scope = getattr(listed, "cache_scope", None)
+            entry = self._catalog_entry(handle.mcp)
+            await self._finalize_connected_tools(
+                handle,
+                list(listed.tools),
+                entry.tool_annotations if entry else {},
+            )
+            return True
 
     def _http_address_mode(self) -> str:
         mode = (settings.mcp_http_address_mode or "auto").strip().lower()
@@ -774,7 +881,13 @@ class McpManager:
             self._validate_transport(m, cfg)
             handle.phase = "run"
 
-            conn = self._create_connection(m, cfg, handle.container_name, handle.ws_slug)
+            conn = self._create_connection(
+                m,
+                cfg,
+                handle.container_name,
+                handle.ws_slug,
+                tools_list_changed_handler=lambda: self._schedule_tools_refresh(handle),
+            )
             async with conn.connect() as result:
                 handle.session = result.session
                 handle.era = result.era
@@ -878,6 +991,10 @@ class McpManager:
                 handle.slug,
                 1 if handle.status == "connected" else (0 if handle.status == "stopped" else -1),
             )
+            # The session is gone, so this handle contributes no visible
+            # tools any more (the _disconnect path already fired for
+            # deliberate stops; coalescing absorbs the duplicate here).
+            self._fire_tools_changed()
 
     # -- connect-time tool finalisation -------------------------------------
     #
@@ -911,6 +1028,9 @@ class McpManager:
         handle.tools = valid
         await self._record_annotation_flips(handle, flips)
         await self._detect_tool_definition_changes(handle)
+        # The handle's visible tool set just settled (initial connect or
+        # downstream refresh): let per-session diffing see it.
+        self._fire_tools_changed()
 
     def _filter_invalid_tool_names(
         self,

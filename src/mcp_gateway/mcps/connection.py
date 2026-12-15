@@ -19,7 +19,7 @@ import asyncio
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +30,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import Tool
+from mcp.types import Tool, ToolListChangedNotification
 
 from mcp_gateway.config import settings
 from mcp_gateway.mcps.diagnostics import (
@@ -254,6 +254,7 @@ class McpConnection(ABC):
         *,
         ca_bundle_path: str | None = None,
         skip_preflight: bool = False,
+        tools_list_changed_handler: Callable[[], None] | None = None,
     ) -> None:
         self.runtime = runtime
         self.cfg = cfg
@@ -261,6 +262,12 @@ class McpConnection(ABC):
         self.ws_slug = ws_slug
         self.ca_bundle_path = ca_bundle_path
         self.skip_preflight = skip_preflight
+        # Invoked (synchronously; the callback schedules the refresh) when
+        # the downstream sends notifications/tools/list_changed. The
+        # manager attaches it for run-path connections; test/preflight
+        # connections leave it None and notifications stay unobserved,
+        # exactly as before T27b.
+        self.tools_list_changed_handler = tools_list_changed_handler
 
     @asynccontextmanager
     async def connect(self) -> AsyncIterator[ConnectionResult]:
@@ -274,7 +281,13 @@ class McpConnection(ABC):
         await self._ensure_image()
         self._validate_transport()
         async with self._open_transport() as (read, write):
-            async with ClientSession(read, write) as session:
+            # message_handler is only installed when a refresh callback
+            # exists, so handler-less connections keep the SDK default
+            # (notifications observed and dropped by the session layer).
+            session_kwargs: dict[str, Any] = {}
+            if self.tools_list_changed_handler is not None:
+                session_kwargs["message_handler"] = self._downstream_message_handler
+            async with ClientSession(read, write, **session_kwargs) as session:
                 # Phase: initialize (era negotiation: discover -> initialize)
                 with self._timed_phase("initialize"):
                     era = await self._negotiate_era(session)
@@ -299,6 +312,22 @@ class McpConnection(ABC):
                     list_ttl_ms=list_ttl_ms,
                     list_cache_scope=list_cache_scope,
                 )
+
+    async def _downstream_message_handler(self, message: Any) -> None:
+        """ClientSession ``message_handler``: refresh tools on list_changed.
+
+        The SDK tees validated server notifications (and transport
+        exceptions) here. Only ``notifications/tools/list_changed`` is
+        acted on: it synchronously invokes the manager callback, which
+        schedules the re-list off the read loop -- awaiting I/O inside
+        the handler would stall notification delivery for every other
+        message on this session. All other messages (including transport
+        exceptions, whose recovery the watchdog owns) are ignored.
+        """
+        if isinstance(message, ToolListChangedNotification):
+            handler = self.tools_list_changed_handler
+            if handler is not None:
+                handler()
 
     async def _negotiate_era(self, session: ClientSession) -> str:
         """Probe the modern era first, fall back to the legacy handshake.

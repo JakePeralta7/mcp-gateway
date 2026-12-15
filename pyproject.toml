@@ -11,9 +11,12 @@ dependencies = [
     "fastapi>=0.165.0,<1",
     "uvicorn[standard]>=0.54.0,<1",
     # fastmcp is capped <5 because the gateway relies on its private APIs
-    # (FastMCP._mcp_server swap in main.py, http_app kwargs, search-transform
-    # internals in proxy/tool_search.py), guarded by the contract tests in
-    # tests/static/test_tool_search.py. A 5.x bump must re-validate those.
+    # (FastMCP._mcp_server swap in app_factory.py, http_app kwargs,
+    # search-transform internals in proxy/tool_search.py, the mcp SDK
+    # session/subscription surfaces in proxy/list_changed.py and
+    # proxy/gateway_server.py), guarded by the contract tests in
+    # tests/static/test_fastmcp_contract.py (+ test_tool_search.py surface
+    # checks). A 5.x bump must re-validate those.
     "fastmcp>=4.2.4,<5",
     # Declared directly (not only transitively via fastmcp): gateway code
     # imports mcp.types / mcp.client streams (proxy/tool_search.py,

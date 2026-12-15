@@ -132,6 +132,69 @@ Tools), at
 and <https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination>;
 the 2025-11-25 revision has the same pagination contract without the
 caching fields.
+
+### `tools/list_changed` notifications
+
+The gateway emits `notifications/tools/list_changed` to a connected
+client session when **that session's own visible tool set** changes:
+tools are added, removed, or renamed for its agent (including the
+catalog promote/rollback and MCP reconnect paths, downstream
+`list_changed` refreshes, and grant changes that alter visibility).
+Detection is a single seam in the manager/listing path: after any
+lease-owned handle's tool set settles (connect finalisation, downstream
+refresh, disconnect), each registered session's RBAC-filtered visible
+set is recomputed through the same gatekeeper path as `tools/list` and
+diffed against the set that session last listed.
+
+Semantics worth knowing:
+
+- **Per-session, never broadcast.** A change to tools an agent cannot
+  call produces no notification for its sessions \u2014 no spurious
+  refetches, and no timing leak about other agents' catalogs. A session
+  that refetches on its own inside the coalesce window rebaselines and
+  suppresses the pending notification.
+- **Coalescing.** Changes detected within 250 ms collapse to one
+  notification per session; a burst of reconnects on one reconcile tick
+  yields a single refetch, not one per MCP.
+- **Search mode.** The visible set is pinned tools plus the two
+  synthetics, so churn among hidden (non-pinned) tools does not notify \u2014
+  search results are computed fresh per call anyway. Definition-only
+  changes (same names, edited schema) do not notify either; the diff is
+  over names, matching the pagination cursor fingerprint.
+- **Downstream forwarding.** When a downstream MCP sends
+  `notifications/tools/list_changed`, the gateway re-lists that MCP
+  through the normal connect finalisation path (invalid-name filtering,
+  catalog annotations, definition-change tripwire) and the per-session
+  diff above decides who is notified. Resources/prompts list changes
+  are not forwarded (the gateway serves no such lists).
+- **Delivery by era.** Legacy clients (<=2025-11-25) receive the
+  notification on their session's standalone stream. Modern clients
+  (2026-07-28) receive the same notification on a
+  `subscriptions/listen` stream they opened \u2014 the SDK forbids bare
+  change notifications outside a listen stream at that era \u2014 filtered
+  to their own principal. The gateway declares `tools.listChanged`
+  accordingly in both eras. A client that neither lists on the
+  connection nor opens a listen stream gets no push; the next
+  `tools/list` is always computed fresh.
+- **Multi-replica scope.** Notifications are per-connection: only
+  sessions attached to a replica are notified by it, and only for
+  MCPs whose lease that replica owns (consistent with the lease-gated
+  serving path). There is no cross-replica broadcast; a session pinned
+  to another replica is notified by that replica when its handles
+  change.
+- **Transport.** Agent-facing HTTP is sessionful
+  (`stateless_http=False`): in the SDK's stateless mode each request
+  gets a throwaway connection whose outbound channel drops
+  server-initiated notifications by construction. Clients must replay
+  their `Mcp-Session-Id` (SDK clients do this automatically); a session
+  id presented to the wrong replica gets the SDK 404 and the client
+  re-initializes there.
+
+On receipt, clients should discard any pagination cursor and refetch
+from page one \u2014 outstanding cursors already fail closed with `-32602`
+after a catalog change, so a notification plus a mid-walk cursor error
+both resolve the same way: restart the walk.
+
 ## Tool cache
 
 Results for tools carrying `readOnlyHint` are cached (TTL, bounded).

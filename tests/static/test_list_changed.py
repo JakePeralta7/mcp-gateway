@@ -1,0 +1,505 @@
+"""Per-session tools/list_changed emission (T27b).
+
+Fakes at the existing seams (fake manager + fake DB factory + monkeypatched
+grant resolution, as in test_tools_list.py). Sessions are fake
+``ServerSession`` stand-ins recording ``send_tool_list_changed`` calls;
+the manager's single hook seam is the captured registration callback.
+The real SDK sender surface is pinned separately in
+test_fastmcp_contract.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+
+import mcp.types as types
+import pytest
+from mcp.types import ToolListChangedNotification
+
+from mcp_gateway.mcps.connection import McpConnection
+from mcp_gateway.mcps.manager import McpManager
+from mcp_gateway.proxy import gatekeeper as gatekeeper_module
+from mcp_gateway.proxy import gateway_server as gateway_server_module
+from mcp_gateway.proxy.gateway_server import GatewayServer
+from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
+from mcp_gateway.proxy.settings import ProxySettings
+
+LEGACY = "2025-11-25"
+MODERN = "2026-07-28"
+
+_PRINCIPAL_A = AgentPrincipal(agent_id=5, agent_name="a", workspace_id=1)
+_PRINCIPAL_B = AgentPrincipal(agent_id=6, agent_name="b", workspace_id=1)
+
+
+def _tool(name: str) -> types.Tool:
+    return types.Tool(name=name, description=name, input_schema={"type": "object"})
+
+
+def _handle(mcp_id: int, slug: str, tools: list[types.Tool]) -> SimpleNamespace:
+    return SimpleNamespace(
+        mcp=SimpleNamespace(id=mcp_id, workspace_id=1, name=slug),
+        tools=list(tools),
+        ws_slug="ws",
+        slug=slug,
+    )
+
+
+class _FakeCtx:
+    async def __aenter__(self) -> object:
+        return object()
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+class _FakeFactory:
+    def __call__(self) -> _FakeCtx:
+        return _FakeCtx()
+
+
+class _FakeManager:
+    """Connected-handle fake that captures the tools-changed hook."""
+
+    def __init__(self, handles: list[Any]) -> None:
+        self.handles = list(handles)
+        self.hook: Any = None
+
+    def connected_handles(self) -> list[Any]:
+        return list(self.handles)
+
+    def set_tools_changed_hook(self, hook: Any) -> None:
+        self.hook = hook
+
+    def fire_tools_changed(self) -> None:
+        assert self.hook is not None
+        self.hook()
+
+
+class _FakeServerSession:
+    """Stand-in for the SDK per-request ServerSession proxy."""
+
+    def __init__(self, session_id: str, *, fail: bool = False) -> None:
+        self._connection = SimpleNamespace(session_id=session_id)
+        self.fail = fail
+        self.attempts = 0
+        self.sends = 0
+
+    async def send_tool_list_changed(self) -> None:
+        self.attempts += 1
+        if self.fail:
+            raise RuntimeError("session send failed")
+        self.sends += 1
+
+
+def _ctx(session: _FakeServerSession, *, protocol_version: str = LEGACY) -> Any:
+    return SimpleNamespace(session=session, protocol_version=protocol_version)
+
+
+def _gateway(
+    monkeypatch: pytest.MonkeyPatch,
+    handles: list[Any],
+    *,
+    grants: dict[int, Grant],
+    exposure: dict[int, str] | None = None,
+    settings: ProxySettings | None = None,
+    window: float = 0.0,
+) -> tuple[GatewayServer, _FakeManager]:
+    agents = {
+        agent_id: SimpleNamespace(
+            id=agent_id,
+            name="agent",
+            workspace_id=1,
+            policies=[],
+            tool_exposure_mode=(exposure or {}).get(agent_id),
+        )
+        for agent_id in grants
+    }
+
+    async def _fake_agent(db: Any, agent_id: int) -> Any:
+        return agents.get(agent_id)
+
+    async def _fake_grant(db: Any, agent_row: Any) -> Grant:
+        return grants[agent_row.id]
+
+    monkeypatch.setattr(gatekeeper_module, "get_agent_with_grants", _fake_agent)
+    monkeypatch.setattr(gatekeeper_module, "resolve_grant", _fake_grant)
+    manager = _FakeManager(handles)
+    server = GatewayServer(
+        manager,  # type: ignore[arg-type]
+        _FakeFactory(),  # type: ignore[arg-type]
+        settings=settings or ProxySettings(),
+        cursor_key=b"test-cursor-key",
+        list_changed_coalesce_window_seconds=window,
+    )
+    return server, manager
+
+
+def _grant(agent_id: int, mcp_ids: list[int]) -> Grant:
+    return Grant(
+        agent_id=agent_id,
+        agent_name="agent",
+        allowed=frozenset({(mid, "*") for mid in mcp_ids}),
+    )
+
+
+@pytest.fixture
+def principal() -> Iterator[None]:
+    token = gateway_server_module.current_principal.set(_PRINCIPAL_A)
+    yield
+    gateway_server_module.current_principal.reset(token)
+
+
+async def _list(server: GatewayServer, principal: AgentPrincipal, session: Any) -> Any:
+    token = gateway_server_module.current_principal.set(principal)
+    try:
+        return await server._list_tools(_ctx(session), None)
+    finally:
+        gateway_server_module.current_principal.reset(token)
+
+
+async def test_tool_added_notifies_session_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    handle.tools.append(_tool("two"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+
+    # A repeated tick with an unchanged visible set stays silent.
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+
+
+async def test_tool_removed_and_renamed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = _handle(1, "alpha", [_tool("one"), _tool("two")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    handle.tools = [_tool("one")]
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+
+    # Rename = remove + add under the namespaced-visible-set diff.
+    handle.tools = [_tool("one_renamed")]
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 2
+
+
+async def test_noop_hook_does_not_notify(monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 0
+
+
+async def test_other_agent_tool_change_does_not_notify(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alpha = _handle(1, "alpha", [_tool("one")])
+    beta = _handle(2, "beta", [_tool("x")])
+    server, manager = _gateway(
+        monkeypatch,
+        [alpha, beta],
+        grants={5: _grant(5, [1]), 6: _grant(6, [2])},
+    )
+    session_a = _FakeServerSession("sa")
+    session_b = _FakeServerSession("sb")
+    await _list(server, _PRINCIPAL_A, session_a)
+    await _list(server, _PRINCIPAL_B, session_b)
+
+    beta.tools.append(_tool("y"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session_b.sends == 1
+    # A's visible set never contained beta's tools: no spurious ping, and
+    # no timing leak about the other agent's catalog.
+    assert session_a.sends == 0
+
+
+async def test_search_mode_hidden_tool_change_does_not_notify(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(1, "alpha", [_tool("hidden_one")])
+    server, manager = _gateway(
+        monkeypatch,
+        [handle],
+        grants={5: _grant(5, [1])},
+        exposure={5: "search"},
+    )
+    session = _FakeServerSession("s1")
+    result = await _list(server, _PRINCIPAL_A, session)
+    # Search mode lists only the synthetics: that (unchanged) set is the
+    # baseline, so catalog churn behind search stays silent by design.
+    assert [t.name for t in result.tools] == ["gateway__call_tool", "gateway__search_tools"]
+
+    handle.tools.append(_tool("hidden_two"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 0
+
+
+async def test_burst_coalesces_to_one_notification(monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])}, window=0.05)
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    for i in range(5):
+        handle.tools.append(_tool(f"extra_{i}"))
+        manager.fire_tools_changed()
+        await asyncio.sleep(0)
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+
+
+async def test_refetch_before_flush_suppresses_notification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])}, window=0.05)
+    session = _FakeServerSession("s1")
+    await _list(server, _PRINCIPAL_A, session)
+
+    handle.tools.append(_tool("two"))
+    manager.fire_tools_changed()
+    # The client refetched on its own inside the window: the pending
+    # check now diffs against the fresh baseline and stays silent.
+    await _list(server, _PRINCIPAL_A, session)
+    await server.flush_list_changed_notifications()
+    assert session.sends == 0
+
+
+async def test_failed_send_isolated_and_entry_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+    broken = _FakeServerSession("broken", fail=True)
+    healthy = _FakeServerSession("healthy")
+    await _list(server, _PRINCIPAL_A, broken)
+    await _list(server, _PRINCIPAL_A, healthy)
+
+    handle.tools.append(_tool("two"))
+    manager.fire_tools_changed()  # must not raise into the manager seam
+    await server.flush_list_changed_notifications()
+    assert healthy.sends == 1
+    assert broken.attempts == 1
+    # The broken entry was dropped, not retried on every later tick.
+    assert server._list_changed.session_count == 1
+
+    handle.tools.append(_tool("three"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert healthy.sends == 2
+    assert broken.attempts == 1
+
+
+async def test_call_only_session_baselines_silently_then_notifies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
+    session = _FakeServerSession("s1")
+    # Registration from a tools/call carries no baseline: the first
+    # detected change only establishes it (nothing stale to invalidate),
+    # later changes notify normally.
+    server._register_session(_ctx(session), _PRINCIPAL_A)
+
+    handle.tools.append(_tool("two"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 0
+
+    handle.tools.append(_tool("three"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert session.sends == 1
+
+
+async def test_modern_session_publishes_only_to_own_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = _handle(1, "alpha", [_tool("one")])
+    server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1]), 6: _grant(6, [1])})
+    from mcp.server.subscriptions import ToolsListChanged
+
+    events_a: list[Any] = []
+    events_b: list[Any] = []
+    token = gateway_server_module.current_principal.set(_PRINCIPAL_B)
+    try:
+        server._list_changed_bus.subscribe(events_b.append)
+    finally:
+        gateway_server_module.current_principal.reset(token)
+    token = gateway_server_module.current_principal.set(_PRINCIPAL_A)
+    try:
+        server._list_changed_bus.subscribe(events_a.append)
+    finally:
+        gateway_server_module.current_principal.reset(token)
+
+    session = _FakeServerSession("modern-1")
+    token = gateway_server_module.current_principal.set(_PRINCIPAL_A)
+    try:
+        await server._list_tools(_ctx(session, protocol_version=MODERN), None)
+    finally:
+        gateway_server_module.current_principal.reset(token)
+
+    handle.tools.append(_tool("two"))
+    manager.fire_tools_changed()
+    await server.flush_list_changed_notifications()
+    assert [type(e) for e in events_a] == [ToolsListChanged]
+    assert events_b == []
+    # The legacy standalone sender was not used for the modern session.
+    assert session.sends == 0
+
+
+async def test_stale_session_entries_are_evicted() -> None:
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        return ["one"]
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0, entry_ttl_seconds=0.05)
+    sends: list[int] = []
+
+    async def _sender() -> None:
+        sends.append(1)
+
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    assert notifier.session_count == 1
+    await asyncio.sleep(0.06)
+    notifier.schedule_check()
+    await notifier.flush()
+    assert notifier.session_count == 0
+    assert sends == []
+
+
+# -- manager seam ------------------------------------------------------------
+
+
+class _Runtime:
+    async def remove(self, name: str) -> None:
+        return None
+
+    async def remove_volume(self, name: str) -> None:
+        return None
+
+
+def _real_manager() -> McpManager:
+    return McpManager(runtime=_Runtime())  # type: ignore[arg-type]
+
+
+def _mcp_handle(manager: McpManager, tools: list[types.Tool]) -> Any:
+    from mcp_gateway.mcps.handle import McpHandle
+
+    handle = McpHandle(
+        mcp=SimpleNamespace(id=1, workspace_id=1, name="alpha", catalog_key=None),  # type: ignore[arg-type]
+        slug="alpha",
+        ws_slug="ws",
+        tools=list(tools),
+    )
+    return handle
+
+
+async def test_finalize_connected_tools_fires_hook() -> None:
+    manager = _real_manager()
+    calls: list[int] = []
+    manager.set_tools_changed_hook(lambda: calls.append(1))
+    handle = _mcp_handle(manager, [])
+
+    await manager._finalize_connected_tools(handle, [_tool("one")], {})
+    assert calls == [1]
+    assert [t.name for t in handle.tools] == ["one"]
+
+
+async def test_raising_hook_never_breaks_manager() -> None:
+    manager = _real_manager()
+
+    def _boom() -> None:
+        raise RuntimeError("hook exploded")
+
+    manager.set_tools_changed_hook(_boom)
+    handle = _mcp_handle(manager, [])
+    await manager._finalize_connected_tools(handle, [_tool("one")], {})  # no raise
+    assert [t.name for t in handle.tools] == ["one"]
+
+
+class _DownstreamSession:
+    def __init__(self, tools: list[types.Tool]) -> None:
+        self._tools = tools
+        self.list_calls = 0
+
+    async def list_tools(self) -> Any:
+        self.list_calls += 1
+        return SimpleNamespace(tools=list(self._tools), ttl_ms=0, cache_scope="private")
+
+
+async def test_downstream_refresh_relists_and_fires_hook() -> None:
+    manager = _real_manager()
+    calls: list[int] = []
+    manager.set_tools_changed_hook(lambda: calls.append(1))
+    handle = _mcp_handle(manager, [_tool("old")])
+    handle.status = "connected"
+    handle.era = "modern"
+    handle.session = _DownstreamSession([_tool("new_a"), _tool("new_b")])
+
+    assert await manager._refresh_handle_tools(handle) is True
+    assert [t.name for t in handle.tools] == ["new_a", "new_b"]
+    assert handle.list_ttl_ms == 0
+    assert handle.list_cache_scope == "private"
+    assert calls == [1]
+
+
+async def test_downstream_refresh_skips_disconnected_handle() -> None:
+    manager = _real_manager()
+    handle = _mcp_handle(manager, [_tool("old")])
+    handle.status = "failed"
+    handle.session = _DownstreamSession([_tool("new")])
+    assert await manager._refresh_handle_tools(handle) is False
+    assert [t.name for t in handle.tools] == ["old"]
+
+
+# -- downstream notification reception ---------------------------------------
+
+
+async def test_connection_handler_refreshes_only_on_tool_list_changed() -> None:
+    from mcp_gateway.mcps.connection import StdioMcpConnection
+    from mcp_gateway.mcps.runtime import ContainerConfig
+
+    fired: list[int] = []
+    conn = StdioMcpConnection(
+        _Runtime(),  # type: ignore[arg-type]
+        ContainerConfig(image="example/mcp"),
+        "alpha",
+        "ws",
+        tools_list_changed_handler=lambda: fired.append(1),
+    )
+    await conn._downstream_message_handler(ToolListChangedNotification())
+    assert fired == [1]
+
+    # Other notifications and transport exceptions are ignored quietly.
+    await conn._downstream_message_handler(types.ResourceListChangedNotification())
+    await conn._downstream_message_handler(RuntimeError("transport fault"))
+    assert fired == [1]
+
+
+def test_connection_without_handler_ignores_notifications() -> None:
+    from mcp_gateway.mcps.connection import StdioMcpConnection
+    from mcp_gateway.mcps.runtime import ContainerConfig
+
+    conn = StdioMcpConnection(_Runtime(), ContainerConfig(image="example/mcp"), "alpha", "ws")  # type: ignore[arg-type]
+    assert conn.tools_list_changed_handler is None
+    assert isinstance(conn, McpConnection)
