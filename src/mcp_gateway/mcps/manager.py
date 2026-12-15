@@ -33,7 +33,11 @@ from mcp.client.subscriptions import (
 from mcp.client.subscriptions import (
     listen as _sdk_listen,
 )
-from mcp.shared.subscriptions import ResourcesListChanged, ResourceUpdated
+from mcp.shared.subscriptions import (
+    PromptsListChanged,
+    ResourcesListChanged,
+    ResourceUpdated,
+)
 from mcp.types import (
     CallToolResult,
     EmptyResult,
@@ -127,6 +131,7 @@ async def _modern_listen(
     session: Any,
     *,
     resources_list_changed: bool = False,
+    prompts_list_changed: bool = False,
     resource_subscriptions: tuple[str, ...] = (),
 ) -> AsyncIterator[Any]:
     """Open one modern-era downstream subscriptions/listen stream (T30b G11).
@@ -141,6 +146,7 @@ async def _modern_listen(
     async with _sdk_listen(
         session,
         resources_list_changed=resources_list_changed,
+        prompts_list_changed=prompts_list_changed,
         resource_subscriptions=resource_subscriptions,
     ) as subscription:
         yield subscription
@@ -1794,7 +1800,11 @@ class McpManager:
         """(Re)start the modern downstream listen driver for one handle.
 
         No-ops for legacy handles, missing sessions, and handles whose
-        captured capabilities do not advertise resources. Restarting bumps
+        captured capabilities advertise neither resources nor prompts
+        (T31 fix 1: prompts-only modern handles also get a stream, since
+        their list changes otherwise never trigger a recapture). The
+        per-stream filter requests each list_changed flag only when the
+        corresponding capability is advertised. Restarting bumps
         the generation, cancels the old task, and AWAITS its exit before
         opening the new stream, so old/new listen streams never overlap
         (fix round 1).
@@ -1802,7 +1812,9 @@ class McpManager:
         if handle.era != "modern":
             return
         caps = getattr(handle, "server_capabilities", None)
-        if caps is None or getattr(caps, "resources", None) is None:
+        if caps is None or (
+            getattr(caps, "resources", None) is None and getattr(caps, "prompts", None) is None
+        ):
             return
         session = handle.session
         if session is None:
@@ -1851,8 +1863,9 @@ class McpManager:
     async def _run_resource_listen(self, handle: McpHandle, session: Any, generation: int) -> None:
         """Consume one handle modern listen stream; re-listen on loss.
 
-        ResourcesListChanged schedules a primitives recapture (whose
-        finalize fires the resources-changed hook); ResourceUpdated for a
+        ResourcesListChanged / PromptsListChanged schedule a primitives
+        recapture (whose finalize fires the resources/prompts-changed
+        hooks); ResourceUpdated for a
         still-desired uri fires the updated observer. SubscriptionLost
         triggers a recapture plus re-listen with the then-current filter.
         Any other failure degrades to reconnect-only change detection
@@ -1869,16 +1882,22 @@ class McpManager:
             desired = tuple(
                 sorted(self._downstream_resource_subscriptions.get(handle.mcp.id, set()))
             )
+            caps_now = getattr(handle, "server_capabilities", None)
             try:
                 async with self._listen_factory(
                     session,
-                    resources_list_changed=True,
+                    resources_list_changed=(
+                        caps_now is not None and getattr(caps_now, "resources", None) is not None
+                    ),
+                    prompts_list_changed=(
+                        caps_now is not None and getattr(caps_now, "prompts", None) is not None
+                    ),
                     resource_subscriptions=desired,
                 ) as subscription:
                     async for event in subscription:
                         if not _current():
                             return
-                        if isinstance(event, ResourcesListChanged):
+                        if isinstance(event, (ResourcesListChanged, PromptsListChanged)):
                             self._schedule_primitives_refresh(handle)
                         elif isinstance(event, ResourceUpdated):
                             still_desired = self._downstream_resource_subscriptions.get(

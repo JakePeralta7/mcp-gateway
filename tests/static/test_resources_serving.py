@@ -712,14 +712,20 @@ class _FakeSubscription:
 async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
     manager._listen_reconnect_delay_seconds = 0.0
-    filters: list[tuple[bool, tuple[str, ...]]] = []
+    filters: list[tuple[bool, bool, tuple[str, ...]]] = []
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
     @asynccontextmanager
     async def _fake_listen(
-        session: Any, *, resources_list_changed: bool, resource_subscriptions: Any
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any,
     ) -> Any:
-        filters.append((resources_list_changed, tuple(resource_subscriptions)))
+        filters.append(
+            (resources_list_changed, prompts_list_changed, tuple(resource_subscriptions))
+        )
         yield _FakeSubscription(queue)
 
     manager._listen_factory = _fake_listen  # type: ignore[assignment]
@@ -732,7 +738,7 @@ async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
 
     await manager.downstream_subscribe_resource(handle, _ORIGINAL)
     await _settle()
-    assert filters == [(True, (_ORIGINAL,))]
+    assert filters == [(True, False, (_ORIGINAL,))]
     await queue.put(ResourceUpdated(uri=_ORIGINAL))
     await queue.put(ResourceUpdated(uri="file:///unwatched"))
     await queue.put(ResourcesListChanged())
@@ -741,7 +747,7 @@ async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
     assert refreshed == [1]
     await manager.downstream_unsubscribe_resource(handle, _ORIGINAL)
     await _settle()
-    assert filters[-1] == (True, ())
+    assert filters[-1] == (True, False, ())
     manager._stop_resource_listen(handle)
     await _settle()
 
@@ -949,7 +955,11 @@ async def test_listen_restart_awaits_old_task_exit() -> None:
 
     @asynccontextmanager
     async def _fake_listen(
-        session: Any, *, resources_list_changed: bool, resource_subscriptions: Any
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any,
     ) -> Any:
         previous = holder.get("task")
         entered.append(
@@ -992,7 +1002,11 @@ async def test_run_exception_after_driver_start_joins_driver(
 
     @asynccontextmanager
     async def _fake_listen(
-        session: Any, *, resources_list_changed: bool, resource_subscriptions: Any
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any,
     ) -> Any:
         yield _FakeSubscription(queue)
 

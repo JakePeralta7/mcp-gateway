@@ -7,15 +7,17 @@ test_resources_serving.py (T30b).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
 import mcp.types as types
 import pytest
 from mcp.shared.exceptions import MCPError
-from mcp.shared.subscriptions import PromptsListChanged
+from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
 
 from mcp_gateway.audit import schema as audit_schema
 from mcp_gateway.mcps.manager import McpManager
@@ -894,3 +896,121 @@ async def test_owner_hint_parses_namespaced_prompt_name(monkeypatch: pytest.Monk
     assert await hint(1, _PROMPT_NS) == "replica-b"
     assert seen["ns"] == ("ws", "alpha", 1)
     assert seen["mcp_id"] == 999
+
+
+# -- fix round 1: modern downstream listen driver forwards prompts changes ------
+
+
+class _FakeSubscription:
+    def __init__(self, queue: asyncio.Queue[Any]) -> None:
+        self._queue = queue
+
+    def __aiter__(self) -> _FakeSubscription:
+        return self
+
+    async def __anext__(self) -> Any:
+        item = await self._queue.get()
+        if item is None:
+            raise StopAsyncIteration
+        return item
+
+
+async def _settle(rounds: int = 20) -> None:
+    for _ in range(rounds):
+        await asyncio.sleep(0)
+
+
+async def test_modern_listen_driver_prompts_list_changed_schedules_refresh() -> None:
+    manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
+    manager._listen_reconnect_delay_seconds = 0.0
+    filters: list[tuple[bool, bool, tuple[str, ...]]] = []
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    @asynccontextmanager
+    async def _fake_listen(
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any,
+    ) -> Any:
+        filters.append(
+            (resources_list_changed, prompts_list_changed, tuple(resource_subscriptions))
+        )
+        yield _FakeSubscription(queue)
+
+    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    refreshed: list[int] = []
+    manager._schedule_primitives_refresh = lambda handle: refreshed.append(handle.mcp.id)  # type: ignore[method-assign]
+    handle = _handle(session=object())
+    handle.era = "modern"
+    await manager.downstream_subscribe_resource(handle, _STATIC)
+    await _settle()
+    # Both caps advertised: the per-stream filter requests both flags.
+    assert filters == [(True, True, (_STATIC,))]
+    await queue.put(PromptsListChanged())
+    await _settle()
+    assert refreshed == [1]
+    await queue.put(ResourcesListChanged())
+    await _settle()
+    assert refreshed == [1, 1]
+    await manager.downstream_unsubscribe_resource(handle, _STATIC)
+    await manager._stop_and_join_resource_listen(handle)
+
+
+async def test_modern_prompts_only_handle_recapture_updates_inventory() -> None:
+    prompts_only_caps = types.ServerCapabilities(prompts=types.PromptsCapability(list_changed=True))
+
+    class _CaptureSession:
+        def __init__(self) -> None:
+            self.inventory: list[types.Prompt] = [_prompt()]
+
+        @property
+        def server_capabilities(self) -> types.ServerCapabilities:
+            return prompts_only_caps
+
+        async def list_resources(self, *, params: Any = None) -> types.ListResourcesResult:
+            return types.ListResourcesResult(resources=[])
+
+        async def list_resource_templates(
+            self, *, params: Any = None
+        ) -> types.ListResourceTemplatesResult:
+            return types.ListResourceTemplatesResult(resource_templates=[])
+
+        async def list_prompts(self, *, params: Any = None) -> types.ListPromptsResult:
+            return types.ListPromptsResult(prompts=list(self.inventory))
+
+    capture_session = _CaptureSession()
+    manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
+    manager._listen_reconnect_delay_seconds = 0.0
+    filters: list[tuple[bool, bool, tuple[str, ...]]] = []
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    @asynccontextmanager
+    async def _fake_listen(
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any,
+    ) -> Any:
+        filters.append(
+            (resources_list_changed, prompts_list_changed, tuple(resource_subscriptions))
+        )
+        yield _FakeSubscription(queue)
+
+    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    handle = _handle(session=capture_session)
+    handle.era = "modern"
+    handle.server_capabilities = prompts_only_caps
+    await manager._start_resource_listen(handle)
+    await _settle()
+    # Prompts-only handle: driver starts and requests only the prompts flag.
+    assert filters == [(False, True, ())]
+    # Downstream prompt inventory changes; the listen event must recapture
+    # it into handle.prompts without any reconnect.
+    capture_session.inventory = [_prompt("renamed")]
+    await queue.put(PromptsListChanged())
+    await _settle()
+    assert [p.name for p in handle.prompts] == ["renamed"]
+    await manager._stop_and_join_resource_listen(handle)

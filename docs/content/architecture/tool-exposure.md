@@ -184,7 +184,18 @@ Semantics worth knowing:
   namespaced prompts/list + prompts/get with per-session
   prompts/list_changed; embedded/linked URIs in prompt results must
   pass the prompt owner's resource visibility rule and are rewritten
-  to namespaced URIs, else the whole get is rejected).
+  to namespaced URIs, else the whole get is rejected). Downstream,
+  legacy prompt list-changed notifications ride the connection tee
+  into a primitives recapture; modern (2026-07-28) downstreams are
+  watched by the per-handle subscriptions/listen driver, whose
+  per-stream filter requests prompts_list_changed (and
+  resources_list_changed) only when the downstream advertises the
+  corresponding capability — a PromptsListChanged event schedules the
+  same recapture, whose finalize fires the prompts hook. Residual
+  bound: a modern downstream advertising neither resources nor
+  prompts gets no listen stream (nothing to forward), and a
+  downstream that refuses listen degrades to reconnect-only change
+  detection, as for resources.
 - **Delivery by era.** Legacy clients (<=2025-11-25) receive the
   notification on their session's standalone stream. Modern clients
   (2026-07-28) receive the same notification on a
