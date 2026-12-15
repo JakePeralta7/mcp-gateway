@@ -2,8 +2,10 @@ key: playwright
 name: Playwright
 description: "Browser automation with Playwright: navigate pages, take screenshots, run scripts."
 image: mcp/playwright:latest@sha256:8771dc4666e7c11440bfc6a0c6b00480e9a15b8891b45f29a52d7d995f8d1492
-# Opts into the gateway network: the browser loads pages over outbound egress.
-network: mcp-gateway-net
+# Tier: egress (T24a). The browser loads pages over outbound internet
+# egress and stdio needs no app peering, so this joins the isolated
+# egress network instead of the gateway tier.
+network: egress
 # readOnlyHint: false is explicit: browser automation mutates page/session
 # state and is not idempotent, so results must never be cached.
 tool_annotations:

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from .base import (
     BUILTIN_NETWORKS,
+    DEFAULT_EGRESS_NETWORK,
+    EGRESS_NETWORK_TIER,
     ContainerConfig,
     ContainerMount,
     ContainerRuntime,
@@ -35,6 +37,8 @@ from .podman import PodmanContainerRuntime
 
 __all__ = [
     "BUILTIN_NETWORKS",
+    "DEFAULT_EGRESS_NETWORK",
+    "EGRESS_NETWORK_TIER",
     "ContainerConfig",
     "ContainerMount",
     "ContainerRuntime",

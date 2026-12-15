@@ -464,10 +464,9 @@ Containers are hardened by default:
 - `--init`
 - Memory, CPU, and PID limits (see [Configuration](../operations/configuration.md))
 - stdio MCP containers launch with `--network none` by default: they can
-  neither reach the host nor other containers. A catalog entry opts into
-  outbound egress only by explicitly naming the gateway network
-  (`mcp_gateway_network`); `host`, `bridge`, `default`, and arbitrary network
-  names are rejected.
+  neither reach the host nor other containers. A catalog entry opts into a
+  network tier explicitly (see Network tiers below); `host`, `bridge`,
+  `default`, and arbitrary network names are rejected.
 
 The gateway process environment is scrubbed before spawning the Docker CLI:
 `GATEWAY_*`, `UV_*`, `VIRTUAL_ENV`, `PYTHONHOME`, `PYTHONPATH`, and `.venv`
@@ -478,6 +477,48 @@ the daemon-visible `mcp_env_dir` and removed after the container starts. The
 shipped Compose stack mounts that directory at the same absolute path on the
 host and in the app; `argv` delivery remains an explicit, less-safe override.
 
+## Network tiers (T24a)
+
+Spawned MCP containers join **exactly one** Docker network — their catalog
+tier. The launch path enforces this (a single `--network` value per
+container, clamped at argv construction), so no MCP can attach to two tiers
+at once.
+
+| Tier | Catalog `network` | Actual network | Who is attached | Reachability |
+| --- | --- | --- | --- | --- |
+| none | unset (stdio) or `none` | `--network none` | nobody | No host, container, or internet reachability. Local-only stdio MCPs (`everything`, `memory`, `sequential-thinking`, `time`). |
+| gateway | unset (http) or the configured gateway network name (`mcp_gateway_network`, default `mcp-gateway-net`) | `mcp-gateway-net` | `app`, `jaeger`, gateway-tier MCPs | Full peering with the app and other gateway-tier MCPs plus NAT egress. Reserved for MCPs the app must reach or whose need is unknown (backward-compatible default). Today only `poznote` (http: the app dials it by container name). |
+| egress | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` | egress-tier MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: egress MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. All 12 shipped stdio entries that need outbound connections live here. |
+
+- The `socket-proxy` sits on **no** tier network (the implicit `default`
+  network only, as before), so MCPs on any tier cannot reach the Docker
+  daemon proxy. `db`/`clickhouse` likewise stay off every tier. No
+  compose service attaches to the egress network (the app must not), and
+  Compose does not create unattached networks, so the gateway runtime
+  creates `mcp-egress-net` on demand at the first egress-tier launch;
+  the compose declaration pins its name/driver/internal contract.
+- Backward compatibility: every pre-T24a literal (unset, `none`, the gateway
+  network name) resolves exactly as it did before. Only an explicit
+  `network: egress` re-tiers an entry, and stored `container_json` snapshots
+  launch on the tier they name or not at all (`none`/legacy names such as
+  `bridge`/`host` clamp to `none`; a snapshot can never widen into a
+  different tier). Live catalog rows in an existing database are
+  Postgres-authoritative: shipped YAML re-tiering takes effect for a
+  deployment when its catalog rows are updated/reconciled, under the usual
+  catalog-change approval — until then existing rows keep resolving on the
+  gateway tier.
+- Assigning a new MCP: pick `none` for local-only stdio; `egress` when the
+  container only dials out to an internet or operator LAN/host upstream
+  (the default for new outbound stdio MCPs); the gateway tier only when the
+  app must reach the container (http transport — which therefore cannot use
+  `egress`) or when the need is genuinely unknown. Unknown stays on the
+  gateway tier rather than being guessed into isolation; re-tier explicitly
+  in the catalog entry (with a comment) once the need is known.
+- T24b note: in T24a the egress network is an ordinary open bridge
+  (`internal: false`) — the tier removes *peering* with the app, it does
+  not yet filter *destinations*. Filtering outbound traffic through an
+  allowlist egress proxy is T24b; do not treat the egress tier alone as an
+  egress allowlist.
 ## Docker access
 
 The shipped compose stack never mounts the raw Docker socket into the app. A

@@ -41,6 +41,8 @@ from mcp_gateway.mcps.diagnostics import (
 )
 from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.runtime import (
+    DEFAULT_EGRESS_NETWORK,
+    EGRESS_NETWORK_TIER,
     ContainerConfig,
     ContainerRuntime,
     ContainerStartFailed,
@@ -379,12 +381,25 @@ class StdioMcpConnection(McpConnection):
     async def _open_transport(self) -> AsyncIterator[tuple[Any, Any]]:
         async with AsyncExitStack() as stack:
             with self._timed_phase("run"):
-                # A stdio entry that opted into the gateway network needs it
-                # to exist before `docker run --network <name>` (bare-metal
-                # runs may not have created it yet; compose pre-creates it).
+                # A stdio entry that opted into a tier network (gateway or
+                # egress, T24a) needs it to exist before
+                # `docker run --network <name>`. Compose pre-creates the
+                # gateway network (the app is attached), but no service
+                # attaches to the egress network, so this ensure is what
+                # creates the egress tier on first use.
+                # Only the two configured tier names are ensured here, so a
+                # legacy snapshot naming an arbitrary network cannot create
+                # one at launch (the runtime clamp launches it with none).
                 gateway = (settings.mcp_gateway_network or "").strip()
-                if not self.cfg.disable_network and gateway and self.cfg.network == gateway:
-                    await self.runtime.ensure_network(gateway)
+                egress = (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
+                tier_networks = {n for n in (gateway, egress) if n}
+                # A snapshot may still carry the tier keyword; resolve it to
+                # the configured name the runtime clamp will launch on.
+                network = (
+                    egress if self.cfg.network.strip() == EGRESS_NETWORK_TIER else self.cfg.network
+                )
+                if not self.cfg.disable_network and network in tier_networks:
+                    await self.runtime.ensure_network(network)
                 await self.runtime.remove(self.name)
                 argv = self.runtime.run_argv(self.cfg, self.name)
                 paths = env_file_paths(argv)

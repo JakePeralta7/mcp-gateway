@@ -24,6 +24,8 @@ from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 
 from .base import (
     BUILTIN_NETWORKS,
+    DEFAULT_EGRESS_NETWORK,
+    EGRESS_NETWORK_TIER,
     ContainerConfig,
     ContainerRuntimeTimeout,
     ContainerStartFailed,
@@ -178,25 +180,46 @@ class CliContainerRuntime:
 
     @staticmethod
     def _launch_network(cfg: ContainerConfig) -> str:
-        """Resolve the ``--network`` value for a launch.
+        """Resolve the single ``--network`` value for a launch (T24a tiers).
 
-        HTTP MCPs keep their configured network (the gateway network, set by
-        ``entry_config``) because the gateway must reach them. A stdio MCP
-        only joins a network when it explicitly opted into the gateway
-        network — the only network the catalog allowlist permits besides
-        ``none``. Everything else (``disable_network``, ``none``, and legacy
-        snapshot values such as ``bridge``/``host``/custom names) launches
-        with no network, so an old ``container_json`` snapshot cannot restore
-        egress the catalog no longer grants.
+        A stdio MCP joins its catalog tier only: the gateway network, the
+        egress-tier network (by configured name or the ``egress`` keyword),
+        or no network. Everything else (``disable_network``, ``none``, and
+        legacy snapshot values such as ``bridge``/``host``/custom names)
+        launches with no network, so an old ``container_json`` snapshot can
+        never widen into a tier it did not name (``none`` cannot become
+        egress, gateway cannot become egress, and vice versa). HTTP MCPs
+        keep only the gateway network (or an explicit ``none`` for
+        published-port addressing) because the gateway must reach them; an
+        HTTP snapshot naming egress or a legacy network fails safe to
+        ``none`` instead of widening onto the gateway tier.
         """
-        if cfg.http is not None:
-            return "none" if cfg.disable_network else cfg.network
         if cfg.disable_network:
             return "none"
         gateway = (settings.mcp_gateway_network or "").strip()
-        if gateway and cfg.network == gateway:
+        egress = (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
+        network = cfg.network.strip()
+        if cfg.http is not None:
+            if network == "none":
+                return "none"
+            if gateway and network == gateway:
+                return gateway
+            return "none"
+        if network == EGRESS_NETWORK_TIER:
+            return egress
+        if gateway and network == gateway:
             return gateway
+        if egress and network == egress:
+            return egress
         return "none"
+
+    @staticmethod
+    def _assert_single_network(argv: list[str]) -> None:
+        """Enforce T24a single-network attachment for a launch argv."""
+        if argv.count("--network") != 1:
+            raise ValueError(
+                f"launch argv must carry exactly one --network flag, got {argv.count('--network')}"
+            )
 
     def _common_argv(
         self,
@@ -273,6 +296,8 @@ class CliContainerRuntime:
             # reads back with ``published_port``. A fixed port would collide
             # across concurrently connected MCPs.
             argv += ["-p", f"127.0.0.1::{publish.container_port}"]
+        # T24a: an MCP container joins exactly one tier network.
+        self._assert_single_network(argv)
         argv.append(cfg.image_ref())
         if cfg.command:
             argv.extend(cfg.command)

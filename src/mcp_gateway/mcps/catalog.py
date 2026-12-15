@@ -29,6 +29,8 @@ from pydantic import (
 
 from mcp_gateway.config import settings
 from mcp_gateway.mcps.runtime import (
+    DEFAULT_EGRESS_NETWORK,
+    EGRESS_NETWORK_TIER,
     ContainerConfig,
     HttpTarget,
     validate_absolute_path,
@@ -109,6 +111,68 @@ class McpCatalogEntry:
         return frozenset(v.name for v in self.env if v.secret)
 
 
+# --- network tiers (T24a) ------------------------------------------------
+#
+# A catalog entry declares its tier with the network field. Literal -> tier
+# -> actual Docker network (resolved by resolve_catalog_network):
+#   unset, stdio / none       -> none tier    -> none
+#   unset, http               -> gateway tier -> configured gateway network
+#   gateway network name      -> gateway tier -> configured gateway network
+#   egress keyword or configured egress network name
+#                             -> egress tier  -> configured egress network
+# Every pre-T24a literal (unset, none, gateway name) resolves exactly as
+# before; only an explicit egress re-tiers an entry. The app is NOT attached
+# to the egress-tier network in compose.yaml, so egress MCPs keep NAT
+# outbound reachability but cannot dial the app, Jaeger, or gateway-tier
+# HTTP MCPs.
+
+
+def gateway_network_name() -> str:
+    """The configured gateway-tier Docker network name."""
+    return (settings.mcp_gateway_network or "").strip()
+
+
+def egress_network_name() -> str:
+    """The configured egress-tier Docker network name."""
+    return (settings.mcp_egress_network or "").strip() or DEFAULT_EGRESS_NETWORK
+
+
+def _is_egress_literal(value: str) -> bool:
+    """Whether a catalog network literal names the egress tier."""
+    return value == EGRESS_NETWORK_TIER or value == egress_network_name()
+
+
+def resolve_catalog_network(network: str | None, *, is_http: bool) -> str:
+    """Resolve a catalog ``network`` literal to its actual Docker network.
+
+    Implements the tier table above. HTTP entries may never resolve to the
+    egress tier (the app is not attached there, so it could not dial the
+    container); asking for one raises instead of silently widening the
+    tier or stranding the MCP.
+    """
+    if is_http:
+        if network is None:
+            return gateway_network_name()
+        value = network.strip()
+        if value == "none":
+            return "none"
+        if _is_egress_literal(value):
+            raise ValueError(
+                "network 'egress' is not supported for http transport: the "
+                "gateway app is not attached to the egress-tier network and "
+                "could not reach the container; use the gateway network"
+            )
+        return gateway_network_name()
+    if network is None:
+        return "none"
+    value = network.strip()
+    if value == "none":
+        return "none"
+    if _is_egress_literal(value):
+        return egress_network_name()
+    return gateway_network_name()
+
+
 # --- YAML loader ---------------------------------------------------------
 
 
@@ -174,8 +238,9 @@ class _EntryModel(BaseModel):
     @classmethod
     def _network_allowed(cls, v: str | None) -> str | None:
         # A catalog entry may only join no network ("none", or unset, which
-        # entry_config maps to the gateway network for http) or the shared
-        # gateway network itself. "host"/"bridge"/"default", infra networks
+        # entry_config maps per transport), the shared gateway network, or
+        # (T24a) the isolated egress tier via the "egress" keyword / its
+        # configured network name. "host"/"bridge"/"default", infra networks
         # (e.g. the socket-proxy's), and arbitrary names would let an MCP
         # escape its isolation onto host or infrastructure networks. This
         # model is the shared validator for shipped YAML, the admin API
@@ -183,12 +248,18 @@ class _EntryModel(BaseModel):
         if v is None:
             return None
         v = v.strip()
-        gateway = (settings.mcp_gateway_network or "").strip()
-        allowed = {"none", gateway} if gateway else {"none"}
+        gateway = gateway_network_name()
+        egress = egress_network_name()
+        allowed = {"none", EGRESS_NETWORK_TIER}
+        if gateway:
+            allowed.add(gateway)
+        if egress:
+            allowed.add(egress)
         if v not in allowed:
             raise ValueError(
-                f"network {v!r} is not allowed: must be unset, 'none', or the "
-                f"configured gateway network {gateway!r}"
+                f"network {v!r} is not allowed: must be unset, 'none', the "
+                f"egress tier {EGRESS_NETWORK_TIER!r}, or a configured tier "
+                f"network (gateway {gateway!r} / egress {egress!r})"
             )
         return v
 
@@ -198,6 +269,16 @@ class _EntryModel(BaseModel):
             raise ValueError("container_port is required when transport is 'http'")
         if self.transport == "http" and self.disable_network:
             raise ValueError("disable_network is not supported for http transport")
+        if (
+            self.transport == "http"
+            and self.network is not None
+            and _is_egress_literal(self.network.strip())
+        ):
+            raise ValueError(
+                "network 'egress' is not supported for http transport: the "
+                "gateway app is not attached to the egress-tier network and "
+                "could not reach the container; use the gateway network"
+            )
         return self
 
 
@@ -369,30 +450,23 @@ def http_target(entry: McpCatalogEntry) -> HttpTarget:
 def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> ContainerConfig:
     """Build the container launch spec for a catalog entry plus env overrides.
 
-    An ``http`` entry additionally gets its HTTP target and is placed on the
-    shared user-defined network — the only network kind that resolves container
-    names. Shared by the admin API (which snapshots the spec onto the row) and
-    the manager (which re-resolves it on every launch) so the two always agree.
-
-    A ``stdio`` entry launches with no network unless it explicitly names the
-    gateway network; ``disable_network`` remains an explicit opt-out.
+    Shared by the admin API (which snapshots the spec onto the row) and the
+    manager (which re-resolves it on every launch) so the two always agree.
+    The catalog ``network`` literal resolves through
+    :func:`resolve_catalog_network` to exactly one tier network: stdio
+    entries default to no network, gateway-tier entries join the shared
+    gateway network, egress-tier entries join the isolated egress network,
+    and http entries join the gateway network (the only network kind that
+    resolves container names for the gateway to dial); ``disable_network``
+    remains an explicit opt-out.
     """
-    # stdio defaults to no network. An entry opts into egress by naming the
-    # gateway network (the catalog allowlist permits only unset/"none"/that
-    # name); resolve it to the currently configured gateway network so a
-    # renamed `mcp_gateway_network` still launches opted-in entries on it.
     cfg = ContainerConfig(
         image=entry.image,
         command=list(entry.command),
         env=merge_env(entry, env or {}),
-        network=("none" if entry.network in (None, "none") else settings.mcp_gateway_network),
+        network=resolve_catalog_network(entry.network, is_http=entry.is_http),
         disable_network=entry.disable_network,
     )
     if not entry.is_http:
         return cfg
-    return cfg.model_copy(
-        update={
-            "http": http_target(entry),
-            "network": entry.network or settings.mcp_gateway_network,
-        }
-    )
+    return cfg.model_copy(update={"http": http_target(entry)})

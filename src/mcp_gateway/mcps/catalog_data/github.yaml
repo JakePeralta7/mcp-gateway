@@ -41,8 +41,10 @@ description: "GitHub API access: issues, PRs, repos, and more."
 # GITHUB_TOOLSETS=default,actions (the pre-T16 catalog default).
 high_privilege: true
 image: ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6
-# Opts into the gateway network: the GitHub API (api.github.com) needs egress.
-network: mcp-gateway-net
+# Tier: egress (T24a). The GitHub API (api.github.com) needs internet
+# egress and stdio needs no app peering, so this joins the isolated
+# egress network instead of the gateway tier.
+network: egress
 # No default readOnlyHint: this server mixes read-only tools (get_*, list_*,
 # search_*) with writers (create_/update_/merge_), so a blanket hint would
 # mark write tools cacheable. Without hints nothing is cached.

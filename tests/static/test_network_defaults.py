@@ -1,8 +1,10 @@
-"""Stdio MCPs default to no network (Task 8).
+"""Stdio MCPs default to no network (Task 8); network tiers (T24a).
 
-A stdio entry launches with ``--network none`` unless it explicitly names the
-gateway network; legacy launch snapshots naming ``bridge``/``host``/custom
-networks are clamped to ``none`` at argv construction. HTTP entries keep
+A stdio entry launches with ``--network none`` unless it explicitly opts
+into a tier: the gateway network (pre-T24a literal, backward compatible) or
+the isolated egress tier (``network: egress``). Legacy launch snapshots
+naming ``bridge``/``host``/custom networks are clamped to ``none`` at argv
+construction and can never widen into a different tier. HTTP entries keep
 joining the gateway network. ``docker_default_network`` was removed: it had
 no consumer, and a stored row for it is ignored on load.
 """
@@ -19,8 +21,9 @@ from mcp_gateway.mcps.runtime import ContainerConfig, DockerContainerRuntime
 # Shipped stdio entries with no outbound needs: stay on no network.
 LOCAL_STDIO_KEYS = ("everything", "memory", "sequential-thinking", "time")
 
-# Shipped stdio entries that need egress (internet or an operator-configured
-# endpoint) and therefore opt into the gateway network explicitly.
+# Shipped stdio entries that need outbound connections (internet or an
+# operator-configured endpoint) but no app peering, re-tiered onto the
+# isolated egress tier in T24a (they previously named the gateway network).
 EGRESS_STDIO_KEYS = (
     "clickhouse",
     "dispatch",
@@ -64,8 +67,8 @@ def test_shipped_catalog_classification() -> None:
         entry = get_catalog(key)
         assert entry is not None, key
         assert not entry.is_http, key
-        assert entry.network == settings.mcp_gateway_network, key
-        assert entry_config(entry, {}).network == settings.mcp_gateway_network, key
+        assert entry.network == "egress", key
+        assert entry_config(entry, {}).network == settings.mcp_egress_network, key
 
 
 def test_http_entry_keeps_gateway_network() -> None:
@@ -91,12 +94,12 @@ def test_default_stdio_entry_launches_without_network(key: str) -> None:
 
 
 @pytest.mark.parametrize("key", EGRESS_STDIO_KEYS)
-def test_opted_in_stdio_entry_launches_on_gateway_network(key: str) -> None:
+def test_opted_in_stdio_entry_launches_on_egress_network(key: str) -> None:
     entry = get_catalog(key)
     assert entry is not None
     cfg = entry_config(entry, {})
     assert cfg.disable_network is False
-    assert _run_network(cfg) == [settings.mcp_gateway_network]
+    assert _run_network(cfg) == [settings.mcp_egress_network]
 
 
 def test_container_config_default_network_is_none() -> None:
@@ -104,7 +107,9 @@ def test_container_config_default_network_is_none() -> None:
     assert _run_network(ContainerConfig(image="example/mcp")) == ["none"]
 
 
-@pytest.mark.parametrize("network", ["bridge", "host", "default", "custom-net", "None"])
+@pytest.mark.parametrize(
+    "network", ["bridge", "host", "default", "custom-net", "None", "mcp-egress"]
+)
 def test_legacy_stdio_snapshot_network_is_clamped(network: str) -> None:
     # A pre-Task-8 container_json snapshot (or any direct construction) naming
     # a non-gateway network must not restore egress for a stdio launch.
@@ -113,8 +118,17 @@ def test_legacy_stdio_snapshot_network_is_clamped(network: str) -> None:
 
 
 def test_stdio_gateway_network_is_the_only_opt_in() -> None:
+    # Backward compatible: a pre-T24a snapshot naming the gateway network
+    # still launches on the gateway tier (it cannot become egress).
     cfg = ContainerConfig(image="example/mcp", network=settings.mcp_gateway_network)
     assert _run_network(cfg) == [settings.mcp_gateway_network]
+
+
+def test_stdio_egress_tier_names_launch_on_egress_network() -> None:
+    by_name = ContainerConfig(image="example/mcp", network=settings.mcp_egress_network)
+    assert _run_network(by_name) == [settings.mcp_egress_network]
+    by_keyword = ContainerConfig(image="example/mcp", network="egress")
+    assert _run_network(by_keyword) == [settings.mcp_egress_network]
 
 
 def test_disable_network_wins_over_gateway_opt_in() -> None:

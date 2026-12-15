@@ -21,6 +21,19 @@ logger = logging.getLogger(__name__)
 #: and is the only kind that provides DNS resolution between containers.
 BUILTIN_NETWORKS = frozenset({"none", "bridge", "host"})
 
+#: Catalog tier keyword for the isolated egress tier (T24a). A catalog entry
+#: declaring ``network: egress`` joins the egress-tier Docker network instead
+#: of the shared gateway network; the gateway app itself is never attached to
+#: that network, so egress-tier MCPs can reach their upstreams but cannot
+#: resolve or dial the app, Jaeger, or gateway-tier HTTP MCPs. The keyword is
+#: rename-proof (unlike a literal network name): it always resolves to the
+#: configured egress network (``settings.mcp_egress_network``).
+EGRESS_NETWORK_TIER = "egress"
+
+#: Default egress-tier network name, matching the ``mcp-egress-net`` network
+#: declared in the shipped ``compose.yaml``.
+DEFAULT_EGRESS_NETWORK = "mcp-egress-net"
+
 
 def env_file_paths(argv: Iterable[str]) -> list[Path]:
     """Return the env-file paths referenced by a built ``docker/podman run`` argv.
@@ -288,10 +301,11 @@ class ContainerConfig(BaseModel):
     tag: str = "latest"
     command: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
-    # Default is no network: a stdio MCP gets egress only when its catalog
-    # entry explicitly opts into the gateway network (see ``entry_config``).
-    # The runtime argv builder also clamps legacy values ("bridge"/"host"/…)
-    # from older snapshots to "none" for stdio launches.
+    # Default is no network: a stdio MCP joins a network only when its
+    # catalog entry explicitly opts into a tier (gateway or egress; see
+    # ``entry_config``). The runtime argv builder also clamps legacy values
+    # ("bridge"/"host"/...) from older snapshots to "none" for stdio
+    # launches, and an HTTP launch keeps only the gateway tier (or "none").
     network: str = "none"
     # Isolate a stdio MCP from all networks (`docker run --network=none`).
     # Explicit opt-out; stdio already defaults to no network.

@@ -25,12 +25,17 @@ reconcile; no app restart is required.
 - Unknown fields are rejected (`extra="forbid"`).
 - A `secret` env var may not declare a `default`.
 - `transport: http` requires `container_port`.
-- `network` must be unset, `none`, or the configured gateway network
-  (`mcp_gateway_network`). `host`, `bridge`, `default`, infrastructure
-  networks, and arbitrary names are rejected. For `stdio` entries an unset
-  or `none` network launches with `--network none` — set `network` to the
-  gateway network to opt into outbound egress. For `http` entries an unset
-  network joins the gateway network.
+- `network` selects exactly one tier (see
+  [Security → Network tiers](../security/index.md)): unset
+  (stdio) or `none` launches with `--network none`; `egress` (or the
+  configured `mcp_egress_network` name) joins the isolated egress network
+  the app is not attached to; the configured gateway network
+  (`mcp_gateway_network`) joins the gateway tier shared with the app. For
+  `stdio` entries unset/`none` means no network — use `egress` for
+  outbound-only MCPs. For `http` entries an unset network joins the gateway
+  tier and `egress` is rejected (the app must reach the container).
+  `host`, `bridge`, `default`, infrastructure networks, and arbitrary
+  names are rejected. All pre-T24a literals resolve exactly as before.
 - Env var names must be unique and non-blank. `${VAR}` references in env
   values resolve only against the MCP's own env vars — never the gateway
   process environment.
@@ -54,7 +59,7 @@ reconcile; no app restart is required.
 | `container_port` | Required for `http` |
 | `path` | HTTP path of the MCP endpoint |
 | `publish` | Publish the port to the host (stdio-host gateways) |
-| `network` | Docker network: unset, `none`, or the configured gateway network only |
+| `network` | Tier: unset/`none` (no network), `egress`, or the configured gateway network name only |
 | `headers` | HTTP headers, with `${ENV_VAR}` interpolation |
 
 The admin API also returns `source` (`builtin` or `custom`), `seed_hash`,
@@ -90,7 +95,7 @@ transport: stdio
 # container_port: 8080  # required if transport: http
 # path: /mcp
 # publish: false
-# network: none  # or the configured gateway network; unset uses it for http
+# network: none  # tiers: none (default stdio) | egress | gateway network name
 headers:
   X-Custom-Header: "value"
 ```
@@ -121,8 +126,12 @@ lists available MCPs.
 1. `POST /api/admin/mcp-catalog` with a unique key, name, description, image,
    and command.
 2. Declare every env var, marking credentials as `secret` with no `default`.
-3. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
-4. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
+3. Set `network` to the entry's tier: `egress` for stdio MCPs that only
+   dial out (internet or operator LAN/host upstream), unset/`none` for
+   local-only stdio, and the gateway network name only when the app must
+   reach the container (http) or the need is unknown.
+4. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
+5. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
 
 To add a shipped preset for a *new* key, add a YAML file under
 `catalog_data/` and rebuild/restart; presets for keys already in the database

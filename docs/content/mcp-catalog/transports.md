@@ -16,14 +16,16 @@ and speaks MCP over stdin/stdout.
 - **Lifecycle**: Gateway starts/stops the process with the connection
 - **Networking**: No published ports needed. The container launches with
   `--network none` by default and cannot reach the host, other containers,
-  or the internet; name the gateway network to opt into outbound egress
+  or the internet; set `network: egress` to opt into the isolated
+  egress tier, or name the gateway network for the gateway tier (see
+  Network isolation below)
 - **Use when**: Server speaks MCP over stdio (most reference servers)
 
 Catalog config:
 ```yaml
 transport: stdio
 # command: []  # optional override of image entrypoint
-# network: mcp-gateway-net  # opt into outbound egress (default: none)
+# network: egress  # isolated egress tier (default: none for stdio)
 ```
 
 ## http
@@ -51,12 +53,15 @@ headers:
 
 ### Network
 
-HTTP entries join `mcp_gateway_network` (default `mcp-gateway-net`).
-The gateway and HTTP MCPs share this network so they can resolve each other
-by container name. A catalog `network` may only be unset, `none`, or that
-configured gateway network name — `host`, `bridge`, `default`, and arbitrary
-network names are rejected at validation (shipped YAML, admin API, and DB
-catalog writes alike).
+HTTP entries join the gateway tier (`mcp_gateway_network`, default
+`mcp-gateway-net`): the gateway and HTTP MCPs share that network so they
+can resolve each other by container name, and the app is deliberately not
+attached to the egress tier, so an http entry cannot use the egress tier
+(rejected at validation). A catalog `network` may only be unset, `none`,
+the configured gateway network name, or the egress tier (`egress` keyword
+or the configured `mcp_egress_network` name) — `host`, `bridge`,
+`default`, and arbitrary network names are rejected at validation
+(shipped YAML, admin API, and DB catalog writes alike).
 
 ### Environment delivery (`mcp_env_delivery`)
 
@@ -72,12 +77,29 @@ daemon can otherwise read the gateway's files.
 
 ### Network isolation
 
+Every MCP container joins **exactly one** network — its catalog tier:
+
+| Catalog `network` | Tier | Actual network |
+| --- | --- | --- |
+| unset (stdio) or `none` | none | `--network none` |
+| unset (http) or the configured gateway network name | gateway | `mcp_gateway_network` (default `mcp-gateway-net`), shared with the app |
+| `egress`, or the configured egress network name | egress | `mcp_egress_network` (default `mcp-egress-net`), **not** attached to the app |
+
 Stdio MCPs launch with `--network=none` by default. An entry opts into
-outbound egress by setting `network` to the configured gateway network;
+outbound connections by setting `network: egress` when it only dials out
+(internet API or operator LAN/host upstream; stdio never needs app
+peering), or by naming the gateway network when the app must reach the
+container / the need is unknown (the backward-compatible default — unknown
+entries stay on the gateway tier, they are not guessed into isolation).
 `disable_network: true` remains an explicit opt-out for stdio entries.
-HTTP MCPs cannot use `disable_network` because they need a network to be
-reachable. A Docker-level host allowlist (`allow_hosts`) is **not**
-implemented — the daemon has no portable per-container egress ACL — so use a
+HTTP MCPs cannot use `disable_network` or the egress tier because they need
+a network the app is attached to; `poznote` (http) therefore stays on the
+gateway tier deliberately. The socket-proxy is on no tier network
+(`default` only). In T24a the egress tier is an open NAT bridge
+(`internal: false`): it removes peering with the app but does not filter
+destinations yet — the T24b egress proxy/allowlist will internalize it. A
+Docker-level host allowlist (`allow_hosts`) is **not** implemented — the
+daemon has no portable per-container egress ACL — so use a
 separate firewall/network policy where that control is required.
 
 ### HTTP headers

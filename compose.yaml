@@ -167,8 +167,28 @@ volumes:
     name: mcp-gateway-ca
 
 networks:
-  # Shared with spawned MCP containers so the containerized gateway can resolve
-  # http-transport MCPs by name (stdio containers only need a network if they
-  # dial back out, but join it anyway for uniformity).
+  # Gateway tier (T24a): shared by the app service and spawned MCP containers
+  # that must be reachable FROM the app (http-transport MCPs are dialled by
+  # container name over Streamable HTTP) or that are explicitly catalogued
+  # onto it. Unknown-need entries stay here (backward-compatible default).
+  # The socket-proxy is deliberately NOT on this network (see its service
+  # comment) and stays on default only.
   mcp-gateway-net:
     name: mcp-gateway-net
+  # Egress tier (T24a): isolated bridge for stdio MCPs that need outbound
+  # connections (internet APIs or operator LAN hosts) but no peering with
+  # the gateway app. The app service is deliberately NOT attached here, so
+  # egress-tier containers cannot resolve or dial the app, Jaeger, the
+  # socket-proxy, or gateway-tier HTTP MCPs; they keep only NAT outbound
+  # egress. T24a leaves this network open (internal: false); T24b will
+  # internalize it behind the egress proxy/allowlist. MCP containers join
+  # exactly one tier network. No compose service attaches to this network
+  # (by design), and Compose does not create unattached networks, so the
+  # gateway runtime creates it on demand at the first egress-tier launch
+  # (ensure_network in the stdio connection path) with this same name and
+  # default bridge settings; this declaration pins the name/driver/internal
+  # contract in the versioned topology.
+  mcp-egress-net:
+    name: mcp-egress-net
+    driver: bridge
+    internal: false

@@ -7,6 +7,10 @@ description: "Note management for a Poznote instance: search, read and write not
 image: ghcr.io/timothepoznanski/poznote-mcp:latest@sha256:2205b17fc4cb6d723b4adaeded31e4b3bf5b7f65d67986944b0a9d69c2d99e41
 # The image's default CMD starts an HTTP MCP server; the gateway dials it over
 # Streamable HTTP instead of wiring up stdio pipes.
+# Tier: gateway (T24a, deliberate). The gateway app must reach this container
+# by name over Streamable HTTP, so it cannot sit on the isolated egress tier
+# (the app is not attached there). Unset network (http) resolves to the
+# gateway tier network; outbound Poznote API calls use that network's NAT.
 transport: http
 # Single source of truth for the container's listen port: the gateway dials
 # this port directly (manager.py builds `http://<name>:<container_port><path>`).

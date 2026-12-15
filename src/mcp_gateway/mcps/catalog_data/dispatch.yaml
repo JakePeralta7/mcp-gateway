@@ -5,9 +5,10 @@ description: "Dispatch task boards access: workspaces, projects, boards, statuse
 # workflow (.github/workflows/release.yml, on pushes touching
 # mcp/dispatch-mcp/**). Refresh this digest after every publish.
 image: ghcr.io/jakeperalta7/dispatch-mcp:latest@sha256:fa9164edd6630150ec92a4e47415d543710e611928fea4d452e8619f5cf54e84
-# Opts into the gateway network: DISPATCH_URL points at an operator-run
-# Dispatch instance.
-network: mcp-gateway-net
+# Tier: egress (T24a). DISPATCH_URL points at an operator-run Dispatch
+# instance (LAN/host-published); stdio needs no app peering, so this joins
+# the isolated egress network instead of the gateway tier.
+network: egress
 # stdio is the only transport this image supports; no command override or
 # persistent volume is needed. DISPATCH_READ_ONLY defaults to "true" here
 # (unlike the server's own false default): the gateway-facing preset is

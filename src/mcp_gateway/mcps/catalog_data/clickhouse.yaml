@@ -6,9 +6,10 @@ description: "ClickHouse SQL access with per-call database selection: list datab
 # was fetched live at pin time and is pinned alongside the tag.
 high_privilege: true
 image: ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0@sha256:9e3de4b82099e00a851ba262b4e740525eb9c6fc5ea10ebe8c807c2a19997462
-# Opts into the gateway network: CLICKHOUSE_HOST is an operator-configured
-# server (LAN, host-published, or remote), unreachable with none.
-network: mcp-gateway-net
+# Tier: egress (T24a). CLICKHOUSE_HOST is an operator-configured server
+# (LAN, host-published, or remote); stdio needs no app peering, so this
+# joins the isolated egress network instead of the gateway tier.
+network: egress
 # stdio is the only transport this image supports; no command override or
 # persistent volume is needed. There is deliberately no CLICKHOUSE_DATABASE:
 # every database-touching tool takes `database` as a validated argument.

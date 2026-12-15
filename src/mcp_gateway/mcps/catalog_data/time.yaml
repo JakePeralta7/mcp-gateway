@@ -2,6 +2,8 @@ key: time
 name: Time
 description: "Current time and timezone conversion using IANA timezones."
 image: mcp/time:latest@sha256:9c46a918633fb474bf8035e3ee90ebac6bcf2b18ccb00679ac4c179cba0ebfcf
+# Tier: none (T24a): local-only stdio; no network needed (unset resolves
+# to --network none).
 # Deliberately NO tool_annotations: the tools are read-only but their answers
 # change every call, so readOnlyHint/idempotentHint would let the gateway's
 # tool cache serve a stale timestamp. Without hints nothing is cached.

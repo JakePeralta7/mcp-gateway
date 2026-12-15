@@ -2,8 +2,10 @@ key: fetch
 name: Fetch
 description: "Fetch a URL from the internet and extract its contents as markdown."
 image: mcp/fetch:latest@sha256:1a7a0996a565a0b8ca5c41b42830d4e5f334d33f851596bbd9debb2beedb22d3
-# Opts into the gateway network: fetching arbitrary URLs needs outbound egress.
-network: mcp-gateway-net
+# Tier: egress (T24a). Fetching arbitrary URLs needs outbound internet
+# egress and stdio needs no app peering, so this joins the isolated
+# egress network instead of the gateway tier.
+network: egress
 # Explicit readOnlyHint: fetching a URL does not mutate anything, so the
 # gateway tool cache may cache the extracted content (a short TTL bounds
 # staleness if the page changes).
