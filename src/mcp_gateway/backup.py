@@ -432,8 +432,10 @@ def create_backup(
                         "Seals every encrypted secret inside the dump (the "
                         "app_secrets rows and the encrypted MCP env values). "
                         "Back up separately from the backup set; a dump "
-                        "restored without this key boots but its secrets "
-                        "cannot be decrypted. The producer never reads or "
+                        "restored without this key fails closed at config "
+                        "load (boot aborts) until the same key is placed "
+                        "next to the restored database_url, because its "
+                        "secrets cannot be decrypted. The producer never "
                         "copies the value; it is recorded by name only."
                     ),
                 },

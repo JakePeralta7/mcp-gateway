@@ -3,8 +3,11 @@
 Unit tests stub subprocess pg_dump (answering --version and writing known
 bytes to the -f path the producer passes) and stub the manifest facts read.
 The integration test runs the real pg_dump/pg_restore pair when
-GATEWAY_TEST_DATABASE_URL is set and both binaries are on PATH (the CI
-migration job shape); otherwise it skips.
+GATEWAY_TEST_DATABASE_URL is set and both binaries are on PATH; otherwise
+it skips. It runs in no CI job: the static job (.github/workflows/backend.yml)
+runs tests/static without that env var, and the migrations job sets the env
+but runs only tests/e2e/test_migrations.py and installs no pg_dump client.
+The scratch restore drill is the only real-Postgres proof today.
 """
 
 import hashlib
@@ -269,7 +272,7 @@ def _pg_env_url() -> str | None:
     not _pg_env_url() or shutil.which("pg_dump") is None or shutil.which("pg_restore") is None,
     reason=(
         "real-PG backup test needs GATEWAY_TEST_DATABASE_URL and pg_dump/pg_restore "
-        "on PATH (CI migration job shape)"
+        "on PATH (runs in no CI job; scratch drill is the real-PG proof)"
     ),
 )
 def test_real_postgres_dump_restore_round_trip(tmp_path):
