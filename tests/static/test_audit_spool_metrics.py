@@ -109,6 +109,54 @@ def test_replay_failure_counts_and_pending_remains(tmp_path: Path) -> None:
     assert relay.size() == 2
 
 
+def test_partial_drain_oldest_age_anchors_to_surviving_row(tmp_path: Path) -> None:
+    # Distinct-ts partial failure: a@T inserts, b@T+600 fails and folds
+    # back. The pending oldest must re-anchor to b (age ~0 at T+600), not
+    # keep a's instant (age 600) — and stay anchored to b on later ticks
+    # while ClickHouse remains down (no self-perpetuating stale instant).
+    now = [_BASE + 600]
+    relay = _relay(tmp_path, now)
+    assert relay.write({"id": "a", "ts": _BASE})
+    assert relay.write({"id": "b", "ts": _BASE + 600})
+    writer = _FakeWriter(fail_ids={"b"})
+    assert _run(relay.drain(writer)) is False  # type: ignore[arg-type]
+    assert writer.inserted == ["a"]
+
+    snapshot = relay.pending_snapshot(now=_BASE + 600)
+    assert snapshot.pending_events == 1
+    assert snapshot.oldest_age_seconds == pytest.approx(0)
+    assert _metric("gateway_audit_spool_oldest_age_seconds") == pytest.approx(0)
+
+    # Tick after the fold (CH still down): age grows from b's ts, not a's.
+    now[0] = _BASE + 900
+    relay.publish_pending()
+    assert relay.pending_snapshot().oldest_age_seconds == pytest.approx(300)
+    assert _metric("gateway_audit_spool_oldest_age_seconds") == pytest.approx(300)
+
+    # A second failing drain (nothing handled) must not re-stale the anchor.
+    assert _run(relay.drain(writer)) is False  # type: ignore[arg-type]
+    assert relay.pending_snapshot().oldest_age_seconds == pytest.approx(300)
+
+
+def test_quarantine_prefix_then_failure_oldest_anchors_to_survivor(tmp_path: Path) -> None:
+    # Poison row @T quarantines on its 5th attempt; the next row b@T+600
+    # then fails and folds back. Oldest pending must anchor to b, proving
+    # handled-prefix rows (quarantined here) never leak into the age.
+    now = [_BASE + 600]
+    relay = _relay(tmp_path, now)
+    assert relay.write({"id": "poison", "ts": _BASE})
+    assert relay.write({"id": "b", "ts": _BASE + 600})
+    writer = _FakeWriter(fail_ids={"poison", "b"})
+    for _ in range(4):
+        assert _run(relay.drain(writer)) is False  # type: ignore[arg-type]
+    # 5th drain: poison quarantined (handled), b fails and folds back.
+    assert _run(relay.drain(writer)) is False  # type: ignore[arg-type]
+    assert (tmp_path / "spool.jsonl.dead").exists()
+    snapshot = relay.pending_snapshot(now=_BASE + 600)
+    assert snapshot.pending_events == 1
+    assert snapshot.oldest_age_seconds == pytest.approx(0)
+
+
 def test_poison_row_replay_failures_then_quarantine(tmp_path: Path) -> None:
     now = [_BASE]
     relay = _relay(tmp_path, now)

@@ -663,10 +663,20 @@ class SpoolRelay:
         self._active_bytes += folded_bytes
         if self._draining_path == draining:
             # Folded rows are now part of the active segment: the active
-            # oldest instant becomes the earlier of the two segments.
-            merged = [
-                stamp for stamp in (self._active_since, self._draining_since) if stamp is not None
-            ]
+            # oldest instant becomes the earlier of the surviving segments.
+            # The draining segment's instant must be recomputed at the fold
+            # offset (first not-yet-handled row, as in recover_inflight):
+            # _draining_since still names the first row of the whole drain,
+            # which a partial drain may already have handled (inserted,
+            # duplicate-skipped, quarantined, or bad-line) — merging that
+            # stale instant would perpetuate a replayed row's age on the
+            # surviving remainder, tick after tick.
+            effective_since = self._draining_since
+            if folded > 0:
+                candidate = self._first_epoch(draining, offset)
+                if candidate is not None:
+                    effective_since = candidate
+            merged = [stamp for stamp in (self._active_since, effective_since) if stamp is not None]
             self._active_since = min(merged) if merged else None
             self._draining_path = None
             self._draining_since = None
@@ -930,5 +940,13 @@ class SpoolRelay:
             # Leave the draining file and its checkpoint in place;
             # recover_inflight() resumes from the checkpoint on the next tick.
             logger.exception("audit_spool_drain_interrupted")
+            if self._draining_path is not None:
+                # Re-anchor the draining segment at the first unhandled row
+                # (rows before offset were handled) before publishing, so
+                # the gauge does not keep a handled row's instant until the
+                # next tick's recovery fold.
+                candidate = self._first_epoch(self._draining_path, offset)
+                if candidate is not None:
+                    self._draining_since = candidate
             self.publish_pending()
             return False
