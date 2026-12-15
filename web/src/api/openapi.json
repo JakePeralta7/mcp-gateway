@@ -1051,6 +1051,86 @@
         "title": "CatalogMutationOut",
         "type": "object"
       },
+      "CatalogPreflightOut": {
+        "properties": {
+          "diff": {
+            "additionalProperties": true,
+            "title": "Diff",
+            "type": "object"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "hitl_impact": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hitl Impact",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "errors",
+          "diff",
+          "hitl_impact"
+        ],
+        "title": "CatalogPreflightOut",
+        "type": "object"
+      },
+      "CatalogPromoteOut": {
+        "properties": {
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "previous_promoted_revision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Promoted Revision Id"
+          },
+          "promoted_revision_id": {
+            "title": "Promoted Revision Id",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "content_hash",
+          "state",
+          "promoted_revision_id",
+          "revision"
+        ],
+        "title": "CatalogPromoteOut",
+        "type": "object"
+      },
       "CatalogReloadOut": {
         "properties": {
           "revision": {
@@ -1062,6 +1142,157 @@
           "revision"
         ],
         "title": "CatalogReloadOut",
+        "type": "object"
+      },
+      "CatalogRevisionDetailOut": {
+        "properties": {
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "preflight": {
+            "$ref": "#/components/schemas/CatalogPreflightOut"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted At"
+          },
+          "snapshot": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Snapshot",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content_hash",
+          "source",
+          "state",
+          "snapshot",
+          "preflight"
+        ],
+        "title": "CatalogRevisionDetailOut",
+        "type": "object"
+      },
+      "CatalogRevisionListOut": {
+        "properties": {
+          "previous_promoted_revision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Promoted Revision Id"
+          },
+          "promoted_revision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted Revision Id"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogRevisionOut"
+            },
+            "title": "Revisions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revisions"
+        ],
+        "title": "CatalogRevisionListOut",
+        "type": "object"
+      },
+      "CatalogRevisionOut": {
+        "properties": {
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content_hash",
+          "source",
+          "state"
+        ],
+        "title": "CatalogRevisionOut",
         "type": "object"
       },
       "CompleteSetupIn": {
@@ -5578,6 +5809,194 @@
           }
         },
         "summary": "Reload Catalog",
+        "tags": [
+          "admin-catalog"
+        ]
+      }
+    },
+    "/api/admin/mcp-catalog/revisions": {
+      "get": {
+        "operationId": "list_catalog_revisions_api_admin_mcp_catalog_revisions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRevisionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Catalog Revisions",
+        "tags": [
+          "admin-catalog"
+        ]
+      }
+    },
+    "/api/admin/mcp-catalog/revisions/rollback": {
+      "post": {
+        "operationId": "rollback_catalog_revision_api_admin_mcp_catalog_revisions_rollback_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": true,
+            "schema": {
+              "title": "Expected Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_promoted_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Promoted Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPromoteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Catalog Revision",
+        "tags": [
+          "admin-catalog"
+        ]
+      }
+    },
+    "/api/admin/mcp-catalog/revisions/{revision_id}": {
+      "get": {
+        "operationId": "get_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRevisionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Catalog Revision",
+        "tags": [
+          "admin-catalog"
+        ]
+      }
+    },
+    "/api/admin/mcp-catalog/revisions/{revision_id}/promote": {
+      "post": {
+        "operationId": "promote_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": true,
+            "schema": {
+              "title": "Expected Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_promoted_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Promoted Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPromoteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote Catalog Revision",
         "tags": [
           "admin-catalog"
         ]

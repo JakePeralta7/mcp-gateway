@@ -132,6 +132,12 @@ DATASETS: dict[str, EventSpec] = {
     "catalog_entry_deleted": EventSpec(
         "configuration_change", "configuration", "delete", "catalog_entry"
     ),
+    "catalog_revision_promoted": EventSpec(
+        "configuration_change", "configuration", "promote", "catalog_entry"
+    ),
+    "catalog_revision_rolled_back": EventSpec(
+        "configuration_change", "configuration", "rollback", "catalog_entry"
+    ),
     # MCP runtime / diagnostics
     "mcp_preflight": EventSpec("mcp_operation", "operations", "preflight", "mcp"),
     "mcp_tested": EventSpec("mcp_operation", "operations", "test", "mcp"),
@@ -239,6 +245,12 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     ),
     "catalog_entry_deleted": SummarySpec(
         kind="catalog_entry", subject="catalog entry", name_keys=("catalog_key", "object_name")
+    ),
+    "catalog_revision_promoted": SummarySpec(
+        kind="catalog_entry", subject="catalog revision", name_keys=("catalog_key", "object_name")
+    ),
+    "catalog_revision_rolled_back": SummarySpec(
+        kind="catalog_entry", subject="catalog revision", name_keys=("catalog_key", "object_name")
     ),
     "trusted_ca_created": SummarySpec(
         kind="generic", subject="trusted CA", name_keys=("ca_name", "object_name")

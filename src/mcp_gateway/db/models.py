@@ -243,13 +243,66 @@ class UserSession(Base):
 
 
 class CatalogState(Base):
-    """Singleton revision for catalog writes and cross-replica notifications."""
+    """Singleton revision for catalog writes and cross-replica notifications.
+
+    Also carries the promoted-revision pointer for staged catalog revisions
+    (T25a), following the codebase singleton pattern (this row, id=1, is the
+    same row ``db.revisioned.lock_revision`` locks with ``FOR UPDATE`` for
+    every catalog write; cf. ``SetupState`` and ``ConfigState`` id=1
+    singletons). ``promoted_revision_id`` is the one live revision;
+    ``previous_promoted_revision_id`` is the revision it replaced, kept for
+    one-step rollback. Both are nullable: no revision has been promoted yet
+    on a deployment that predates T25a until an operator promotes the first
+    staged revision.
+    """
 
     __tablename__ = "catalog_state"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    promoted_revision_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mcp_catalog_revisions.id", ondelete="SET NULL"), nullable=True
+    )
+    previous_promoted_revision_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mcp_catalog_revisions.id", ondelete="SET NULL"), nullable=True
+    )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CatalogRevision(TimestampMixin, Base):
+    """One immutable snapshot of the resolved MCP catalog (T25a).
+
+    A row is captured at startup sync whenever the resolved catalog hash
+    differs from the latest revision. ``snapshot`` holds every entry as
+    resolved (``entry_payload`` fields plus provenance ``source`` /
+    ``seed_hash``), sorted by key; ``content_hash`` is the deterministic
+    SHA-256 over that canonical snapshot and is unique, so the same catalog
+    is never captured twice. ``state`` is one of ``staged`` (captured, not
+    live), ``promoted`` (live; the singleton pointer names it),
+    ``rejected`` (preflight failed; live rows untouched), or ``superseded``
+    (formerly promoted, since replaced). ``preflight_errors``, ``diff`` and
+    ``hitl_impact`` hold the preflight result computed at stage time and
+    refreshed at promote time. Revisions are keep-all (no retention cap);
+    snapshots are small JSONB documents, and a retention policy is a
+    follow-up if growth ever matters. ``McpCatalogEntry.revision`` remains
+    the per-row optimistic-concurrency counter and is unrelated.
+    """
+
+    __tablename__ = "mcp_catalog_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    snapshot: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(32), default="startup-sync", server_default=text("'startup-sync'"), nullable=False
+    )
+    state: Mapped[str] = mapped_column(
+        String(16), default="staged", server_default=text("'staged'"), nullable=False, index=True
+    )
+    preflight_errors: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    diff: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    hitl_impact: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class McpCatalogEntry(TimestampMixin, Base):

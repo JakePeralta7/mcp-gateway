@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -75,6 +76,42 @@ class CatalogMutationOut(BaseModel):
 
 
 class CatalogReloadOut(BaseModel):
+    revision: int
+
+
+class CatalogRevisionOut(BaseModel):
+    id: int
+    content_hash: str
+    source: str
+    state: str
+    created_at: str | None = None
+    promoted_at: str | None = None
+
+
+class CatalogRevisionListOut(BaseModel):
+    revisions: list[CatalogRevisionOut]
+    promoted_revision_id: int | None = None
+    previous_promoted_revision_id: int | None = None
+
+
+class CatalogPreflightOut(BaseModel):
+    ok: bool
+    errors: list[str]
+    diff: dict[str, Any]
+    hitl_impact: list[dict[str, Any]]
+
+
+class CatalogRevisionDetailOut(CatalogRevisionOut):
+    snapshot: list[dict[str, Any]]
+    preflight: CatalogPreflightOut
+
+
+class CatalogPromoteOut(BaseModel):
+    revision_id: int
+    content_hash: str
+    state: str
+    promoted_revision_id: int
+    previous_promoted_revision_id: int | None = None
     revision: int
 
 

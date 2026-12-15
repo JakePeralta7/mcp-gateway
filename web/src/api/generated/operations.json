@@ -205,6 +205,30 @@
       "tag": "admin-catalog"
     },
     {
+      "id": "list_catalog_revisions_api_admin_mcp_catalog_revisions_get",
+      "method": "GET",
+      "path": "/api/admin/mcp-catalog/revisions",
+      "tag": "admin-catalog"
+    },
+    {
+      "id": "rollback_catalog_revision_api_admin_mcp_catalog_revisions_rollback_post",
+      "method": "POST",
+      "path": "/api/admin/mcp-catalog/revisions/rollback",
+      "tag": "admin-catalog"
+    },
+    {
+      "id": "get_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__get",
+      "method": "GET",
+      "path": "/api/admin/mcp-catalog/revisions/{revision_id}",
+      "tag": "admin-catalog"
+    },
+    {
+      "id": "promote_catalog_revision_api_admin_mcp_catalog_revisions__revision_id__promote_post",
+      "method": "POST",
+      "path": "/api/admin/mcp-catalog/revisions/{revision_id}/promote",
+      "tag": "admin-catalog"
+    },
+    {
       "id": "update_catalog_entry_api_admin_mcp_catalog__key__put",
       "method": "PUT",
       "path": "/api/admin/mcp-catalog/{key}",

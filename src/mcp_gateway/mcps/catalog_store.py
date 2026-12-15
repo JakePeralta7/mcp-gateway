@@ -5,6 +5,14 @@ is the source of truth and the in-memory ``CATALOG`` dict is only a read-through
 snapshot for the synchronous manager/gatekeeper call sites. Writes use a global
 revision for optimistic concurrency and emit a Postgres NOTIFY so other replicas
 reload their snapshot.
+
+T25a layering: startup sync resolves the catalog (seed-once semantics in
+``catalog_revisions.build_snapshot_payload``) and captures an immutable
+revision when its hash differs from the latest. Fresh installs auto-promote;
+existing deployments stage without touching live rows until an explicit
+promote applies the snapshot and moves the promoted pointer on the
+``CatalogState`` singleton. Admin CRUD above remains immediate (an explicit
+operator write), as before T25a.
 """
 
 from __future__ import annotations
@@ -12,14 +20,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mcp_gateway.db.models import CatalogState, Mcp
+from mcp_gateway.db.models import CatalogRevision, CatalogState, Mcp, PolicyPermission
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.revisioned import (
     CATALOG_RESOURCE,
@@ -36,6 +45,20 @@ from mcp_gateway.mcps.catalog import (
     entry_payload,
     load_catalog,
     replace_catalog,
+)
+from mcp_gateway.mcps.catalog_revisions import (
+    SOURCE_STARTUP_SYNC,
+    STATE_PROMOTED,
+    STATE_REJECTED,
+    STATE_STAGED,
+    STATE_SUPERSEDED,
+    PreflightResult,
+    build_snapshot_payload,
+    diff_snapshots,
+    live_snapshot_payload,
+    preflight_snapshot,
+    snapshot_hash,
+    summarize_hitl_impact,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +83,57 @@ def _missing_catalog() -> Exception:
 
 def _catalog_conflict(expected: int, actual: int) -> Exception:
     return CatalogRevisionConflict(expected, actual)
+
+
+class CatalogPreflightError(CatalogError):
+    """A revision snapshot failed preflight; live rows are untouched."""
+
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__("catalog revision preflight failed: " + "; ".join(errors))
+        self.errors = errors
+
+
+class CatalogPromoteConflict(CatalogError):
+    """The promoted pointer moved since the caller read it (optimistic guard)."""
+
+    def __init__(self, expected: int | None, actual: int | None) -> None:
+        super().__init__(
+            f"promoted catalog revision conflict: expected {expected}, current {actual}"
+        )
+        self.expected = expected
+        self.actual = actual
+
+
+class CatalogRevisionNotFoundError(CatalogError):
+    """No catalog revision with the requested id."""
+
+
+@dataclass(frozen=True)
+class PromoteOutcome:
+    """Detached result of a promote/rollback (safe after the session closes)."""
+
+    revision_id: int
+    content_hash: str
+    state: str
+    promoted_revision_id: int
+    previous_promoted_revision_id: int | None
+    catalog_revision: int
+
+
+@dataclass(frozen=True)
+class CatalogRevisionInfo:
+    """Detached revision row for the admin API."""
+
+    id: int
+    content_hash: str
+    source: str
+    state: str
+    created_at: str | None
+    promoted_at: str | None
+    snapshot: list[dict[str, Any]]
+    preflight_errors: list[str]
+    diff: dict[str, Any]
+    hitl_impact: list[dict[str, Any]]
 
 
 class CatalogKeyError(CatalogError):
@@ -220,7 +294,7 @@ class CatalogStore:
 
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = factory
-        await self._seed_if_empty(factory)
+        await self.sync_on_startup(factory)
         await self.reload(factory)
 
     async def reload(self, factory: async_sessionmaker[AsyncSession] | None = None) -> None:
@@ -263,32 +337,441 @@ class CatalogStore:
             self._revision = revision
             self._loaded = True
 
-    async def _seed_if_empty(self, factory: async_sessionmaker[AsyncSession]) -> None:
-        """Insert shipped presets that have never existed in this database."""
+    async def sync_on_startup(self, factory: async_sessionmaker[AsyncSession] | None = None) -> str:
+        """Resolve the catalog, stage a revision if changed, maybe promote.
+
+        Replacement for the pre-T25a seed-once step, with identical
+        resolution semantics (see ``build_snapshot_payload``) but staged:
+
+        * unchanged catalog (hash equals the latest revision): no new
+          revision, no writes beyond ensuring the state row exists;
+        * fresh install (no catalog rows of any kind and no MCP rows): the
+          captured revision is preflighted and auto-promoted, applying the
+          snapshot to ``mcp_catalog_entries`` -- today's seed-once path;
+        * existing deployment, changed catalog: a ``staged`` revision is
+          recorded and live rows are NOT touched.
+
+        A preflight failure records a ``rejected`` revision with reasons
+        and leaves live rows untouched; startup continues serving the
+        promoted catalog. Returns ``"promoted"``, ``"staged"``,
+        ``"rejected"``, or ``"unchanged"``.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("CatalogStore has no session factory")
         shipped = load_catalog()
-        async with factory() as db:
-            state = await db.get(CatalogState, STATE_ID)
-            if state is None:
-                db.add(CatalogState(id=STATE_ID, revision=1))
-            existing = set((await db.execute(select(CatalogEntryRow.key))).scalars().all())
-            added = 0
-            for key, entry in shipped.items():
-                if key in existing:
-                    continue
-                db.add(
-                    CatalogEntryRow(
-                        **_row_values(entry, revision=1, source="builtin", actor="bootstrap")
+        try:
+            async with factory() as db:
+                async with db.begin():
+                    state = await db.get(CatalogState, STATE_ID)
+                    if state is None:
+                        state = CatalogState(id=STATE_ID, revision=1)
+                        db.add(state)
+                        await db.flush()
+                    rows = (await db.execute(select(CatalogEntryRow))).scalars().all()
+                    live: dict[str, McpCatalogEntry] = {}
+                    tombstoned: set[str] = set()
+                    for row in rows:
+                        if row.deleted:
+                            tombstoned.add(row.key)
+                            continue
+                        try:
+                            live[row.key] = entry_from_row(row)
+                        except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                            logger.warning(
+                                "Ignoring invalid catalog row %s", row.key, exc_info=True
+                            )
+                    payload = build_snapshot_payload(
+                        shipped=shipped, live=live, tombstoned_keys=tombstoned
                     )
+                    content_hash = snapshot_hash(payload)
+                    latest = (
+                        await db.execute(
+                            select(CatalogRevision).order_by(CatalogRevision.id.desc()).limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if latest is not None and latest.content_hash == content_hash:
+                        return "unchanged"
+                    mcp_count = (await db.execute(select(func.count(Mcp.id)))).scalar_one()
+                    fresh_install = not rows and int(mcp_count) == 0
+                    baseline = await self._diff_baseline(db, state, live)
+                    diff = diff_snapshots(baseline, payload)
+                    preflight = preflight_snapshot(payload)
+                    hitl_impact = await self._hitl_impact(db, diff)
+                    revision_row = CatalogRevision(
+                        content_hash=content_hash,
+                        snapshot=payload,
+                        source=SOURCE_STARTUP_SYNC,
+                        state=STATE_REJECTED if not preflight.ok else STATE_STAGED,
+                        preflight_errors=preflight.errors,
+                        diff=diff,
+                        hitl_impact=hitl_impact,
+                    )
+                    db.add(revision_row)
+                    await db.flush()
+                    if not preflight.ok:
+                        logger.error(
+                            "Catalog revision %d rejected by startup preflight: %s",
+                            revision_row.id,
+                            "; ".join(preflight.errors),
+                        )
+                        return "rejected"
+                    if fresh_install:
+                        await self._apply_snapshot_locked(db, payload, actor="bootstrap")
+                        state.promoted_revision_id = revision_row.id
+                        revision_row.state = STATE_PROMOTED
+                        revision_row.promoted_at = datetime.now(UTC)
+                        await bump_revision(db, CATALOG_RESOURCE, int(state.revision))
+                        logger.info(
+                            "Promoted initial catalog revision %d (%d entries)",
+                            revision_row.id,
+                            len(payload),
+                        )
+                        return "promoted"
+                    logger.info(
+                        "Staged catalog revision %d (%d entries); promote via "
+                        "POST /api/admin/mcp-catalog/revisions/%d/promote",
+                        revision_row.id,
+                        len(payload),
+                        revision_row.id,
+                    )
+                    return "staged"
+        except IntegrityError:
+            logger.warning(
+                "Concurrent catalog startup sync won the race; keeping its result",
+                exc_info=True,
+            )
+            return "unchanged"
+
+    async def _diff_baseline(
+        self,
+        db: AsyncSession,
+        state: CatalogState,
+        live: dict[str, McpCatalogEntry],
+    ) -> list[dict[str, Any]]:
+        """Baseline for preflight diffs: promoted snapshot, else live rows."""
+        if state.promoted_revision_id is not None:
+            promoted = await db.get(CatalogRevision, state.promoted_revision_id)
+            if promoted is not None:
+                return list(promoted.snapshot or [])
+        return live_snapshot_payload(live)
+
+    async def _hitl_impact(self, db: AsyncSession, diff: dict[str, Any]) -> list[dict[str, Any]]:
+        """requires_hitl grants (incl. class grants) on changed/removed MCPs."""
+        changed_keys = [str(c["key"]) for c in diff.get("changed", [])] + [
+            str(key) for key in diff.get("removed", [])
+        ]
+        if not changed_keys:
+            return []
+        rows = (
+            await db.execute(
+                select(PolicyPermission, Mcp.catalog_key, Mcp.name)
+                .join(Mcp, Mcp.id == PolicyPermission.mcp_id)
+                .where(
+                    PolicyPermission.requires_hitl.is_(True),
+                    Mcp.catalog_key.in_(changed_keys),
                 )
-                added += 1
-            if added == 0 and state is not None:
-                return
+            )
+        ).all()
+        grant_rows = [
+            {
+                "catalog_key": catalog_key,
+                "mcp_id": perm.mcp_id,
+                "mcp_name": mcp_name,
+                "policy_id": perm.policy_id,
+                "tool_name": perm.tool_name,
+                "tool_class": perm.tool_class,
+            }
+            for perm, catalog_key, mcp_name in rows
+        ]
+        return summarize_hitl_impact(diff, grant_rows)
+
+    async def _apply_snapshot_locked(
+        self, db: AsyncSession, payload: list[dict[str, Any]], *, actor: str
+    ) -> None:
+        """Materialize a preflighted snapshot into ``mcp_catalog_entries``.
+
+        Upserts every snapshot entry (reviving tombstones) and tombstones
+        live rows absent from the snapshot -- the same ``deleted`` retire
+        mechanism ``delete()`` uses, minus its in-use blocker: MCPs whose
+        catalog entry disappears keep serving their ``container_json``
+        fallback snapshot (manager catalog-config resolution) until
+        reconciled, which is today's orphan path, not a new mechanism.
+        Caller holds the ``CatalogState`` row lock (or is the sole startup
+        writer) and bumps the catalog revision in the same transaction.
+        """
+        state = await db.get(CatalogState, STATE_ID)
+        if state is None:
+            raise CatalogError("catalog has not been initialised")
+        row_revision = int(state.revision) + 1
+        entries: list[McpCatalogEntry] = []
+        for item in payload:
+            editable = {
+                field: value
+                for field, value in item.items()
+                if field not in ("source", "seed_hash")
+            }
+            entry = validate_and_build(editable)
+            entry = replace(
+                entry,
+                source=str(item.get("source") or "custom"),
+                seed_hash=item.get("seed_hash"),
+            )
+            entries.append(entry)
+        rows = (await db.execute(select(CatalogEntryRow))).scalars().all()
+        by_key = {row.key: row for row in rows}
+        snapshot_keys: set[str] = set()
+        for entry in entries:
+            snapshot_keys.add(entry.key)
+            values = _row_values(entry, revision=row_revision, source=entry.source, actor=actor)
+            values["seed_hash"] = entry.seed_hash
+            row = by_key.get(entry.key)
+            if row is None:
+                db.add(CatalogEntryRow(**values))
+            else:
+                for field_name, value in values.items():
+                    setattr(row, field_name, value)
+        for key, row in by_key.items():
+            if key not in snapshot_keys and not row.deleted:
+                row.deleted = True
+                row.revision = row_revision
+                row.updated_by = actor
+        await db.flush()
+
+    async def list_revisions(
+        self, factory: async_sessionmaker[AsyncSession] | None = None
+    ) -> tuple[list[CatalogRevisionInfo], int | None, int | None]:
+        """All revisions (oldest first) plus the promoted/previous pointer."""
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
+        async with factory() as db:
+            rows = (
+                (await db.execute(select(CatalogRevision).order_by(CatalogRevision.id)))
+                .scalars()
+                .all()
+            )
+            state = await db.get(CatalogState, STATE_ID)
+            infos = [_revision_info(row) for row in rows]
+            promoted_id = state.promoted_revision_id if state is not None else None
+            previous_id = state.previous_promoted_revision_id if state is not None else None
+            return infos, promoted_id, previous_id
+
+    async def get_revision(
+        self, revision_id: int, factory: async_sessionmaker[AsyncSession] | None = None
+    ) -> CatalogRevisionInfo | None:
+        """One revision with snapshot + preflight result, or ``None``."""
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
+        async with factory() as db:
+            row = await db.get(CatalogRevision, revision_id)
+            return _revision_info(row) if row is not None else None
+
+    async def promote(
+        self,
+        revision_id: int,
+        *,
+        actor: str,
+        expected_revision: int | None = None,
+        expected_promoted_revision_id: int | None = None,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> PromoteOutcome:
+        """Promote a staged/superseded revision through preflight + apply.
+
+        Concurrency: the ``CatalogState`` singleton row is locked with
+        ``FOR UPDATE`` via ``lock_revision`` -- the same row lock every
+        catalog write takes. ``expected_revision`` (the catalog revision
+        counter, bumped on every pointer move) and, when supplied,
+        ``expected_promoted_revision_id`` are checked under that lock, so
+        two concurrent promotes cannot both move the pointer from the same
+        expectation; the loser applies nothing.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
+        failure: PreflightResult | None = None
+        outcome: PromoteOutcome | None = None
+        applied = False
+        async with factory() as db:
+            async with db.begin():
+                current, state = await self._lock_catalog_state(
+                    db, expected_revision, expected_promoted_revision_id
+                )
+                outcome, failure, applied = await self._promote_locked(
+                    db, state, current, revision_id, actor
+                )
+        if failure is not None:
+            raise CatalogPreflightError(failure.errors)
+        if outcome is None:
+            raise RuntimeError("promote produced no outcome")
+        if applied:
+            await self.reload(factory)
+        return outcome
+
+    async def rollback(
+        self,
+        *,
+        actor: str,
+        expected_revision: int | None = None,
+        expected_promoted_revision_id: int | None = None,
+        factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> PromoteOutcome:
+        """Promote the previous promoted revision (one-step rollback).
+
+        Swaps the pointer pair: the revision rolled back *from* becomes the
+        new ``previous``, so a second rollback re-promotes it (toggle).
+        Same locking/preflight/apply path as ``promote``.
+        """
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("session factory is not configured")
+        failure: PreflightResult | None = None
+        outcome: PromoteOutcome | None = None
+        applied = False
+        async with factory() as db:
+            async with db.begin():
+                current, state = await self._lock_catalog_state(
+                    db, expected_revision, expected_promoted_revision_id
+                )
+                target_id = state.previous_promoted_revision_id
+                if target_id is None:
+                    raise CatalogError("no previous promoted catalog revision to roll back to")
+                outcome, failure, applied = await self._promote_locked(
+                    db, state, current, target_id, actor
+                )
+        if failure is not None:
+            raise CatalogPreflightError(failure.errors)
+        if outcome is None:
+            raise RuntimeError("rollback produced no outcome")
+        if applied:
+            await self.reload(factory)
+        return outcome
+
+    async def _lock_catalog_state(
+        self,
+        db: AsyncSession,
+        expected_revision: int | None,
+        expected_promoted_revision_id: int | None,
+    ) -> tuple[int, CatalogState]:
+        """Lock the singleton row and check the optimistic expectations."""
+        if expected_revision is None:
+            current = await lock_revision(
+                db, CATALOG_RESOURCE, None, missing_error=_missing_catalog
+            )
+        else:
+            current = await lock_revision(
+                db,
+                CATALOG_RESOURCE,
+                expected_revision,
+                missing_error=_missing_catalog,
+                conflict_error=_catalog_conflict,
+            )
+        state = await db.get(CatalogState, STATE_ID)
+        if state is None:
+            raise CatalogError("catalog has not been initialised")
+        if expected_promoted_revision_id is not None:
+            if state.promoted_revision_id != expected_promoted_revision_id:
+                raise CatalogPromoteConflict(
+                    expected_promoted_revision_id, state.promoted_revision_id
+                )
+        return current, state
+
+    async def _promote_locked(
+        self,
+        db: AsyncSession,
+        state: CatalogState,
+        current: int,
+        revision_id: int,
+        actor: str,
+    ) -> tuple[PromoteOutcome, PreflightResult | None, bool]:
+        """Preflight + apply + pointer move under the singleton lock.
+
+        Returns ``(outcome, failure, applied)``. On preflight failure the
+        revision is marked ``rejected`` (committed by the caller's
+        transaction) and nothing else changes. Promoting the already-
+        promoted revision is an idempotent no-op (``applied=False``).
+        """
+        revision_row = await db.get(CatalogRevision, revision_id)
+        if revision_row is None:
+            raise CatalogRevisionNotFoundError(f"catalog revision {revision_id} not found")
+        if state.promoted_revision_id == revision_id:
+            return (
+                PromoteOutcome(
+                    revision_id=revision_id,
+                    content_hash=revision_row.content_hash,
+                    state=STATE_PROMOTED,
+                    promoted_revision_id=revision_id,
+                    previous_promoted_revision_id=state.previous_promoted_revision_id,
+                    catalog_revision=current,
+                ),
+                None,
+                False,
+            )
+        payload = list(revision_row.snapshot or [])
+        preflight = preflight_snapshot(payload)
+        baseline = await self._diff_baseline_for_promote(db, state)
+        diff = diff_snapshots(baseline, payload)
+        revision_row.preflight_errors = preflight.errors
+        revision_row.diff = diff
+        revision_row.hitl_impact = await self._hitl_impact(db, diff)
+        if not preflight.ok:
+            revision_row.state = STATE_REJECTED
+            return (
+                PromoteOutcome(
+                    revision_id=revision_id,
+                    content_hash=revision_row.content_hash,
+                    state=STATE_REJECTED,
+                    promoted_revision_id=state.promoted_revision_id or 0,
+                    previous_promoted_revision_id=state.previous_promoted_revision_id,
+                    catalog_revision=current,
+                ),
+                preflight,
+                False,
+            )
+        await self._apply_snapshot_locked(db, payload, actor=actor)
+        old_promoted_id = state.promoted_revision_id
+        if old_promoted_id is not None and old_promoted_id != revision_id:
+            old_row = await db.get(CatalogRevision, old_promoted_id)
+            if old_row is not None:
+                old_row.state = STATE_SUPERSEDED
+        state.previous_promoted_revision_id = old_promoted_id
+        state.promoted_revision_id = revision_id
+        revision_row.state = STATE_PROMOTED
+        revision_row.promoted_at = datetime.now(UTC)
+        new_revision = await bump_revision(db, CATALOG_RESOURCE, current)
+        return (
+            PromoteOutcome(
+                revision_id=revision_id,
+                content_hash=revision_row.content_hash,
+                state=STATE_PROMOTED,
+                promoted_revision_id=revision_id,
+                previous_promoted_revision_id=old_promoted_id,
+                catalog_revision=new_revision,
+            ),
+            None,
+            True,
+        )
+
+    async def _diff_baseline_for_promote(
+        self, db: AsyncSession, state: CatalogState
+    ) -> list[dict[str, Any]]:
+        if state.promoted_revision_id is not None:
+            promoted = await db.get(CatalogRevision, state.promoted_revision_id)
+            if promoted is not None:
+                return list(promoted.snapshot or [])
+        rows = (
+            (await db.execute(select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))))
+            .scalars()
+            .all()
+        )
+        live: dict[str, McpCatalogEntry] = {}
+        for row in rows:
             try:
-                await db.commit()
-            except IntegrityError:
-                await db.rollback()
-                return
-            logger.info("Seeded %d MCP catalog entry(ies)", added)
+                live[row.key] = entry_from_row(row)
+            except Exception:  # noqa: BLE001 - mirror reload() tolerance
+                logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
+        return live_snapshot_payload(live)
 
     async def create(
         self,
@@ -413,6 +896,21 @@ class CatalogStore:
                 row.updated_by = actor
                 await bump_revision(db, CATALOG_RESOURCE, current)
         await self.reload(factory)
+
+
+def _revision_info(row: CatalogRevision) -> CatalogRevisionInfo:
+    return CatalogRevisionInfo(
+        id=row.id,
+        content_hash=row.content_hash,
+        source=row.source,
+        state=row.state,
+        created_at=row.created_at.isoformat() if row.created_at else None,
+        promoted_at=row.promoted_at.isoformat() if row.promoted_at else None,
+        snapshot=list(row.snapshot or []),
+        preflight_errors=list(row.preflight_errors or []),
+        diff=dict(row.diff or {}),
+        hitl_impact=list(row.hitl_impact or []),
+    )
 
 
 def validate_and_build(payload: dict[str, Any]) -> McpCatalogEntry:
