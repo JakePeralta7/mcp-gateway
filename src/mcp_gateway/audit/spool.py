@@ -29,6 +29,12 @@ Drain is streaming and batched:
   fold-back and compaction; seeded from the existing file at startup), so
   ``size()`` is O(1). An optional byte cap (``audit_spool_max_mb``, 0 =
   unbounded) drops the oldest rows when exceeded — see ``_enforce_cap_locked``.
+* Pending-state metrics (events/bytes/oldest-age gauges) are published from
+  the same incremental counters at mutation seams and on the relay tick via
+  ``publish_pending()``; a ``/metrics`` scrape never scans the spool. The
+  oldest-pending instant is tracked per segment (active file and in-flight
+  draining file) from the row ``ts`` (falling back to append time / file
+  mtime at seeding), so age is O(1) as well.
 
 Leftover ``.draining-<uuid>`` files from a crash are recovered at startup
 and on every drain tick: rows before the checkpoint offset are skipped,
@@ -42,7 +48,11 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -56,6 +66,10 @@ from mcp_gateway.metrics import (
     record_audit_spool_bad_line,
     record_audit_spool_dropped,
     record_audit_spool_quarantined,
+    record_audit_spool_replay_failure,
+    record_audit_spool_replay_success,
+    record_audit_spool_write_failure,
+    set_audit_spool_state,
 )
 
 if TYPE_CHECKING:
@@ -80,6 +94,51 @@ _POISON_MAX_ATTEMPTS = 5
 _CAP_TARGET_FRACTION = 0.5
 
 _CHECKPOINT_SUFFIX = ".checkpoint.json"
+
+
+@dataclass(frozen=True)
+class SpoolPending:
+    """Cached spool-pending snapshot (events/bytes/oldest age), all cheap counters."""
+
+    pending_events: int
+    pending_bytes: int
+    oldest_age_seconds: float
+
+
+def _ts_epoch(value: object) -> float | None:
+    """Epoch seconds for a spool row ``ts`` value, or None when unparsable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    moment: datetime | None = None
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            pass
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.timestamp()
+
+
+def _safe_metrics(fn: Callable[..., None], *args: object) -> None:
+    """Emit one spool metric; failures are swallowed so metrics never break writes."""
+    try:
+        fn(*args)
+    except Exception:  # noqa: BLE001 - observability must not fail the write path
+        logger.debug("audit_spool_metrics_failed", exc_info=True)
 
 
 def canonical_uuid(value: object) -> str | None:
@@ -213,9 +272,19 @@ def _fsync_dir(path: Path) -> None:
 class SpoolRelay:
     """Writes failed audit inserts to a JSONL file; replays them in the background."""
 
-    def __init__(self, path: Path, *, max_bytes: int = 0) -> None:
+    def __init__(
+        self, path: Path, *, max_bytes: int = 0, clock: Callable[[], float] | None = None
+    ) -> None:
         self._path = path
         self._max_bytes = max(0, int(max_bytes))
+        # Wall clock for oldest-pending age (injectable for tests).
+        self._clock: Callable[[], float] = clock or time.time
+        # Oldest-pending instants per segment; None when that segment is empty.
+        self._active_since: float | None = None
+        self._draining_path: Path | None = None
+        self._draining_since: float | None = None
+        self._draining_rows = 0
+        self._draining_bytes = 0
         parent_existed = self._path.parent.exists()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         if not parent_existed:
@@ -234,8 +303,11 @@ class SpoolRelay:
         self._spool_lock_key, self._spool_lock_fd = _acquire_spool_lock(path)
         self._lock_released = False
         self._malformed_lines_total = 0
-        self._active_rows, self._active_bytes = self._count_active()
+        self._active_rows, self._active_bytes, first_epoch = self._count_active()
+        if self._active_rows > 0:
+            self._active_since = first_epoch if first_epoch is not None else self._clock()
         self.recover_inflight()
+        self.publish_pending()
 
     def close(self) -> None:
         """Release the cross-process spool lock (idempotent)."""
@@ -256,15 +328,19 @@ class SpoolRelay:
         try:
             with self._lock:
                 self._append_rows_locked([row])
-            return True
         except Exception:
             logger.exception("audit_spool_write_failed")
+            _safe_metrics(record_audit_spool_write_failure)
+            self.publish_pending()
             return False
+        self.publish_pending()
+        return True
 
     def _append_rows_locked(self, rows: list[dict]) -> None:
         """Append rows to the active spool. Caller must hold ``self._lock``."""
         if not rows:
             return
+        was_empty = self._active_rows == 0
         lines = [json.dumps(row, default=str) + "\n" for row in rows]
         with _open_private(self._path, append=True) as fh:
             for line in lines:
@@ -273,26 +349,120 @@ class SpoolRelay:
             os.fsync(fh.fileno())
         self._active_rows += len(lines)
         self._active_bytes += sum(len(line.encode("utf-8")) for line in lines)
+        if was_empty:
+            first = _ts_epoch(rows[0].get("ts")) if isinstance(rows[0], dict) else None
+            self._active_since = first if first is not None else self._clock()
         self._enforce_cap_locked()
 
     def size(self) -> int:
-        """Number of buffered rows, for the spool-depth gauge (O(1) counter)."""
+        """Number of buffered rows in the active file (O(1) counter).
+
+        Rows currently being replayed live in a ``.draining-*`` file and are
+        not counted here; ``pending_snapshot()`` is the total-pending view.
+        """
         return max(0, self._active_rows)
 
-    def _count_active(self) -> tuple[int, int]:
-        """Seed the (rows, bytes) counters from the existing active spool."""
+    def pending_snapshot(self, *, now: float | None = None) -> SpoolPending:
+        """Total pending state (active + draining remainder) from O(1) counters.
+
+        Never scans the spool files and never raises: on any unexpected
+        counter state it falls back to a zero snapshot. ``now`` overrides
+        the clock for age computation (tests).
+        """
+        try:
+            events = max(0, self._active_rows + self._draining_rows)
+            total_bytes = max(0, self._active_bytes + self._draining_bytes)
+            candidates = [
+                stamp for stamp in (self._active_since, self._draining_since) if stamp is not None
+            ]
+            oldest_age = 0.0
+            if events > 0 and candidates:
+                moment = self._clock() if now is None else now
+                oldest_age = max(0.0, moment - min(candidates))
+            return SpoolPending(
+                pending_events=events,
+                pending_bytes=total_bytes,
+                oldest_age_seconds=oldest_age,
+            )
+        except Exception:  # noqa: BLE001 - a snapshot must never break its caller
+            logger.debug("audit_spool_snapshot_failed", exc_info=True)
+            return SpoolPending(pending_events=0, pending_bytes=0, oldest_age_seconds=0.0)
+
+    def publish_pending(self) -> SpoolPending:
+        """Publish the pending snapshot to the spool gauges; return the snapshot.
+
+        Called at spool mutation seams and on every relay tick (bounded
+        periodic recompute, O(1) from counters), so ``/metrics`` scrapes
+        stay a registry read. Never raises.
+        """
+        snapshot = self.pending_snapshot()
+        _safe_metrics(
+            set_audit_spool_state,
+            snapshot.pending_events,
+            snapshot.pending_bytes,
+            snapshot.oldest_age_seconds,
+        )
+        return snapshot
+
+    def _note_draining_handled(self, raw: bytes, *, counted_row: bool) -> None:
+        """Drop one handled draining line from the pending counters."""
+        self._draining_bytes = max(0, self._draining_bytes - len(raw))
+        if counted_row:
+            self._draining_rows = max(0, self._draining_rows - 1)
+
+    def _first_epoch(self, path: Path, offset: int = 0) -> float | None:
+        """Oldest-row epoch in *path* from its first non-blank line at *offset*.
+
+        Reads one line only (bounded); falls back to the file mtime when the
+        line carries no parsable ``ts``. Seeding/cap/recovery seams only.
+        """
+        try:
+            with path.open("rb") as fh:
+                fh.seek(offset)
+                for _ in range(1000):
+                    line = fh.readline()
+                    if not line:
+                        break
+                    if not line.strip():
+                        continue
+                    try:
+                        parsed = json.loads(line)
+                    except ValueError, UnicodeDecodeError:
+                        parsed = None
+                    if isinstance(parsed, dict):
+                        epoch = _ts_epoch(parsed.get("ts"))
+                        if epoch is not None:
+                            return epoch
+                    break
+            return path.stat().st_mtime
+        except Exception:  # noqa: BLE001 - seeding falls back to append time
+            logger.debug("audit_spool_first_epoch_failed", exc_info=True)
+            return None
+
+    def _count_active(self) -> tuple[int, int, float | None]:
+        """Seed (rows, bytes, first-row epoch) counters from the active spool."""
         try:
             if not self._path.exists():
-                return 0, 0
+                return 0, 0, None
             rows = 0
+            first_epoch: float | None = None
             with self._path.open("rb") as fh:
                 for line in fh:
                     if line.strip():
                         rows += 1
-            return rows, self._path.stat().st_size
+                        if first_epoch is None:
+                            try:
+                                parsed = json.loads(line)
+                            except ValueError, UnicodeDecodeError:
+                                parsed = None
+                            if isinstance(parsed, dict):
+                                first_epoch = _ts_epoch(parsed.get("ts"))
+            if first_epoch is None and rows > 0:
+                first_epoch = self._path.stat().st_mtime
+            return rows, self._path.stat().st_size, first_epoch
         except Exception:
             logger.debug("audit_spool_count_failed", exc_info=True)
-            return 0, 0
+            return 0, 0, None
 
     # -- byte cap ----------------------------------------------------------
 
@@ -315,6 +485,7 @@ class SpoolRelay:
         except FileNotFoundError:
             self._active_rows = 0
             self._active_bytes = 0
+            self._active_since = None
             return
         kept: list[bytes] = []
         kept_bytes = 0
@@ -335,8 +506,15 @@ class SpoolRelay:
         _fsync_dir(self._path.parent)
         self._active_rows = sum(1 for line in kept if line.strip())
         self._active_bytes = sum(len(line) for line in kept)
+        if self._active_rows > 0:
+            # The oldest kept row is now the active segment's oldest pending.
+            refreshed = self._first_epoch(self._path)
+            if refreshed is not None:
+                self._active_since = refreshed
+        else:
+            self._active_since = None
         if dropped_rows:
-            record_audit_spool_dropped(dropped_rows)
+            _safe_metrics(record_audit_spool_dropped, dropped_rows)
             logger.warning(
                 "audit_spool_cap_dropped_oldest",
                 extra={"dropped": dropped_rows, "cap_bytes": self._max_bytes},
@@ -411,6 +589,11 @@ class SpoolRelay:
             draining.unlink(missing_ok=True)
         except Exception:
             logger.exception("audit_spool_cleanup_failed", extra={"file": draining.name})
+        if self._draining_path == draining:
+            self._draining_path = None
+            self._draining_since = None
+            self._draining_rows = 0
+            self._draining_bytes = 0
 
     @staticmethod
     def _row_key(raw_line: bytes) -> str:
@@ -435,6 +618,16 @@ class SpoolRelay:
                 continue
             try:
                 offset, row_key, attempts = self._read_checkpoint(draining)
+                # Track this segment so the fold merges its oldest-pending
+                # instant into the active segment (see _fold_remainder_locked).
+                candidate = self._first_epoch(draining, offset)
+                if self._draining_path != draining:
+                    self._draining_path = draining
+                    self._draining_since = candidate
+                    self._draining_rows = 0
+                    self._draining_bytes = 0
+                elif candidate is not None:
+                    self._draining_since = candidate
                 with self._lock:
                     folded = self._fold_remainder_locked(draining, offset)
                 if attempts > 0 and row_key:
@@ -446,6 +639,7 @@ class SpoolRelay:
                 )
             except Exception:
                 logger.exception("audit_spool_recovery_failed", extra={"file": draining.name})
+        self.publish_pending()
 
     def _fold_remainder_locked(self, draining: Path, offset: int) -> int:
         """Copy raw lines from ``offset`` to EOF of *draining* into the active spool.
@@ -467,6 +661,19 @@ class SpoolRelay:
                 os.fsync(dst.fileno())
         self._active_rows += folded
         self._active_bytes += folded_bytes
+        if self._draining_path == draining:
+            # Folded rows are now part of the active segment: the active
+            # oldest instant becomes the earlier of the two segments.
+            merged = [
+                stamp for stamp in (self._active_since, self._draining_since) if stamp is not None
+            ]
+            self._active_since = min(merged) if merged else None
+            self._draining_path = None
+            self._draining_since = None
+            self._draining_rows = 0
+            self._draining_bytes = 0
+        elif folded > 0 and self._active_since is None:
+            self._active_since = self._clock()
         self._enforce_cap_locked()
         return folded
 
@@ -478,8 +685,14 @@ class SpoolRelay:
             draining = self._path.with_name(f"{self._path.name}.draining-{uuid4().hex}")
             self._path.rename(draining)
             _fsync_dir(self._path.parent)
+            self._draining_path = draining
+            self._draining_since = self._active_since
+            self._draining_rows = self._active_rows
+            self._draining_bytes = self._active_bytes
             self._active_rows = 0
             self._active_bytes = 0
+            self._active_since = None
+            self.publish_pending()
             return draining
 
     # -- quarantine ---------------------------------------------------------
@@ -497,7 +710,7 @@ class SpoolRelay:
                 fh.write(raw_line if raw_line.endswith(b"\n") else raw_line + b"\n")
                 fh.flush()
                 os.fsync(fh.fileno())
-        record_audit_spool_quarantined()
+        _safe_metrics(record_audit_spool_quarantined)
         logger.error(
             "audit_spool_row_quarantined",
             extra={"row_id": row.get("id"), "attempts": _POISON_MAX_ATTEMPTS},
@@ -598,6 +811,7 @@ class SpoolRelay:
                             existing = set()
                     except Exception:
                         logger.warning("audit_spool_dedup_failed", exc_info=True)
+                        _safe_metrics(record_audit_spool_replay_failure)
                         result = False
                         break
                     seen_ids: set[str] = set()
@@ -606,11 +820,12 @@ class SpoolRelay:
                         if row is None:
                             if raw.strip():
                                 self._malformed_lines_total += 1
-                                record_audit_spool_bad_line()
+                                _safe_metrics(record_audit_spool_bad_line)
                                 logger.warning(
                                     "audit_spool_bad_line",
                                     extra={"line": raw.strip()[:80].decode("utf-8", "replace")},
                                 )
+                            self._note_draining_handled(raw, counted_row=bool(raw.strip()))
                             offset = end
                             since_checkpoint += 1
                             continue
@@ -636,17 +851,20 @@ class SpoolRelay:
                             if pending_key is not None and pending_key == self._row_key(raw):
                                 pending_key, pending_attempts = None, 0
                                 self._clear_attempts()
+                            self._note_draining_handled(raw, counted_row=True)
                             offset = end
                             since_checkpoint += 1
                         else:
                             try:
                                 await writer._do_insert(row)
                             except Exception:  # noqa: BLE001 - failure drives retry/poison handling
+                                _safe_metrics(record_audit_spool_replay_failure)
                                 key = self._row_key(raw)
                                 attempts = pending_attempts + 1 if pending_key == key else 1
                                 if attempts >= _POISON_MAX_ATTEMPTS:
                                     self._quarantine(raw, row)
                                     quarantined += 1
+                                    self._note_draining_handled(raw, counted_row=True)
                                     if pending_key == key:
                                         pending_key, pending_attempts = None, 0
                                         self._clear_attempts()
@@ -665,6 +883,8 @@ class SpoolRelay:
                                 stop = True
                                 break
                             inserted += 1
+                            _safe_metrics(record_audit_spool_replay_success)
+                            self._note_draining_handled(raw, counted_row=True)
                             if row_id:
                                 seen_ids.add(row_id)
                             if pending_key is not None and pending_key == self._row_key(raw):
@@ -690,6 +910,7 @@ class SpoolRelay:
                 with self._lock:
                     self._fold_remainder_locked(draining, offset)
                 self._remove_draining(draining)
+                self.publish_pending()
                 return False
             self._remove_draining(draining)
             if pending_key is None:
@@ -703,9 +924,11 @@ class SpoolRelay:
                     "malformed": self._malformed_lines_total,
                 },
             )
+            self.publish_pending()
             return True
         except Exception:
             # Leave the draining file and its checkpoint in place;
             # recover_inflight() resumes from the checkpoint on the next tick.
             logger.exception("audit_spool_drain_interrupted")
+            self.publish_pending()
             return False

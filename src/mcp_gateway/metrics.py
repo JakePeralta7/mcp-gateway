@@ -79,6 +79,36 @@ gateway_audit_spool_size = Gauge(
     registry=registry,
 )
 
+gateway_audit_spool_bytes = Gauge(
+    "gateway_audit_spool_bytes",
+    "Bytes of audit log entries in the spool waiting for ClickHouse",
+    registry=registry,
+)
+
+gateway_audit_spool_oldest_age_seconds = Gauge(
+    "gateway_audit_spool_oldest_age_seconds",
+    "Age in seconds of the oldest audit entry waiting in the spool (0 when empty)",
+    registry=registry,
+)
+
+gateway_audit_spool_write_failures_total = Counter(
+    "gateway_audit_spool_write_failures_total",
+    "Audit spool appends that failed to persist (the row is lost, never reported spooled)",
+    registry=registry,
+)
+
+gateway_audit_spool_replay_success_total = Counter(
+    "gateway_audit_spool_replay_success_total",
+    "Audit spool rows successfully replayed into ClickHouse",
+    registry=registry,
+)
+
+gateway_audit_spool_replay_failure_total = Counter(
+    "gateway_audit_spool_replay_failure_total",
+    "Failed audit spool replay insert attempts (incl. a quarantined row's final attempt)",
+    registry=registry,
+)
+
 gateway_audit_write_total = Counter(
     "gateway_audit_write_total",
     "Total number of audit log write attempts",
@@ -259,8 +289,37 @@ def record_mcp_connection_event(workspace: str, mcp: str, event: str, status: st
 
 
 def set_audit_spool_size(size: int) -> None:
-    """Set the audit spool size gauge."""
-    gateway_audit_spool_size.set(size)
+    """Set the audit spool pending-events gauge."""
+    gateway_audit_spool_size.set(max(0, size))
+
+
+def set_audit_spool_state(
+    pending_events: int, pending_bytes: int, oldest_age_seconds: float
+) -> None:
+    """Set the audit spool gauges from a cached snapshot (no labels, bounded).
+
+    Called at spool mutation seams and on the relay tick only, so a
+    ``/metrics`` scrape reads registry values and never scans the spool.
+    The pending-events gauge is the legacy ``gateway_audit_spool_size``.
+    """
+    gateway_audit_spool_size.set(max(0, pending_events))
+    gateway_audit_spool_bytes.set(max(0, pending_bytes))
+    gateway_audit_spool_oldest_age_seconds.set(max(0.0, oldest_age_seconds))
+
+
+def record_audit_spool_write_failure() -> None:
+    """Count one audit spool append that failed to persist its row."""
+    gateway_audit_spool_write_failures_total.inc()
+
+
+def record_audit_spool_replay_success(count: int = 1) -> None:
+    """Count audit spool rows replayed into ClickHouse."""
+    gateway_audit_spool_replay_success_total.inc(max(0, count))
+
+
+def record_audit_spool_replay_failure(count: int = 1) -> None:
+    """Count failed audit spool replay insert attempts."""
+    gateway_audit_spool_replay_failure_total.inc(max(0, count))
 
 
 def record_audit_spool_quarantined() -> None:

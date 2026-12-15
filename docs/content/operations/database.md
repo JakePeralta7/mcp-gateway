@@ -252,6 +252,19 @@ is bounded by construction and never raises. Note it reflects *writer*
 health: a reader-only credential failure leaves it `ok` while the audit
 viewer returns 503.
 
+#### Spool visibility (read bound)
+
+Successful audit list/query responses (admin viewer and ad-hoc query) may
+carry an additive `spool_pending` object —
+`{pending_events, pending_bytes, oldest_age_seconds}` — when the spool is
+non-empty or the writer is degraded; it is absent when the spool is empty
+and the writer is `ok`. The same values are published as the
+`gateway_audit_spool_*` gauges in [Observability](observability.md).
+Spooled events are **not** merged into read results: they become visible
+only after replay, within one relay tick (30s) of ClickHouse recovery, and
+the degraded-writer `503` behaviour is unchanged. The field and gauges
+exist so operators can see the invisibility window instead of guessing.
+
 Every replica, at startup and on relay recovery, runs `CREATE DATABASE IF NOT
 EXISTS`, `CREATE TABLE IF NOT EXISTS`, a `system.columns` lookup, and
 idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` — all as the bootstrap

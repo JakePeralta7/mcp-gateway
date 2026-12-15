@@ -11,7 +11,7 @@ from mcp_gateway.api.schemas.agents import (
     AgentPermissionPreview,
 )
 from mcp_gateway.api.schemas.approvals import ApproveRequest, RejectRequest
-from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest
+from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest, SpoolPendingMeta
 from mcp_gateway.api.schemas.auth import (
     AdminUserOut,
     BootstrapIn,
@@ -61,6 +61,7 @@ __all__ = [
     "ApproveRequest",
     "AuditListResult",
     "AuditQueryRequest",
+    "SpoolPendingMeta",
     "AgentCreateOut",
     "AgentIn",
     "AgentOut",

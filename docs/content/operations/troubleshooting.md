@@ -54,6 +54,7 @@ order: 12
 |---------|-------|-----|
 | Viewer returns `503` | ClickHouse down | Check ClickHouse logs; rows spool to `audit_spool_dir` |
 | Audit rows missing | Spool not drained | Relay runs every 30s; check relay logs |
+| Audit spool growing / rows missing in viewer, `spool_pending` present | ClickHouse unreachable or writer degraded: rows buffer in the spool and are invisible until replay (no merged read) | Check `spool_pending.pending_events`/`oldest_age_seconds` on audit responses and the `gateway_audit_spool_*` metrics (see [Observability](observability.md#audit-spool-pending-state-and-alerts)); check the `/readyz` audit leg; verify ClickHouse is up and the per-role credentials are correct ([Database roles](database.md#least-privilege-clickhouse-roles)) — a reader failure 503s the viewer only, a writer/bootstrap failure spools writes. Rows replay within one 30s relay tick of recovery; a write-failure counter increase means rows were lost at append time, not buffered |
 | Query timeout | Large result set | Add filters (`workspace_id`, `ts_from`, `ts_to`); reduce `limit` |
 
 ## Frontend

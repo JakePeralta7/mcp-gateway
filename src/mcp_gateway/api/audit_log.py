@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest
+from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest, SpoolPendingMeta
 from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
 from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 from mcp_gateway.auth.dependencies import require_admin
@@ -19,6 +19,44 @@ router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _spool_pending_meta(writer: Any) -> SpoolPendingMeta | None:
+    """Spool-pending metadata for a successful audit response, or None when clean.
+
+    Duck-typed so fake writers in tests need only a ``spool_pending_meta``
+    (real writer) or a ``_spool`` with ``pending_snapshot()``. Metadata
+    failures never fail the read itself. Spooled rows are not merged into
+    the results (documented bound); this only surfaces the window.
+    """
+    try:
+        meta_fn = getattr(writer, "spool_pending_meta", None)
+        if callable(meta_fn):
+            meta = meta_fn()
+            if not isinstance(meta, dict):
+                return None
+            return SpoolPendingMeta(
+                pending_events=int(meta.get("pending_events", 0)),
+                pending_bytes=int(meta.get("pending_bytes", 0)),
+                oldest_age_seconds=float(meta.get("oldest_age_seconds", 0.0)),
+            )
+        spool = getattr(writer, "_spool", None)
+        snapshot_fn = getattr(spool, "pending_snapshot", None)
+        if not callable(snapshot_fn):
+            return None
+        snapshot = snapshot_fn()
+        readiness_fn = getattr(writer, "audit_readiness", None)
+        degraded = callable(readiness_fn) and readiness_fn() != "ok"
+        if snapshot.pending_events <= 0 and not degraded:
+            return None
+        return {
+            "pending_events": snapshot.pending_events,
+            "pending_bytes": snapshot.pending_bytes,
+            "oldest_age_seconds": snapshot.oldest_age_seconds,
+        }
+    except Exception:  # noqa: BLE001 - metadata must never fail a read
+        logger.debug("audit_spool_pending_meta_failed", exc_info=True)
+        return None
 
 
 async def query_audit(
@@ -158,7 +196,15 @@ async def query_audit(
         row_dict["summary"] = summarize_audit_row(row_dict)
         items.append(row_dict)
 
-    return {"total": total, "items": items, "status_counts": status_counts}
+    result: AuditListResult = {
+        "total": total,
+        "items": items,
+        "status_counts": status_counts,
+    }
+    spool_pending = _spool_pending_meta(writer)
+    if spool_pending is not None:
+        result["spool_pending"] = spool_pending
+    return result
 
 
 @router.get("")
@@ -374,4 +420,12 @@ async def run_audit_query(body: AuditQueryRequest) -> dict[str, Any]:
         row_copy["details"] = det
         normalized_rows.append(row_copy)
 
-    return {"success": True, "rows": normalized_rows, "count": len(normalized_rows)}
+    response: dict[str, Any] = {
+        "success": True,
+        "rows": normalized_rows,
+        "count": len(normalized_rows),
+    }
+    spool_pending = _spool_pending_meta(writer)
+    if spool_pending is not None:
+        response["spool_pending"] = spool_pending
+    return response

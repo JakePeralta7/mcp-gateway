@@ -70,7 +70,6 @@ from mcp_gateway.metrics import (
     record_audit_breaker_spooled,
     record_audit_write,
     set_audit_schema_drift_issues,
-    set_audit_spool_size,
 )
 
 logger = logging.getLogger(__name__)
@@ -472,6 +471,30 @@ class ClickHouseAuditWriter:
         if self._drift_blocking or self._last_ch_failure_at is not None:
             return "unavailable"
         return "ok"
+
+    def spool_pending_meta(self) -> dict[str, Any] | None:
+        """Spool-pending metadata for audit API responses, or None when clean.
+
+        Returns pending events/bytes/oldest-age when the spool holds rows
+        or the writer is degraded (``audit_readiness() != "ok"``); ``None``
+        on the clean fast path (empty spool, writer ok) so successful audit
+        responses carry no extra field. Spooled rows are never merged into
+        reads — they become visible only after replay (see the operations
+        docs); this metadata only surfaces the invisibility window.
+        Never raises.
+        """
+        try:
+            snapshot = self._spool.pending_snapshot()
+            if snapshot.pending_events <= 0 and self.audit_readiness() == "ok":
+                return None
+            return {
+                "pending_events": snapshot.pending_events,
+                "pending_bytes": snapshot.pending_bytes,
+                "oldest_age_seconds": snapshot.oldest_age_seconds,
+            }
+        except Exception:  # noqa: BLE001 - metadata must never fail a read
+            logger.debug("audit_spool_pending_meta_failed", exc_info=True)
+            return None
 
     async def _ensure_schema(self) -> list[str]:
         """Create the audit_logs table; flips ``_schema_ready`` on success.
@@ -898,7 +921,7 @@ class ClickHouseAuditWriter:
         """Spool one built row and record the outcome metric for it."""
         elapsed = time.perf_counter() - started
         if self._spool.write(row):
-            set_audit_spool_size(self._spool.size())
+            # The spool publishes its own pending gauges on write (T28b).
             record_audit_write("spooled", elapsed)
         else:
             # A failed spool write loses the row entirely — never report it
@@ -1266,19 +1289,24 @@ class ClickHouseAuditWriter:
         Each replica owns a unique spool file, so all replicas replay their own
         rows; there is no cluster-wide drain leader.
         """
-        if self._client is None or not self._schema_ready:
-            try:
-                await self._ensure_ready()
-            except Exception:  # noqa: BLE001 - writer still down; spool keeps buffering
-                return  # still down; spool keeps buffering
-        if self._drift_blocking:
-            # Type drift: replaying would fail every row and quarantine them
-            # after 5 attempts. Rows stay spooled until an operator fixes the
-            # column type and a later ensure comes back clean.
-            logger.debug("clickhouse_audit_drain_skipped_schema_drift")
-            return
-        drained = await self._spool.drain(self)
-        set_audit_spool_size(self._spool.size())
+        try:
+            if self._client is None or not self._schema_ready:
+                try:
+                    await self._ensure_ready()
+                except Exception:  # noqa: BLE001 - writer still down; spool keeps buffering
+                    return  # still down; spool keeps buffering
+            if self._drift_blocking:
+                # Type drift: replaying would fail every row and quarantine them
+                # after 5 attempts. Rows stay spooled until an operator fixes the
+                # column type and a later ensure comes back clean.
+                logger.debug("clickhouse_audit_drain_skipped_schema_drift")
+                return
+            drained = await self._spool.drain(self)
+        finally:
+            # Bounded periodic recompute (every relay tick, incl. the
+            # degraded early-return paths above): refreshes oldest-age even
+            # when nothing mutated, from O(1) counters only. Never raises.
+            self._spool.publish_pending()
         if not drained:
             # Rows still failing with the writer "ready" — e.g. the database or
             # table vanished (wiped volume). Drop the client so the next tick
