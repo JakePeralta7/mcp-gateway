@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { type Column, DataTable } from "@ui/ui/DataTable";
@@ -51,11 +51,17 @@ import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { getMcpIcon } from "../../lib/mcp-icons";
+import type {
+  ConfiguredMcpSearch,
+  McpEnabledFilter,
+  McpHealthFilter,
+  McpSortKey,
+} from "../../lib/route-search";
 import { countLabel, errorDetail, formatEpochSec, formatRelative } from "../../lib/utils";
 import { McpFormDialog } from "./mcp-form-dialog";
 
-type SortKey = "attention" | "name" | "status" | "tools" | "last_seen" | "enabled";
-type HealthFilter = "all" | "needs_attention" | "connected" | "disabled" | "retrying";
+type SortKey = McpSortKey;
+type HealthFilter = McpHealthFilter;
 type ActionKey = "toggle" | "preflight" | "test" | "pull" | "reconnect" | "delete";
 type LastOp = {
   kind: "preflight" | "test" | "pull" | "reconnect";
@@ -156,10 +162,21 @@ export function ConfiguredPage() {
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [logsFor, setLogsFor] = useState<McpOut | null>(null);
 
-  const [query, setQuery] = useState("");
-  const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
-  const [enabledFilter, setEnabledFilter] = useState<"all" | "enabled" | "disabled">("all");
-  const [sortKey, setSortKey] = useState<SortKey>("attention");
+  // Search text + filters + sort are URL state, derived on every render.
+  // Absent params render the old useState defaults with no mount writes.
+  const navigate = useNavigate();
+  const search = useSearch({ from: "/protected/mcps/configured" });
+  const query = search.q ?? "";
+  const healthFilter: HealthFilter = search.health ?? "all";
+  const enabledFilter: McpEnabledFilter = search.enabled ?? "all";
+  const sortKey: SortKey = search.sort ?? "attention";
+  const updateSearch = (next: Partial<ConfiguredMcpSearch>, replace = false) => {
+    void navigate({
+      to: "/mcps/configured",
+      replace,
+      search: (prev) => ({ ...prev, ...next }),
+    });
+  };
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [lastOps, setLastOps] = useState<Record<number, LastOp>>({});
 
@@ -653,11 +670,7 @@ export function ConfiguredPage() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => {
-              setQuery("");
-              setHealthFilter("all");
-              setEnabledFilter("all");
-            }}
+            onClick={() => updateSearch({ q: undefined, health: "all", enabled: "all" })}
           >
             Clear filters
           </Button>
@@ -707,7 +720,7 @@ export function ConfiguredPage() {
             <Input
               id="mcp-search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => updateSearch({ q: e.target.value || undefined }, true)}
               placeholder="Search name, catalog key, endpoint, or diagnostics"
               aria-label="Search configured MCPs"
             />
@@ -723,7 +736,7 @@ export function ConfiguredPage() {
               <Select
                 id="mcp-health-filter"
                 value={healthFilter}
-                onChange={(e) => setHealthFilter(e.target.value as HealthFilter)}
+                onChange={(e) => updateSearch({ health: e.target.value as HealthFilter })}
                 aria-label="Filter by health"
               >
                 <option value="all">All</option>
@@ -743,7 +756,7 @@ export function ConfiguredPage() {
               <Select
                 id="mcp-enabled-filter"
                 value={enabledFilter}
-                onChange={(e) => setEnabledFilter(e.target.value as "all" | "enabled" | "disabled")}
+                onChange={(e) => updateSearch({ enabled: e.target.value as McpEnabledFilter })}
                 aria-label="Filter by enabled state"
               >
                 <option value="all">All</option>
@@ -758,7 +771,7 @@ export function ConfiguredPage() {
               <Select
                 id="mcp-sort"
                 value={sortKey}
-                onChange={(e) => setSortKey(e.target.value as SortKey)}
+                onChange={(e) => updateSearch({ sort: e.target.value as SortKey })}
                 aria-label="Sort MCPs"
               >
                 <option value="attention">Attention first</option>
@@ -775,11 +788,7 @@ export function ConfiguredPage() {
               variant="ghost"
               size="sm"
               className="md:mb-0.5"
-              onClick={() => {
-                setQuery("");
-                setHealthFilter("all");
-                setEnabledFilter("all");
-              }}
+              onClick={() => updateSearch({ q: undefined, health: "all", enabled: "all" })}
             >
               Clear
             </Button>

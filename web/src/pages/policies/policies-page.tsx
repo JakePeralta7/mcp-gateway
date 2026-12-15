@@ -1,3 +1,4 @@
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
@@ -42,11 +43,25 @@ export function PoliciesPage() {
   const deletePolicy = useDeletePolicy();
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [selected, setSelected] = useState<PolicyOut | null>(null);
+  // Detail-panel selection is URL state (?policy=<id>), derived from the
+  // loaded list on every render; absent/invalid/unknown id = no selection
+  // (the old null initial). Syntactically invalid values are overridden to
+  // undefined by the validator and dropped by router serialisation;
+  // well-formed unknown ids stay in the URL but derive to no selection.
+  const navigate = useNavigate();
+  const search = useSearch({ from: "/protected/policies" });
+  const selectPolicy = (id: number | undefined) => {
+    void navigate({
+      to: "/policies",
+      search: (prev) => ({ ...prev, policy: id }),
+    });
+  };
   const [editing, setEditing] = useState<PolicyOut | null>(null);
   const [deleting, setDeleting] = useState<PolicyOut | null>(null);
 
   const policyList = policies.data ?? [];
+  const selected =
+    search.policy != null ? (policyList.find((p) => p.id === search.policy) ?? null) : null;
 
   // Calculate security overview stats
   const activePolicies = policyList.length;
@@ -145,7 +160,7 @@ export function PoliciesPage() {
                           key={policy.id}
                           type="button"
                           aria-label={policy.name}
-                          onClick={() => setSelected(policy)}
+                          onClick={() => selectPolicy(policy.id)}
                           className={`focus-ring w-full px-4 py-3 text-left transition-colors hover:bg-bg-muted ${
                             selected?.id === policy.id
                               ? "bg-accent-50 border-l-2 border-accent-600"
@@ -336,7 +351,7 @@ export function PoliciesPage() {
             onOpenChange={(open) => !open && setEditing(null)}
             policy={editing}
             onSaved={() => {
-              setSelected(null);
+              selectPolicy(undefined);
             }}
           />
         ) : null}
@@ -348,7 +363,7 @@ export function PoliciesPage() {
           title={(p) => `Delete ${p.name}?`}
           description={(p) => `Policy "${p.name}" will be removed from all agents that use it.`}
           successMessage="Policy deleted"
-          onDeleted={() => setSelected(null)}
+          onDeleted={() => selectPolicy(undefined)}
         />
       </div>
     </PageLayout>

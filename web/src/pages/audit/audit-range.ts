@@ -120,6 +120,20 @@ export function toggleSqlCondition(sql: string, field: string, value: string): s
   return joinWhere({ ...parts, conditions });
 }
 
+/**
+ * Extract the `ts >= …` / `ts <= …` bounds a query currently carries (the
+ * inverse of `applyTimeBounds`). Used to label a `range=custom` deep link,
+ * where no in-session picker state exists.
+ */
+export function parseTimeBounds(sql: string): RangeBounds {
+  const bounds: RangeBounds = {};
+  const from = /\bts\s*>=\s*(\d+)/i.exec(sql);
+  const to = /\bts\s*<=\s*(\d+)/i.exec(sql);
+  if (from) bounds.from = Number(from[1]);
+  if (to) bounds.to = Number(to[1]);
+  return bounds;
+}
+
 /** Strip LIMIT and OFFSET clauses from a query (gateway adds its own). */
 export function stripLimitOffset(sql: string): string {
   return sql.replace(/\s+(LIMIT|OFFSET)\s+\d+/gi, "").trim();

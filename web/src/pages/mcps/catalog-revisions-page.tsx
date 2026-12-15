@@ -1,3 +1,4 @@
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
@@ -9,7 +10,7 @@ import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Loading } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { History, Rocket, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import {
   useAdminCatalog,
@@ -248,7 +249,6 @@ export function CatalogRevisionsPage() {
   const promote = usePromoteCatalogRevision();
   const rollback = useRollbackCatalogRevision();
 
-  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
 
@@ -257,11 +257,24 @@ export function CatalogRevisionsPage() {
   const previousId = revisions.data?.previous_promoted_revision_id ?? null;
   const expectedRevision = adminCatalog.data?.revision;
 
-  // Default selection: the currently promoted revision, else the latest.
-  useEffect(() => {
-    if (selectedId !== null || rows.length === 0) return;
-    setSelectedId(promotedId ?? rows[rows.length - 1].id);
-  }, [selectedId, rows, promotedId]);
+  // Selection is URL state (?revision=<id>), derived on every render. A
+  // valid param wins; an absent/unknown id derives the old auto-default
+  // (currently promoted revision, else the latest) with no mount writes.
+  const navigate = useNavigate();
+  const search = useSearch({ from: "/protected/admin/mcps/revisions" });
+  const selectedId =
+    (search.revision != null && rows.some((row) => row.id === search.revision)
+      ? search.revision
+      : null) ??
+    promotedId ??
+    rows[rows.length - 1]?.id ??
+    null;
+  const selectRevision = (id: number) => {
+    void navigate({
+      to: "/mcps/revisions",
+      search: (prev) => ({ ...prev, revision: id }),
+    });
+  };
 
   const detail = useCatalogRevision(selectedId);
   const detailData = detail.data;
@@ -401,7 +414,7 @@ export function CatalogRevisionsPage() {
                 columns={columns}
                 keyExtractor={(row) => row.id}
                 caption="Staged catalog revisions"
-                onRowClick={(row) => setSelectedId(row.id)}
+                onRowClick={(row) => selectRevision(row.id)}
               />
             )}
           </CardBody>

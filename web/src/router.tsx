@@ -4,11 +4,19 @@ import {
   createRouter,
   lazyRouteComponent,
   Navigate,
+  stripSearchParams,
 } from "@tanstack/react-router";
 import { ErrorState } from "@ui/ui/ErrorState";
 import { AdminLayout } from "./components/layout/admin-layout";
 import { ProtectedLayout } from "./components/layout/protected-layout";
 import { RootGate } from "./components/layout/root-gate";
+import {
+  AUDIT_DEFAULT_RANGE,
+  validateAuditSearch,
+  validateConfiguredMcpSearch,
+  validatePolicySearch,
+  validateRevisionSearch,
+} from "./lib/route-search";
 import { AgentsPage } from "./pages/agents/agents-page";
 import { CachePage } from "./pages/cache/cache-page";
 import { DashboardPage } from "./pages/dashboard/dashboard-page";
@@ -119,6 +127,11 @@ const mcpsConfiguredRoute = createRoute({
   getParentRoute: () => mcpsLayoutRoute,
   path: "/configured",
   component: ConfiguredPage,
+  validateSearch: validateConfiguredMcpSearch,
+  // Keep default views' URLs clean when navigated to without search params.
+  search: {
+    middlewares: [stripSearchParams({ health: "all", enabled: "all", sort: "attention" })],
+  },
 });
 
 const agentsRoute = createRoute({
@@ -131,12 +144,15 @@ const policiesRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: "/policies",
   component: PoliciesPage,
+  validateSearch: validatePolicySearch,
 });
 
 const auditRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: "/audit",
   component: AuditPage,
+  validateSearch: validateAuditSearch,
+  search: { middlewares: [stripSearchParams({ range: AUDIT_DEFAULT_RANGE })] },
 });
 
 const cacheRoute = createRoute({
@@ -168,6 +184,7 @@ const catalogRevisionsRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: "/mcps/revisions",
   component: CatalogRevisionsPage,
+  validateSearch: validateRevisionSearch,
 });
 
 const usersRoute = createRoute({

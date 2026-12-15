@@ -1,3 +1,13 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  useLocation,
+  useRouter,
+} from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -7,6 +17,7 @@ import type {
   CatalogRevisionDetailOut,
   CatalogRevisionOut,
 } from "../../api/types";
+import { validateRevisionSearch } from "../../lib/route-search";
 import { CatalogRevisionsPage } from "./catalog-revisions-page";
 
 const HASH = "a".repeat(64);
@@ -121,6 +132,61 @@ vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
 
+function Probe() {
+  const router = useRouter();
+  const location = useLocation();
+  return (
+    <div>
+      <span data-testid="location">
+        {location.pathname}
+        {location.searchStr}
+      </span>
+      <button type="button" onClick={() => router.history.back()}>
+        probe-back
+      </button>
+      <button type="button" onClick={() => router.history.forward()}>
+        probe-forward
+      </button>
+    </div>
+  );
+}
+
+// The page reads its selection from route search, so it must render inside a
+// real router whose route ids match the app tree (/protected/admin/...).
+function renderAt(initialPath: string) {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <>
+        <Probe />
+        <Outlet />
+      </>
+    ),
+  });
+  const protectedRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "protected",
+    component: Outlet,
+  });
+  const adminRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    id: "admin",
+    component: Outlet,
+  });
+  const revisionsRoute = createRoute({
+    getParentRoute: () => adminRoute,
+    path: "/mcps/revisions",
+    validateSearch: validateRevisionSearch,
+    component: CatalogRevisionsPage,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      protectedRoute.addChildren([adminRoute.addChildren([revisionsRoute])]),
+    ]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  return render(<RouterProvider router={router} />);
+}
+
 function setList(previous: number | null) {
   mocks.revisionsData = {
     revisions: [
@@ -161,9 +227,9 @@ afterEach(() => {
 });
 
 describe("CatalogRevisionsPage", () => {
-  it("renders revisions and disables promote for the already-promoted revision", () => {
-    render(<CatalogRevisionsPage />);
-    expect(screen.getByText("#1")).toBeInTheDocument();
+  it("renders revisions and disables promote for the already-promoted revision", async () => {
+    renderAt("/mcps/revisions");
+    expect(await screen.findByText("#1")).toBeInTheDocument();
     expect(screen.getByText("#2")).toBeInTheDocument();
     expect(screen.getByText("Current")).toBeInTheDocument();
     const promoteButton = screen.getByRole("button", { name: /Promote revision/ });
@@ -172,9 +238,9 @@ describe("CatalogRevisionsPage", () => {
   });
 
   it("promotes a staged revision with the loaded concurrency token", async () => {
-    render(<CatalogRevisionsPage />);
-    fireEvent.click(screen.getByText("#2"));
-    expect(screen.getByText("Diff vs current promoted")).toBeInTheDocument();
+    renderAt("/mcps/revisions");
+    fireEvent.click(await screen.findByText("#2"));
+    expect(await screen.findByText("Diff vs current promoted")).toBeInTheDocument();
     expect(screen.getByText(/dangerous_tool/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Promote revision/ }));
@@ -190,9 +256,9 @@ describe("CatalogRevisionsPage", () => {
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
   });
 
-  it("disables rollback when there is no previous promoted revision", () => {
-    render(<CatalogRevisionsPage />);
-    const rollback = screen.getByRole("button", { name: /Roll back/ });
+  it("disables rollback when there is no previous promoted revision", async () => {
+    renderAt("/mcps/revisions");
+    const rollback = await screen.findByRole("button", { name: /Roll back/ });
     expect(rollback).toBeDisabled();
     expect(rollback).toHaveAttribute("title", "No previous promoted revision to roll back to");
   });
@@ -201,14 +267,51 @@ describe("CatalogRevisionsPage", () => {
     mocks.promoteMutate.mockRejectedValue(
       new ApiError(409, "catalog changed concurrently (expected 7, current 8)"),
     );
-    render(<CatalogRevisionsPage />);
-    fireEvent.click(screen.getByText("#2"));
-    fireEvent.click(screen.getByRole("button", { name: /Promote revision/ }));
+    renderAt("/mcps/revisions");
+    fireEvent.click(await screen.findByText("#2"));
+    const promoteButton = screen.getByRole("button", { name: /Promote revision/ });
+    await waitFor(() => expect(promoteButton).toBeEnabled());
+    fireEvent.click(promoteButton);
     const confirmButtons = await screen.findAllByRole("button", { name: "Promote revision" });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(mocks.revisionsRefetch).toHaveBeenCalled();
+  });
+
+  it("writes no params on default mount (derived promoted default)", async () => {
+    renderAt("/mcps/revisions");
+    expect(await screen.findByText("#1")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("/mcps/revisions");
+  });
+
+  it("deep-link ?revision=2 selects the staged revision", async () => {
+    renderAt("/mcps/revisions");
+    fireEvent.click(await screen.findByText("#2"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("revision=2"));
+    expect(await screen.findByText("Diff vs current promoted")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "probe-back" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/mcps/revisions"),
+    );
+    expect(screen.getByTestId("location")).not.toHaveTextContent("revision=");
+    expect(screen.getByText("Already the promoted revision")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "probe-forward" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("revision=2"));
+  });
+
+  it("deep-link ?revision=2 selects the staged revision on load", async () => {
+    renderAt("/mcps/revisions?revision=2");
+    const promoteButton = await screen.findByRole("button", { name: /Promote revision/ });
+    expect(promoteButton).toBeEnabled();
+    expect(screen.getByTestId("location")).toHaveTextContent("revision=2");
+  });
+
+  it("unknown ?revision=999 falls back to the promoted revision", async () => {
+    renderAt("/mcps/revisions?revision=999");
+    const promoteButton = await screen.findByRole("button", { name: /Promote revision/ });
+    expect(promoteButton).toBeDisabled();
+    expect(screen.getByText("Already the promoted revision")).toBeInTheDocument();
   });
 });
 

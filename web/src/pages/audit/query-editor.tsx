@@ -26,8 +26,36 @@ import { toast } from "sonner";
 import { getAuditColumns } from "../../api/endpoints";
 import { QUERY_KEYS } from "../../api/query-keys";
 import { useIsDark } from "../../lib/theme";
-import { applyTimeBounds, stripLimitOffset, TIME_RANGES, type TimeRangeValue } from "./audit-range";
+import {
+  applyTimeBounds,
+  parseTimeBounds,
+  stripLimitOffset,
+  TIME_RANGES,
+  type TimeRangeValue,
+} from "./audit-range";
 import { isDefaultSavedQuery, useSavedQueries } from "./saved-queries";
+
+// Format a datetime-local value for display.
+function formatDateTimeLocal(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
+// Inverse of the datetime-local parse above: epoch seconds -> input value.
+function epochToLocalInput(epochSeconds: number): string {
+  const d = new Date(epochSeconds * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export function QueryEditor({
   query,
@@ -36,7 +64,8 @@ export function QueryEditor({
   isLoading,
   preset,
   onPresetChange,
-  onPresetOnlyChange,
+  onCustomRangeChange,
+  onApplySavedQuery,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
@@ -44,7 +73,11 @@ export function QueryEditor({
   isLoading: boolean;
   preset: TimeRangeValue;
   onPresetChange: (value: TimeRangeValue) => void;
-  onPresetOnlyChange: (value: TimeRangeValue) => void;
+  // Custom-range apply: writes range=custom + the bounded query to the URL
+  // and executes it (the page owns both).
+  onCustomRangeChange: (nextQuery: string) => void;
+  // Saved-query apply: writes the saved text to the URL without executing.
+  onApplySavedQuery: (query: string) => void;
 }) {
   const dark = useIsDark();
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
@@ -77,31 +110,27 @@ export function QueryEditor({
     return Math.floor(parsed / 1000);
   };
 
-  // Format datetime-local for display
-  const formatDateTimeLocal = (iso: string): string => {
-    try {
-      const d = new Date(iso);
-      return d.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-    } catch {
-      return iso;
-    }
-  };
-
   // Get current range display label
   const rangeLabel = useMemo(() => {
-    if (preset === "custom" && savedCustomFrom) {
-      const from = formatDateTimeLocal(savedCustomFrom);
-      const to = savedCustomTo ? formatDateTimeLocal(savedCustomTo) : "now";
-      return `Custom: ${from} – ${to}`;
+    if (preset === "custom") {
+      if (savedCustomFrom) {
+        const from = formatDateTimeLocal(savedCustomFrom);
+        const to = savedCustomTo ? formatDateTimeLocal(savedCustomTo) : "now";
+        return `Custom: ${from} – ${to}`;
+      }
+      // Deep-linked / restored custom range: label from the query's own
+      // ts bounds instead of in-session picker state.
+      const bounds = parseTimeBounds(query);
+      if (bounds.from != null || bounds.to != null) {
+        const from =
+          bounds.from != null ? formatDateTimeLocal(epochToLocalInput(bounds.from)) : "…";
+        const to = bounds.to != null ? formatDateTimeLocal(epochToLocalInput(bounds.to)) : "now";
+        return `Custom: ${from} – ${to}`;
+      }
     }
     const range = TIME_RANGES.find((r) => r.value === preset);
     return range?.label ?? "Last 24 hours";
-  }, [preset, savedCustomFrom, savedCustomTo]);
+  }, [preset, savedCustomFrom, savedCustomTo, query]);
 
   // Apply a preset range (runs query immediately)
   const handlePresetApply = (value: TimeRangeValue) => {
@@ -122,15 +151,13 @@ export function QueryEditor({
       from: fromSec ?? undefined,
       to: toSec ?? undefined,
     });
-    onQueryChange(nextQuery);
-    onExecute(nextQuery);
+    onCustomRangeChange(nextQuery);
 
-    // Persist custom range
+    // Persist custom range for the picker label/prefill in this session.
+    // A deep-linked custom range has no such state; the label and prefill
+    // then derive the same values from the query's ts bounds (below).
     setSavedCustomFrom(customFrom);
     setSavedCustomTo(customTo);
-
-    // Update preset to "custom" so label shows descriptive range
-    onPresetOnlyChange("custom");
     setRangePickerOpen(false);
     setCustomFrom("");
     setCustomTo("");
@@ -144,8 +171,14 @@ export function QueryEditor({
 
   // Open dialog with saved custom range prefilled
   const openRangePicker = () => {
-    setCustomFrom(savedCustomFrom);
-    setCustomTo(savedCustomTo);
+    if (savedCustomFrom || savedCustomTo) {
+      setCustomFrom(savedCustomFrom);
+      setCustomTo(savedCustomTo);
+    } else {
+      const bounds = parseTimeBounds(query);
+      setCustomFrom(bounds.from != null ? epochToLocalInput(bounds.from) : "");
+      setCustomTo(bounds.to != null ? epochToLocalInput(bounds.to) : "");
+    }
     setRangePickerOpen(true);
   };
 
@@ -170,7 +203,7 @@ export function QueryEditor({
   const handleSelectSaved = (savedQuery: string) => {
     // Strip any LIMIT/OFFSET from saved queries as a safety measure
     const sanitizedQuery = stripLimitOffset(savedQuery);
-    onQueryChange(sanitizedQuery);
+    onApplySavedQuery(sanitizedQuery);
     editorRef.current?.focus();
   };
 

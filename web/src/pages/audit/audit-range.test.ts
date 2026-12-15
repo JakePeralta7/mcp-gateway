@@ -3,6 +3,7 @@ import {
   applyTimeBounds,
   buildBaseQuery,
   normalizeQueryRows,
+  parseTimeBounds,
   rangeBounds,
   stripLimitOffset,
   toggleSqlCondition,
@@ -140,5 +141,22 @@ describe("normalizeQueryRows", () => {
     expect(row?.ts).toBe(1_700_000_000);
     expect(row?.details).toEqual({ a: 1 });
     expect(row?.summary).toBe("given");
+  });
+});
+
+describe("parseTimeBounds", () => {
+  it("extracts ts bounds written by applyTimeBounds", () => {
+    const sql = applyTimeBounds("SELECT * FROM audit_logs WHERE status = 'ok'", {
+      from: 100,
+      to: 200,
+    });
+    expect(parseTimeBounds(sql)).toEqual({ from: 100, to: 200 });
+  });
+
+  it("returns only the bounds present, and {} when there are none", () => {
+    expect(parseTimeBounds("SELECT * FROM audit_logs WHERE ts >= 5 ORDER BY ts DESC")).toEqual({
+      from: 5,
+    });
+    expect(parseTimeBounds("SELECT * FROM audit_logs ORDER BY ts DESC")).toEqual({});
   });
 });

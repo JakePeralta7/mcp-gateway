@@ -1,3 +1,4 @@
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody } from "@ui/ui/Card";
@@ -23,9 +24,13 @@ import { ResultsTable } from "./results-table";
 export function AuditPage() {
   const { workspace } = useWorkspace();
   const { isAdmin } = useWorkspaceRole(workspace?.id);
-  const [preset, setPreset] = useState<TimeRangeValue>("24h");
-
-  const [query, setQuery] = useState(() => buildBaseQuery(rangeBounds("24h", Date.now())));
+  const navigate = useNavigate();
+  // Preset + SQL text are URL state: derived from route search on every render, never copied into useState. Absent params render exactly the pre-migration defaults (24h preset, seeded query) with no mount writes.
+  const search = useSearch({ from: "/protected/audit" });
+  const preset: TimeRangeValue = search.range ?? "24h";
+  // Seeded query when no explicit q param is present. Memoised per preset so its absolute epoch bounds are captured once (parity with the old useState initializer) and do not tick while the page stays open.
+  const seededQuery = useMemo(() => buildBaseQuery(rangeBounds(preset, Date.now())), [preset]);
+  const query = search.q ?? seededQuery;
   const [sqlRows, setSqlRows] = useState<AuditEntry[]>([]);
   const [sqlError, setSqlError] = useState<string | null>(null);
   const [sqlExecuted, setSqlExecuted] = useState(false);
@@ -56,47 +61,104 @@ export function AuditPage() {
     [sqlMutation],
   );
 
-  const runSql = useCallback(
-    (q?: string | React.MouseEvent<HTMLButtonElement>) =>
-      runSqlText(typeof q === "string" ? q : query),
-    [runSqlText, query],
+  // Query strings this page wrote itself (typing, preset, field, custom,
+  // saved-apply). The auto-run effect below consumes a produced string
+  // without executing: those handlers either already executed it (preset,
+  // field, custom) or deliberately did not (typing, saved-apply), exactly as
+  // the old setQuery calls behaved. Any other query arrival — deep link,
+  // Back/Forward, navigation from elsewhere — executes on arrival so the
+  // results always match the URL.
+  const localQueriesRef = useRef<Set<string>>(new Set());
+  const markLocalQuery = useCallback((text: string) => {
+    localQueriesRef.current.add(text);
+  }, []);
+
+  const writeSearch = useCallback(
+    (next: { range?: TimeRangeValue; q?: string }, replace: boolean) => {
+      void navigate({
+        to: "/audit",
+        replace,
+        search: (prev) => ({ ...prev, ...next }),
+      });
+    },
+    [navigate],
   );
 
-  // Run the seeded query once as soon as the admin SQL editor is available, so
-  // results (and field discovery) populate. The parent layout already spins
-  // while `me` loads, so `isAdmin` is known at mount today; listing the real
-  // deps keeps this correct (and single-shot via `didInit`) if that gate moves.
-  const didInit = useRef(false);
+  const runSql = useCallback(
+    (q?: string | React.MouseEvent<HTMLButtonElement>) => {
+      const text = typeof q === "string" ? q : query;
+      if (text !== query) {
+        // Ctrl/Cmd+Enter executes the live editor text, which can lead the
+        // URL by the latest keystrokes; sync the param (replace) first.
+        markLocalQuery(text);
+        writeSearch({ q: text }, true);
+      }
+      runSqlText(text);
+    },
+    [query, runSqlText, markLocalQuery, writeSearch],
+  );
+
+  // Execute the derived query when it arrives from outside this page's own
+  // handlers: first mount (the old didInit single-shot seed run), deep links,
+  // and Back/Forward across presets/queries. lastHandledQueryRef also guards
+  // against re-running when the mutation callback identity churns.
+  const lastHandledQueryRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isAdmin || didInit.current) return;
-    didInit.current = true;
+    if (!isAdmin) return;
+    const wasLocal = localQueriesRef.current.delete(query);
+    if (query === lastHandledQueryRef.current) return;
+    lastHandledQueryRef.current = query;
+    if (wasLocal) return;
     runSqlText(query);
   }, [isAdmin, query, runSqlText]);
+
+  // Monaco text edits: replace history (no per-keystroke history flood).
+  const handleQueryTextChange = useCallback(
+    (text: string) => {
+      if (text === query) return;
+      markLocalQuery(text);
+      writeSearch({ q: text }, true);
+    },
+    [query, markLocalQuery, writeSearch],
+  );
+
+  // Applying a saved query is a discrete choice: push, but do not execute
+  // (parity with the old onQueryChange-only behaviour; Run executes it).
+  const handleApplySavedQuery = useCallback(
+    (text: string) => {
+      if (text === query) return;
+      markLocalQuery(text);
+      writeSearch({ q: text }, false);
+    },
+    [query, markLocalQuery, writeSearch],
+  );
 
   // Field discovery clicks edit the SQL directly — no separate selection state.
   const handleSelectField = useCallback(
     (field: string, value: string) => {
       const next = toggleSqlCondition(query, field, value);
-      setQuery(next);
+      markLocalQuery(next);
+      writeSearch({ q: next }, false);
       runSqlText(next);
     },
-    [query, runSqlText],
+    [query, runSqlText, markLocalQuery, writeSearch],
   );
 
   const handlePresetChange = (value: TimeRangeValue) => {
     const anchor = Date.now();
-    setPreset(value);
     // Update the ts bounds in the current query in place, preserving any
     // conditions the user added via the field palette.
     const next = applyTimeBounds(query, rangeBounds(value, anchor));
-    setQuery(next);
+    markLocalQuery(next);
+    writeSearch({ range: value, q: next }, false);
     runSqlText(next);
   };
 
-  const setPresetOnly = (value: TimeRangeValue) => {
-    setPreset(value);
+  const handleCustomRange = (next: string) => {
+    markLocalQuery(next);
+    writeSearch({ range: "custom", q: next }, false);
+    runSqlText(next);
   };
-
   const handleExport = (format: "csv" | "json", rows: AuditEntry[]) => {
     if (format === "csv") exportAsCSV(rows);
     else exportAsJSON(rows);
@@ -122,12 +184,13 @@ export function AuditPage() {
         {/* SQL editor on top */}
         <QueryEditor
           query={query}
-          onQueryChange={setQuery}
+          onQueryChange={handleQueryTextChange}
           onExecute={runSql}
           isLoading={sqlMutation.isPending}
           preset={preset}
           onPresetChange={handlePresetChange}
-          onPresetOnlyChange={setPresetOnly}
+          onCustomRangeChange={handleCustomRange}
+          onApplySavedQuery={handleApplySavedQuery}
         />
 
         {/* Results region: field discovery (derived from results) + results table */}
@@ -184,7 +247,9 @@ function UserAuditView({
   workspaceName: string | undefined;
   onExport: (format: "csv" | "json", rows: AuditEntry[]) => void;
 }) {
-  const [preset, setPreset] = useState<TimeRangeValue>("24h");
+  const navigate = useNavigate();
+  const search = useSearch({ from: "/protected/audit" });
+  const preset: TimeRangeValue = search.range ?? "24h";
   const bounds = useMemo(() => rangeBounds(preset), [preset]);
   const audit = useUserAudit(
     {
@@ -217,7 +282,13 @@ function UserAuditView({
             <select
               id="user-audit-range"
               value={preset}
-              onChange={(event) => setPreset(event.target.value as TimeRangeValue)}
+              onChange={(event) => {
+                const value = event.target.value as TimeRangeValue;
+                void navigate({
+                  to: "/audit",
+                  search: (prev) => ({ ...prev, range: value }),
+                });
+              }}
               className="rounded-md border border-border-default bg-bg-surface px-2 py-1 text-sm text-fg"
             >
               {TIME_RANGES.map((range) => (
