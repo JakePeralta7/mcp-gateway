@@ -243,8 +243,8 @@ Migration from a single-user deployment:
 
 | `checks.audit` | Meaning | Effect on readiness |
 | --- | --- | --- |
-| `ok` | Writer client exists, schema ready, no blocking drift, circuit breaker closed | Contributes to 200 |
-| `unavailable` | Writer degraded/spooling (no client, schema not ready, blocking drift, breaker open, or writer closing), or the state probe failed | 503 with `reason: "audit_unavailable"` (database/manager reasons take precedence) |
+| `ok` | Writer client exists, schema ready, no blocking drift, no uncleared ClickHouse failure stamp | Contributes to 200 |
+| `unavailable` | Writer degraded/spooling (no client, schema not ready, blocking drift, uncleared failure stamp — the breaker window expiring does not clear it, only a successful write/probe does — or writer closing), or the state probe failed | 503 with `reason: "audit_unavailable"` (database/manager reasons take precedence) |
 | `not_configured` | No audit writer is installed in this process | Does **not** fail readiness (200 when database and manager are `ok`) |
 
 The leg is a synchronous state read — no ClickHouse query per probe — so it

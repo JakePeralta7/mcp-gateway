@@ -443,11 +443,17 @@ def test_audit_readiness_degraded_states(tmp_path: Path) -> None:
     assert writer.audit_readiness() == "unavailable"
 
 
-def test_audit_readiness_breaker_open_is_unavailable(tmp_path: Path) -> None:
+def test_audit_readiness_failure_stamp_until_success(tmp_path: Path) -> None:
     writer = _ready_writer(tmp_path)
     clock = [1000.0]
     writer._clock = lambda: clock[0]  # type: ignore[method-assign]
     writer._stamp_ch_failure()
     assert writer.audit_readiness() == "unavailable"
+    # Breaker-window expiry alone must not restore ok: no successful
+    # probe has cleared the failure stamp, so a sustained outage with no
+    # write traffic stays unavailable instead of flapping ready.
     clock[0] += writer._breaker_window + 1
+    assert writer.audit_readiness() == "unavailable"
+    # A successful insert/probe clears the stamp and restores ok.
+    writer._note_ch_success()
     assert writer.audit_readiness() == "ok"

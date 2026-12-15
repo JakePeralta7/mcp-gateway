@@ -457,14 +457,19 @@ class ClickHouseAuditWriter:
         """Readiness state for the /readyz audit leg; never touches ClickHouse.
 
         ``ok`` only when a writer client exists, the schema is ready, no
-        blocking schema drift is recorded, the circuit breaker is closed,
-        and the writer is not closing. Anything else is ``unavailable``
-        (degraded/spooling). ``not_configured`` is the health layer's
-        verdict when no writer is installed at all.
+        blocking schema drift is recorded, no uncleared ClickHouse failure
+        stamp is recorded, and the writer is not closing. The stamp is
+        cleared only by a successful insert/probe (``_note_ch_success``):
+        the circuit-breaker window expiring alone must not flip the leg
+        back to ``ok`` during a sustained outage with no write traffic,
+        or a dead writer would flap ready between window expiry and the
+        next failed probe restamping it. Anything short of that is
+        ``unavailable`` (degraded/spooling). ``not_configured`` is the
+        health layer's verdict when no writer is installed at all.
         """
         if self._closed or self._client is None or not self._schema_ready:
             return "unavailable"
-        if self._drift_blocking or self._breaker_open():
+        if self._drift_blocking or self._last_ch_failure_at is not None:
             return "unavailable"
         return "ok"
 
