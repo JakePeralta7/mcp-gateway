@@ -6,6 +6,9 @@ allowBuilds:
 overrides:
   dompurify: ^3.5.0
   postcss-selector-parser: ^6.1.5
+# Bypasses a minimum release age when the installing environment enforces one.
+# This repo configures no such policy; pnpm 12 appends an entry when the
+# environment does, and the list is inert otherwise.
 minimumReleaseAgeExclude:
   - "@tanstack/query-core@5.108.2"
   - "@tanstack/react-query@5.108.2"
