@@ -1,10 +1,10 @@
 {
-  // Shared base: ui-components tooling (Wave 1). The base carries only the
-  // options every host already had (strict, noUnused*, Bundler resolution,
+  // Shared base: @jakeperalta7/ui-components tooling. The base carries only
+  // the options every host already had (strict, noUnused*, Bundler resolution,
   // react-jsx, ...); no new strict flags (D15). Location-sensitive options
   // (paths/types/include) stay host-side: TS resolves relative paths in an
   // extended config relative to the declaring file.
-  "extends": "./ui-components/tooling/tsconfig.base.json",
+  "extends": "@jakeperalta7/ui-components/tooling/tsconfig.base.json",
   "compilerOptions": {
     // Host deviations from the base, retained explicitly:
     "useDefineForClassFields": true,
@@ -13,15 +13,15 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["vite/client"],
     "paths": {
-      "@ui": ["./ui-components/src/index.ts"],
-      "@ui/*": ["./ui-components/src/*"]
+      "@ui": ["./node_modules/@jakeperalta7/ui-components/src/index.ts"],
+      "@ui/*": ["./node_modules/@jakeperalta7/ui-components/src/*"]
     }
   },
   "include": [
     "src",
     "vite.config.ts",
-    // Shared declarations for ui-components tooling/*.mjs imports
+    // Shared declarations for the package's tooling/*.mjs imports
     // (replaces the deleted host copy in web/tooling.d.ts).
-    "ui-components/tooling/tooling.d.ts"
+    "node_modules/@jakeperalta7/ui-components/tooling/tooling.d.ts"
   ]
 }

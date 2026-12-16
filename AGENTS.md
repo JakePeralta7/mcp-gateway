@@ -182,8 +182,8 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   broadcast on `mcp_gateway_policy_grants` NOTIFY (`proxy/rbac.py`
   `notify_grant_cache_invalidated` + `GrantCacheNotifier` LISTENer);
   `rbac_cache_ttl` (default 30s) is the backstop when NOTIFY is missed.
-- Admin UI state/a11y: shared `DataTable`/`ResourceCard`/`StatCard` (from the `ui-components`
-  submodule via `@ui`) accept `error`/`onRetry`; `Field` auto-wires label/id/`aria-describedby`;
+- Admin UI state/a11y: shared `DataTable`/`ResourceCard`/`StatCard` (from the
+  `@jakeperalta7/ui-components` package via `@ui`) accept `error`/`onRetry`; `Field` auto-wires label/id/`aria-describedby`;
   list and stat surfaces distinguish loading, empty, error, and populated states; tables carry
   screen-reader captions.
 
@@ -286,10 +286,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - Frontend: strict TS (+ `noUnusedLocals`/`noUnusedParameters`); Tailwind 4 CSS-first
   (`@tailwindcss/vite`; `index.css` imports the shared tokens/theme and declares `@source`);
   Radix UI + TanStack Router/Query. Shared UI primitives/layouts/tokens live in the
-  `web/ui-components` Git submodule and are imported via `@ui`; app-specific pieces stay in
-  `web/src/components`. `vite.config.ts` aliases/dedupes React and shared peers so a local
-  submodule `node_modules` cannot introduce a second React instance; `.dockerignore` excludes
-  that nested `node_modules`.
+  `@jakeperalta7/ui-components` npm package (exact pin `1.0.1`, public
+  registry, no install auth) and are imported via `@ui`; app-specific pieces stay in
+  `web/src/components`. `vite.config.ts` aliases/dedupes React and shared peers so a
+  stray second React instance cannot be loaded.
   `web/tsconfig.json` and `web/biome.json` extend the ui-components `tooling/` bases;
   because `biome.json` is strict JSON (no comments), its deviations from the base are
   recorded here: `quoteStyle: "double"` is retained (the base targets single quotes;
@@ -299,8 +299,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   The theme storage key stays the legacy `mcp-gateway:theme` (recorded exception:
   the shipped pre-paint script has no legacy-key fallback, so renaming would drop
   stored preferences; see `web/vite.config.ts`). `pnpm check:icons:canonical`
-  additionally runs the shared ui-components icon check; the local `check:icons`
-  (registry plus `<Icon>` usage validation) and `check:icons:coverage` remain unchanged.
+  additionally runs the shared ui-components icon check from the installed package; the
+  local `check:icons` (registry plus `<Icon>` usage validation) and
+  `check:icons:coverage` remain unchanged. The `web/icons` Git submodule is separate and
+  stays a submodule.
 - OIDC issuer/secret and all other app settings live in Postgres and are entered in the UI.
   Bootstrap is environment-only: `MCP_GATEWAY_DATABASE_URL` + `MCP_GATEWAY_MASTER_KEY`
   (generate with `python -m mcp_gateway.bootstrap --generate`; rotate with

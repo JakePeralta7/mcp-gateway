@@ -69,11 +69,6 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Web routes check", "web", "pnpm check:routes"),
     ("Web token check", "web", "pnpm check:tokens"),
     ("Web contrast check", "web", "pnpm check:contrast"),
-    (
-        "Shared UI component tests",
-        "web/ui-components",
-        "pnpm install --frozen-lockfile\npnpm typecheck\npnpm test",
-    ),
 ]
 
 TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"

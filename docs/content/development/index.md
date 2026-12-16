@@ -71,27 +71,39 @@ and resource-page registries are described in the [architecture overview](../arc
   imports the shared design tokens/theme and registers `@source` for both the
   app and the shared component tree) + Radix UI + TanStack Router/Query.
 - Shared UI primitives, layouts, and design tokens come from the
-  `ui-components` Git submodule at `web/ui-components` and are imported through
-  the `@ui` alias. App-specific pieces stay in `web/src/components`.
+  `@jakeperalta7/ui-components` npm package and are imported through the
+  `@ui` alias. App-specific pieces stay in `web/src/components`.
 
-### Shared UI submodule
+### Shared UI package
 
-Clone with submodules populated, or initialize them in an existing checkout:
+`web/package.json` pins `@jakeperalta7/ui-components` exactly (`1.0.1`). It is
+published publicly on the npm registry, so installs need no authentication:
+
+```bash
+cd web
+pnpm install
+```
+
+The `@ui` alias resolves to the installed package source under
+`web/node_modules/@jakeperalta7/ui-components/src`, and Tailwind scans that
+same tree. Update the pin deliberately when the shared library changes; the
+lockfile records the resolved artifact.
+
+The separate `web/icons` submodule (Icons repo) still needs populating in a
+fresh clone:
 
 ```bash
 git clone --recurse-submodules <repo-url>
-git submodule update --init --recursive
+# or, in an existing checkout:
+git submodule update --init web/icons
 ```
 
-The submodule pins a commit; update it deliberately when the shared library
-changes. Docker builds and CI checkouts must include the submodule so Tailwind
-can scan its source and Vite can resolve `@ui`.
+Docker builds and CI checkouts must include `web/icons` so the shared icon
+plugin can read the SVGs.
 
 `web/vite.config.ts` aliases `react`, `react/jsx-runtime`, and `react-dom` to the
-gateway’s copies and dedupes shared peer dependencies. Local Storybook work in
-the submodule installs its own `node_modules`; without the alias, components
-rendered from submodule source use a second React instance and hooks fail.
-`.dockerignore` excludes that nested `node_modules` from build contexts.
+gateway’s copies and dedupes shared peer dependencies, so the compiled
+ui-components source cannot load a second React instance.
 
 ## Migrations
 

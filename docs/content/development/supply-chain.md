@@ -82,9 +82,10 @@ next to the pin.
 `.github/renovate.json` is the dependency-update configuration (the
 Renovate app itself is enabled in repository settings, outside this
 repo): grouped pip updates (fastmcp + fastmcp-slim + mcp together, never
-`fastmcp>=5`; OpenTelemetry lockstep), npm for `web/` and the
-`ui-components` submodule, `pinDigests` for GitHub Actions and Docker
-images, and a custom regex manager for the six catalog digests.
+`fastmcp>=5`; OpenTelemetry lockstep), npm for `web/` (including the
+`@jakeperalta7/ui-components` package) and the `Icons` submodule,
+`pinDigests` for GitHub Actions and Docker images, and a custom regex
+manager for the six catalog digests.
 
 CI runs Google's OSV-Scanner action (SHA-pinned) against `uv.lock` and
 the web lockfiles on every push/PR (`backend.yml`, `osv` job).

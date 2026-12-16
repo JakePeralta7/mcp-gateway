@@ -1,8 +1,11 @@
 import { fileURLToPath } from "node:url";
+// Relative into node_modules on purpose: Vite's config loader externalizes bare
+// specifiers, and the package's tooling/theme-init.mjs imports src/theme-init.ts,
+// which Node cannot type-strip under node_modules. A relative import is bundled.
+import { createHostViteConfig } from "./node_modules/@jakeperalta7/ui-components/tooling/host-vite.mjs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { createHostViteConfig } from "./ui-components/tooling/host-vite.mjs";
 
 // Docs Markdown lives in the repo's docs/content/ directory (outside web/), so
 // the dev server needs permission to read one level up.
@@ -10,14 +13,14 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const webDir = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 // Shared host shell (shared-icons + theme-init plugins, peer dedupe, '@ui'
-// prefix alias, dist defaults) from ui-components tooling; gateway-specific
-// values are the factory parameters below. uiSource and nodeModulesDir use
-// the factory defaults, which resolve to ./ui-components/src and
-// ./node_modules in this submodule layout — the same paths this config
-// previously computed by hand. Plugin order normalizes to shared-icons
-// before theme-init (previously theme-init first; the two plugins emit
-// disjoint files, and the adoption build diff confirms the swap changes
-// nothing else — only the intended color-scheme meta line differs).
+// prefix alias, dist defaults) from the installed @jakeperalta7/ui-components
+// package; gateway-specific values are the factory parameters below.
+// uiSource and nodeModulesDir are passed explicitly because the package is
+// installed under web/node_modules, not the submodule layout the factory
+// defaults assume. Plugin order normalizes to shared-icons before theme-init
+// (previously theme-init first; the two plugins emit disjoint files, and the
+// adoption build diff confirms the swap changes nothing else — only the
+// intended color-scheme meta line differs).
 //
 // Recorded legacy-key exception: the theme storage key stays
 // "mcp-gateway:theme" instead of the canonical "ui-components:theme". The
@@ -31,6 +34,8 @@ const webDir = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig(
   createHostViteConfig({
     iconsDir: webDir("./icons"),
+    uiSource: webDir("./node_modules/@jakeperalta7/ui-components/src"),
+    nodeModulesDir: webDir("./node_modules"),
     publicDir: false,
     theme: { storageKey: "mcp-gateway:theme" },
     server: {

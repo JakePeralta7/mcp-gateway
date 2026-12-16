@@ -21,6 +21,8 @@ jobs:
       run:
         working-directory: web
     steps:
+      # The only submodule left is web/icons (Icons); the shared UI library
+      # installs from the public npm registry with the web dependencies.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -51,18 +53,3 @@ jobs:
       - run: pnpm check:routes
       - run: pnpm check:tokens
       - run: pnpm check:contrast
-
-      # ui-components pins pnpm 11.10.0 (web pins 12.21.0 above). This setup
-      # must come after the web steps: pnpm/action-setup puts its pnpm first
-      # on PATH, so no web `pnpm ...` step may follow it.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.10.0
-          run_install: false
-
-      - name: Run shared UI component tests
-        working-directory: web/ui-components
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm typecheck
-          pnpm test
