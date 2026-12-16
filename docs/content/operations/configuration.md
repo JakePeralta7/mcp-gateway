@@ -230,7 +230,7 @@ default to 30 seconds.)
 | `clickhouse_writer_password` | `""` (secret) | ClickHouse writer password; empty falls back to `clickhouse_password` only when the writer user is also empty |
 | `clickhouse_reader_user` | `""` | ClickHouse reader user (admin audit viewer queries); empty falls back to `clickhouse_user` |
 | `clickhouse_reader_password` | `""` (secret) | ClickHouse reader password; empty falls back to `clickhouse_password` only when the reader user is also empty |
-| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (default 100; 0 = unbounded, a deliberate opt-out); the active spool and the `.dead` quarantine file share one budget — beyond the cap the oldest rows are dropped (`.dead` first) with a loud log + `gateway_audit_spool_dropped_total` / `gateway_audit_spool_dead_dropped_total` metrics (data loss by design) |
+| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (default 100; 0 = unbounded, a deliberate opt-out); restart required (applied on next app start); the active spool and the `.dead` quarantine file share one budget — beyond the cap the oldest rows are dropped (`.dead` first) with a loud log + `gateway_audit_spool_dropped_total` / `gateway_audit_spool_dead_dropped_total` metrics (data loss by design) |
 | `audit_retention_days` | `90` | Retain ClickHouse audit rows this many days (default 90; 0 = forever, a deliberate opt-out). When > 0, a table TTL (`ts + INTERVAL n DAY`) is applied at schema ensure on startup; returning to 0 does **not** remove an existing TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually |
 | `audit_arguments_mode` | `full` | `full` stores complete tool-call argument values in audit rows (the D7 default; values may include secrets/PII, now bounded by the 90-day `audit_retention_days` default); `keys_hash` stores only argument keys plus their hash (applies to ClickHouse rows and the spool); approvals keep their arguments while pending/decided regardless |
 | `environment` | `development` | `deployment.environment` resource attribute |
@@ -261,7 +261,9 @@ wiring and shared paths/networks (`docker_socket`, `compose_project`,
 Postgres pool/timeout budget (`db_pool_*`, `db_max_overflow`,
 `db_statement_timeout_ms`), which must match the Compose deployment. Everything
 else in the registry is UI-owned, including ordinary hot-reloadable runtime
-tuning (`rbac_cache_ttl`, `db_retry_*`, `audit_spool_max_mb`).
+tuning (`rbac_cache_ttl`, `db_retry_*`). `audit_spool_max_mb` is also editable
+in Settings but is `restart_required` (applied on next app start), unlike
+those live keys.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
