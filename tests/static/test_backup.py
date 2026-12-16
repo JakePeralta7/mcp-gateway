@@ -141,6 +141,33 @@ def test_password_not_in_argv_and_secrets_absent_from_all_outputs(tmp_path, monk
         assert _MASTER_KEY_SENTINEL.encode() not in blob, path.name
 
 
+def test_pg_dump_subprocess_env_scrubs_bootstrap_secrets(tmp_path, monkeypatch):
+    captured = _install_stub_pg_dump(monkeypatch)
+    _stub_facts(monkeypatch)
+    monkeypatch.setenv("MCP_GATEWAY_DATABASE_URL", _database_url())
+    monkeypatch.setenv("MCP_GATEWAY_MASTER_KEY", _MASTER_KEY_SENTINEL)
+    monkeypatch.setenv("MCP_GATEWAY_NEW_MASTER_KEY", "NEW-MASTER-KEY-SENTINEL-DO-NOT-LEAK")
+    monkeypatch.setenv("PGSSLMODE", "disable")
+
+    result = create_backup(tmp_path / "out", pg_dump_bin="pg_dump", now=_NOW)
+
+    assert result.manifest_path.is_file()
+    assert len(captured["calls"]) == 2  # --version probe + dump run
+    for call in captured["calls"]:
+        env = call["env"]
+        assert "MCP_GATEWAY_DATABASE_URL" not in env
+        assert "MCP_GATEWAY_MASTER_KEY" not in env
+        assert "MCP_GATEWAY_NEW_MASTER_KEY" not in env
+        for key, value in env.items():
+            assert _MASTER_KEY_SENTINEL not in value
+            assert _MASTER_KEY_SENTINEL not in key
+            if key != "PGPASSWORD":
+                assert _DB_PASSWORD not in value
+        # Intentionally-set PG* env is preserved.
+        assert env.get("PGSSLMODE") == "disable"
+    assert captured["env"]["PGPASSWORD"] == _DB_PASSWORD
+
+
 def test_bootstrap_master_key_value_never_copied(tmp_path, monkeypatch):
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)

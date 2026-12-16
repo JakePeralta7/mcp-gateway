@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from mcp_gateway import __version__
 from mcp_gateway.bootstrap import DATABASE_URL_ENV, load_database_url
+from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.secrets import SecretsError
 
 _MANIFEST_FORMAT_VERSION = 1
@@ -210,8 +211,13 @@ def _read_database_facts(database_url: str, *, password: str | None = None) -> t
 def _pg_dump_major(binary: str, *, password: str | None = None) -> int:
     """Major version of the pg_dump binary, parsed from ``--version``."""
     try:
+        # Keep gateway bootstrap credentials out of the child process env.
         completed = subprocess.run(
-            [binary, "--version"], capture_output=True, text=True, check=False
+            [binary, "--version"],
+            env=scrub_gateway_env(),
+            capture_output=True,
+            text=True,
+            check=False,
         )
     except OSError as exc:
         raise BackupError(f"could not run pg_dump ({binary}): {exc}") from exc
@@ -371,7 +377,9 @@ def create_backup(
             username=url.username,
             database_name=db_name,
         )
-        env = dict(os.environ)
+        # Scrub gateway bootstrap secrets (master keys, raw DB DSN) from the
+        # child env; intentionally-set PG* variables and PGPASSWORD remain.
+        env = scrub_gateway_env()
         if db_password:
             env["PGPASSWORD"] = db_password
         try:
