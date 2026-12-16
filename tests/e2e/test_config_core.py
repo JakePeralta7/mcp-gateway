@@ -332,3 +332,81 @@ def test_serving_entrypoint_preloads_config_before_construction(fresh_db) -> Non
     finally:
         settings.tool_cache_ttl_seconds = original_ttl
         asyncio.run(_restore())
+
+
+def test_exposed_runtime_tuning_keys_listed_and_hot_applied(client: TestClient) -> None:
+    """rbac_cache_ttl and db_retry_* are editable Settings keys, not hidden wiring."""
+    bootstrap_and_login(client)
+    listed = client.get("/api/admin/config").json()
+    assert "database" in listed["sections"]
+    assert listed["section_labels"]["database"] == "Database"
+    entries = {entry["key"]: entry for entry in listed["entries"]}
+    expected = {
+        "rbac_cache_ttl": ("tools-discovery", 30),
+        "db_retry_max_attempts": ("database", 3),
+        "db_retry_base_delay_ms": ("database", 100),
+        "db_retry_max_delay_ms": ("database", 5000),
+    }
+    for key, (section, default) in expected.items():
+        entry = entries[key]
+        assert entry["ui_hidden"] is False
+        assert entry["section"] == section
+        assert entry["restart_required"] is False
+        assert entry["minimum"] == 1
+        assert entry["value"] == default
+
+    revision = listed["revision"]
+    store = ConfigStore.instance()
+    original_settings = (
+        settings.rbac_cache_ttl,
+        settings.db_retry_max_attempts,
+        settings.db_retry_base_delay_ms,
+        settings.db_retry_max_delay_ms,
+    )
+    changes = {
+        "rbac_cache_ttl": 45,
+        "db_retry_max_attempts": 5,
+        "db_retry_base_delay_ms": 250,
+        "db_retry_max_delay_ms": 9000,
+    }
+    try:
+        resp = client.put(
+            "/api/admin/config",
+            json={"changes": changes, "expected_revision": revision},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["restart_required"] == []
+        assert set(body["applied_now"]) == set(changes)
+        for key, value in changes.items():
+            assert store.get(key) == value
+            assert getattr(settings, key) == value
+
+        listed = client.get("/api/admin/config").json()
+        entries = {entry["key"]: entry for entry in listed["entries"]}
+        for key, value in changes.items():
+            assert entries[key]["value"] == value
+            assert entries[key]["configured"] is True
+            assert entries[key]["pending_restart"] is False
+
+        rejected = client.put(
+            "/api/admin/config",
+            json={"changes": {"db_retry_max_attempts": 0}, "expected_revision": listed["revision"]},
+        )
+        assert rejected.status_code == 400, rejected.text
+        assert store.get("db_retry_max_attempts") == 5
+    finally:
+        current = client.get("/api/admin/config").json()["revision"]
+        restored = client.put(
+            "/api/admin/config",
+            json={
+                "changes": {
+                    "rbac_cache_ttl": original_settings[0],
+                    "db_retry_max_attempts": original_settings[1],
+                    "db_retry_base_delay_ms": original_settings[2],
+                    "db_retry_max_delay_ms": original_settings[3],
+                },
+                "expected_revision": current,
+            },
+        )
+        assert restored.status_code == 200, restored.text

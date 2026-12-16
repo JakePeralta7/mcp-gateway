@@ -265,7 +265,10 @@ _TYPE_FALLBACK: dict[ConfigType, Any] = {
 
 # Operator/deployment wiring kept in the registry for API and backward
 # compatibility, but removed from the Settings UI. These values still load and
-# validate normally; only the editor hides them.
+# validate normally; only the editor hides them. Everything else (including
+# ordinary runtime tuning such as rbac_cache_ttl and the db_retry_* knobs) is
+# UI-owned; the deployment-only list is documented in
+# docs/content/operations/configuration.md.
 UI_HIDDEN_KEYS: frozenset[str] = frozenset(
     {
         "audit_spool_dir",
@@ -277,9 +280,6 @@ UI_HIDDEN_KEYS: frozenset[str] = frozenset(
         "db_pool_size",
         "db_pool_timeout_seconds",
         "db_statement_timeout_ms",
-        "db_retry_base_delay_ms",
-        "db_retry_max_attempts",
-        "db_retry_max_delay_ms",
         "docker_socket",
         "frontend_mode",
         "host",
@@ -288,7 +288,6 @@ UI_HIDDEN_KEYS: frozenset[str] = frozenset(
         "mcp_egress_network",
         "mcp_proxied_network",
         "port",
-        "rbac_cache_ttl",
         "setup_completed",
         "vite_dev_url",
         "web_dist_dir",
@@ -304,6 +303,7 @@ SECTION_ORDER: tuple[str, ...] = (
     "tools-discovery",
     "mcp-servers",
     "containers-resources",
+    "database",
     "security-approvals",
     "monitoring-audit",
 )
@@ -315,6 +315,7 @@ SECTION_LABELS: dict[str, str] = {
     "tools-discovery": "Tools & discovery",
     "mcp-servers": "MCP servers",
     "containers-resources": "Containers & resources",
+    "database": "Database",
     "security-approvals": "Security & approvals",
     "monitoring-audit": "Monitoring & audit",
 }
@@ -496,6 +497,7 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         default=30,
         minimum=1,
         restart_required=False,
+        label="RBAC cache TTL",
     ),
     "agent_tool_calls_per_minute": _spec(
         "agent_tool_calls_per_minute",
@@ -712,34 +714,38 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         minimum=0,
         exclusive_minimum=True,
     ),
-    # --- Database retry tuning (hidden from the Settings UI) ---------------
+    # --- Database retry tuning (Settings → Database, hot-reloaded) ---------
     "db_retry_max_attempts": _spec(
         "db_retry_max_attempts",
         "int",
-        "runtime",
+        "database",
         "Maximum retries for transient database errors.",
         default=3,
         minimum=1,
         restart_required=False,
+        label="DB retry max attempts",
     ),
     "db_retry_base_delay_ms": _spec(
         "db_retry_base_delay_ms",
         "int",
-        "runtime",
+        "database",
         "Base backoff delay for database retries in milliseconds.",
         default=100,
         minimum=1,
         restart_required=False,
+        label="DB retry base delay (ms)",
     ),
     "db_retry_max_delay_ms": _spec(
         "db_retry_max_delay_ms",
         "int",
-        "runtime",
+        "database",
         "Maximum backoff delay for database retries in milliseconds.",
         default=5000,
         minimum=1,
         restart_required=False,
+        label="DB retry max delay (ms)",
     ),
+    # --- Database pool tuning (deployment wiring, hidden) -------------------
     "db_pool_size": _spec(
         "db_pool_size",
         "int",

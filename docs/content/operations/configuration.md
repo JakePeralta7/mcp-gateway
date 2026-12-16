@@ -24,6 +24,33 @@ are ignored, even if they remain set.
 > `app_config` / `app_secrets` tables (values). `Settings` mirrors the registry
 > fields for startup; `scripts/check_architecture.py --config` fails on drift.
 
+## Configuration classes (ADR 0009 standard)
+
+This gateway follows the unified settings/setup standard: configuration is split
+into two classes, and the environment is never a live configuration source.
+
+| Class | Where it lives | What belongs there |
+| --- | --- | --- |
+| Bootstrap / deployment-only | `bootstrap.toml`, `MCP_GATEWAY_BOOTSTRAP`, compose/Docker wiring | Postgres DSN and master key in `bootstrap.toml` (plus its path via `MCP_GATEWAY_BOOTSTRAP`), `DOCKER_HOST` / `COMPOSE_PROJECT_NAME` container wiring, and the deployment-only registry keys listed [below](#deployment-only-keys-hidden-from-settings). Never editable in Settings. |
+| Runtime settings | Postgres `app_config` / `app_secrets`, edited only through the authenticated admin Settings UI/API | Every ordinary operator setting: auth/OIDC, tool exposure, MCP runtime limits, container limits, ordinary runtime tuning such as `rbac_cache_ttl` and `db_retry_*`, security/approvals, retention, and audit/observability. |
+
+- **No runtime environment configuration**: `GATEWAY_*` (and the former private
+  prefix) are inert after the one-time fresh-DB seed described above. There is no
+  env fallback, dotenv file, or secret file read at request time. The setup
+  wizard writes the same database tables as Settings.
+- **Secrets are write-only**: stored envelope-encrypted in `app_secrets`; reads
+  return only metadata, configured state, and a masked hint (never the value,
+  ciphertext, or a reversible hint). Setting, rotating, and clearing secrets are
+  explicit audited actions; secret values never appear in logs, errors, or audit
+  details.
+- **Restart-required behavior**: a key marked `restart_required` is persisted
+  and validated immediately but only takes effect on the next app start. It is
+  shown with a restart badge (`pending_restart` once saved) and the Settings save
+  flow shows an accessible post-save notice listing the saved restart-required
+  fields. Keys not marked `restart_required` are hot-reloaded across replicas
+  over Postgres `LISTEN/NOTIFY`; the UI never claims a restart-required change
+  applied live.
+
 Changes are validated and audited. Keys marked `restart_required` in the UI are
 applied on the next app start; other keys are hot-reloaded across replicas over
 Postgres `LISTEN/NOTIFY`. Secrets are write-only: the UI shows a masked hint,
@@ -115,6 +142,7 @@ memberships, and password login plus agent `api_key` auth
 | `tool_search_result_format` | `json` | `json` or `markdown` |
 | `tool_cache_ttl_seconds` | `3600` | Tool-call result cache TTL (0 disables); only tools annotated `readOnlyHint` are cached (`idempotentHint` alone does not enable caching) |
 | `tool_cache_max_entries` | `10000` | Tool-call result cache size bound |
+| `rbac_cache_ttl` | `30` | Grant cache TTL backstop in seconds (minimum 1); policy/agent changes also invalidate other replicas immediately via Postgres `NOTIFY` on channel `mcp_gateway_policy_grants`. Hot-reloaded across replicas |
 
 ## Settings → MCP servers
 
@@ -146,6 +174,19 @@ memberships, and password login plus agent `api_key` auth
 Set a resource limit to `0` to disable it (not recommended for production).
 The runtime abstraction lives in `src/mcp_gateway/mcps/runtime/`; the Docker
 and Podman backends share one `ContainerRuntime` protocol.
+
+## Settings → Database
+
+Transient-error retry tuning. These values are read from the database config
+snapshot at retry time and hot-reload without a restart (minimum `1` attempt or
+millisecond). Postgres pool and statement-timeout knobs are deployment wiring
+and stay hidden ([Deployment-only keys](#deployment-only-keys-hidden-from-settings)).
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `db_retry_max_attempts` | `3` | Maximum attempts for transient database errors |
+| `db_retry_base_delay_ms` | `100` | Base exponential-backoff delay for database retries (ms) |
+| `db_retry_max_delay_ms` | `5000` | Maximum backoff delay for database retries (ms) |
 
 ## Settings → Security & approvals
 
@@ -189,6 +230,7 @@ default to 30 seconds.)
 | `clickhouse_writer_password` | `""` (secret) | ClickHouse writer password; empty falls back to `clickhouse_password` only when the writer user is also empty |
 | `clickhouse_reader_user` | `""` | ClickHouse reader user (admin audit viewer queries); empty falls back to `clickhouse_user` |
 | `clickhouse_reader_password` | `""` (secret) | ClickHouse reader password; empty falls back to `clickhouse_password` only when the reader user is also empty |
+| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (default 100; 0 = unbounded, a deliberate opt-out); the active spool and the `.dead` quarantine file share one budget — beyond the cap the oldest rows are dropped (`.dead` first) with a loud log + `gateway_audit_spool_dropped_total` / `gateway_audit_spool_dead_dropped_total` metrics (data loss by design) |
 | `audit_retention_days` | `90` | Retain ClickHouse audit rows this many days (default 90; 0 = forever, a deliberate opt-out). When > 0, a table TTL (`ts + INTERVAL n DAY`) is applied at schema ensure on startup; returning to 0 does **not** remove an existing TTL — run `ALTER TABLE audit_logs REMOVE TTL` manually |
 | `audit_arguments_mode` | `full` | `full` stores complete tool-call argument values in audit rows (the D7 default; values may include secrets/PII, now bounded by the 90-day `audit_retention_days` default); `keys_hash` stores only argument keys plus their hash (applies to ClickHouse rows and the spool); approvals keep their arguments while pending/decided regardless |
 | `environment` | `development` | `deployment.environment` resource attribute |
@@ -208,11 +250,18 @@ not require a restart.
 
 ## Deployment-only keys (hidden from Settings)
 
-These keys remain in `config_registry.py`, load and validate normally, and are
-readable/writable through the admin config API. They are deliberately absent
-from the Settings UI because they are process/build/deployment wiring or
-low-level tuning that can diverge from Compose and usually needs a container
-recreate.
+These keys are the `UI_HIDDEN_KEYS` set in `config_registry.py`. They remain in
+the registry, load and validate normally, and are readable/writable through the
+admin config API, but are deliberately absent from the Settings UI. They cover
+pure deployment/bootstrap wiring: bind address and process mode (`host`,
+`port`, `frontend_mode`, `vite_dev_url`, `web_dist_dir`), container-runtime
+wiring and shared paths/networks (`docker_socket`, `compose_project`,
+`mcp_env_dir`, `mcp_*_network`, `ca_bundle_*`), the audit spool directory
+(`audit_spool_dir`), first-run state (`setup_completed`), and the finite
+Postgres pool/timeout budget (`db_pool_*`, `db_max_overflow`,
+`db_statement_timeout_ms`), which must match the Compose deployment. Everything
+else in the registry is UI-owned, including ordinary hot-reloadable runtime
+tuning (`rbac_cache_ttl`, `db_retry_*`, `audit_spool_max_mb`).
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -232,12 +281,7 @@ recreate.
 | `ca_bundle_path` | *temp file* | Host PEM bundle path (bare metal) |
 | `ca_bundle_volume` | *optional* | Named Docker volume (containerized) |
 | `audit_spool_dir` | `/var/lib/mcp-gateway/spool` | Fail-open audit spool (JSONL); created on startup when missing (the OS temp dir is only a fallback if creation fails) |
-| `audit_spool_max_mb` | `100` | Spool byte cap in MiB per replica (code default for new installs; 0 = unbounded, a deliberate opt-out); the active spool and the `.dead` quarantine file share one budget — beyond the cap the oldest rows are dropped (.dead first) with a loud log + `gateway_audit_spool_dropped_total` / `gateway_audit_spool_dead_dropped_total` metrics (data loss by design) |
 | `setup_completed` | `false` | First-run wizard status, maintained by the setup API |
-| `rbac_cache_ttl` | `30` | Grant cache TTL backstop in seconds (policy/agent changes also invalidate other replicas immediately via Postgres `NOTIFY` on channel `mcp_gateway_policy_grants`) |
-| `db_retry_max_attempts` | `3` | Transient DB retry count |
-| `db_retry_base_delay_ms` | `100` | Base retry backoff |
-| `db_retry_max_delay_ms` | `5000` | Maximum retry backoff |
 | `db_pool_size` | `5` | Steady-state connections in the main Postgres pool (LISTEN connections use dedicated NullPool engines and never drain this pool; see the connection budget in [Database](database.md)) |
 | `db_max_overflow` | `5` | Extra connections the main Postgres pool may open beyond `db_pool_size` (code default for new installs; persisted installs keep their row until an operator adopts 5) |
 | `db_pool_recycle_seconds` | `3600` | Seconds before a pooled connection is recycled (`-1` = never, the persisted value on older installs until an operator adopts a finite value); bounds connection age across a Postgres failover |

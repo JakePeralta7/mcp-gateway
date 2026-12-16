@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useParams } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
+import { Alert } from "@ui/ui/Alert";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardHeader } from "@ui/ui/Card";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
@@ -66,6 +67,7 @@ export function SettingsPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [restartNotice, setRestartNotice] = useState<string[]>([]);
   const [rotating, setRotating] = useState<ConfigEntryOut | null>(null);
   const [clearing, setClearing] = useState<ConfigEntryOut | null>(null);
 
@@ -123,6 +125,7 @@ export function SettingsPage() {
     setFieldErrors((prev) => ({ ...prev, [key]: "" }));
     setSaveError(null);
     setConflictNotice(null);
+    setRestartNotice([]);
   };
 
   const discard = () => {
@@ -131,6 +134,7 @@ export function SettingsPage() {
     setFieldErrors({});
     setSaveError(null);
     setConflictNotice(null);
+    setRestartNotice([]);
   };
 
   const reseedAfterConflict = async () => {
@@ -140,6 +144,7 @@ export function SettingsPage() {
       seedFrom(fresh.data);
     }
     setConflictNotice("Server values loaded; unsaved changes discarded.");
+    setRestartNotice([]);
   };
 
   // A secret write can conflict on its own revision even when the text fields
@@ -175,6 +180,7 @@ export function SettingsPage() {
       setRevision(result.revision);
       setDirty(new Set());
       await config.refetch();
+      setRestartNotice(result.restart_required ?? []);
       toast.success("Settings saved");
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
@@ -267,6 +273,19 @@ export function SettingsPage() {
                       />
                     ))}
                   </div>
+                ) : null}
+
+                {restartNotice.length > 0 ? (
+                  <Alert variant="warning" role="status">
+                    Restart mcp-gateway to apply:{" "}
+                    {restartNotice
+                      .map(
+                        (key) =>
+                          config.data?.entries.find((entry) => entry.key === key)?.label ?? key,
+                      )
+                      .join(", ")}
+                    .
+                  </Alert>
                 ) : null}
 
                 {saveError ? (
