@@ -3,7 +3,7 @@
 The database is the runtime source of truth for configuration. This registry
 describes each key's type, validation, section (for the Settings UI), UI
 metadata, and whether changing it requires a restart. Defaults are literal here
-so the registry is importable without a bootstrap file or a database; once a
+so the registry is importable without bootstrap env or a database; once a
 row exists, the database value wins. There is no environment fallback for any
 application setting.
 

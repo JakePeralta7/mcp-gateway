@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Bootstrap is now environment-only: `MCP_GATEWAY_DATABASE_URL` (required PostgreSQL DSN including the DB password) and `MCP_GATEWAY_MASTER_KEY` (required base64 32-byte master key) replace `bootstrap.toml` and `MCP_GATEWAY_BOOTSTRAP`; no bootstrap file is read or mounted. Missing/invalid values fail fast with names-only errors and secret/DSN values are redacted from repr, validation errors, logs, and child environments. `python -m mcp_gateway.bootstrap --generate` prints a `MCP_GATEWAY_MASTER_KEY=...` env assignment and `--rewrap` reads old/new keys from `MCP_GATEWAY_MASTER_KEY`/`MCP_GATEWAY_NEW_MASTER_KEY` (never argv). Existing deployments translate old file values into the two env vars (same key bytes keep stored secrets readable) and remove the file; compose assembles the DSN from Postgres env vars and requires `MCP_GATEWAY_MASTER_KEY` from host env via fail-fast interpolation (`.env.example` replaces `bootstrap.toml.example`). Legacy one-time fresh-DB `GATEWAY_*` seed behavior is unchanged.
+
 ### Added
 
 - Settings UI exposes safe hot-reloadable runtime tuning: `rbac_cache_ttl` under Tools & discovery and `db_retry_max_attempts`/`db_retry_base_delay_ms`/`db_retry_max_delay_ms` in a new Database section, with preserved bounds and accurate `restart_required=false` metadata; deployment-only wiring stays hidden and documented.

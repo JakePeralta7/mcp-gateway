@@ -9,21 +9,27 @@ order: 1
 ## Prerequisites
 
 - Docker and Docker Compose
-- A `bootstrap.toml` file next to `compose.yaml`. Create it **before** the
-  first `docker compose` command below — the app mounts the file and fails
-  fast without it:
+- Bootstrap environment variables. For Compose, copy `.env.example` to `.env`
+  and set `MCP_GATEWAY_MASTER_KEY` **before** the first `docker compose`
+  command below — Compose fails fast if it is unset:
 
 ```bash
-cp bootstrap.toml.example bootstrap.toml
-uv run python -m mcp_gateway.bootstrap --generate  # paste into master_key
+cp .env.example .env
+uv run python -m mcp_gateway.bootstrap --generate
+# paste the generated key into MCP_GATEWAY_MASTER_KEY in .env
 ```
 
-`bootstrap.toml` contains only the Postgres DSN and the master encryption key.
-Everything else — including ClickHouse, OIDC, auth mode and secrets — is
-configured in the admin UI: the first-run wizard creates the admin account
-(signing you in) and then walks through the core settings. Creating that
-first admin requires the single-use setup token printed in the server logs
-at startup (see step 2 below).
+`compose.yaml` assembles the app's `MCP_GATEWAY_DATABASE_URL` from the
+Postgres service variables (`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`,
+generic local-dev defaults). Bare-metal runs set both
+`MCP_GATEWAY_DATABASE_URL` (Postgres DSN including the DB password) and
+`MCP_GATEWAY_MASTER_KEY` directly; there is no `bootstrap.toml` file. The
+master key encrypts secrets stored in Postgres; everything else — including
+ClickHouse, OIDC, auth mode and secrets — is configured in the admin UI: the
+first-run wizard creates the admin account (signing you in) and then walks
+through the core settings. Creating that first admin requires the
+single-use setup token printed in the server logs at startup (see step 2
+below).
 
 For local development you can choose `api_key` mode in
 **Settings → Authentication** instead of configuring OIDC.

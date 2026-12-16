@@ -1,9 +1,10 @@
 """Static application defaults.
 
 Runtime configuration is stored in Postgres (``app_config`` / ``app_secrets``)
-and loaded into this object by :mod:`mcp_gateway.config_store`. Environment
-variables are deliberately not read: the only out-of-band input is the
-``bootstrap.toml`` file handled by :mod:`mcp_gateway.bootstrap`.
+and loaded into this object by :mod:`mcp_gateway.config_store`. Ordinary
+settings are never read from environment variables: the only out-of-band
+inputs are the two bootstrap variables handled by :mod:`mcp_gateway.bootstrap`
+(``MCP_GATEWAY_DATABASE_URL`` and ``MCP_GATEWAY_MASTER_KEY``).
 """
 
 from __future__ import annotations
@@ -179,7 +180,13 @@ class Settings(BaseSettings):
     # Environment, dotenv and secret-file sources are disabled below: the
     # database is the only runtime config source. Values are seeded from these
     # defaults, then overwritten from Postgres on every app start.
-    model_config = SettingsConfigDict(env_file=None, extra="forbid")
+    model_config = SettingsConfigDict(
+        env_file=None,
+        extra="forbid",
+        # Never echo submitted values (database URL password, secret fields)
+        # in ValidationError messages.
+        hide_input_in_errors=True,
+    )
 
     @classmethod
     def settings_customise_sources(
@@ -198,7 +205,11 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "info"
 
-    database_url: str = "postgresql+asyncpg://gateway:gateway@db:5432/gateway"
+    # Populated from MCP_GATEWAY_DATABASE_URL at import; the empty default
+    # exists only for isolated Settings construction in tests and has no
+    # implicit connection fallback. repr=False keeps the DSN/password out of
+    # repr()/logs.
+    database_url: str = Field(default="", repr=False)
 
     # --- ClickHouse (audit log store) ------------------------------------
     clickhouse_url: str = "http://clickhouse:8123"
@@ -208,16 +219,16 @@ class Settings(BaseSettings):
     # behaviour; set both for a least-privilege production user
     # (see operations/database.md). The password is a write-only secret.
     clickhouse_user: str = ""
-    clickhouse_password: str = ""
+    clickhouse_password: str = Field(default="", repr=False)
     # Per-role ClickHouse credentials (T28a). Each specific pair wins for
     # its role; an unset pair falls back to the legacy pair above (see
     # ``resolve_clickhouse_credentials``). Passwords are write-only secrets.
     clickhouse_bootstrap_user: str = ""
-    clickhouse_bootstrap_password: str = ""
+    clickhouse_bootstrap_password: str = Field(default="", repr=False)
     clickhouse_writer_user: str = ""
-    clickhouse_writer_password: str = ""
+    clickhouse_writer_password: str = Field(default="", repr=False)
     clickhouse_reader_user: str = ""
-    clickhouse_reader_password: str = ""
+    clickhouse_reader_password: str = Field(default="", repr=False)
     # Directory for the fail-open audit spool (JSONL file written when
     # ClickHouse is unreachable; replayed by the background relay task).
     # Defaults to the Docker Compose mount path; falls back to platform temp dir.
@@ -266,14 +277,14 @@ class Settings(BaseSettings):
     # survive restarts without any configuration.  Set explicitly to share or
     # rotate the key out of band; unsetting it again invalidates outstanding
     # links (they are rejected, never accepted unsigned).
-    approval_secret: str = ""
+    approval_secret: str = Field(default="", repr=False)
 
     # HMAC key for session-bound double-submit CSRF tokens (D6). Like
     # approval_secret, an empty value is generated once by ConfigStore
     # seeding and persisted encrypted in app_secrets, so every replica
     # shares it. Rotating it (effective on restart) invalidates
     # outstanding CSRF tokens; never log this value.
-    csrf_secret: str = ""
+    csrf_secret: str = Field(default="", repr=False)
 
     # Comma-separated CIDRs of reverse proxies whose X-Forwarded-For header is
     # trusted when resolving the real client IP (rate limiter, audit, session
@@ -284,7 +295,7 @@ class Settings(BaseSettings):
     # Optional HMAC key for outbound HITL webhook payloads
     # (X-Gateway-Signature: sha256=<hex digest of the raw JSON body)).
     # Empty (default) = webhooks are sent unsigned.
-    webhook_secret: str = ""
+    webhook_secret: str = Field(default="", repr=False)
 
     # Agent auth mode: "api_key" (default) or "oauth2" (MCP OAuth via an OIDC issuer)
     agent_auth_mode: str = "api_key"  # api_key | oauth2
@@ -308,7 +319,7 @@ class Settings(BaseSettings):
     # DCR spam (all MCP clients receive this client_id instead of creating new
     # provider clients per connection).
     oidc_client_id: str = ""  # e.g. "mcp-gateway" — pre-registered provider client
-    oidc_client_secret: str = ""  # only needed for confidential clients
+    oidc_client_secret: str = Field(default="", repr=False)  # only needed for confidential clients
     oidc_redirect_uri: str = ""  # e.g. http://localhost:8000/api/auth/oidc/callback
     # Separate loopback callback for MCP clients using the AS facade. Admin UI
     # login keeps oidc_redirect_uri; OpenCode configures this URI and port.
@@ -582,13 +593,11 @@ class Settings(BaseSettings):
         return self
 
 
-# The bootstrap file supplies only the deployment wiring needed to reach the
-# database and decrypt its secrets. Everything else is seeded from the defaults
-# above and then replaced by the database-backed config store.
+# The bootstrap environment supplies only the deployment wiring needed to reach
+# the database and decrypt its secrets. Everything else is seeded from the
+# defaults above and then replaced by the database-backed config store.
 bootstrap = load_bootstrap()
-settings = Settings()
-if bootstrap.database_url:
-    settings.database_url = bootstrap.database_url
+settings = Settings(database_url=bootstrap.database_url)
 
 
 def get_public_base_url() -> str:

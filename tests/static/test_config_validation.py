@@ -7,10 +7,11 @@ from pydantic import ValidationError
 
 from mcp_gateway.config import Settings, validate_config_snapshot
 from mcp_gateway.secrets import (
+    MASTER_KEY_ENV,
     SecretsError,
+    decode_master_key,
     encode_master_key,
     generate_master_key,
-    load_master_key,
 )
 
 
@@ -288,27 +289,18 @@ def test_settings_enforce_secure_cookie_behind_https() -> None:
     assert http.session_cookie_secure is False
 
 
-def test_placeholder_master_key_is_rejected(tmp_path) -> None:
-    path = tmp_path / "bootstrap.toml"
-    path.write_text(
-        '[bootstrap]\nmaster_key = "REPLACE_WITH_GENERATED_BASE64_KEY"\n',
-        encoding="utf-8",
-    )
+def test_placeholder_master_key_is_rejected() -> None:
     with pytest.raises(SecretsError, match="placeholder"):
-        load_master_key(path)
+        decode_master_key("REPLACE_WITH_GENERATED_BASE64_KEY")
 
 
-def test_passphrase_master_key_is_rejected(tmp_path) -> None:
-    path = tmp_path / "bootstrap.toml"
-    path.write_text('[bootstrap]\nmaster_key = "human-passphrase"\n', encoding="utf-8")
-    with pytest.raises(SecretsError, match="base64"):
-        load_master_key(path)
+def test_passphrase_master_key_is_rejected() -> None:
+    with pytest.raises(SecretsError, match="base64") as excinfo:
+        decode_master_key("human-passphrase")
+    message = str(excinfo.value)
+    assert MASTER_KEY_ENV in message
+    assert "human-passphrase" not in message
 
 
-def test_generated_master_key_is_accepted(tmp_path) -> None:
-    path = tmp_path / "bootstrap.toml"
-    path.write_text(
-        f'[bootstrap]\nmaster_key = "{encode_master_key(generate_master_key())}"\n',
-        encoding="utf-8",
-    )
-    assert len(load_master_key(path)) == 32
+def test_generated_master_key_is_accepted() -> None:
+    assert len(decode_master_key(encode_master_key(generate_master_key()))) == 32

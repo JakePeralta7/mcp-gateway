@@ -7,44 +7,78 @@ order: 2
 # Bootstrap and first-run setup
 
 All runtime configuration lives in Postgres and is edited in the admin UI. The
-only bootstrap file is a local TOML that tells the gateway how to reach Postgres
-and which master key encrypts secrets; it is not an application-config source.
+only out-of-band bootstrap inputs are two environment variables; there is no
+bootstrap file:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `MCP_GATEWAY_DATABASE_URL` | yes | PostgreSQL DSN including the database password (`postgresql+asyncpg://<user>:<password>@<host>:<port>/<database>`) |
+| `MCP_GATEWAY_MASTER_KEY` | yes | Base64-encoded 32-byte master key encrypting stored secrets |
+
+The gateway validates both at startup and fails fast with names-only errors
+(missing/invalid variable names, never the DSN, password, or key value). The
+DSN must use a PostgreSQL scheme and include a host, database name, and
+password. Master keys must be valid base64 that decodes to exactly 32 bytes;
+placeholder values are rejected. There is no default master key and no default
+database password.
 
 ## Generate the master key
 
 ```bash
-python -m mcp_gateway.bootstrap --generate
+uv run python -m mcp_gateway.bootstrap --generate
 ```
 
-Store the output safely. A lost key makes existing secrets unreadable. If you
-need to replace the key, re-encrypt secrets first:
+The command prints a ready-to-export assignment:
 
 ```bash
-python -m mcp_gateway.bootstrap --rewrap old-bootstrap.toml new-bootstrap.toml
+MCP_GATEWAY_MASTER_KEY=<generated base64 32-byte key>
 ```
 
-Both files are passed explicitly; no `bootstrap.toml` needs to exist in the
-current directory. Use `python -m mcp_gateway.bootstrap --help` for all options.
+Store the output safely (for example in a secrets manager or a host `.env`
+file excluded from version control). A lost key makes existing secrets
+unreadable.
 
-## Create `bootstrap.toml`
+## Rotate the master key
 
-```toml
-[bootstrap]
-database_url = "postgresql+asyncpg://gateway:<password>@<postgres-host>:5432/gateway"
-master_key = "<base64 32-byte key>"
+Key rotation reads both keys from environment variables — never from command
+line arguments, which would leak into process lists:
+
+```bash
+# Current key stays in MCP_GATEWAY_MASTER_KEY; export the new key separately.
+export MCP_GATEWAY_NEW_MASTER_KEY="$(uv run python -m mcp_gateway.bootstrap --generate | cut -d= -f2-)"
+uv run python -m mcp_gateway.bootstrap --rewrap
 ```
 
-The `[bootstrap]` section is required. The filename is arbitrary;
-`MCP_GATEWAY_BOOTSTRAP` points the process at it. Application values are no
-longer read from `GATEWAY_*` at runtime: on upgrade, non-secret values are
-imported into `app_config` and secrets into `app_secrets` (encrypted with the
-master key) once, then the database wins. `DOCKER_HOST` and
-`COMPOSE_PROJECT_NAME` are Docker/compose deployment wiring and
-`GATEWAY_TEST_*` are test-only; none configures application settings.
+`--rewrap` re-wraps every stored secret (including encrypted MCP env values)
+under `MCP_GATEWAY_NEW_MASTER_KEY` using the DSN in
+`MCP_GATEWAY_DATABASE_URL`. Afterwards move the new key into
+`MCP_GATEWAY_MASTER_KEY`/your secret store, restart the gateway, and unset
+`MCP_GATEWAY_NEW_MASTER_KEY`. The keys must differ; errors report variable
+names only.
 
-The application fails fast on a missing or malformed bootstrap file. Master
-keys must be valid base64 that decodes to exactly 32 bytes; placeholder values
-are rejected.
+## Migrating from `bootstrap.toml`
+
+Existing deployments that still use a `bootstrap.toml` file translate its two
+values directly into the environment variables, then remove the file:
+
+- `[bootstrap].database_url` → `MCP_GATEWAY_DATABASE_URL`
+- `[bootstrap].master_key` → `MCP_GATEWAY_MASTER_KEY`
+
+The master key bytes are unchanged, so existing encrypted secrets and the
+database schema/data remain compatible and need no re-encryption. The gateway
+no longer reads `bootstrap.toml` or `MCP_GATEWAY_BOOTSTRAP`; remove the file
+and any compose volume mount for it. Also remove legacy `GATEWAY_*` runtime
+values when convenient: they were only ever imported once on a fresh database
+(seeded into `app_config` / `app_secrets`) and are ignored afterwards.
+`DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain Docker/compose deployment
+wiring and `GATEWAY_TEST_*` are test-only; none configures application
+settings.
+
+For Docker Compose, copy `.env.example` to `.env` (or export host variables)
+and set `MCP_GATEWAY_MASTER_KEY` plus `POSTGRES_USER`/`POSTGRES_PASSWORD`/
+`POSTGRES_DB` as needed. `compose.yaml` assembles the app's
+`MCP_GATEWAY_DATABASE_URL` from the Postgres service variables and fails fast
+if `MCP_GATEWAY_MASTER_KEY` is unset.
 
 ## First run
 

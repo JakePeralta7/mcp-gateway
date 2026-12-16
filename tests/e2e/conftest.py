@@ -29,18 +29,13 @@ def _clickhouse_target() -> tuple[str, int, str]:
     return parsed.hostname or "127.0.0.1", parsed.port or 8123, database
 
 
-# The suite uses the real bootstrap contract: a TOML file with the test DSN and
-# a fixed master key. No GATEWAY_* application env vars exist any more.
-_BOOTSTRAP_PATH = Path(tempfile.gettempdir()) / f"mcp-gateway-test-bootstrap-{os.getpid()}.toml"
-_BOOTSTRAP_PATH.write_text(
-    "[bootstrap]\n"
-    f'database_url = "{_TEST_DB_URL}"\n'
-    'master_key = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="\n',
-    encoding="utf-8",
-)
-os.environ["MCP_GATEWAY_BOOTSTRAP"] = _BOOTSTRAP_PATH.as_posix()
+# The suite uses the real bootstrap contract: the test DSN and a fixed master
+# key in the two bootstrap environment variables. No GATEWAY_* application env
+# vars exist any more.
+os.environ["MCP_GATEWAY_DATABASE_URL"] = _TEST_DB_URL
+os.environ["MCP_GATEWAY_MASTER_KEY"] = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="
 
-# ruff: noqa: E402  (app imports must come after the bootstrap file is written)
+# ruff: noqa: E402  (app imports must come after bootstrap env is installed)
 
 import pytest
 from fastapi.testclient import TestClient

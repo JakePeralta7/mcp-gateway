@@ -41,9 +41,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - Test ClickHouse: `GATEWAY_TEST_CLICKHOUSE_URL`, default `http://127.0.0.1:8123`, database
   `gateway_test` (conftest truncates `audit_logs` per test). Start it with
   `docker compose up -d clickhouse`.
-- `conftest.py` writes a temporary `bootstrap.toml` (test DSN + fixed master key) and points
-  `MCP_GATEWAY_BOOTSTRAP` at it. No `GATEWAY_*` application env vars exist. It seeds DB config
-  overrides (`frontend_mode=dist`, `agent_auth_mode=api_key`, 1s heartbeat, test audit store),
+- `conftest.py` sets `MCP_GATEWAY_DATABASE_URL` (test DSN) and `MCP_GATEWAY_MASTER_KEY`
+  (fixed test key) in the environment. No `GATEWAY_*` application env vars exist. It seeds DB
+  config overrides (`frontend_mode=dist`, `agent_auth_mode=api_key`, 1s heartbeat, test audit
+  store),
   drops/recreates Postgres enum types **derived from ORM metadata** (models use
   `create_type=False`), `create_all`s and stamps the current Alembic head. New enums need no
   fixture edit.
@@ -125,15 +126,18 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   individual memberships (`NULL` source) take precedence. Use those helpers when changing group
   membership or workspace shares.
 - Container limits on by default (`mcp_memory_limit_mb`, `mcp_cpus_limit`, `mcp_pids_limit`).
-- `GATEWAY_*`/`MCP_GATEWAY_INTERNAL_*`/`UV_*`, `VIRTUAL_ENV`/`PYTHONHOME`/`PYTHONPATH`, and `.venv`
-  PATH entries are scrubbed when spawning the docker CLI (`mcps/env_scrub.py`) so secrets/venv never
-  reach MCP containers.
+- `GATEWAY_*`/`MCP_GATEWAY_INTERNAL_*`/`UV_*`, `MCP_GATEWAY_DATABASE_URL`/`MCP_GATEWAY_MASTER_KEY`/
+  `MCP_GATEWAY_NEW_MASTER_KEY`, `VIRTUAL_ENV`/`PYTHONHOME`/`PYTHONPATH`, and `.venv` PATH entries
+  are scrubbed when spawning the docker CLI (`mcps/env_scrub.py`) so secrets/venv never reach MCP
+  containers.
 - **Config source of truth is Postgres** (`app_config` + `app_secrets`), edited in **Settings** or
-  the first-run wizard. `bootstrap.toml` supplies only the Postgres DSN and master key;
-  `MCP_GATEWAY_BOOTSTRAP` only locates that file. No environment source (including a private prefix),
-  dotenv file, or secret file configures the app (test-only `GATEWAY_TEST_*`, Docker's own
-  `DOCKER_HOST`, and `COMPOSE_PROJECT_NAME` are the exceptions). Windows local Docker: set
-  `docker_socket=npipe:////./pipe/docker_engine` in Settings.
+  the first-run wizard. The only bootstrap inputs are env vars: `MCP_GATEWAY_DATABASE_URL`
+  (PostgreSQL DSN including password) and `MCP_GATEWAY_MASTER_KEY` (base64 32-byte key); no
+  `bootstrap.toml`/`MCP_GATEWAY_BOOTSTRAP` is read. Missing/invalid values fail fast with
+  names-only errors and secrets never appear in repr/errors/logs. No other environment source
+  (including a private prefix), dotenv file, or secret file configures the app (test-only
+  `GATEWAY_TEST_*`, Docker's own `DOCKER_HOST`, and `COMPOSE_PROJECT_NAME` are the exceptions).
+  Windows local Docker: set `docker_socket=npipe:////./pipe/docker_engine` in Settings.
 - `config_registry.py` owns types/seed defaults/single-field validation, UI labels and ordering,
   wizard groups/visibility, section labels, and restart flags; `validate_config_snapshot()` only
   applies those rules plus cross-field OAuth invariants. `STATIC_DEFAULTS` mirrors the `Settings`
@@ -298,5 +302,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   additionally runs the shared ui-components icon check; the local `check:icons`
   (registry plus `<Icon>` usage validation) and `check:icons:coverage` remain unchanged.
 - OIDC issuer/secret and all other app settings live in Postgres and are entered in the UI.
-  `bootstrap.toml` (DSN + master key) is git-ignored; never commit it or real values. Shipped
-  `compose.yaml` has no `.env` interpolation for app config and offers no env-based fallback.
+  Bootstrap is environment-only: `MCP_GATEWAY_DATABASE_URL` + `MCP_GATEWAY_MASTER_KEY`
+  (generate with `python -m mcp_gateway.bootstrap --generate`; rotate with
+  `MCP_GATEWAY_MASTER_KEY`/`MCP_GATEWAY_NEW_MASTER_KEY` + `--rewrap`, never argv keys).
+  `.env` is git-ignored; `.env.example` holds generic placeholders only. `compose.yaml`
+  assembles the DSN from Postgres env vars and fail-fasts on unset `MCP_GATEWAY_MASTER_KEY`;
+  otherwise it offers no env-based runtime configuration fallback.

@@ -125,6 +125,8 @@ services:
     hostname: mcp-gateway-2
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
+      MCP_GATEWAY_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gateway}:${POSTGRES_PASSWORD:-gateway}@db:5432/${POSTGRES_DB:-gateway}
+      MCP_GATEWAY_MASTER_KEY: "${MCP_GATEWAY_MASTER_KEY:?Set MCP_GATEWAY_MASTER_KEY (see .env.example)}"
       MCP_GATEWAY_REPLICA_ID: replica-2
     # Same hardening as the shipped `app` service (Task 13): read-only
     # rootfs, /tmp tmpfs, no capabilities, no privilege escalation. The
@@ -148,7 +150,6 @@ services:
       - default
       - mcp-gateway-net
     volumes:
-      - ./bootstrap.toml:/app/bootstrap.toml:ro
       - ca_bundle:/etc/mcp-gateway
       - audit_spool:/var/lib/mcp-gateway/spool
       - /var/lib/mcp-gateway/env:/var/lib/mcp-gateway/env

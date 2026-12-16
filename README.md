@@ -56,15 +56,18 @@ Admins manage workspaces, MCPs, roles, agents, and audit logs through a web UI
 ## Quick start
 
 ```bash
-cp bootstrap.toml.example bootstrap.toml
-uv run python -m mcp_gateway.bootstrap --generate   # paste into master_key
+cp .env.example .env
+uv run python -m mcp_gateway.bootstrap --generate   # paste into MCP_GATEWAY_MASTER_KEY in .env
 docker compose up -d --build        # gateway + Postgres + ClickHouse
 docker compose logs -f app
 ```
 
-`bootstrap.toml` contains only the Postgres DSN and the master key used to
-encrypt secrets. `MCP_GATEWAY_BOOTSTRAP` can point at a different path. Every
-other setting is configured in the UI.
+The gateway has exactly two bootstrap environment variables:
+`MCP_GATEWAY_DATABASE_URL` (PostgreSQL DSN including the database password;
+compose assembles it from `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`)
+and `MCP_GATEWAY_MASTER_KEY` (base64 32-byte key encrypting secrets; compose
+requires it from host env via fail-fast interpolation). There is no
+`bootstrap.toml` file. Every other setting is configured in the UI.
 
 The admin UI is served at <http://localhost:8001> (compose maps host `8001` to
 the container's `8000`); the first-run wizard creates the admin account, saves
@@ -113,11 +116,21 @@ the variables are ignored. The only out-of-band inputs are:
 
 | Input | Purpose |
 | --- | --- |
-| `bootstrap.toml` → `database_url` | Postgres DSN |
-| `bootstrap.toml` → `master_key` | Master key for envelope-encrypted secrets |
-| `MCP_GATEWAY_BOOTSTRAP` | Location of `bootstrap.toml` (defaults to `./bootstrap.toml`) |
+| `MCP_GATEWAY_DATABASE_URL` | Required PostgreSQL DSN including the DB password |
+| `MCP_GATEWAY_MASTER_KEY` | Required base64 32-byte master key for envelope-encrypted secrets |
 | `DOCKER_HOST` | Docker daemon for the container runtime (deployment wiring) |
 | `COMPOSE_PROJECT_NAME` | Docker Compose project label for spawned MCP containers |
+
+Missing or invalid bootstrap variables fail fast with names-only errors (never
+the DSN, password, or key). Generate a key with
+`uv run python -m mcp_gateway.bootstrap --generate`; rotate it by setting the
+new key in `MCP_GATEWAY_NEW_MASTER_KEY` alongside
+`MCP_GATEWAY_MASTER_KEY` and running
+`uv run python -m mcp_gateway.bootstrap --rewrap` (keys are never accepted
+as command-line arguments). Migrating from an old `bootstrap.toml`: move its
+`database_url` and `master_key` values into the two variables above and
+remove the file; the same master-key bytes keep existing encrypted secrets
+readable.
 
 Typed keys, sections, defaults, validation, and `restart_required` flags live in
 `src/mcp_gateway/config_registry.py`. Values are validated before commit,
@@ -161,8 +174,9 @@ every model change so deployments auto-migrate on boot:
 uv run alembic revision --autogenerate -m "describe change"
 ```
 
-`uv run alembic upgrade head` still works manually; point the bootstrap file's
-`database_url` at the target database.
+`uv run alembic upgrade head` still works manually; export
+`MCP_GATEWAY_DATABASE_URL` (and a valid `MCP_GATEWAY_MASTER_KEY`) pointing at
+the target database first.
 
 ## Tests
 
@@ -175,8 +189,8 @@ Tests use a dedicated Postgres database
 and a dedicated ClickHouse database (`GATEWAY_TEST_CLICKHOUSE_URL`, default
 `http://127.0.0.1:8123`, database `gateway_test`), and run the **real Docker
 container runtime**, so they need a running Docker daemon plus Postgres and
-ClickHouse up (`docker compose up -d db clickhouse`). The suite writes a
-temporary `bootstrap.toml` and seeds DB config directly, so local env vars
-cannot change test behavior. The schema is dropped and recreated per test
+ClickHouse up (`docker compose up -d db clickhouse`). The suite sets the
+bootstrap env variables (test DSN + fixed key) and seeds DB config directly,
+so other local env vars cannot change test behavior. The schema is dropped and recreated per test
 (`tests/e2e/conftest.py`, which also re-creates the Postgres enum types and
 truncates the ClickHouse audit table). Lint with `uv run ruff check .`.

@@ -1,23 +1,26 @@
-"""Deployment bootstrap contract.
+"""Deployment bootstrap contract (environment-only).
 
-The only out-of-band input the gateway needs is a small ``bootstrap.toml``:
-the Postgres DSN and the master encryption key used to seal database secrets.
-Everything else is configured in the UI and stored in Postgres.
+The only out-of-band inputs the gateway needs are two environment variables:
 
-Example::
+* ``MCP_GATEWAY_DATABASE_URL``: the PostgreSQL DSN (including the database
+  password) used to reach the gateway database.
+* ``MCP_GATEWAY_MASTER_KEY``: a base64-encoded 32-byte key sealing the
+  encrypted secrets stored in Postgres.
 
-    [bootstrap]
-    database_url = "postgresql+asyncpg://gateway:gateway@db:5432/gateway"
-    master_key = "<base64 32-byte key>"
+Everything else is configured in the UI and stored in Postgres. The legacy
+``bootstrap.toml`` file (and ``MCP_GATEWAY_BOOTSTRAP``) is no longer read
+or required; existing deployments translate its two values into the two
+environment variables above (same key bytes keep stored secrets readable).
 
-Generate a key with ``python -m mcp_gateway.bootstrap --generate``. The file is
-read from ``MCP_GATEWAY_BOOTSTRAP`` when set, otherwise ``./bootstrap.toml``.
-A missing or placeholder bootstrap file is a hard error: silently generating an
-ephemeral key would make stored secrets unreadable after a restart.
+Generate a key with ``python -m mcp_gateway.bootstrap --generate``. Rotate the
+key without exposing it in argv: set the old key in ``MCP_GATEWAY_MASTER_KEY``
+and the new key in ``MCP_GATEWAY_NEW_MASTER_KEY``, then run
+``python -m mcp_gateway.bootstrap --rewrap``.
 
-Rotate the key with::
-
-    python -m mcp_gateway.bootstrap --rewrap old-bootstrap.toml new-bootstrap.toml
+A missing or malformed bootstrap variable is a hard error reported by name
+only: silently generating an ephemeral key would make stored secrets
+unreadable after a restart, and echoing secret values or raw DSNs would leak
+them into logs and tracebacks.
 """
 
 from __future__ import annotations
@@ -26,12 +29,16 @@ import argparse
 import asyncio
 import logging
 import os
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from mcp_gateway.logging_config import configure_logging
 from mcp_gateway.secrets import (
+    MASTER_KEY_ENV,
+    NEW_MASTER_KEY_ENV,
     SecretsError,
     encode_master_key,
     generate_master_key,
@@ -40,91 +47,134 @@ from mcp_gateway.secrets import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BOOTSTRAP_PATH = Path("bootstrap.toml")
-_BOOTSTRAP_ENV = "MCP_GATEWAY_BOOTSTRAP"
+DATABASE_URL_ENV = "MCP_GATEWAY_DATABASE_URL"
 
 
 @dataclass(frozen=True)
 class Bootstrap:
-    master_key: bytes
-    database_url: str | None
-    config: dict[str, Any]
-    path: Path | None
+    master_key: bytes = field(repr=False)
+    database_url: str = field(repr=False)
+
+    def __repr__(self) -> str:
+        # Never render the master key or the DSN (which contains the DB
+        # password) through repr()/str()/logging formatting.
+        return "Bootstrap(database_url=<redacted>, master_key=<redacted>)"
+
+    __str__ = __repr__
 
 
-def bootstrap_path() -> Path:
-    return Path(os.environ.get(_BOOTSTRAP_ENV) or DEFAULT_BOOTSTRAP_PATH)
+def load_database_url(raw: str | None, *, variable: str = DATABASE_URL_ENV) -> str:
+    """Validate a PostgreSQL DSN and return it in asyncpg-driver form.
 
-
-def load_bootstrap(path: Path | None = None) -> Bootstrap:
-    """Load and validate ``bootstrap.toml``; a missing file is a hard error."""
-    resolved = path or bootstrap_path()
-    if not resolved.exists():
+    The DSN must include a scheme understood by the gateway, a host, a
+    database name, and a non-empty password. Errors name only the variable
+    and the missing/invalid property -- never the raw input or password.
+    """
+    if not isinstance(raw, str) or not raw.strip():
         raise SecretsError(
-            f"{resolved} not found. Provide the Postgres DSN and a generated master key; "
-            "see bootstrap.toml.example."
+            f"{variable} is required: set it to the PostgreSQL DSN "
+            "(postgresql+asyncpg://<user>:<password>@<host>:<port>/<database>)"
         )
-    master_key = load_master_key(resolved)
     try:
-        import tomllib
-    except ImportError:  # pragma: no cover
-        import tomli as tomllib  # type: ignore[no-redef]
+        url = make_url(raw.strip())
+    except ArgumentError, TypeError, ValueError:
+        raise SecretsError(f"{variable} is not a valid PostgreSQL DSN") from None
+    try:
+        drivername = url.drivername
+        backend = url.get_backend_name()
+        host = url.host
+        database = url.database
+        password = url.password
+        port = url.port
+    except ArgumentError, TypeError, ValueError:
+        raise SecretsError(f"{variable} is not a valid PostgreSQL DSN") from None
+    if backend not in {"postgresql", "postgres"}:
+        raise SecretsError(f"{variable} must be a PostgreSQL DSN (postgresql+asyncpg://...)")
+    if not isinstance(host, str) or not host.strip():
+        raise SecretsError(f"{variable} must include a database host")
+    if port is not None and not (1 <= port <= 65535):
+        raise SecretsError(f"{variable} has an invalid database port")
+    if not isinstance(database, str) or not database.strip():
+        raise SecretsError(f"{variable} must include a database name")
+    if not isinstance(password, str) or not password:
+        raise SecretsError(f"{variable} must include the database password")
+    if drivername != "postgresql+asyncpg":
+        # Normalize any PostgreSQL DSN spelling (postgresql://, +psycopg, ...)
+        # to the asyncpg driver the gateway engine uses.
+        url = url.set(drivername="postgresql+asyncpg")
+    return url.render_as_string(hide_password=False)
 
-    parsed: dict[str, Any] = tomllib.loads(resolved.read_text(encoding="utf-8"))
-    section = parsed.get("bootstrap", {}) if isinstance(parsed, dict) else {}
-    database_url = section.get("database_url") if isinstance(section, dict) else None
-    legacy_config = parsed.get("config") if isinstance(parsed, dict) else None
-    if isinstance(legacy_config, dict) and legacy_config:
+
+def load_bootstrap(environ: Mapping[str, str] | None = None) -> Bootstrap:
+    """Load and validate the two required bootstrap environment variables."""
+    env = os.environ if environ is None else environ
+    missing = [
+        name for name in (DATABASE_URL_ENV, MASTER_KEY_ENV) if not (env.get(name) or "").strip()
+    ]
+    if missing:
         raise SecretsError(
-            "bootstrap.toml [config] is no longer supported; configure the app in "
-            "the admin UI (stored in Postgres)"
+            "Missing required bootstrap environment variable(s): "
+            + ", ".join(missing)
+            + ". Set the PostgreSQL DSN and a generated 32-byte base64 master key "
+            "(see .env.example)."
         )
-    return Bootstrap(
-        master_key=master_key,
-        database_url=database_url if isinstance(database_url, str) and database_url else None,
-        config={},
-        path=resolved,
-    )
+    database_url = load_database_url(env.get(DATABASE_URL_ENV))
+    master_key = load_master_key(env, variable=MASTER_KEY_ENV)
+    return Bootstrap(master_key=master_key, database_url=database_url)
 
 
-async def _rewrap(old_path: Path, new_path: Path) -> None:
-    """Re-wrap every database secret from the old key to the new key."""
-    old_key = load_master_key(old_path)
-    new_bootstrap = load_bootstrap(new_path)
-    if not new_bootstrap.database_url:
-        raise SecretsError(f"{new_path} is missing [bootstrap].database_url")
+async def _rewrap() -> None:
+    """Re-wrap every database secret from the old key to the new key.
 
-    # Import the app only after the CLI paths are known: importing config_store
-    # pulls in config.py, which loads the bootstrap file named by this env var.
-    # Without this, --rewrap would fail when no ./bootstrap.toml exists.
-    os.environ[_BOOTSTRAP_ENV] = new_path.as_posix()
+    Both keys come from environment variables, never argv:
+    ``MCP_GATEWAY_MASTER_KEY`` (old/current) and
+    ``MCP_GATEWAY_NEW_MASTER_KEY`` (new). The DSN comes from
+    ``MCP_GATEWAY_DATABASE_URL``.
+    """
+    bootstrap = load_bootstrap()
+    old_key = bootstrap.master_key
+    new_key = load_master_key(os.environ, variable=NEW_MASTER_KEY_ENV)
+    if old_key == new_key:
+        raise SecretsError(
+            f"{NEW_MASTER_KEY_ENV} must differ from {MASTER_KEY_ENV}; "
+            "generate a fresh key with python -m mcp_gateway.bootstrap --generate"
+        )
+
+    # Import the app only after the bootstrap env is validated: importing
+    # config_store pulls in config.py, which loads the bootstrap env.
     from mcp_gateway.config_store import ConfigStore
     from mcp_gateway.db.session import configure_engine, init_db, session_factory
 
-    configure_engine(new_bootstrap.database_url)
+    configure_engine(bootstrap.database_url)
     await init_db()
-    store = ConfigStore.configure(new_bootstrap.master_key)
+    store = ConfigStore.configure(new_key)
     if session_factory is None:
         raise RuntimeError("session_factory is not configured")
-    count = await store.rewrap_secrets(old_key, new_bootstrap.master_key, session_factory)
+    count = await store.rewrap_secrets(old_key, new_key, session_factory)
     print(f"Re-wrapped {count} secret(s) under the new master key")
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     configure_logging("INFO")
     parser = argparse.ArgumentParser(description="MCP Gateway bootstrap helper")
-    parser.add_argument("--generate", action="store_true", help="print a new master key")
+    parser.add_argument(
+        "--generate",
+        action="store_true",
+        help="print a new master key as a MCP_GATEWAY_MASTER_KEY=... env assignment",
+    )
     parser.add_argument(
         "--rewrap",
-        nargs=2,
-        metavar=("OLD_BOOTSTRAP", "NEW_BOOTSTRAP"),
-        help="re-wrap all database secrets from the old key to the new key",
+        action="store_true",
+        help=(
+            "re-wrap all database secrets using MCP_GATEWAY_MASTER_KEY (old) and "
+            "MCP_GATEWAY_NEW_MASTER_KEY (new); keys are never accepted on argv"
+        ),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.generate:
-        print(encode_master_key(generate_master_key()))
+        print(f"{MASTER_KEY_ENV}={encode_master_key(generate_master_key())}")
     elif args.rewrap:
-        asyncio.run(_rewrap(Path(args.rewrap[0]), Path(args.rewrap[1])))
+        asyncio.run(_rewrap())
     else:
         parser.print_help()
 

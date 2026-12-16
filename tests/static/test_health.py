@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,17 +25,12 @@ from fastapi.testclient import TestClient
 
 # Bootstrap env must exist before any mcp_gateway import (mirrors
 # scripts/export_openapi.py); gateway imports below stay inside helpers.
-_env_bootstrap = os.environ.get("MCP_GATEWAY_BOOTSTRAP")
-if not _env_bootstrap or not Path(_env_bootstrap).exists():
-    _bootstrap_dir = Path(tempfile.mkdtemp(prefix="mcp-gateway-health-test-"))
-    _bootstrap_path = _bootstrap_dir / "bootstrap.toml"
-    _bootstrap_path.write_text(
-        "[bootstrap]\n"
-        'database_url = "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"\n'
-        'master_key = "' + base64.b64encode(b"0" * 32).decode() + '"\n',
-        encoding="utf-8",
+if not os.environ.get("MCP_GATEWAY_DATABASE_URL"):
+    os.environ["MCP_GATEWAY_DATABASE_URL"] = (
+        "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"
     )
-    os.environ["MCP_GATEWAY_BOOTSTRAP"] = str(_bootstrap_path)
+if not os.environ.get("MCP_GATEWAY_MASTER_KEY"):
+    os.environ["MCP_GATEWAY_MASTER_KEY"] = base64.b64encode(b"0" * 32).decode()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SPA_MARKER = "<title>gateway-spa</title>"

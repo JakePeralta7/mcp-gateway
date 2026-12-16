@@ -114,8 +114,8 @@ def test_success_manifest_hash_password_plumbing_and_custody_names(tmp_path, mon
     assert manifest["dump"]["size_bytes"] == len(_PAYLOAD)
     assert result.sha256 == manifest["dump"]["sha256"]
     custody_names = [item["name"] for item in manifest["separate_custody"]]
-    assert any("master_key" in name for name in custody_names)
-    assert any("database_url" in name for name in custody_names)
+    assert "MCP_GATEWAY_MASTER_KEY" in custody_names
+    assert "MCP_GATEWAY_DATABASE_URL" in custody_names
     excluded = {item["name"]: item for item in manifest["excluded_filesystem_state"]}
     assert any("spool" in name for name in excluded)
     assert manifest["clickhouse"]["in_dump"] is False
@@ -144,12 +144,8 @@ def test_password_not_in_argv_and_secrets_absent_from_all_outputs(tmp_path, monk
 def test_bootstrap_master_key_value_never_copied(tmp_path, monkeypatch):
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)
-    bootstrap = tmp_path / "bootstrap.toml"
-    bootstrap.write_text(
-        f'[bootstrap]\ndatabase_url = "{_database_url()}"\nmaster_key = "{_MASTER_KEY_SENTINEL}"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("MCP_GATEWAY_BOOTSTRAP", str(bootstrap))
+    monkeypatch.setenv("MCP_GATEWAY_DATABASE_URL", _database_url())
+    monkeypatch.setenv("MCP_GATEWAY_MASTER_KEY", _MASTER_KEY_SENTINEL)
     result = create_backup(tmp_path / "out", pg_dump_bin="pg_dump", now=_NOW)
 
     manifest_bytes = result.manifest_path.read_bytes()
@@ -157,7 +153,18 @@ def test_bootstrap_master_key_value_never_copied(tmp_path, monkeypatch):
     assert _MASTER_KEY_SENTINEL.encode() not in manifest_bytes
     assert _MASTER_KEY_SENTINEL.encode() not in dump_bytes
     # Recorded by NAME only (the pair rule), never by value.
-    assert b"master_key" in manifest_bytes
+    assert b"MCP_GATEWAY_MASTER_KEY" in manifest_bytes
+
+
+def test_missing_database_url_env_is_names_only(tmp_path, monkeypatch):
+    _install_stub_pg_dump(monkeypatch)
+    monkeypatch.delenv("MCP_GATEWAY_DATABASE_URL", raising=False)
+    monkeypatch.setenv("MCP_GATEWAY_MASTER_KEY", _MASTER_KEY_SENTINEL)
+    with pytest.raises(BackupError, match="MCP_GATEWAY_DATABASE_URL") as excinfo:
+        create_backup(tmp_path / "out", pg_dump_bin="pg_dump", now=_NOW)
+    message = str(excinfo.value)
+    assert _DB_PASSWORD not in message
+    assert _MASTER_KEY_SENTINEL not in message
 
 
 def test_pg_dump_failure_redacts_password_forms_and_leaves_no_set(tmp_path, monkeypatch):
@@ -231,18 +238,13 @@ def test_cli_backup_subcommand_success(tmp_path, monkeypatch, capsys):
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)
     # The cli subcommand passes no database_url, so the producer reads the
-    # DSN from the bootstrap file (only that value). The file must also
-    # satisfy mcp_gateway.config's import-time master-key validation,
-    # because cli.py imports config: use a valid 32-byte test key.
+    # DSN from MCP_GATEWAY_DATABASE_URL. mcp_gateway.config also validates the
+    # master key at import because cli.py imports config.
     import base64
 
     test_key = base64.b64encode(b"0" * 32).decode("ascii")
-    bootstrap = tmp_path / "bootstrap.toml"
-    bootstrap.write_text(
-        f'[bootstrap]\ndatabase_url = "{_database_url()}"\nmaster_key = "{test_key}"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("MCP_GATEWAY_BOOTSTRAP", str(bootstrap))
+    monkeypatch.setenv("MCP_GATEWAY_DATABASE_URL", _database_url())
+    monkeypatch.setenv("MCP_GATEWAY_MASTER_KEY", test_key)
 
     from mcp_gateway.cli import main as cli_main
 

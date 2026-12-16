@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import json
 import os
-import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,23 +21,23 @@ DEFAULT_OUTPUT = ROOT / "web" / "src" / "api" / "openapi.json"
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
-def _temporary_bootstrap() -> tempfile.TemporaryDirectory[str]:
-    """Provide the bootstrap file required at config import time."""
-    current = os.environ.get("MCP_GATEWAY_BOOTSTRAP")
-    if current and Path(current).exists():
-        return tempfile.TemporaryDirectory()  # caller discards; env stays intact
-
-    temp_dir = tempfile.TemporaryDirectory(prefix="mcp-gateway-openapi-")
-    path = Path(temp_dir.name) / "bootstrap.toml"
-    master_key = base64.b64encode(b"0" * 32).decode("ascii")
-    path.write_text(
-        "[bootstrap]\n"
-        'database_url = "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"\n'
-        f'master_key = "{master_key}"\n',
-        encoding="utf-8",
-    )
-    os.environ["MCP_GATEWAY_BOOTSTRAP"] = str(path)
-    return temp_dir
+@contextlib.contextmanager
+def _temporary_bootstrap() -> Iterator[None]:
+    """Provide dummy bootstrap env required at config import time."""
+    missing: list[str] = []
+    if not os.environ.get("MCP_GATEWAY_DATABASE_URL"):
+        os.environ["MCP_GATEWAY_DATABASE_URL"] = (
+            "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"
+        )
+        missing.append("MCP_GATEWAY_DATABASE_URL")
+    if not os.environ.get("MCP_GATEWAY_MASTER_KEY"):
+        os.environ["MCP_GATEWAY_MASTER_KEY"] = base64.b64encode(b"0" * 32).decode("ascii")
+        missing.append("MCP_GATEWAY_MASTER_KEY")
+    try:
+        yield
+    finally:
+        for name in missing:
+            os.environ.pop(name, None)
 
 
 def build_schema() -> dict[str, object]:

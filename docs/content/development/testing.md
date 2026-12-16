@@ -140,8 +140,9 @@ and that the migration history has a single head.
 
 ## Test configuration
 
-The suite writes a temporary `bootstrap.toml` with the test Postgres DSN and a
-fixed master key, then seeds the DB config rows directly:
+The suite sets `MCP_GATEWAY_DATABASE_URL` (test Postgres DSN) and
+`MCP_GATEWAY_MASTER_KEY` (fixed test key) in the environment, then seeds the
+DB config rows directly:
 
 - `frontend_mode = "dist"`
 - `agent_auth_mode = "api_key"`

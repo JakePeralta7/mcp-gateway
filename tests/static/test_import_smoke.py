@@ -20,17 +20,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_import_main_without_reachable_database(tmp_path: Path) -> None:
-    bootstrap = tmp_path / "bootstrap.toml"
-    # A bootstrap file is still required at import (config reads it for the DSN
-    # and master key); only the database behind it is unreachable.
-    bootstrap.write_text(
-        "[bootstrap]\n"
-        'database_url = "postgresql+asyncpg://gateway:gateway@127.0.0.1:1/gateway"\n'
-        'master_key = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="\n',
-        encoding="utf-8",
-    )
+    # Bootstrap env is still required at import (config validates the DSN and
+    # master key); only the database behind the DSN is unreachable.
     env = dict(os.environ)
-    env["MCP_GATEWAY_BOOTSTRAP"] = str(bootstrap)
+    env["MCP_GATEWAY_DATABASE_URL"] = "postgresql+asyncpg://gateway:gateway@127.0.0.1:1/gateway"
+    env["MCP_GATEWAY_MASTER_KEY"] = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="
 
     started = time.monotonic()
     result = subprocess.run(

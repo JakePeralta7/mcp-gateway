@@ -114,12 +114,13 @@ _OTEL_KEYS = ("otelTraceID", "otelSpanID", "otelTraceSampled", "otelServiceName"
 
 _SENSITIVE_KEY = re.compile(
     r"(?:^|_)(token|secret|password|passwd|pwd|credential|authorization|api_key|"
-    r"access_token|cookie)(?:$|_)",
+    r"access_token|cookie|master_key|database_url)(?:$|_)",
     re.IGNORECASE,
 )
 _SENSITIVE_VALUE = re.compile(
     r"(?i)([A-Za-z0-9_-]*?(?:token|secret|password|passwd|pwd|credential|"
-    r"api_key|access_token|authorization|cookie|session|csrf))\s*[:=]\s*\S+"
+    r"api_key|access_token|authorization|cookie|session|csrf|master_key|database_url))"
+    r"\s*[:=]\s*\S+"
 )
 _URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+):([^@\s/]+)@")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")

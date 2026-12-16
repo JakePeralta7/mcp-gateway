@@ -5,9 +5,11 @@ services:
     # Digest-pinned (supply-chain policy: docs/content/development/supply-chain.md).
     image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     environment:
-      POSTGRES_USER: gateway
-      POSTGRES_PASSWORD: gateway
-      POSTGRES_DB: gateway
+      # Generic local-development defaults; override via host env / .env to
+      # match the app DSN assembled below.
+      POSTGRES_USER: ${POSTGRES_USER:-gateway}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gateway}
+      POSTGRES_DB: ${POSTGRES_DB:-gateway}
       # Explicit connection budget (see docs/content/operations/database.md
       # "Connection pooling"). Applied only on a fresh data directory;
       # existing volumes need ALTER SYSTEM + db restart (documented there).
@@ -18,7 +20,7 @@ services:
       - pgdata:/var/lib/postgresql
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gateway} -d ${POSTGRES_DB:-gateway}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -152,10 +154,14 @@ services:
     networks:
       - default
       - mcp-gateway-net
-    # The gateway needs only the Docker CLI endpoint from the environment.
-    # All application configuration lives in Postgres; see bootstrap.toml.
+    # Bootstrap env only: the PostgreSQL DSN (assembled from the Postgres
+    # service variables, including the DB password) and the master key from
+    # host env (fail-fast interpolation; see .env.example). All runtime
+    # application configuration lives in Postgres and is edited in the UI.
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
+      MCP_GATEWAY_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gateway}:${POSTGRES_PASSWORD:-gateway}@db:5432/${POSTGRES_DB:-gateway}
+      MCP_GATEWAY_MASTER_KEY: "${MCP_GATEWAY_MASTER_KEY:?Set MCP_GATEWAY_MASTER_KEY to a base64-encoded 32-byte key (see .env.example)}"
     # Container hardening: the image runs as non-root user "gateway"
     # (uid 10001), the rootfs is read-only, and the process holds no Linux
     # capabilities and cannot gain privileges. The only writable paths are
@@ -180,8 +186,6 @@ services:
       retries: 3
       start_period: 10s
     volumes:
-      # Required: copy bootstrap.toml.example to bootstrap.toml first.
-      - ./bootstrap.toml:/app/bootstrap.toml:ro
       - ca_bundle:/etc/mcp-gateway
       - audit_spool:/var/lib/mcp-gateway/spool
       # Same absolute path on the Docker host and in the gateway, so

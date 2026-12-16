@@ -54,7 +54,7 @@ def legacy_env_seed_values(
     It writes into Postgres once and never acts as a runtime config source:
     after seeding, the database rows are authoritative even if the old
     environment variables remain set. ``GATEWAY_DATABASE_URL`` is excluded
-    because the DSN belongs to ``bootstrap.toml``.
+    because the DSN belongs to the bootstrap env ``MCP_GATEWAY_DATABASE_URL``.
     """
     values: dict[str, Any] = {}
     encrypted: dict[str, tuple[str, str]] = {}
@@ -514,8 +514,8 @@ class ConfigStore:
     ) -> int:
         """Re-wrap every stored secret under a new master key.
 
-        Returns the number of secrets re-wrapped. Used when rotating the master
-        key in ``bootstrap.toml``.
+        Returns the number of secrets re-wrapped. Used when rotating
+        ``MCP_GATEWAY_MASTER_KEY`` (via ``python -m mcp_gateway.bootstrap --rewrap``).
         """
         factory = factory or self._factory
         if factory is None:

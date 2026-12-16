@@ -178,11 +178,11 @@ uv run python -m mcp_gateway.backup --output-dir <backup-dir> --pg-dump-bin <pg_
 
 Resolution rules (no path or tool is baked into the application):
 
-- Database DSN: `[bootstrap].database_url` from the bootstrap file
-  (`MCP_GATEWAY_BOOTSTRAP`, else `./bootstrap.toml`). The producer reads
-  **only** that value from the file — never the master key (see the pair
-  rule below). The database password reaches `pg_dump` through the
-  `PGPASSWORD` environment variable only: never argv, the manifest, or logs.
+- Database DSN: `MCP_GATEWAY_DATABASE_URL` (the same PostgreSQL DSN
+  including password the app uses). The producer reads **only** that variable
+  — never `MCP_GATEWAY_MASTER_KEY` (see the pair rule below). The database
+  password reaches `pg_dump` through the `PGPASSWORD` environment variable
+  only: never argv, the manifest, or logs.
 - `pg_dump` binary: `--pg-dump-bin`, else `GATEWAY_PG_DUMP_BIN`, else
   `pg_dump` on `PATH`. Its major version must be **>= the server major**;
   this is checked, along with a readable single `alembic_version` stamp,
@@ -207,17 +207,17 @@ re-runs never clobber an earlier set.
 > matching-major client in the shipped image is a recorded follow-up.
 
 > **Warning:** the shipped Compose stack uses the local-development defaults
-> `gateway` / `gateway` for Postgres (see `compose.yaml` and
-> `bootstrap.toml.example`). Change the password — in `POSTGRES_PASSWORD`,
-> `bootstrap.toml`, and anywhere the DSN is copied — before any production or
-> shared deployment. The producer backs up whatever DSN is configured; it
-> does not change these credentials.
+> `gateway` / `gateway` for Postgres (see `compose.yaml` and `.env.example`).
+> Change the password — in `POSTGRES_PASSWORD`, the assembled
+> `MCP_GATEWAY_DATABASE_URL`, and anywhere the DSN is copied — before any
+> production or shared deployment. The producer backs up whatever DSN is
+> configured; it does not change these credentials.
 
 ### What is (and is not) in the set
 
 | In the backup set | Out of the backup set (and why) |
 | --- | --- |
-| Every Postgres table: workspaces/groups/memberships, the MCP and skill catalogs (entries, files, revisions), `mcps` rows including encrypted env values, agents, policies, approvals, `app_config`, `app_secrets` (ciphertext + hints), `trusted_cas`, sessions, leases, connection events, rate-limit counters | `bootstrap.toml` — separate custody, never copied by the producer (pair rule below) |
+| Every Postgres table: workspaces/groups/memberships, the MCP and skill catalogs (entries, files, revisions), `mcps` rows including encrypted env values, agents, policies, approvals, `app_config`, `app_secrets` (ciphertext + hints), `trusted_cas`, sessions, leases, connection events, rate-limit counters | `MCP_GATEWAY_MASTER_KEY` / `MCP_GATEWAY_DATABASE_URL` — separate custody, never copied by the producer (pair rule below) |
 | The JSON manifest (dump hash/size, stamps, versions, separate-custody item **names**, excluded-state dispositions) | **Audit spool** (`audit_spool_dir` setting) — a transient, per-replica replay buffer for audit rows that have not reached ClickHouse yet. It is transient by design and not a backup store; rows still only in the spool at backup time are outside the set (see consistency below) |
 | | **MCP env files** (`mcp_env_dir` setting) — transient per-launch files, deleted right after each MCP container launch and regenerated from the `mcps` rows (which are in the dump) at the next launch |
 | | **CA bundle file** (`ca_bundle_path` / `ca_bundle_volume` settings) — derived at boot from the `trusted_cas` rows, which are in the dump; regenerated on the restored instance |
@@ -228,7 +228,7 @@ re-runs never clobber an earlier set.
 
 Secrets at rest use envelope encryption (`mcp_gateway/secrets.py`): each
 value is sealed with a fresh data key, and the data key is wrapped with the
-`[bootstrap].master_key` from `bootstrap.toml`. That covers the
+`MCP_GATEWAY_MASTER_KEY` environment value. That covers the
 `app_secrets` rows (for example the ClickHouse passwords, the OIDC client
 secret, and the CSRF/approval/webhook secrets) **and** the encrypted values
 inside `mcps.env` (`{"__enc": ...}` wrappers for catalog-declared secret env
@@ -236,12 +236,15 @@ vars).
 
 **A dump restored without the matching master key is not a working
 restore:** the instance cannot decrypt its secret configuration or its
-encrypted MCP env values until the same key is placed next to the restored
-`[bootstrap].database_url`. Back the key up separately from every backup
+encrypted MCP env values until the same key is supplied in
+`MCP_GATEWAY_MASTER_KEY` alongside the restored
+`MCP_GATEWAY_DATABASE_URL`. Back the key up separately from every backup
 set (the manifest records it by name only), and restore the pair together.
 Losing the key permanently orphans the encrypted secrets in every dump that
 only that key seals; rotating it is done with
-`python -m mcp_gateway.bootstrap --rewrap`, not by editing dumps.
+`python -m mcp_gateway.bootstrap --rewrap` using
+`MCP_GATEWAY_MASTER_KEY` (old) and `MCP_GATEWAY_NEW_MASTER_KEY` (new) in the
+environment, not by editing dumps.
 
 ### Restore
 
@@ -255,10 +258,10 @@ only that key seals; rotating it is done with
    pg_restore -h <host> -p <port> -U <user> -d <database> --no-owner <stamp>-gateway.dump
    ```
 
-4. **Place the bootstrap file** for the restored instance: point
-   `[bootstrap].database_url` at the restored database and set
-   `[bootstrap].master_key` to the **same** value the source instance used
-   (by name; the file itself is never inside a backup set).
+4. **Set the bootstrap env** for the restored instance: point
+   `MCP_GATEWAY_DATABASE_URL` at the restored database and set
+   `MCP_GATEWAY_MASTER_KEY` to the **same** value the source instance used
+   (by name only; neither value is ever inside a backup set).
 5. **Check the head stamp.** `SELECT version_num FROM alembic_version`
    must equal `database.alembic_version` in the manifest. (Startup runs
    `alembic upgrade head`, so a stamp *older* than the running code upgrades

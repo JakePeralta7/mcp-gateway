@@ -100,8 +100,10 @@ image are root-owned and must be chowned to uid `10001` before the first
 start under the new image - the `audit_spool` and `mcp-gateway-ca` volumes
 (recursively; spooled audit files are owner-only) and the host
 `/var/lib/mcp-gateway/env` directory. Fresh volumes inherit ownership from
-the image. `bootstrap.toml` must also be readable by uid `10001` inside the
-container.
+the image. Bootstrap credentials are supplied through the
+`MCP_GATEWAY_DATABASE_URL` and `MCP_GATEWAY_MASTER_KEY` environment variables
+(no bootstrap file is mounted); both are scrubbed from child MCP container
+environments.
 
 ## RBAC
 
@@ -584,7 +586,8 @@ needs to be added once.
 
 ## Secrets
 
-- Never commit `bootstrap.toml` or real credentials.
+- Never commit `.env`, `MCP_GATEWAY_DATABASE_URL`, `MCP_GATEWAY_MASTER_KEY`,
+  or real credentials.
 - Store credentials as encrypted, write-only secrets in
   **Settings → Security & approvals**.
 - Declare MCP credential fields as **Secret** in the catalog; enter the actual

@@ -129,7 +129,6 @@ celerybeat.pid
 
 # Environments
 .env
-bootstrap.toml
 .venv
 env/
 venv/

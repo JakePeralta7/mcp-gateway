@@ -7,8 +7,10 @@ order: 9
 # Configuration reference
 
 Runtime configuration is stored in Postgres and edited in the admin UI. The
-only out-of-band input is `bootstrap.toml`, which supplies the Postgres DSN and
-the master key used to encrypt secrets. No environment variable (including a
+only out-of-band inputs are two bootstrap environment variables:
+`MCP_GATEWAY_DATABASE_URL` (PostgreSQL DSN including the DB password) and
+`MCP_GATEWAY_MASTER_KEY` (base64 32-byte key encrypting stored secrets). There
+is no `bootstrap.toml` file. No other environment variable (including a
 private prefix), dotenv file, or secret file can override application settings
 at runtime; `DOCKER_HOST` and `COMPOSE_PROJECT_NAME` remain deployment wiring
 for the container runtime.
@@ -31,7 +33,7 @@ into two classes, and the environment is never a live configuration source.
 
 | Class | Where it lives | What belongs there |
 | --- | --- | --- |
-| Bootstrap / deployment-only | `bootstrap.toml`, `MCP_GATEWAY_BOOTSTRAP`, compose/Docker wiring | Postgres DSN and master key in `bootstrap.toml` (plus its path via `MCP_GATEWAY_BOOTSTRAP`), `DOCKER_HOST` / `COMPOSE_PROJECT_NAME` container wiring, and the deployment-only registry keys listed [below](#deployment-only-keys-hidden-from-settings). Never editable in Settings. |
+| Bootstrap / deployment-only | `MCP_GATEWAY_DATABASE_URL`, `MCP_GATEWAY_MASTER_KEY`, compose/Docker wiring | Postgres DSN (including DB password) in `MCP_GATEWAY_DATABASE_URL`, master key in `MCP_GATEWAY_MASTER_KEY`, `DOCKER_HOST` / `COMPOSE_PROJECT_NAME` container wiring, and the deployment-only registry keys listed [below](#deployment-only-keys-hidden-from-settings). Never editable in Settings. |
 | Runtime settings | Postgres `app_config` / `app_secrets`, edited only through the authenticated admin Settings UI/API | Every ordinary operator setting: auth/OIDC, tool exposure, MCP runtime limits, container limits, ordinary runtime tuning such as `rbac_cache_ttl` and `db_retry_*`, security/approvals, retention, and audit/observability. |
 
 - **No runtime environment configuration**: `GATEWAY_*` (and the former private
@@ -267,8 +269,8 @@ those live keys.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `bootstrap.toml` → `database_url` | `postgresql+asyncpg://gateway:gateway@db:5432/gateway` | Postgres DSN (bootstrap only) |
-| master key in `bootstrap.toml` | — | Encrypts `app_secrets` (bootstrap only) |
+| `MCP_GATEWAY_DATABASE_URL` | *required* (compose assembles `postgresql+asyncpg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>`, dev defaults `gateway`/`gateway`/`gateway`) | PostgreSQL DSN including the DB password (bootstrap only; never logged or echoed) |
+| `MCP_GATEWAY_MASTER_KEY` | *required* | Base64-encoded 32-byte key encrypting `app_secrets` (bootstrap only; never logged or echoed) |
 | `host` | `127.0.0.1` | HTTP bind address |
 | `port` | `8000` | HTTP bind port |
 | `frontend_mode` | `auto` | `auto` / `dist` / `vite` |
@@ -295,6 +297,28 @@ through the config API or a deployment-time import. Docker's own `DOCKER_HOST`
 variable is honoured by the container runtime and takes precedence over
 `docker_socket`.
 
+### Bootstrap environment reference
+
+The gateway reads only the two bootstrap variables below at startup. Missing or
+malformed values fail fast with a names-only error (never the DSN/password/key
+value); there is no default master key or default database password. Compose
+passes `MCP_GATEWAY_DATABASE_URL` assembled from the Postgres service variables
+and requires host `MCP_GATEWAY_MASTER_KEY` via fail-fast interpolation; see
+`.env.example`.
+
+- **Generate a key:** `uv run python -m mcp_gateway.bootstrap --generate`
+  prints `MCP_GATEWAY_MASTER_KEY=<base64 32-byte key>`.
+- **Rotate a key:** set the new key in `MCP_GATEWAY_NEW_MASTER_KEY` alongside
+  the current `MCP_GATEWAY_MASTER_KEY`, run
+  `uv run python -m mcp_gateway.bootstrap --rewrap`, then promote the new key
+  to `MCP_GATEWAY_MASTER_KEY` and restart. Keys are read only from env, never
+  from command-line arguments.
+- **Migrating from `bootstrap.toml`:** move `[bootstrap].database_url` to
+  `MCP_GATEWAY_DATABASE_URL` and `[bootstrap].master_key` to
+  `MCP_GATEWAY_MASTER_KEY` (same key bytes keep existing encrypted secrets
+  readable), then remove the file and its compose mount. `MCP_GATEWAY_BOOTSTRAP`
+  and runtime `GATEWAY_*` values are ignored.
+
 Check the effective in-process config through the admin config API
 (`GET /api/admin/config`, session-authenticated), which masks secret values.
 Never paste a raw `settings.model_dump()` into logs or issues: the in-process
@@ -305,7 +329,7 @@ uv run python -c "
 from mcp_gateway.config import settings
 from mcp_gateway.config_registry import SECRET_KEYS
 d = settings.model_dump()
-for k in SECRET_KEYS:
+for k in SECRET_KEYS | {"database_url"}:
     if d.get(k):
         d[k] = '***'
 print(d)"

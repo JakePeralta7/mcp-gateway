@@ -10,7 +10,7 @@ order: 12
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Bootstrap file missing/invalid | `bootstrap.toml` not found or bad master key | Copy `bootstrap.toml.example` and regenerate the key with `python -m mcp_gateway.bootstrap --generate` |
+| Bootstrap env missing/invalid | `MCP_GATEWAY_DATABASE_URL` or `MCP_GATEWAY_MASTER_KEY` unset or malformed (the startup error names the variable only) | Set the PostgreSQL DSN (including password) and regenerate the master key with `python -m mcp_gateway.bootstrap --generate`; see `.env.example` and the [bootstrap guide](../getting-started/bootstrap.md) |
 | Config validation error | Invalid value in **Settings** | Fix the value in the admin UI; changes are validated before commit |
 | `alembic` migration fails | Model/migration drift | Run `uv run alembic upgrade head` locally; check `test_migrations.py` |
 | `docker.sock` permission denied | Socket proxy not running / wrong `docker_socket` | Ensure `socket-proxy` is healthy; check `DOCKER_HOST` |

@@ -12,12 +12,12 @@ Consistency: pg_dump takes a single-transaction snapshot (repeatable
 read), so the dump is internally consistent at one point in time and the
 app may stay live; concurrent writes simply appear or not as a whole.
 
-Key custody is enforced by design: the database password (parsed from the
-bootstrap database_url) is passed to pg_dump through the PGPASSWORD
+Key custody is enforced by design: the database password (parsed from
+MCP_GATEWAY_DATABASE_URL) is passed to pg_dump through the PGPASSWORD
 environment variable only -- never argv, manifests or logs -- and error
 text is scrubbed of the password in both raw and percent-encoded forms.
-The producer reads only the database_url value from bootstrap.toml; the
-[bootstrap].master_key value that seals the encrypted secrets inside the
+The producer reads only MCP_GATEWAY_DATABASE_URL; the
+MCP_GATEWAY_MASTER_KEY value that seals the encrypted secrets inside the
 dump is never read, copied or written by this module. The manifest
 records separate-custody items by name only. A dump without that master
 key cannot decrypt the app_secrets rows or the encrypted MCP env values
@@ -37,7 +37,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -46,16 +45,17 @@ from urllib.parse import quote
 
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from mcp_gateway import __version__
+from mcp_gateway.bootstrap import DATABASE_URL_ENV, load_database_url
+from mcp_gateway.secrets import SecretsError
 
 _MANIFEST_FORMAT_VERSION = 1
 _METHOD = "pg_dump -Fc (custom format)"
 _PG_DUMP_ENV_VAR = "GATEWAY_PG_DUMP_BIN"
 _BACKUP_DIR_ENV_VAR = "GATEWAY_BACKUP_DIR"
-_BOOTSTRAP_ENV_VAR = "MCP_GATEWAY_BOOTSTRAP"
 _PG_DUMP_VERSION_RE = re.compile(r"pg_dump \(PostgreSQL\) (\d+)")
 
 
@@ -111,38 +111,18 @@ def resolve_output_dir(explicit: Path | None) -> Path:
     return Path.cwd() / "data" / "backups"
 
 
-def _bootstrap_path() -> Path:
-    return Path(os.environ.get(_BOOTSTRAP_ENV_VAR) or "bootstrap.toml")
+def _configured_database_url() -> str:
+    """Read and validate ONLY MCP_GATEWAY_DATABASE_URL.
 
-
-def _bootstrap_database_url() -> str:
-    """Read ONLY [bootstrap].database_url from the bootstrap file.
-
-    The [bootstrap].master_key value in the same file is deliberately
-    never read here: the producer needs the DSN to reach the database,
-    and the master key must stay in separate custody (recorded by name
-    in the manifest only). Raises BackupError with file contents kept
-    out of the message when the DSN cannot be obtained.
+    MCP_GATEWAY_MASTER_KEY is deliberately never read here: the producer needs
+    the DSN to reach the database, and the master key must stay in separate
+    custody (recorded by name in the manifest only). Validation errors name
+    the variable only and never echo the raw DSN or its password.
     """
-    path = _bootstrap_path()
-    if not path.is_file():
-        raise BackupError(
-            f"bootstrap file not found: {path}. Point {_BOOTSTRAP_ENV_VAR} at the "
-            "deployment bootstrap file (it must contain [bootstrap].database_url), "
-            "or pass a database_url to the producer API."
-        )
     try:
-        parsed = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise BackupError(f"could not parse bootstrap file {path}: {exc}") from exc
-    section = parsed.get("bootstrap", {}) if isinstance(parsed, dict) else {}
-    url = section.get("database_url") if isinstance(section, dict) else None
-    if not isinstance(url, str) or not url:
-        raise BackupError(
-            f"bootstrap file {path} has no [bootstrap].database_url; "
-            "the producer needs the database DSN to back up"
-        )
-    return url
+        return load_database_url(os.environ.get(DATABASE_URL_ENV))
+    except SecretsError as exc:
+        raise BackupError(f"{exc}; or pass a database_url to the producer API") from None
 
 
 def _redact(text_value: str, *secrets: str | None) -> str:
@@ -324,8 +304,7 @@ def create_backup(
     incomplete and must not be restored. On any failure this run's
     staged and already-renamed files are removed and BackupError is
     raised. Earlier sets are never overwritten. The database URL
-    defaults to [bootstrap].database_url from the bootstrap file (only
-    that value is read from the file); tests may pass database_url
+    defaults to MCP_GATEWAY_DATABASE_URL; tests may pass database_url
     directly.
     """
     created = now if now is not None else datetime.now(UTC)
@@ -334,13 +313,14 @@ def create_backup(
     created = created.astimezone(UTC)
 
     binary = resolve_pg_dump(pg_dump_bin)
-    url_text = database_url if database_url is not None else _bootstrap_database_url()
+    url_text = database_url if database_url is not None else _configured_database_url()
     try:
         url = make_url(url_text)
-    except Exception as exc:
+    except ArgumentError, TypeError, ValueError:
         raise BackupError(
-            f"could not parse the configured database_url: {_redact(str(exc), url_text)}"
-        ) from exc
+            "could not parse the configured database_url; set "
+            f"{DATABASE_URL_ENV} to a valid PostgreSQL DSN"
+        ) from None
     if url.get_dialect().name != "postgresql":
         raise BackupError(
             "the backup producer requires a PostgreSQL database_url "
@@ -426,28 +406,29 @@ def create_backup(
             "dump": {"file": dump_path.name, "sha256": digest, "size_bytes": size},
             "separate_custody": [
                 {
-                    "name": "bootstrap.toml [bootstrap].master_key",
-                    "kind": "bootstrap-file-value",
+                    "name": "MCP_GATEWAY_MASTER_KEY",
+                    "kind": "environment-variable",
                     "note": (
                         "Seals every encrypted secret inside the dump (the "
                         "app_secrets rows and the encrypted MCP env values). "
                         "Back up separately from the backup set; a dump "
                         "restored without this key fails closed at config "
-                        "load (boot aborts) until the same key is placed "
-                        "next to the restored database_url, because its "
-                        "secrets cannot be decrypted. The producer never "
+                        "load (boot aborts) until the same key is exported "
+                        "for the restored instance, because its secrets "
+                        "cannot be decrypted. The producer never reads or "
                         "copies the value; it is recorded by name only."
                     ),
                 },
                 {
-                    "name": "bootstrap.toml [bootstrap].database_url",
-                    "kind": "bootstrap-file-value",
+                    "name": "MCP_GATEWAY_DATABASE_URL",
+                    "kind": "environment-variable",
                     "note": (
                         "Contains the database credential. The restored "
-                        "instance needs its own database_url pointing at the "
-                        "restored database (with the same master_key above) "
-                        "before it can boot. Contents are never written to "
-                        "backup output by the producer."
+                        "instance needs its own MCP_GATEWAY_DATABASE_URL "
+                        "pointing at the restored database (with the same "
+                        "MCP_GATEWAY_MASTER_KEY above) before it can boot. "
+                        "Contents are never written to backup output by the "
+                        "producer."
                     ),
                 },
             ],
