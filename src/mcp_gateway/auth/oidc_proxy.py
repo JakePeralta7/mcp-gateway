@@ -269,15 +269,15 @@ def authorize_endpoint(
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
-        # OIDC nonce and RFC 8707 resource indicators must reach the provider:
-        # dropping them breaks client nonce binding and audience selection.
-        # `resource` is repeatable, so preserve every supplied value.
-        for key in ("nonce", "resource"):
-            values = request.query_params.getlist(key)
-            if len(values) == 1:
-                upstream_params[key] = values[0]
-            elif values:
-                upstream_params[key] = values
+        # The OIDC nonce must reach the provider. RFC 8707 resource indicators
+        # target the gateway's own MCP resource; OIDC providers such as Pocket
+        # ID reject unknown resource values, so consume them at the facade
+        # instead of forwarding them upstream.
+        nonce = request.query_params.getlist("nonce")
+        if len(nonce) == 1:
+            upstream_params["nonce"] = nonce[0]
+        elif nonce:
+            upstream_params["nonce"] = nonce
 
         separator = "&" if "?" in authorization_endpoint else "?"
         auth_url = f"{authorization_endpoint}{separator}{urlencode(upstream_params, doseq=True)}"
@@ -426,12 +426,15 @@ def token_endpoint(
         }
 
         # Override only the credentials and callback; every other client field
-        # (including nonce and repeatable RFC 8707 `resource`) goes upstream
-        # unchanged.
+        # (including nonce) goes upstream unchanged. RFC 8707 `resource`
+        # indicators name the gateway resource and are consumed at the facade:
+        # OIDC providers may reject unknown resource values at the token
+        # endpoint, so never forward them.
         params["client_id"] = [client_id]
         params["client_secret"] = [client_secret]
         if upstream_redirect_uri and "redirect_uri" in params:
             params["redirect_uri"] = [upstream_redirect_uri]
+        params.pop("resource", None)
         body = urlencode(params, doseq=True).encode()
 
         logger.debug("Token proxy → %s (client_id=%s)", token_url, client_id)

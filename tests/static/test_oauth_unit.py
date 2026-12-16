@@ -673,7 +673,15 @@ async def test_authorize_requires_exact_redirect_state_and_pkce() -> None:
         "code_challenge_method": "S256",
     }
 
-    ok = await handler(_request(query=valid))
+    ok = await handler(
+        _request(
+            query={
+                **valid,
+                "nonce": "client-nonce",
+                "resource": "https://gateway.example.com/mcp",
+            }
+        )
+    )
     assert ok.status_code == 302
     assert ok.headers["location"].startswith(_AUTHORIZE_URL)
     forwarded = parse_qs(urlparse(ok.headers["location"]).query)
@@ -681,6 +689,10 @@ async def test_authorize_requires_exact_redirect_state_and_pkce() -> None:
     assert forwarded["redirect_uri"] == [_UPSTREAM_REDIRECT]
     assert forwarded["state"] == ["browser-state"]
     assert forwarded["code_challenge_method"] == ["S256"]
+    assert forwarded["nonce"] == ["client-nonce"]
+    # RFC 8707 resource targets the gateway resource and must not reach the
+    # upstream OIDC provider (e.g. Pocket ID rejects it as invalid).
+    assert "resource" not in forwarded
 
     for missing in ("redirect_uri", "state", "code_challenge"):
         bad = dict(valid)
@@ -769,6 +781,7 @@ async def test_token_proxy_forwards_valid_pkce_exchange(
                 "redirect_uri": _REDIRECT,
                 "code_verifier": _VERIFIER,
                 "client_secret": "client-supplied-secret",
+                "resource": "https://gateway.example.com/mcp",
             },
         )
     )
@@ -779,6 +792,7 @@ async def test_token_proxy_forwards_valid_pkce_exchange(
     assert forwarded["client_secret"] == ["secret"]
     assert forwarded["code_verifier"] == [_VERIFIER]
     assert forwarded["redirect_uri"] == [_UPSTREAM_REDIRECT]
+    assert "resource" not in forwarded
 
 
 async def test_as_metadata_rewrites_discovered_document() -> None:
