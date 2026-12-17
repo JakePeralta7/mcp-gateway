@@ -139,13 +139,13 @@ services:
     security_opt:
       - "no-new-privileges:true"
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).read()"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/healthz', timeout=4).read()"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
     ports:
-      - "8002:8000"
+      - "8002:80"
     networks:
       - default
       - mcp-gateway-net

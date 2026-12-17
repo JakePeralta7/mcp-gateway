@@ -69,7 +69,7 @@ defense-in-depth layer.
 
 ## LAN-direct deployment (decision D1)
 The shipped compose stack publishes the app port on **all host interfaces**
-(`8001:8000`, no loopback bind) by deliberate operator decision: LAN clients
+(`${MCP_GATEWAY_PORT:-8001}:80`, no loopback bind) by deliberate operator decision: LAN clients
 and agents reach the gateway directly over plain HTTP. Treat the LAN as the
 trust boundary - anyone on it can reach the login page and the agent
 endpoints (agent authentication still applies, but network reachability

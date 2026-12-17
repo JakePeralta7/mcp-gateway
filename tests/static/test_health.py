@@ -389,7 +389,7 @@ def test_dockerfile_healthcheck_probes_liveness() -> None:
     assert "--timeout=5s" in segment
     assert "--start-period=10s" in segment
     assert "--retries=3" in segment
-    assert "http://127.0.0.1:8000/healthz" in segment
+    assert "http://127.0.0.1:80/healthz" in segment
     assert "readyz" not in segment
 
 
@@ -397,7 +397,7 @@ def test_compose_app_healthcheck_probes_liveness() -> None:
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text(encoding="utf-8"))
     healthcheck = compose["services"]["app"]["healthcheck"]
     test_command = " ".join(str(part) for part in healthcheck["test"])
-    assert "http://127.0.0.1:8000/healthz" in test_command
+    assert "http://127.0.0.1:80/healthz" in test_command
     assert "readyz" not in test_command
     assert healthcheck["interval"] == "30s"
     assert healthcheck["timeout"] == "5s"

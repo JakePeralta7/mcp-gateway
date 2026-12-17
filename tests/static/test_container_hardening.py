@@ -86,7 +86,7 @@ def test_compose_tmpfs_covers_only_ephemeral_tmp() -> None:
 
 def test_compose_app_port_stays_lan_published_per_d1() -> None:
     # D1: no loopback bind - the published port stays all-interfaces.
-    assert _app_service()["ports"] == ["8001:8000"]
+    assert _app_service()["ports"] == ["${MCP_GATEWAY_PORT:-8001}:80"]
 
 
 def test_compose_writable_paths_are_persistent_volumes() -> None:
@@ -128,4 +128,4 @@ def test_operations_app2_snippet_carries_app_hardening() -> None:
     assert app2["cap_drop"] == ["ALL"]
     assert any("no-new-privileges" in str(opt) for opt in app2["security_opt"])
     healthcheck = " ".join(str(part) for part in app2["healthcheck"]["test"])
-    assert "http://127.0.0.1:8000/healthz" in healthcheck
+    assert "http://127.0.0.1:80/healthz" in healthcheck
