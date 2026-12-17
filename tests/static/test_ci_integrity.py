@@ -16,6 +16,10 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ("backend.yml", "frontend.yml")
+CONCURRENCY_SUFFIXES = {
+    "backend.yml": "backend",
+    "frontend.yml": "frontend",
+}
 
 
 def _workflow(name: str) -> dict[str, Any]:
@@ -45,5 +49,34 @@ def test_workflow_concurrency_groups_cancel_stale_runs() -> None:
     for name in WORKFLOWS:
         workflow = _workflow(name)
         concurrency = workflow["concurrency"]
-        assert concurrency["group"] == "${{ github.workflow }}-${{ github.ref }}", name
+        suffix = CONCURRENCY_SUFFIXES[name]
+        assert (
+            concurrency["group"] == f"${{{{ github.workflow }}}}-{suffix}-${{{{ github.ref }}}}"
+        ), name
         assert concurrency["cancel-in-progress"] is True, name
+
+
+def test_release_concurrency_groups_cannot_deadlock() -> None:
+    # A main push starts standalone backend/frontend CI, the release top
+    # level, and release's reusable gate calls into backend.yml/frontend.yml.
+    # All five evaluated groups must be pairwise distinct: if a gate shared
+    # the release top-level group the release run would deadlock waiting on
+    # it; if both gates shared a group they would cancel each other.
+    release = _workflow("release.yml")
+    release_group = release["concurrency"]["group"]
+    assert release_group == "build-and-release-${{ github.ref }}"
+    assert release["concurrency"]["cancel-in-progress"] is False
+
+    ref = "refs/heads/main"
+    evaluated: set[str] = {release_group.replace("${{ github.ref }}", ref)}
+    for name, workflow_name in (("backend.yml", "Backend"), ("frontend.yml", "Frontend")):
+        group = _workflow(name)["concurrency"]["group"]
+        evaluated.add(
+            group.replace("${{ github.workflow }}", workflow_name).replace("${{ github.ref }}", ref)
+        )
+        evaluated.add(
+            group.replace("${{ github.workflow }}", "Build and Release").replace(
+                "${{ github.ref }}", ref
+            )
+        )
+    assert len(evaluated) == 5

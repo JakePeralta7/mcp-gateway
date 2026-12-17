@@ -1,12 +1,17 @@
 name: Frontend
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
 
+# Distinct per-workflow suffix: when release.yml calls both backend.yml and
+# frontend.yml as reusable gates, github.workflow resolves to the caller
+# ("Build and Release") for both, so the suffixes keep the two gate runs
+# from cancelling each other. Standalone runs still include their own name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-frontend-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
