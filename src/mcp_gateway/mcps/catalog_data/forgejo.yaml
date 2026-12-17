@@ -3,7 +3,7 @@ name: Forgejo
 description: "Forgejo REST API access: repositories, issues, pull requests, files, commits, CI/CD workflows, and organizations."
 # Digest-pinned: high-privilege (forge admin/token) MCPs must not float on
 # :latest (supply-chain policy; digest fetched live at pin time).
-image: ghcr.io/jakeperalta7/forgejo-mcp:latest@sha256:ab618cdc068291173979071f418a541bb5f9522934c31fef822f1b44311d04da
+image: ghcr.io/jakeperalta7/forgejo-mcp:latest@sha256:12690ac12700d02a51ca0403ba17fd7ffe55fa40bdd0696aacddda99a078e66a
 # Tier: egress -- OPEN (T24a/T24b, deliberate exception). FORGEJO_URL is
 # operator-configured (LAN instance or e.g. codeberg.org): not enumerable
 # from this repo, so no honest allowlist exists today. It stays on the
