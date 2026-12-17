@@ -66,9 +66,11 @@ services:
     restart: unless-stopped
 
   # Mediates access to the Docker daemon so the gateway never holds the raw
-  # socket. Only the API sections the gateway needs are exposed, and the proxy
-  # is kept OFF the mcp-gateway-net network so spawned MCP containers cannot
-  # reach the daemon through it.
+  # socket. Only the API sections the gateway needs are exposed. It is attached
+  # ONLY to the internal docker-api network (shared with the app), so db,
+  # clickhouse, egress-proxy and every spawned MCP container are unable to
+  # resolve or dial it. The service name + port 2375 is the replacement
+  # contract documented in docs/content/operations/docker-api-proxy.md.
   socket-proxy:
     # Digest-pinned to the `lts` release track (was :latest, which tracked
     # `lts` at pin time). Upstream's current feature track is `3.4`; moving
@@ -88,7 +90,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
-      - default
+      - docker-api
     restart: unless-stopped
 
   # Allowlisting forward proxy for the proxied egress tier (T24b). Squid
@@ -156,6 +158,8 @@ services:
     networks:
       - default
       - mcp-gateway-net
+      # Docker API seam: the app is the only client of socket-proxy.
+      - docker-api
     # Bootstrap env only: the PostgreSQL DSN (assembled from the Postgres
     # service variables, including the DB password) and the master key from
     # host env (fail-fast interpolation; see .env.example). All runtime
@@ -223,9 +227,19 @@ networks:
   # container name over Streamable HTTP) or that are explicitly catalogued
   # onto it. Unknown-need entries stay here (backward-compatible default).
   # The socket-proxy is deliberately NOT on this network (see its service
-  # comment) and stays on default only.
+  # comment): it lives only on docker-api below.
   mcp-gateway-net:
     name: mcp-gateway-net
+  # Docker API seam: internal bridge (no NAT, no outside route) shared only by
+  # the app and socket-proxy. Nothing else -- db, clickhouse, egress-proxy,
+  # jaeger or any spawned MCP container -- is attached, so the Docker daemon
+  # proxy has no reachable surface beyond the gateway itself. Internal is safe
+  # because socket-proxy only listens (it reaches the daemon over the mounted
+  # unix socket) and the app reaches it by service DNS.
+  docker-api:
+    name: mcp-gateway-docker-api
+    driver: bridge
+    internal: true
   # Open egress tier (T24a, unchanged by T24b): isolated NAT bridge for
   # stdio MCPs that need outbound connections (internet APIs or operator
   # LAN hosts) but no peering with the gateway app, and that either cannot

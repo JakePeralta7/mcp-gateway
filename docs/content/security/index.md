@@ -493,9 +493,10 @@ at once.
 | egress (open) | `egress` (or the configured egress network name, `mcp_egress_network`, default `mcp-egress-net`) | `mcp-egress-net` (`internal: false`, NAT) | open-egress MCPs only — **not** the app | NAT outbound egress (internet APIs and operator LAN hosts) with no peering: these MCPs cannot resolve or dial the app, Jaeger, the socket-proxy, or gateway-tier MCPs, and cannot be dialled back. Ten shipped entries live here (see below). |
 | proxied | `proxied` (or the configured proxied network name, `mcp_proxied_network`, default `mcp-proxied-egress-net`) | `mcp-proxied-egress-net` (`internal: true`, **no NAT**) | `egress-proxy`, proxied-tier MCPs — **not** the app | No direct outbound route at all. The only path out is the allowlisting Squid proxy (`egress-proxy:3128`): CONNECT tunneling to allowlisted destinations on port 443 only, default-deny (403), never TLS interception. Two shipped entries live here (`github`, `youtube-transcript`). |
 
-- The `socket-proxy` sits on **no** tier network (the implicit `default`
-  network only, as before), so MCPs on any tier cannot reach the Docker
-  daemon proxy. `db`/`clickhouse` likewise stay off every tier. No
+- The `socket-proxy` sits on **no** tier network: it lives only on the
+  dedicated internal `docker-api` network, shared with the app, so MCPs on
+  any tier -- and `db`/`clickhouse`/`egress-proxy` -- cannot reach the Docker
+  daemon proxy. `db`/`clickhouse` stay off every tier. No
   compose service attaches to the open egress network (the app must not),
   and Compose does not create unattached networks, so the gateway runtime
   creates `mcp-egress-net` on demand at the first open-egress launch. The
@@ -571,7 +572,12 @@ The shipped compose stack never mounts the raw Docker socket into the app. A
 gateway needs: containers, images, networks, volumes, and info — plus
 `ATTACH=1`, so stdio MCPs can attach to their container's stdin/stdout
 (`docker run -i` semantics). The gateway reaches it at
-`DOCKER_HOST=tcp://socket-proxy:2375`.
+`DOCKER_HOST=tcp://socket-proxy:2375`, over a dedicated internal
+`docker-api` network shared only by the app and the proxy. The proxy is a
+replaceable seam with a documented contract: see
+[Docker API proxy](../operations/docker-api-proxy.md) for the API surface it
+must implement, the security requirements for a replacement, and how to
+validate one.
 
 Local Unix sockets and Windows named pipes still work for bare-metal runs.
 

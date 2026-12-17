@@ -126,9 +126,10 @@ def test_egress_proxy_network_attachments_are_exact() -> None:
     compose = _compose()
     # Proxy itself: default (its NAT/DNS egress) + proxied network only.
     assert _service_networks(compose, "egress-proxy") == {"default", "mcp-proxied-egress-net"}
-    # App off both egress networks; socket-proxy on no tier network.
-    assert _service_networks(compose, "app") == {"default", "mcp-gateway-net"}
-    assert _service_networks(compose, "socket-proxy") == {"default"}
+    # App off both egress networks (docker-api is the Docker API seam, not an
+    # egress tier); socket-proxy on no tier network.
+    assert _service_networks(compose, "app") == {"default", "mcp-gateway-net", "docker-api"}
+    assert _service_networks(compose, "socket-proxy") == {"docker-api"}
     # The proxy is the ONLY compose service on the proxied network, and no
     # service attaches to the open egress network via the proxy.
     for service in compose["services"]:

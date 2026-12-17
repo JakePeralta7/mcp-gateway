@@ -118,7 +118,9 @@ def test_compose_defines_egress_tier_network_as_open_bridge() -> None:
 
 def test_app_is_not_attached_to_egress_network() -> None:
     compose = _compose()
-    assert _service_networks(compose, "app") == {"default", "mcp-gateway-net"}
+    # docker-api is the Docker API seam (app + socket-proxy only), not an
+    # egress tier; the app stays off both egress networks.
+    assert _service_networks(compose, "app") == {"default", "mcp-gateway-net", "docker-api"}
 
 
 def test_no_compose_service_attaches_to_egress_network() -> None:
@@ -133,9 +135,10 @@ def test_no_compose_service_attaches_to_egress_network() -> None:
 
 def test_socket_proxy_is_on_no_tier_network() -> None:
     compose = _compose()
-    # Default network only, exactly as before T24a: spawned MCPs on either
-    # tier must not be able to reach the Docker daemon proxy.
-    assert _service_networks(compose, "socket-proxy") == {"default"}
+    # Only the internal docker-api seam (shared with the app): spawned MCPs on
+    # any tier -- and db/clickhouse/egress-proxy -- must not be able to reach
+    # the Docker daemon proxy.
+    assert _service_networks(compose, "socket-proxy") == {"docker-api"}
 
 
 def test_existing_service_network_memberships_unchanged() -> None:

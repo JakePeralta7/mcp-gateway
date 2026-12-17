@@ -137,8 +137,20 @@ token, userinfo and JWKS) use the same bundle.
 Configure with `ca_bundle_volume` (containerized) or
 `ca_bundle_path` (bare metal).
 
+## Docker API seam
+
+MCP containers are launched through the Docker-compatible CLI, which talks to
+the Docker Engine API at `DOCKER_HOST`. In the shipped stack that is
+`tcp://socket-proxy:2375`: a socket proxy on a dedicated internal network,
+reachable only by the app. The runtime code (`mcps/runtime/docker.py`) has no
+proxy-specific logic -- the alias and port are the whole interface, so the
+proxy can be replaced without touching the gateway. The contract, the exact
+API operations used, and the validation steps for a replacement are in
+[Docker API proxy](../operations/docker-api-proxy.md).
+
 ## See also
 
 - [Architecture overview](index.md)
 - [Tool exposure](tool-exposure.md)
 - [MCP catalog → Transports](../mcp-catalog/transports.md)
+- [Docker API proxy](../operations/docker-api-proxy.md)

@@ -41,6 +41,7 @@ writable paths are the mounted volumes and a `/tmp` tmpfs.
 ## Key topics
 
 - [Configuration](configuration.md) — UI/Postgres configuration reference
+- [Docker API proxy](docker-api-proxy.md) — the replaceable socket-proxy seam: contract, API surface, security requirements
 - [Observability](observability.md) — Prometheus metrics and OpenTelemetry traces
 - [Alerting and runbooks](alerting.md) — docs-only Prometheus rules for an operator-provided Prometheus, with runbooks
 - [Database](database.md) — migrations, backup, restore
