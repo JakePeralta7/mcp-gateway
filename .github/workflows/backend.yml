@@ -29,6 +29,12 @@ jobs:
 
       - run: uv lock --check
       - run: uv sync --frozen
+      - name: Vulnerability scan (uv audit)
+        run: uv audit
+      - name: Audit locked dependencies
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt --hashes -o requirements.lock
+          uvx pip-audit==2.10.1 --require-hashes --disable-pip -r requirements.lock
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy src
