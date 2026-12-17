@@ -76,7 +76,7 @@ and resource-page registries are described in the [architecture overview](../arc
 
 ### Shared UI package
 
-`web/package.json` pins `@jakeperalta7/ui-components` exactly (`1.0.1`). It is
+`web/package.json` pins `@jakeperalta7/ui-components` exactly (`1.0.2`). It is
 published publicly on the npm registry, so installs need no authentication:
 
 ```bash

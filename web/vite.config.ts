@@ -1,11 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { createHostViteConfig } from "@jakeperalta7/ui-components/tooling/host-vite.mjs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-// Relative into node_modules on purpose: Vite's config loader externalizes bare
-// specifiers, and the package's tooling/theme-init.mjs imports src/theme-init.ts,
-// which Node cannot type-strip under node_modules. A relative import is bundled.
-import { createHostViteConfig } from "./node_modules/@jakeperalta7/ui-components/tooling/host-vite.mjs";
 
 // Docs Markdown lives in the repo's docs/content/ directory (outside web/), so
 // the dev server needs permission to read one level up.
