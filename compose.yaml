@@ -140,17 +140,19 @@ services:
     # it, orphaning spool files. Multi-replica deployments must give each
     # replica a distinct hostname (or MCP_GATEWAY_REPLICA_ID) instead.
     hostname: mcp-gateway
-    # LAN-direct exposure is deliberate (decision D1): "8001:8000" publishes
-    # on ALL host interfaces so LAN clients and agents reach the gateway
-    # directly — do NOT loopback-bind this port. That is plain HTTP on a
-    # trusted LAN only, and session_cookie_secure=false is correct there.
+    # LAN-direct exposure is deliberate (decision D1):
+    # "${MCP_GATEWAY_PORT:-8001}:80" publishes on ALL host interfaces so LAN
+    # clients and agents reach the gateway directly — do NOT loopback-bind
+    # this port. The container always listens on 80; MCP_GATEWAY_PORT only
+    # controls the host-published port. That is plain HTTP on a trusted LAN
+    # only, and session_cookie_secure=false is correct there.
     # Exposing the gateway beyond the LAN requires an HTTPS reverse proxy
     # in front AND session_cookie_secure=true in Settings (configuration is
     # rejected outright when public_base_url uses https:// while
     # session_cookie_secure is false), plus trusted_proxies limited to that
     # proxy. See docs/content/security/index.md ("LAN-direct deployment").
     ports:
-      - "8001:8000"
+      - "${MCP_GATEWAY_PORT:-8001}:80"
     networks:
       - default
       - mcp-gateway-net
@@ -178,9 +180,9 @@ services:
       - "no-new-privileges:true"
     # Liveness only (/healthz): readiness belongs to the load balancer and
     # must not mark the container unhealthy during a DB outage. Probing the
-    # in-container port (8000), not the host-published 8001.
+    # in-container port (80), not the host-published MCP_GATEWAY_PORT.
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).read()"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/healthz', timeout=4).read()"]
       interval: 30s
       timeout: 5s
       retries: 3

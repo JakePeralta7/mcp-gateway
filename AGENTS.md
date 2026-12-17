@@ -4,7 +4,7 @@
 FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cache, admin UI).
 - Backend: `src/mcp_gateway/` (Python 3.14+, uv). Frontend: `web/` (React 19, Vite, pnpm).
 - Backend is the single entry point. Dev: `http://127.0.0.1:8000` (uvicorn). Docker:
-  `http://localhost:8001` — compose maps host `8001`→container `8000`. In dev it
+  `http://localhost:8001` — compose maps host `${MCP_GATEWAY_PORT:-8001}`→container `80`. In dev it
   reverse-proxies everything except `/api`, `/mcp`, `/healthz`, `/metrics` to Vite (`:5173`).
 
 ## Commands
