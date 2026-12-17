@@ -181,5 +181,6 @@ cython_debug/
 
 # Frontend (web/)
 web/node_modules/
+web/gen-api/node_modules/
 web/dist/
 web/*.tsbuildinfo
