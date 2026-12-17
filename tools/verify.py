@@ -48,6 +48,13 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMANDS: list[tuple[str, ...]] = [
     ("Lockfile is current", "uv lock --check"),
     ("Install (locked)", "uv sync --frozen"),
+    ("Vulnerability scan (uv audit)", "uv audit"),
+    (
+        "Audit locked dependencies",
+        "uv export --frozen --no-dev --no-emit-project --format requirements-txt --hashes "
+        "-o requirements.lock\n"
+        "uvx pip-audit==2.10.1 --require-hashes --disable-pip -r requirements.lock",
+    ),
     ("Lint", "uv run ruff check ."),
     ("Format check", "uv run ruff format --check ."),
     ("Type check", "uv run mypy src"),
