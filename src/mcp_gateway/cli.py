@@ -42,6 +42,7 @@ async def _run_create_admin(*, username: str, password: str) -> str:
     except RuntimeError:
         ConfigStore.configure(bootstrap.master_key)
 
+    db_session.ensure_engine_configured()
     await db_session.init_db()
     if db_session.session_factory is None:
         raise RuntimeError("session_factory is not configured")

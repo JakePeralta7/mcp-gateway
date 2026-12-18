@@ -67,11 +67,14 @@ configure_logging(settings.log_level)
 
 
 def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
-    from mcp_gateway.db.session import (  # per-app (tests swap the engine)
-        engine,
-        init_db,
-        session_factory,
-    )
+    from mcp_gateway.db import session as db_session  # per-app (tests swap the engine)
+
+    # Explicit engine setup at the lifecycle entrypoint: importing a db module
+    # no longer builds one as a side effect.
+    db_session.ensure_engine_configured()
+    engine = db_session.engine
+    init_db = db_session.init_db
+    session_factory = db_session.session_factory
 
     # No database access here: components are built from the in-process
     # Settings snapshot so importing this module works without Postgres. The

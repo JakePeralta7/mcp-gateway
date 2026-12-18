@@ -19,8 +19,8 @@ session_factory: async_sessionmaker[AsyncSession] | None = None
 # timeout, statement_timeout_ms), None when built with an explicit
 # poolclass). The app lifespan compares this against the DB-loaded Settings
 # after the config snapshot loads and rebuilds the engine when they differ:
-# the import-time engine can only see Settings defaults, and creating it does
-# not open a connection.
+# the engine configured at startup can only see Settings defaults, and
+# creating it does not open a connection.
 _engine_pool_values: tuple[int, int, int, int, int] | None = None
 
 
@@ -71,6 +71,18 @@ def configure_engine(
     engine = create_async_engine(url, **kwargs)
 
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+def ensure_engine_configured() -> None:
+    """Build the process engine once at an explicit lifecycle entrypoint.
+
+    Importing this module (or any ``mcp_gateway.db`` submodule) must not create
+    an engine as a side effect: the serving preload, ``create_app``, the
+    operator CLI and tests call this instead. An engine a caller or test has
+    already configured is left untouched.
+    """
+    if engine is None:
+        configure_engine()
 
 
 def pool_reconfigure_pending() -> bool:
@@ -145,13 +157,6 @@ def make_migration_engine(source: object) -> AsyncEngine | None:
         return create_async_engine(url, **kwargs)
     except Exception:  # noqa: BLE001 - fall back to the caller's engine
         return None
-
-
-# Build the process engine from the bootstrap DSN + Settings defaults. This is
-# a lazy SQLAlchemy engine: no connection is opened until first use, so
-# importing this module never touches the database. The app lifespan may
-# rebuild it once DB-loaded pool settings are known.
-configure_engine()
 
 
 async def init_db() -> None:

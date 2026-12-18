@@ -86,16 +86,17 @@ async def preload_runtime_config() -> None:
     """
     from mcp_gateway.db import session as db_session
 
+    db_session.ensure_engine_configured()
     await db_session.init_db()
     if db_session.session_factory is None:
         raise RuntimeError("session_factory is not configured")
     await ConfigStore.instance().start(db_session.session_factory)
 
-    # The engine was created at import from Settings defaults (only the
-    # bootstrap DSN is known then). Now that the DB snapshot is loaded, rebuild
-    # it when the pool knobs differ so construction and the lifespan use the
-    # configured pool. Same block as the lifespan; dispose only the previous
-    # engine.
+    # The engine was configured at startup from the bootstrap DSN + Settings
+    # defaults (only the bootstrap DSN is known then). Now that the DB snapshot
+    # is loaded, rebuild it when the pool knobs differ so construction and the
+    # lifespan use the configured pool. Same block as the lifespan; dispose only
+    # the previous engine.
     if db_session.pool_reconfigure_pending():
         previous_engine = db_session.engine
         db_session.configure_engine()
@@ -409,12 +410,13 @@ def build_lifespan(
         store = ConfigStore.instance()
         await store.start(active_factory)
 
-        # The engine was created at import from Settings defaults (only the
-        # bootstrap DSN is known then). Now that the DB snapshot is loaded,
-        # rebuild it when the pool knobs differ so they are not dead config.
-        # The serving entrypoint already did this in preload, so on that path
-        # this is a no-op; it remains for direct create_app() callers, whose
-        # components captured the import-time factory before this point.
+        # The engine was configured at startup from the bootstrap DSN +
+        # Settings defaults (only the bootstrap DSN is known then). Now that the
+        # DB snapshot is loaded, rebuild it when the pool knobs differ so they
+        # are not dead config. The serving entrypoint already did this in
+        # preload, so on that path this is a no-op; it remains for direct
+        # create_app() callers, whose components captured the startup factory
+        # before this point.
         # dispose() only closes checked-in connections, so the old engine
         # stays usable for those captured references.
         from mcp_gateway.db import session as db_session
