@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from mcp_gateway.api.schemas.mcps import EnvVarOut
+from mcp_gateway.api.schemas.mcps import EnvVarOut, McpCatalogEntryOut
 from mcp_gateway.mcps.catalog import CatalogEntryModel, McpCatalogEntry
 
 _KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
@@ -39,24 +39,21 @@ class CatalogEntryIn(CatalogEntryModel):
         return value
 
 
-class CatalogEntryOut(BaseModel):
-    key: str
-    name: str
-    description: str
-    image: str
+# The DB-backed admin catalog response: the field set comes from
+# ``McpCatalogEntryOut``, the runtime catalog response. The eight shared fields
+# below are re-declared without defaults on purpose: the base declares defaults
+# for them, and re-declaring restores the requiredness of the existing wire
+# contract. Field order is inherited and is part of the emitted ``required``
+# order. No docstring, so the model keeps the base's (absent) OpenAPI description.
+class CatalogEntryOut(McpCatalogEntryOut):
     command: list[str]
     env: list[EnvVarOut]
     persistent: bool
-    data_path: str | None = None
     tool_annotations: dict[str, dict[str, bool]]
     transport: str
-    container_port: int | None = None
     path: str
     publish: bool
-    network: str | None = None
-    disable_network: bool = False
     headers: dict[str, str]
-    high_privilege: bool = False
     source: str
     seed_hash: str | None = None
     drifted: bool = False
