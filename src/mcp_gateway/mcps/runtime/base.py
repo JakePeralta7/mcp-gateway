@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -358,24 +358,46 @@ class ContainerConfig(BaseModel):
         return f"{self.image}:{self.tag}"
 
 
-class ImageNotAvailable(Exception):
+class ContainerRuntimeError(Exception):
+    """Base for container-runtime failures carrying a stable diagnostic code.
+
+    ``code`` is the machine-readable diagnostic the manager records for the
+    failed MCP. Concrete subclasses declare exactly one unique code; the
+    classification ratchet in tests/static/test_runtime_errors.py fails when a
+    new subclass is added without a manager mapping.
+    """
+
+    code: ClassVar[str] = "runtime_error"
+
+
+class ImageNotAvailable(ContainerRuntimeError):
     """The image is missing locally and pulling is disallowed."""
 
+    code = "image_not_found"
 
-class ImagePullFailed(Exception):
+
+class ImagePullFailed(ContainerRuntimeError):
     """The image could not be pulled from the registry."""
 
+    code = "image_pull_failed"
 
-class ContainerStartFailed(Exception):
+
+class ContainerStartFailed(ContainerRuntimeError):
     """The container could not be started (network creation or ``run -d``)."""
 
+    code = "container_start_failed"
 
-class McpEndpointNotReady(Exception):
+
+class McpEndpointNotReady(ContainerRuntimeError):
     """The container started, but its MCP endpoint never accepted connections."""
 
+    code = "container_not_ready"
 
-class ContainerRuntimeTimeout(Exception):
+
+class ContainerRuntimeTimeout(ContainerRuntimeError):
     """A container-runtime CLI call exceeded its configured time budget."""
+
+    code = "runtime_timeout"
 
 
 @dataclass(frozen=True)
