@@ -12,8 +12,9 @@ Fail-open design:
   layer, but they do not bound DNS resolution (a stopped Docker container
   takes ~4s to NXDOMAIN), hence the outer ``wait_for`` is what actually
   guarantees bounded latency.
-* A failed insert stamps a circuit breaker: for ``_BREAKER_WINDOW_SECONDS``
-  further inserts spool immediately without attempting ClickHouse (counter
+* A failed insert stamps a circuit breaker: for one breaker window
+  (``AuditCircuitBreaker.window_seconds``) further inserts spool
+  immediately without attempting ClickHouse (counter
   ``gateway_audit_breaker_spooled_total``), then one half-open probe is
   allowed through. Worst-case request-path latency during an outage is thus
   one ``_OP_TIMEOUT_SECONDS`` stall per breaker window, not one per row.
@@ -63,6 +64,7 @@ from urllib.parse import unquote, urlparse
 import clickhouse_connect
 from clickhouse_connect.driver.asyncclient import AsyncClient
 
+from mcp_gateway.audit.breaker import AuditCircuitBreaker
 from mcp_gateway.audit.schema import cap_details, normalize_event
 from mcp_gateway.audit.spool import SpoolRelay, canonical_uuid
 from mcp_gateway.config_registry import resolve_clickhouse_credentials
@@ -87,12 +89,6 @@ _HTTP_TIMEOUT_SECONDS = 3
 # Hard bound for any single ClickHouse operation (client creation, DDL,
 # insert, query). Fail-open requires a bounded worst case on the request path.
 _OP_TIMEOUT_SECONDS = 5
-
-# How long after a failed insert the circuit breaker fast-fails to the spool
-# without attempting ClickHouse. Instance-overridable (``_breaker_window``)
-# for tests; the relay tick has the same cadence, so a spool drain is the
-# natural half-open probe.
-_BREAKER_WINDOW_SECONDS = 30
 
 # Bound for client ``close()`` calls: cleanup must never hang shutdown (or a
 # relay tick invalidating a stale client). Shorter than the operation bound
@@ -333,13 +329,11 @@ class ClickHouseAuditWriter:
         # inserts, so neither blocks.
         self.schema_drift: list[str] = []
         self._drift_blocking = False
-        # Circuit breaker state. ``_clock``/``_breaker_window`` are instance
-        # attributes so tests can inject a fake clock instead of sleeping.
-        self._clock = time.monotonic
-        self._breaker_window = float(_BREAKER_WINDOW_SECONDS)
+        # Circuit breaker: the fast-fail window, the single half-open probe
+        # and the readiness stamp all live in AuditCircuitBreaker, whose
+        # clock/window are injectable for tests.
+        self._breaker = AuditCircuitBreaker()
         self._close_timeout = float(_CLOSE_TIMEOUT_SECONDS)
-        self._last_ch_failure_at: float | None = None
-        self._probe_in_flight = False
         # Coalescing-insert queue (created lazily by ``_start_flusher`` in
         # async context so the queue/event bind to the running loop).
         # Items are (row, operation, started_at, future); ``started_at`` is
@@ -458,7 +452,8 @@ class ClickHouseAuditWriter:
         ``ok`` only when a writer client exists, the schema is ready, no
         blocking schema drift is recorded, no uncleared ClickHouse failure
         stamp is recorded, and the writer is not closing. The stamp is
-        cleared only by a successful insert/probe (``_note_ch_success``):
+        cleared only by a successful insert/probe
+        (``AuditCircuitBreaker.note_success``):
         the circuit-breaker window expiring alone must not flip the leg
         back to ``ok`` during a sustained outage with no write traffic,
         or a dead writer would flap ready between window expiry and the
@@ -468,7 +463,7 @@ class ClickHouseAuditWriter:
         """
         if self._closed or self._client is None or not self._schema_ready:
             return "unavailable"
-        if self._drift_blocking or self._last_ch_failure_at is not None:
+        if self._drift_blocking or self._breaker.has_failure:
             return "unavailable"
         return "ok"
 
@@ -893,29 +888,13 @@ class ClickHouseAuditWriter:
 
     # -- circuit breaker ------------------------------------------------------
     #
-    # A failed insert stamps ``_last_ch_failure_at``; while the stamp is
-    # inside the window, ``insert`` spools without attempting ClickHouse.
-    # After the window one caller becomes the half-open probe
-    # (``_probe_in_flight``); concurrent callers keep spooling, so recovery
-    # cannot stampede a still-dead ClickHouse with parallel 5s stalls. A
-    # probe success clears the stamp; a failure re-stamps it. The spool
-    # relay's drain is an ungated probe of its own (it runs every window)
-    # and its success clears the stamp via ``_do_insert``.
-
-    def _breaker_open(self) -> bool:
-        """True while inserts must fast-fail to the spool (no CH attempt)."""
-        if self._probe_in_flight:
-            return True
-        if self._last_ch_failure_at is None:
-            return False
-        return (self._clock() - self._last_ch_failure_at) < self._breaker_window
-
-    def _stamp_ch_failure(self) -> None:
-        self._last_ch_failure_at = self._clock()
-
-    def _note_ch_success(self) -> None:
-        self._last_ch_failure_at = None
-        self._probe_in_flight = False
+    # The breaker is AuditCircuitBreaker (audit/breaker.py): a failed insert
+    # stamps it, inserts fast-fail to the spool while it is open, and after
+    # the window one caller becomes the half-open probe. Concurrent callers
+    # keep spooling, so recovery cannot stampede a still-dead ClickHouse with
+    # parallel 5s stalls. A probe success clears the stamp; a failure
+    # re-stamps it. The spool relay's drain is an ungated probe of its own (it
+    # runs every window) and its success clears the stamp via ``_do_insert``.
 
     def _spool_row(self, row: dict, operation: str, started: float) -> None:
         """Spool one built row and record the outcome metric for it."""
@@ -941,7 +920,7 @@ class ClickHouseAuditWriter:
         """Raw multi-row insert to ClickHouse (raises on failure), bounded.
 
         Stamps the circuit breaker on failure and clears it on success.
-        Callers that must not hammer a dead store gate on ``_breaker_open``
+        Callers that must not hammer a dead store gate on ``is_open``
         (the request path in ``insert``/the flusher) or on their own cadence
         (the spool relay, once per tick).
         """
@@ -967,9 +946,9 @@ class ClickHouseAuditWriter:
             # still spools the row, but the breaker must not open for it.
             raise
         except Exception:
-            self._stamp_ch_failure()
+            self._breaker.stamp_failure()
             raise
-        self._note_ch_success()
+        self._breaker.note_success()
 
     # -- coalescing flusher ---------------------------------------------------
     #
@@ -977,9 +956,9 @@ class ClickHouseAuditWriter:
     # future shielded, so its durable-before-return contract is unchanged:
     # the future resolves only after the batch containing the row has been
     # inserted into ClickHouse or every row in it has been spooled. The
-    # flusher is the only task that sets ``_probe_in_flight`` (around a
-    # half-open batch attempt); concurrent inserts see ``_breaker_open()``
-    # and spool via the fast path, exactly as before.
+    # flusher is the only task that begins a probe (around a half-open batch
+    # attempt); concurrent inserts see ``AuditCircuitBreaker.is_open()`` and
+    # spool via the fast path, exactly as before.
 
     def _start_flusher(self) -> None:
         """Start the coalescing flusher task if not already running."""
@@ -1039,7 +1018,7 @@ class ClickHouseAuditWriter:
         # Publish immediately: if close() cancels the flusher mid-collect,
         # its leftover pass must see (and spool) the already-taken rows.
         self._current_batch = batch
-        if self._drift_blocking or self._breaker_open():
+        if self._drift_blocking or self._breaker.is_open():
             # Fast paths spool at process time; don't hold rows for the window.
             while len(batch) < _BATCH_MAX_ROWS:
                 try:
@@ -1072,7 +1051,7 @@ class ClickHouseAuditWriter:
             for idx, item in enumerate(batch):
                 self._spool_and_resolve(item, handled, idx)
             return
-        if self._breaker_open():
+        if self._breaker.is_open():
             for idx, item in enumerate(batch):
                 record_audit_breaker_spooled()
                 self._spool_and_resolve(item, handled, idx)
@@ -1080,9 +1059,7 @@ class ClickHouseAuditWriter:
         # Half-open: this batch is the single probe (the flusher is the only
         # task that can be here, and the flag is set with no intervening
         # await, so concurrent inserts keep fast-failing to the spool).
-        probing = self._last_ch_failure_at is not None
-        if probing:
-            self._probe_in_flight = True
+        probing = self._breaker.begin_probe()
         try:
             await self._do_insert_batch([row for row, _op, _started, _f in batch])
         except asyncio.CancelledError:
@@ -1106,7 +1083,7 @@ class ClickHouseAuditWriter:
                 self._resolve_item(item)
         finally:
             if probing:
-                self._probe_in_flight = False
+                self._breaker.end_probe()
 
     async def _flusher_loop(self) -> None:
         """Collect and process batches forever (until cancelled by close()).
@@ -1253,7 +1230,7 @@ class ClickHouseAuditWriter:
             # the safe state until an operator fixes the column type.
             self._spool_row(row, operation, started)
             return
-        if self._breaker_open():
+        if self._breaker.is_open():
             record_audit_breaker_spooled()
             logger.warning(
                 "clickhouse_audit_breaker_open_spooled",

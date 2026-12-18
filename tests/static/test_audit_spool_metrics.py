@@ -350,6 +350,7 @@ def test_real_writer_meta_pending_clean_and_degraded(tmp_path: Path) -> None:
     assert _run(writer._spool.drain(_FakeWriter())) is True  # type: ignore[arg-type]
     assert writer.spool_pending_meta() is None
     # Degraded writer (failure stamp uncleared) surfaces zero metadata.
-    writer._last_ch_failure_at = now[0]
+    writer._breaker.clock = lambda: now[0]
+    writer._breaker.stamp_failure()
     degraded = writer.spool_pending_meta()
     assert degraded is not None and degraded["pending_events"] == 0
