@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from mcp_gateway.config_reader import ConfigReader
 from mcp_gateway.db.models import Agent, Policy
 from mcp_gateway.listen import ListenConnection
 from mcp_gateway.metrics import record_grant_cache_hit, record_grant_cache_miss
@@ -65,16 +66,22 @@ GRANT_INVALIDATION_CHANNEL = "mcp_gateway_policy_grants"
 _MAX_NOTIFY_PAYLOAD = 1000
 
 
-async def _get_grant_cache_ttl(db: AsyncSession | None = None) -> float:
+async def _get_grant_cache_ttl(
+    db: AsyncSession | None = None, *, reader: ConfigReader | None = None
+) -> float:
     """Get grant cache TTL from the DB-backed config store.
 
     The store keeps an in-memory snapshot refreshed on every config change, so
     no per-call query is needed. ``db`` is retained for call-site compatibility.
+    ``reader`` injects the runtime config source; when omitted the process-wide
+    ``ConfigStore`` singleton is the composition default.
     """
-    from mcp_gateway.config_store import ConfigStore
-
     try:
-        return float(ConfigStore.instance().get("rbac_cache_ttl", _DEFAULT_GRANT_CACHE_TTL))
+        if reader is None:
+            from mcp_gateway.config_store import ConfigStore
+
+            reader = ConfigStore.instance()
+        return float(reader.get("rbac_cache_ttl", _DEFAULT_GRANT_CACHE_TTL))
     except RuntimeError, TypeError, ValueError:
         return _DEFAULT_GRANT_CACHE_TTL
 
