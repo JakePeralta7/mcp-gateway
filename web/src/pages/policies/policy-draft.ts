@@ -114,26 +114,6 @@ export function isValidCidr(value: string): boolean {
   return false;
 }
 
-export function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>): string | null {
-  if (!draft.name.trim()) return "Name is required.";
-  for (const perm of draft.perms) {
-    if (perm.mcpId === 0) continue;
-    if (!perm.allTools && perm.toolNames.length === 0 && !(perm.toolClassGrants?.length ?? 0)) {
-      const name = mcpNames?.get(perm.mcpId) ?? `MCP #${perm.mcpId}`;
-      return `${name}: select at least one tool or choose "All tools".`;
-    }
-  }
-  if (!draft.useIpRestriction) return null;
-  for (const ip of draft.allowedIps) {
-    if (!ip.label.trim()) return "IP range label is required.";
-    if (!ip.cidr.trim()) return "CIDR is required for IP range.";
-    if (!isValidCidr(ip.cidr.trim())) {
-      return `Invalid CIDR (or too broad /0): ${ip.cidr}`;
-    }
-  }
-  return null;
-}
-
 export function toPolicyInput(draft: PolicyDraft, workspaceId: number): PolicyIn {
   const permissions: PolicyPermissionIn[] = draft.perms
     .filter((p) => p.mcpId !== 0)
