@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PolicyOut } from "../../api/types";
-import { type PolicyDraft, isValidCidr, toDraft, toPolicyInput } from "./policy-draft";
+import { isValidCidr, type PolicyDraft, toDraft, toPolicyInput } from "./policy-draft";
 
 function policy(partial: Partial<PolicyOut>): PolicyOut {
   return {
