@@ -12,6 +12,7 @@ from scripts.architecture.catalogs import check_catalogs
 from scripts.architecture.composition import check_composition
 from scripts.architecture.config import check_config
 from scripts.architecture.middleware import check_middleware
+from scripts.architecture.persistence import check_persistence
 from scripts.architecture.resources import check_resources
 
 _VIOLATING_MAIN = """\
@@ -282,6 +283,38 @@ def test_resource_check_rejects_hardcoded_revision_sql(tmp_path: Path) -> None:
     )
     violations = check_resources(tmp_path)
     assert any("hardcodes revision SQL" in message for message in violations)
+
+
+def _db_source(tmp_path: Path, source: str) -> Path:
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "retention.py").write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+def test_persistence_check_rejects_db_importing_mcps(tmp_path: Path) -> None:
+    root = _db_source(tmp_path, "from mcp_gateway.mcps.catalog_revisions import STATE_STAGED\n")
+    violations = check_persistence(root)
+    assert len(violations) == 1
+    assert "db -> mcps is forbidden" in violations[0]
+
+
+def test_persistence_check_rejects_relative_mcps_import(tmp_path: Path) -> None:
+    root = _db_source(tmp_path, "from ..mcps.catalog_revisions import STATE_STAGED\n")
+    violations = check_persistence(root)
+    assert len(violations) == 1
+    assert "db -> mcps is forbidden" in violations[0]
+
+
+def test_persistence_check_accepts_db_only_imports(tmp_path: Path) -> None:
+    root = _db_source(
+        tmp_path,
+        "from mcp_gateway.db.models import ToolApproval\nfrom .enums import ApprovalStatus\n",
+    )
+    assert check_persistence(root) == []
+
+
+def test_persistence_check_passes_on_repo_source() -> None:
+    assert check_persistence(SOURCE_ROOT) == []
 
 
 def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:

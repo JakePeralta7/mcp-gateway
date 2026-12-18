@@ -21,18 +21,17 @@ import asyncio
 import copy
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.db.models import CatalogRevision, CatalogState, Mcp, PolicyPermission
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
-from mcp_gateway.db.retention import trim_old_catalog_revisions
 from mcp_gateway.db.revisioned import (
     CATALOG_RESOURCE,
     STATE_ID,
@@ -65,6 +64,7 @@ from mcp_gateway.mcps.catalog_revisions import (
 )
 from mcp_gateway.mcps.hitl_recheck import (
     RECHECK_COMPLETE,
+    RECHECK_PENDING,
     RECHECK_UNAVAILABLE,
     build_pending_report,
     complete_report,
@@ -114,6 +114,86 @@ def _catalog_revision_keep() -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return fallback
     return int(value)
+
+
+def select_catalog_revision_trim_ids(
+    rows: Sequence[CatalogRevision],
+    *,
+    promoted_revision_id: int | None,
+    previous_promoted_revision_id: int | None,
+    keep_previous: int,
+) -> list[int]:
+    """Trim candidates for the catalog-revision retention window.
+
+    Keeps the newest ``keep_previous`` eligible revisions and returns the ids
+    of the rest (oldest first). Eligible means not pinned: the promoted
+    revision, the one-step-rollback (`previous`) revision, the latest
+    revision (the startup-sync hash anchor, so an unchanged catalog is not
+    re-captured), ``staged`` revisions (operator work product awaiting a
+    promotion decision — never silently deleted) and any revision whose
+    post-promotion HITL re-check is still in flight (promoted at some point
+    and ``pending``) are never returned. The window therefore applies to
+    the non-staged eligible pool (``superseded``/``rejected``). ``keep_previous``
+    <= 0 disables trimming (keep all).
+    """
+    if keep_previous <= 0 or not rows:
+        return []
+    pinned_ids = {max(int(row.id) for row in rows)}
+    for pinned_id in (promoted_revision_id, previous_promoted_revision_id):
+        if pinned_id is not None:
+            pinned_ids.add(int(pinned_id))
+    eligible = [
+        row
+        for row in rows
+        if int(row.id) not in pinned_ids
+        and row.state != STATE_STAGED
+        and not (row.promoted_at is not None and row.hitl_recheck_status == RECHECK_PENDING)
+    ]
+    eligible.sort(key=lambda row: int(row.id), reverse=True)
+    return sorted(int(row.id) for row in eligible[int(keep_previous) :])
+
+
+async def trim_old_catalog_revisions(db: AsyncSession, *, keep_previous: int) -> int:
+    """Delete catalog revisions beyond the retention window (DP8).
+
+    Locks the `catalog_state` singleton row (`FOR UPDATE`, the same lock every
+    catalog write takes) so the promoted/previous pointers cannot move
+    between the eligibility read and the delete. Does not commit: the
+    caller's transaction is the boundary. Returns the number deleted; 0
+    when disabled (never queries) or when nothing is beyond the window.
+    """
+    if keep_previous <= 0:
+        return 0
+    state = (
+        await db.execute(select(CatalogState).where(CatalogState.id == STATE_ID).with_for_update())
+    ).scalar_one_or_none()
+    if state is None:
+        return 0
+    rows = (
+        (await db.execute(select(CatalogRevision).order_by(CatalogRevision.id.desc())))
+        .scalars()
+        .all()
+    )
+    trim_ids = select_catalog_revision_trim_ids(
+        rows,
+        promoted_revision_id=state.promoted_revision_id,
+        previous_promoted_revision_id=state.previous_promoted_revision_id,
+        keep_previous=int(keep_previous),
+    )
+    if not trim_ids:
+        return 0
+    trimmed_states = {int(row.id): row.state for row in rows if int(row.id) in set(trim_ids)}
+    await db.execute(delete(CatalogRevision).where(CatalogRevision.id.in_(trim_ids)))
+    logger.info(
+        "catalog_revisions_trimmed",
+        extra={
+            "count": len(trim_ids),
+            "keep_previous": int(keep_previous),
+            "trimmed_ids": trim_ids,
+            "trimmed_states": trimmed_states,
+        },
+    )
+    return len(trim_ids)
 
 
 class CatalogPreflightError(CatalogError):
