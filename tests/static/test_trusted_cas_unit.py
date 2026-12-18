@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import mcp_gateway.mcps.ca_bundle as ca_bundle
+import mcp_gateway.security.tls as tls
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import Mcp, TrustedCA
 from mcp_gateway.mcps.ca_bundle import (
@@ -16,12 +17,11 @@ from mcp_gateway.mcps.ca_bundle import (
     CONTAINER_CA_PATH,
     ca_env_vars,
     default_bundle_path,
-    oidc_ssl_verify,
-    set_gateway_ca_bundle,
     write_ca_bundle,
 )
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import DockerContainerRuntime, env_file_paths
+from mcp_gateway.security.tls import oidc_ssl_verify, set_gateway_ca_bundle
 
 PEM = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"
 
@@ -203,8 +203,11 @@ def test_write_ca_bundle_replaces_atomically(
 
 def test_oidc_ssl_verify_uses_gateway_ca_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
     """OIDC HTTP calls must trust the same CAs as JWKS validation."""
+    # The mcps.ca_bundle names are a one-release shim for the same objects.
+    assert ca_bundle.oidc_ssl_verify is oidc_ssl_verify
+    assert ca_bundle.set_gateway_ca_bundle is set_gateway_ca_bundle
     # Restore the module global after the test so it cannot leak into others.
-    monkeypatch.setattr(ca_bundle, "_gateway_ca_bundle", None)
+    monkeypatch.setattr(tls, "_gateway_ca_bundle", None)
     monkeypatch.setattr(settings, "oidc_ssl_verify", True)
     set_gateway_ca_bundle("/tmp/gateway-ca.pem")
     assert oidc_ssl_verify() == "/tmp/gateway-ca.pem"
