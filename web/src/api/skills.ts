@@ -35,7 +35,7 @@ interface EntryArgs extends RevisionedArgs {
 }
 
 function revisionQuery(expectedRevision: number): string {
-  return `?expected_revision=${expectedRevision}`;
+  return `expected_revision=${expectedRevision}`;
 }
 
 export async function listSkillCatalog(signal?: AbortSignal): Promise<SkillCatalogListOut> {
@@ -53,7 +53,7 @@ export async function createSkillCatalogEntry(
   body: SkillCatalogEntryIn,
   expectedRevision: number,
 ): Promise<SkillCatalogMutationOut> {
-  return apiFetch(`/api/admin/skills${revisionQuery(expectedRevision)}`, {
+  return apiFetch(`/api/admin/skills?${revisionQuery(expectedRevision)}`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -64,14 +64,14 @@ export async function updateSkillCatalogEntry(
   body: SkillCatalogEntryIn,
   expectedRevision: number,
 ): Promise<SkillCatalogMutationOut> {
-  return apiFetch(`/api/admin/skills/${id}${revisionQuery(expectedRevision)}`, {
+  return apiFetch(`/api/admin/skills/${id}?${revisionQuery(expectedRevision)}`, {
     method: "PUT",
     body: JSON.stringify(body),
   });
 }
 
 export async function deleteSkillCatalogEntry(id: number, expectedRevision: number): Promise<void> {
-  return apiFetch(`/api/admin/skills/${id}${revisionQuery(expectedRevision)}`, {
+  return apiFetch(`/api/admin/skills/${id}?${revisionQuery(expectedRevision)}`, {
     method: "DELETE",
   });
 }
@@ -80,7 +80,7 @@ export async function rotateSkillCatalogToken(
   id: number,
   expectedRevision: number,
 ): Promise<SkillCatalogMutationOut> {
-  return apiFetch(`/api/admin/skills/${id}/rotate-token${revisionQuery(expectedRevision)}`, {
+  return apiFetch(`/api/admin/skills/${id}/rotate-token?${revisionQuery(expectedRevision)}`, {
     method: "POST",
   });
 }

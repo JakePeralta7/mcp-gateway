@@ -1,3 +1,4 @@
+import type { ApiPath } from "./paths";
 import type { ErrorEnvelope, FieldError } from "./types";
 
 /** Optional canonical-envelope metadata carried alongside the legacy detail. */
@@ -122,7 +123,7 @@ export function readCsrfToken(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: ApiPath, init?: RequestInit): Promise<T> {
   const callerSignal = init?.signal ?? undefined;
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(callerSignal?.reason);
