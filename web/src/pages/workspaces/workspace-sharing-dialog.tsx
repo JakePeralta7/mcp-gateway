@@ -22,6 +22,7 @@ import {
   useWorkspaceRole,
 } from "../../api/hooks";
 import type { WorkspaceMemberOut, WorkspaceOut } from "../../api/types";
+import { AddMemberForm } from "../../components/ui/add-member-form";
 import { errorDetail } from "../../lib/utils";
 
 type Tab = "members" | "groups";
@@ -69,8 +70,6 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
   const addMember = useAddWorkspaceMember();
   const updateRole = useUpdateWorkspaceMemberRole();
   const removeMember = useRemoveWorkspaceMember();
-  const [selectedUser, setSelectedUser] = useState("");
-  const [selectedRole, setSelectedRole] = useState<"owner" | "admin" | "member">("member");
 
   const availableUsers = (users.data ?? []).filter(
     (u) => !members.data?.some((m) => m.user_id === u.id),
@@ -170,63 +169,33 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <form
-        className="flex items-end gap-2"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!selectedUser) return;
+      <AddMemberForm<"owner" | "admin" | "member">
+        idPrefix="ws-member"
+        members={availableUsers.map((u) => ({ id: u.id, label: u.username }))}
+        roles={[
+          { value: "member" },
+          { value: "admin" },
+          ...(canGrantOwner ? [{ value: "owner" } as const] : []),
+        ]}
+        defaultRole="member"
+        pending={addMember.isPending}
+        loadError={users.isError ? users.error : undefined}
+        onRetry={() => users.refetch()}
+        roleSelectClassName="h-9"
+        onSubmit={async ({ memberId, role }) => {
           try {
             await addMember.mutateAsync({
               workspaceId: workspace.id,
-              body: { user_id: Number(selectedUser), role: selectedRole },
+              body: { user_id: memberId, role },
             });
             toast.success("Member added");
-            setSelectedUser("");
+            return true;
           } catch (err) {
             toast.error("Failed to add member", { description: errorDetail(err) });
+            return false;
           }
         }}
-      >
-        {users.isError ? (
-          <div className="flex-1">
-            <ApiErrorView
-              error={users.error}
-              title="Could not load users"
-              onRetry={() => users.refetch()}
-            />
-          </div>
-        ) : (
-          <Field label="Add user" htmlFor="ws-member-user" className="flex-1">
-            <Select
-              id="ws-member-user"
-              value={selectedUser}
-              onChange={(e) => setSelectedUser(e.target.value)}
-            >
-              <option value="">Select a user…</option>
-              {availableUsers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.username}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <Field label="Role" htmlFor="ws-member-role">
-          <Select
-            id="ws-member-role"
-            className="h-9"
-            value={selectedRole}
-            onChange={(e) => setSelectedRole(e.target.value as "owner" | "admin" | "member")}
-          >
-            <option value="member">member</option>
-            <option value="admin">admin</option>
-            {canGrantOwner ? <option value="owner">owner</option> : null}
-          </Select>
-        </Field>
-        <Button type="submit" loading={addMember.isPending} disabled={!selectedUser}>
-          Add
-        </Button>
-      </form>
+      />
 
       <DataTable
         columns={columns}

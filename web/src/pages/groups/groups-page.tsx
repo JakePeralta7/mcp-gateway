@@ -4,7 +4,6 @@ import { Button } from "@ui/ui/Button";
 import { type Column, DataTable } from "@ui/ui/DataTable";
 import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
-import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input, Select } from "@ui/ui/FormField";
 import { Plus, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
@@ -19,7 +18,8 @@ import {
   useUpdateGroupMember,
   useUsers,
 } from "../../api/hooks";
-import type { GroupOut, UserOut } from "../../api/types";
+import type { GroupOut } from "../../api/types";
+import { AddMemberForm } from "../../components/ui/add-member-form";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
@@ -185,8 +185,6 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
   const addMember = useAddGroupMember();
   const updateMember = useUpdateGroupMember();
   const removeMember = useRemoveGroupMember();
-  const [selectedUser, setSelectedUser] = useState("");
-  const [selectedRole, setSelectedRole] = useState<"owner" | "member">("member");
 
   const availableUsers = (users.data ?? []).filter(
     (u) => !members.data?.some((m) => m.user_id === u.id),
@@ -201,61 +199,28 @@ function GroupMembersDialog({ group, onClose }: { group: GroupOut; onClose: () =
       maxWidth="max-w-2xl"
     >
       <div className="flex flex-col gap-4">
-        <form
-          className="flex items-end gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!selectedUser) return;
+        <AddMemberForm<"owner" | "member">
+          idPrefix="member"
+          members={availableUsers.map((u) => ({ id: u.id, label: u.username }))}
+          roles={[{ value: "member" }, { value: "owner" }]}
+          defaultRole="member"
+          pending={addMember.isPending}
+          loadError={users.isError ? users.error : undefined}
+          onRetry={() => users.refetch()}
+          onSubmit={async ({ memberId, role }) => {
             try {
               await addMember.mutateAsync({
                 groupId: group.id,
-                body: { user_id: Number(selectedUser), role: selectedRole },
+                body: { user_id: memberId, role },
               });
               toast.success("Member added");
-              setSelectedUser("");
+              return true;
             } catch (err) {
               toast.error("Failed to add member", { description: errorDetail(err) });
+              return false;
             }
           }}
-        >
-          {users.isError ? (
-            <div className="flex-1">
-              <ApiErrorView
-                error={users.error}
-                title="Could not load users"
-                onRetry={() => users.refetch()}
-              />
-            </div>
-          ) : (
-            <Field label="Add user" htmlFor="member-user" className="flex-1">
-              <Select
-                id="member-user"
-                value={selectedUser}
-                onChange={(e) => setSelectedUser(e.target.value)}
-              >
-                <option value="">Select a user…</option>
-                {availableUsers.map((u: UserOut) => (
-                  <option key={u.id} value={u.id}>
-                    {u.username}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          <Field label="Role" htmlFor="member-role">
-            <Select
-              id="member-role"
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value as "owner" | "member")}
-            >
-              <option value="member">member</option>
-              <option value="owner">owner</option>
-            </Select>
-          </Field>
-          <Button type="submit" loading={addMember.isPending} disabled={!selectedUser}>
-            Add
-          </Button>
-        </form>
+        />
 
         <DataTable
           columns={[
