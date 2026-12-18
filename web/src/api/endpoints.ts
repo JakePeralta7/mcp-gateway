@@ -179,8 +179,8 @@ export async function createCatalogEntry(
   entry: McpCatalogEntryOut,
   expectedRevision: number,
 ): Promise<CatalogMutationOut> {
-  const query = `?expected_revision=${expectedRevision}`;
-  return apiFetch(`/api/admin/mcp-catalog${query}`, {
+  const query = `expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog?${query}`, {
     method: "POST",
     body: JSON.stringify(entry),
   });
@@ -191,16 +191,16 @@ export async function updateCatalogEntry(
   entry: McpCatalogEntryOut,
   expectedRevision: number,
 ): Promise<CatalogMutationOut> {
-  const query = `?expected_revision=${expectedRevision}`;
-  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}${query}`, {
+  const query = `expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}?${query}`, {
     method: "PUT",
     body: JSON.stringify(entry),
   });
 }
 
 export async function deleteCatalogEntry(key: string, expectedRevision: number): Promise<void> {
-  const query = `?expected_revision=${expectedRevision}`;
-  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}${query}`, {
+  const query = `expected_revision=${expectedRevision}`;
+  return apiFetch(`/api/admin/mcp-catalog/${encodeURIComponent(key)}?${query}`, {
     method: "DELETE",
   });
 }
@@ -230,7 +230,7 @@ function revisionPromoteQuery(
   if (expectedPromotedRevisionId !== null) {
     params.set("expected_promoted_revision_id", String(expectedPromotedRevisionId));
   }
-  return `?${params.toString()}`;
+  return params.toString();
 }
 
 export async function promoteCatalogRevision(
@@ -239,7 +239,7 @@ export async function promoteCatalogRevision(
   expectedPromotedRevisionId: number | null,
 ): Promise<CatalogPromoteOut> {
   const query = revisionPromoteQuery(expectedRevision, expectedPromotedRevisionId);
-  return apiFetch(`/api/admin/mcp-catalog/revisions/${id}/promote${query}`, { method: "POST" });
+  return apiFetch(`/api/admin/mcp-catalog/revisions/${id}/promote?${query}`, { method: "POST" });
 }
 
 export async function rollbackCatalogRevision(
@@ -247,7 +247,7 @@ export async function rollbackCatalogRevision(
   expectedPromotedRevisionId: number | null,
 ): Promise<CatalogPromoteOut> {
   const query = revisionPromoteQuery(expectedRevision, expectedPromotedRevisionId);
-  return apiFetch(`/api/admin/mcp-catalog/revisions/rollback${query}`, { method: "POST" });
+  return apiFetch(`/api/admin/mcp-catalog/revisions/rollback?${query}`, { method: "POST" });
 }
 
 export async function listPolicies(
@@ -641,8 +641,8 @@ export async function clearConfigSecret(
   key: string,
   expectedRevision: number,
 ): Promise<ConfigUpdateOut> {
-  const query = `?expected_revision=${encodeURIComponent(expectedRevision)}`;
-  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}${query}`, {
+  const query = `expected_revision=${encodeURIComponent(expectedRevision)}`;
+  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}?${query}`, {
     method: "DELETE",
   });
 }
