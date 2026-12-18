@@ -24,7 +24,7 @@ from mcp_gateway.auth.bootstrap import (
     InvalidSetupTokenError,
     create_first_admin,
 )
-from mcp_gateway.auth.csrf import clear_csrf_cookie, set_csrf_cookie
+from mcp_gateway.auth.csrf import clear_session_cookie, set_session_cookie
 from mcp_gateway.auth.dependencies import AuthenticatedUser, current_user_or_admin, require_admin
 from mcp_gateway.auth.passwords import verify_password
 from mcp_gateway.auth.sessions import (
@@ -48,33 +48,6 @@ logger = logging.getLogger(__name__)
 # the claim (and the setup-token mint at startup) run under one shared
 # transaction-scoped advisory lock, so two concurrent bootstrap requests
 # can never both create an admin.
-
-
-def _set_session_cookie(response: Response, raw_token: str) -> None:
-    response.set_cookie(
-        settings.session_cookie_name,
-        raw_token,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
-        path="/",
-    )
-    # The SPA-readable half of the double-submit pair, bound to this session.
-    set_csrf_cookie(response, raw_token)
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.set_cookie(
-        settings.session_cookie_name,
-        "",
-        max_age=0,
-        httponly=True,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
-        path="/",
-    )
-    clear_csrf_cookie(response)
 
 
 def _setup_completed() -> bool:
@@ -140,7 +113,7 @@ async def bootstrap(
         ip=client_ip_from_request(request),
         user_agent=request.headers.get("user-agent"),
     )
-    _set_session_cookie(response, raw)
+    set_session_cookie(response, raw)
 
     await record_audit(
         actor_type="system",
@@ -178,7 +151,7 @@ async def login(
         ip=client_ip_from_request(request),
         user_agent=request.headers.get("user-agent"),
     )
-    _set_session_cookie(response, raw)
+    set_session_cookie(response, raw)
     response.status_code = 204
 
     await record_audit(
@@ -211,7 +184,7 @@ async def logout(
             if user_id is not None:
                 user = await db.get(User, user_id)
                 actor_name = user.username if user is not None else None
-    _clear_session_cookie(response)
+    clear_session_cookie(response)
 
     if user_id is not None:
         actor_type = "user"
