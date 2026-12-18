@@ -92,6 +92,25 @@ class ToolCallOutcome:
     hitl_confirm_fallback: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ResourcesWithHints:
+    """Visible resources/templates plus their aggregated result cache hints.
+
+    Replaces the former six-element positional tuple: resources and
+    templates aggregate TTL/scope over their own contributing handles
+    (minimum TTL, always private because the lists are RBAC-filtered per
+    agent). Empty/zeroed for unknown principals and search exposure mode,
+    exactly like ``list_visible_resources``.
+    """
+
+    resources: list[types.Resource]
+    templates: list[types.ResourceTemplate]
+    resources_ttl_ms: int
+    resources_cache_scope: CacheScope
+    templates_ttl_ms: int
+    templates_cache_scope: CacheScope
+
+
 @dataclass(frozen=True)
 class ToolCallContext:
     """Outcome fields shared by every branch of a single gatekeeper call.
@@ -522,9 +541,7 @@ class Gatekeeper:
 
     async def list_resources_with_hints(
         self, principal: AgentPrincipal | None
-    ) -> tuple[
-        list[types.Resource], list[types.ResourceTemplate], int, CacheScope, int, CacheScope
-    ]:
+    ) -> ResourcesWithHints:
         """Visible resources/templates plus aggregated result cache hints.
 
         Same visibility/zeroing rule as list_visible_resources. TTLs follow
@@ -535,7 +552,7 @@ class Gatekeeper:
         unknown principals return empty lists with 0/private hints.
         """
         if principal is None:
-            return [], [], 0, "private", 0, "private"
+            return ResourcesWithHints([], [], 0, "private", 0, "private")
         (
             agent,
             resources,
@@ -545,10 +562,10 @@ class Gatekeeper:
             t_candidates,
         ) = await self._visible_primitives_with_hints(principal)
         if agent is None or self._effective_exposure_mode(agent) == "search":
-            return [], [], 0, "private", 0, "private"
+            return ResourcesWithHints([], [], 0, "private", 0, "private")
         r_ttl, r_scope = aggregate_cache_hints(r_candidates)
         t_ttl, t_scope = aggregate_cache_hints(t_candidates)
-        return resources, templates, r_ttl, r_scope, t_ttl, t_scope
+        return ResourcesWithHints(resources, templates, r_ttl, r_scope, t_ttl, t_scope)
 
     async def list_visible_prompts(self, principal: AgentPrincipal | None) -> list[types.Prompt]:
         """Visible prompts for one agent; serving seam (T31).

@@ -15,6 +15,8 @@ import contextvars
 import json
 import logging
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import mcp.types as types
@@ -157,6 +159,24 @@ class _GatewayLowlevelServer(Server):
         return capabilities
 
 
+@dataclass(frozen=True, slots=True)
+class _PrimitiveServing:
+    """One primitive's list_changed serving wiring (OOP-15 F4).
+
+    The tools/resources/prompts triads differed only in these values: the
+    notifier tracking each session's visible set, the modern subscription
+    event factory, the legacy session send method, and whether list traffic
+    refreshes the resource-subscription registry. One generic
+    sender/registration path reads this descriptor for all three.
+    """
+
+    label: str
+    notifier: ListChangedNotifier
+    modern_event: Callable[[], Any]
+    legacy_send: str
+    touch_subscription_session: bool = False
+
+
 class GatewayServer:
     def __init__(
         self,
@@ -222,7 +242,7 @@ class GatewayServer:
             principal_provider=current_principal.get,
         )
         self._list_changed = ListChangedNotifier(
-            self._visible_names,
+            self._visible_tool_names,
             coalesce_window_seconds=list_changed_coalesce_window_seconds,
         )
         # Register the manager seam when the manager supports it (unit
@@ -256,6 +276,27 @@ class GatewayServer:
         set_prompts_hook = getattr(manager, "set_prompts_changed_hook", None)
         if callable(set_prompts_hook):
             set_prompts_hook(self._on_manager_prompts_changed)
+        # One descriptor per primitive drives the shared sender/register
+        # path (OOP-15 F4); the notifier and event factory are the only
+        # per-primitive values, plus the resources-only subscription touch.
+        self._tool_serving = _PrimitiveServing(
+            "tools", self._list_changed, ToolsListChanged, "send_tool_list_changed"
+        )
+        self._resource_serving = _PrimitiveServing(
+            "resources",
+            self._resources_list_changed,
+            ResourcesListChanged,
+            "send_resource_list_changed",
+            touch_subscription_session=True,
+        )
+        self._prompt_serving = _PrimitiveServing(
+            "prompts", self._prompts_list_changed, PromptsListChanged, "send_prompt_list_changed"
+        )
+        self._primitive_servings = (
+            self._tool_serving,
+            self._resource_serving,
+            self._prompt_serving,
+        )
 
         async def _call_tool(
             _ctx: Any, params: types.CallToolRequestParams
@@ -267,7 +308,7 @@ class GatewayServer:
                 return _error_result("unauthenticated")
             # A calling session joins the list_changed registry (no
             # baseline yet unless it listed first -- see list_changed).
-            self._register_session(_ctx, principal)
+            self._register_primitive_session(self._tool_serving, _ctx, principal)
 
             started = time.perf_counter()
             outcome = await self.gatekeeper.call_tool(
@@ -334,7 +375,9 @@ class GatewayServer:
             # Baseline this session with the full (pre-pagination) set it
             # is about to walk; a later refetch rebaselines and suppresses
             # any pending notification for the same change.
-            self._register_session(_ctx, principal, visible=[tool.name for tool in tools])
+            self._register_primitive_session(
+                self._tool_serving, _ctx, principal, visible=[tool.name for tool in tools]
+            )
         cursor = _params.cursor if _params is not None else None
         try:
             page, next_cursor = paginate_tools(
@@ -364,16 +407,11 @@ class GatewayServer:
         """
         await self._sweep_resource_subscriptions()
         principal = current_principal.get()
-        (
-            resources,
-            templates,
-            ttl_ms,
-            cache_scope,
-            _t_ttl,
-            _t_scope,
-        ) = await self.gatekeeper.list_resources_with_hints(principal)
+        hints = await self.gatekeeper.list_resources_with_hints(principal)
+        resources, templates = hints.resources, hints.templates
         if principal is not None:
-            self._register_resource_session(
+            self._register_primitive_session(
+                self._resource_serving,
                 _ctx,
                 principal,
                 visible=[r.uri for r in resources] + [t.uri_template for t in templates],
@@ -389,7 +427,10 @@ class GatewayServer:
         except InvalidCursorError:
             raise MCPError(code=types.INVALID_PARAMS, message="invalid cursor") from None
         return types.ListResourcesResult(
-            resources=page, next_cursor=next_cursor, ttl_ms=ttl_ms, cache_scope=cache_scope
+            resources=page,
+            next_cursor=next_cursor,
+            ttl_ms=hints.resources_ttl_ms,
+            cache_scope=hints.resources_cache_scope,
         )
 
     async def _list_resource_templates(
@@ -398,16 +439,11 @@ class GatewayServer:
         """Visible namespaced templates; same cursor/hint contract as list."""
         await self._sweep_resource_subscriptions()
         principal = current_principal.get()
-        (
-            resources,
-            templates,
-            _r_ttl,
-            _r_scope,
-            ttl_ms,
-            cache_scope,
-        ) = await self.gatekeeper.list_resources_with_hints(principal)
+        hints = await self.gatekeeper.list_resources_with_hints(principal)
+        resources, templates = hints.resources, hints.templates
         if principal is not None:
-            self._register_resource_session(
+            self._register_primitive_session(
+                self._resource_serving,
                 _ctx,
                 principal,
                 visible=[r.uri for r in resources] + [t.uri_template for t in templates],
@@ -426,8 +462,8 @@ class GatewayServer:
         return types.ListResourceTemplatesResult(
             resource_templates=page,
             next_cursor=next_cursor,
-            ttl_ms=ttl_ms,
-            cache_scope=cache_scope,
+            ttl_ms=hints.templates_ttl_ms,
+            cache_scope=hints.templates_cache_scope,
         )
 
     async def _is_visible_resource(self, principal: AgentPrincipal, namespaced_uri: str) -> bool:
@@ -442,13 +478,13 @@ class GatewayServer:
         on another (granted) MCP must never authorize this owner's URI
         (cross-owner leak, fix round 1).
         """
-        resources, templates, *_hints = await self.gatekeeper.list_resources_with_hints(principal)
-        if any(resource.uri == namespaced_uri for resource in resources):
+        hints = await self.gatekeeper.list_resources_with_hints(principal)
+        if any(resource.uri == namespaced_uri for resource in hints.resources):
             return True
         parsed = parse_namespaced_uri(namespaced_uri)
         if parsed is None:
             return False
-        for template in templates:
+        for template in hints.templates:
             template_parsed = parse_namespaced_uri(template.uri_template)
             if template_parsed is None:
                 continue
@@ -492,7 +528,7 @@ class GatewayServer:
                 message="unauthenticated",
                 data={"uri": namespaced_uri},
             )
-        self._register_resource_session(_ctx, principal)
+        self._register_primitive_session(self._resource_serving, _ctx, principal)
         self._touch_subscription_session(_ctx)
         try:
             handle, original_uri = self.gatekeeper.resolve_resource_owner(principal, namespaced_uri)
@@ -690,7 +726,7 @@ class GatewayServer:
                     message="downstream subscribe failed",
                     data={"uri": namespaced_uri},
                 ) from None
-        self._register_resource_session(_ctx, principal)
+        self._register_primitive_session(self._resource_serving, _ctx, principal)
         logger.debug("resource subscribed: %s", namespaced_uri)
         return types.EmptyResult()
 
@@ -761,48 +797,12 @@ class GatewayServer:
 
     async def _visible_resource_names(self, principal: AgentPrincipal) -> list[str]:
         """Current visible resource URIs + templates (notifier provider)."""
-        resources, templates, *_hints = await self.gatekeeper.list_resources_with_hints(principal)
-        return [r.uri for r in resources] + [t.uri_template for t in templates]
-
-    def _resource_sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
-        """Build the send callable for one resources/list_changed session."""
-        protocol_version = getattr(ctx, "protocol_version", None)
-        if protocol_version in MODERN_PROTOCOL_VERSIONS:
-            bus = self._list_changed_bus
-            principal_key = (principal.agent_id, principal.workspace_id)
-
-            async def _send_modern() -> None:
-                await bus.publish_for(principal_key, ResourcesListChanged())
-
-            return _send_modern
-        session = ctx.session
-
-        async def _send_legacy() -> None:
-            await session.send_resource_list_changed()
-
-        return _send_legacy
-
-    def _register_resource_session(
-        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
-    ) -> None:
-        """Attach this request connection to the resources notifier (best-effort)."""
-        self._touch_subscription_session(ctx)
-        session = getattr(ctx, "session", None)
-        if session is None:
-            return
-        try:
-            self._resources_list_changed.register(
-                session_key(session),
-                principal,
-                self._resource_sender_for(ctx, principal),
-                visible=visible,
-            )
-        except Exception:  # noqa: BLE001 - registration must never fail a request
-            logger.debug("resources list_changed registration failed", exc_info=True)
+        hints = await self.gatekeeper.list_resources_with_hints(principal)
+        return [r.uri for r in hints.resources] + [t.uri_template for t in hints.templates]
 
     def _on_manager_resources_changed(self) -> None:
         """Manager hook: lease-owned handle resource sets may have changed."""
-        self._resources_list_changed.schedule_check()
+        self._resource_serving.notifier.schedule_check()
 
     async def _record_read_audit(
         self,
@@ -855,8 +855,8 @@ class GatewayServer:
         principal = current_principal.get()
         prompts = await self.gatekeeper.list_visible_prompts(principal)
         if principal is not None:
-            self._register_prompt_session(
-                _ctx, principal, visible=[prompt.name for prompt in prompts]
+            self._register_primitive_session(
+                self._prompt_serving, _ctx, principal, visible=[prompt.name for prompt in prompts]
             )
         cursor = _params.cursor if _params is not None else None
         try:
@@ -909,7 +909,7 @@ class GatewayServer:
                 message="unauthenticated",
                 data={"name": namespaced_name},
             )
-        self._register_prompt_session(_ctx, principal)
+        self._register_primitive_session(self._prompt_serving, _ctx, principal)
         try:
             handle, native_name = self.gatekeeper.resolve_prompt_owner(principal, namespaced_name)
         except InvalidPromptNameError as exc:
@@ -1146,12 +1146,8 @@ class GatewayServer:
                     raw_uri = str(content.resource.uri)
                     candidate, original_uri = self._embedded_candidate(handle, raw_uri)
                     if visible is None:
-                        (
-                            resources,
-                            templates,
-                            *_hints,
-                        ) = await self.gatekeeper.list_resources_with_hints(principal)
-                        visible = (resources, templates)
+                        hints = await self.gatekeeper.list_resources_with_hints(principal)
+                        visible = (hints.resources, hints.templates)
                     if not self._embedded_candidate_visible(
                         visible[0], visible[1], handle, candidate, original_uri
                     ):
@@ -1164,12 +1160,8 @@ class GatewayServer:
                     raw_uri = str(content.uri)
                     candidate, original_uri = self._embedded_candidate(handle, raw_uri)
                     if visible is None:
-                        (
-                            resources,
-                            templates,
-                            *_hints,
-                        ) = await self.gatekeeper.list_resources_with_hints(principal)
-                        visible = (resources, templates)
+                        hints = await self.gatekeeper.list_resources_with_hints(principal)
+                        visible = (hints.resources, hints.templates)
                     if not self._embedded_candidate_visible(
                         visible[0], visible[1], handle, candidate, original_uri
                     ):
@@ -1191,44 +1183,9 @@ class GatewayServer:
         prompts = await self.gatekeeper.list_visible_prompts(principal)
         return [prompt.name for prompt in prompts]
 
-    def _prompt_sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
-        """Build the send callable for one prompts/list_changed session."""
-        protocol_version = getattr(ctx, "protocol_version", None)
-        if protocol_version in MODERN_PROTOCOL_VERSIONS:
-            bus = self._list_changed_bus
-            principal_key = (principal.agent_id, principal.workspace_id)
-
-            async def _send_modern() -> None:
-                await bus.publish_for(principal_key, PromptsListChanged())
-
-            return _send_modern
-        session = ctx.session
-
-        async def _send_legacy() -> None:
-            await session.send_prompt_list_changed()
-
-        return _send_legacy
-
-    def _register_prompt_session(
-        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
-    ) -> None:
-        """Attach this request connection to the prompts notifier (best-effort)."""
-        session = getattr(ctx, "session", None)
-        if session is None:
-            return
-        try:
-            self._prompts_list_changed.register(
-                session_key(session),
-                principal,
-                self._prompt_sender_for(ctx, principal),
-                visible=visible,
-            )
-        except Exception:  # noqa: BLE001 - registration must never fail a request
-            logger.debug("prompts list_changed registration failed", exc_info=True)
-
     def _on_manager_prompts_changed(self) -> None:
         """Manager hook: lease-owned handle prompt sets may have changed."""
-        self._prompts_list_changed.schedule_check()
+        self._prompt_serving.notifier.schedule_check()
 
     async def _record_prompt_audit(
         self,
@@ -1285,9 +1242,9 @@ class GatewayServer:
             ),
         )
 
-    # -- tools/list_changed session registry (T27b) ----------------------
+    # -- primitive list_changed session registry (T27b/T30b/T31) --------
 
-    async def _visible_names(self, principal: AgentPrincipal) -> list[str]:
+    async def _visible_tool_names(self, principal: AgentPrincipal) -> list[str]:
         """Current visible tool names for one principal (notifier provider).
 
         Recomputed through the gatekeeper, so lease ownership, handle
@@ -1297,8 +1254,10 @@ class GatewayServer:
         tools, _ttl_ms, _cache_scope = await self.gatekeeper.list_catalog(principal)
         return [tool.name for tool in tools]
 
-    def _sender_for(self, ctx: Any, principal: AgentPrincipal) -> Sender:
-        """Build the send callable for one request context.
+    def _sender_for(
+        self, serving: _PrimitiveServing, ctx: Any, principal: AgentPrincipal
+    ) -> Sender:
+        """Build the send callable for one primitive and request context.
 
         Modern-era sessions (2026-07-28) receive change events on the
         ``subscriptions/listen`` streams they opened, filtered to their
@@ -1310,40 +1269,52 @@ class GatewayServer:
         if protocol_version in MODERN_PROTOCOL_VERSIONS:
             bus = self._list_changed_bus
             principal_key = (principal.agent_id, principal.workspace_id)
+            event_factory = serving.modern_event
 
             async def _send_modern() -> None:
-                await bus.publish_for(principal_key, ToolsListChanged())
+                await bus.publish_for(principal_key, event_factory())
 
             return _send_modern
         session = ctx.session
+        legacy_send = serving.legacy_send
 
         async def _send_legacy() -> None:
-            await session.send_tool_list_changed()
+            await getattr(session, legacy_send)()
 
         return _send_legacy
 
-    def _register_session(
-        self, ctx: Any, principal: AgentPrincipal, *, visible: list[str] | None = None
+    def _register_primitive_session(
+        self,
+        serving: _PrimitiveServing,
+        ctx: Any,
+        principal: AgentPrincipal,
+        *,
+        visible: list[str] | None = None,
     ) -> None:
-        """Attach this request's connection to the list_changed registry.
+        """Attach this request's connection to one primitive's registry.
 
         Best-effort by construction: contexts without a session (unit
         fakes) and any sender-building failure leave the request path
         untouched -- registration is an optimisation for idle sessions,
-        never a precondition for serving tools/list or tools/call.
+        never a precondition for serving a primitive. Resource list
+        traffic also refreshes the subscription registry's liveness.
         """
+        if serving.touch_subscription_session:
+            self._touch_subscription_session(ctx)
         session = getattr(ctx, "session", None)
         if session is None:
             return
         try:
-            self._list_changed.register(
+            serving.notifier.register(
                 session_key(session),
                 principal,
-                self._sender_for(ctx, principal),
+                self._sender_for(serving, ctx, principal),
                 visible=visible,
             )
         except Exception:  # noqa: BLE001 - registration must never fail a request
-            logger.debug("list_changed session registration failed", exc_info=True)
+            logger.debug(
+                "%s list_changed session registration failed", serving.label, exc_info=True
+            )
 
     def _on_manager_tools_changed(self) -> None:
         """Manager hook: lease-owned handle tool sets may have changed.
@@ -1352,13 +1323,12 @@ class GatewayServer:
         isolates per-session send failures, so the manager loop never
         waits on a client.
         """
-        self._list_changed.schedule_check()
+        self._tool_serving.notifier.schedule_check()
 
     async def flush_list_changed_notifications(self) -> None:
         """Await pending list_changed checks (tests / shutdown drain)."""
-        await self._list_changed.flush()
-        await self._resources_list_changed.flush()
-        await self._prompts_list_changed.flush()
+        for serving in self._primitive_servings:
+            await serving.notifier.flush()
 
     async def _record_call_audit(
         self,
