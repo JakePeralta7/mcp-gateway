@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 
 from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
-from mcp_gateway.metrics import record_notifier_reconnect, set_notifier_healthy
+from mcp_gateway.listen import ListenConnection
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +41,16 @@ class ResourceNotifier:
         self._label = label
         self._revision_sql = revision_sql
         self._poll_interval = poll_interval
-        self._health_interval = health_interval
-        self._engine: Any = None
-        self._owns_engine = False
-        self._connection: Any = None
-        self._raw_driver: Any = None
+        self._listen = ListenConnection(
+            channel=channel,
+            label=f"{label} changes",
+            on_notification=self._on_notification,
+            health_interval=health_interval,
+            on_open=self._poll_once,
+        )
         self._started = False
-        self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._callbacks: list[Callable[[int], Awaitable[None]]] = []
-        self._listen_task: asyncio.Task[None] | None = None
         self._poll_task: asyncio.Task[None] | None = None
         # Per-callback dispatch coalescing: at most one in-flight dispatch
         # task per callback. Revisions arriving while it runs are folded
@@ -70,36 +70,27 @@ class ResourceNotifier:
     async def start(self, engine: Any) -> None:
         if self._started:
             return
-        # LISTEN isolation: the held LISTEN connection (plus short-lived
-        # poll connections) must not drain the main engine's pool, so run
-        # on a dedicated NullPool engine derived from the given one. The
-        # public API is unchanged; the dedicated engine is disposed in stop().
-        from mcp_gateway.db.session import make_listen_engine
-
-        listen_engine = make_listen_engine(engine)
-        self._owns_engine = listen_engine is not None
-        self._engine = listen_engine if listen_engine is not None else engine
+        await self._listen.start(engine)
         self._loop = asyncio.get_running_loop()
-        self._stopping = False
         self._started = True
-        set_notifier_healthy(self._channel, False)
-        self._listen_task = asyncio.create_task(self._listen_loop())
         self._poll_task = asyncio.create_task(self._poll_loop())
         logger.info("Started %s change listener (channel %s)", self._label, self._channel)
 
     async def stop(self) -> None:
         if not self._started:
             return
-        self._stopping = True
         self._started = False
-        for task in (self._listen_task, self._poll_task):
-            if task is None:
-                continue
-            task.cancel()
+        self._stopping = True
+        if self._poll_task is not None:
+            self._poll_task.cancel()
             try:
-                await task
-            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
+                await self._poll_task
+            except asyncio.CancelledError:
                 pass
+            except Exception:  # noqa: BLE001 - shutting down
+                pass
+            self._poll_task = None
+        await self._listen.stop()
         dispatch_tasks = [
             task for task in self._dispatch_tasks.values() if task is not asyncio.current_task()
         ]
@@ -109,78 +100,41 @@ class ResourceNotifier:
             await asyncio.gather(*dispatch_tasks, return_exceptions=True)
         self._dispatch_tasks.clear()
         self._pending_revisions.clear()
-        self._listen_task = None
-        self._poll_task = None
-        if self._raw_driver is not None:
-            try:
-                await self._raw_driver.remove_listener(self._channel, self._on_notification)
-            except Exception:  # noqa: BLE001 - shutting down
-                logger.debug("Failed to remove %s listener", self._label, exc_info=True)
-        await self._close_connection()
-        set_notifier_healthy(self._channel, False)
-        if self._owns_engine and self._engine is not None:
-            try:
-                await self._engine.dispose()
-            except Exception:  # noqa: BLE001 - shutting down
-                logger.debug("Failed to dispose %s listen engine", self._label, exc_info=True)
-            self._engine = None
-            self._owns_engine = False
+
+    # -- compatibility seams -----------------------------------------------
+    # The listener owns this state now; tests (and the poll loop) still use
+    # the notifier's historical private names.
+
+    @property
+    def _engine(self) -> Any:
+        return self._listen.engine
+
+    @_engine.setter
+    def _engine(self, value: Any) -> None:
+        self._listen.engine = value
+
+    @property
+    def _connection(self) -> Any:
+        return self._listen.connection
+
+    @property
+    def _stopping(self) -> bool:
+        return self._listen.stopping
+
+    @_stopping.setter
+    def _stopping(self, value: bool) -> None:
+        self._listen.stopping = value
 
     # -- listener lifecycle ------------------------------------------------
 
     async def _listen_loop(self) -> None:
-        backoff = 1.0
-        while not self._stopping:
-            try:
-                await self._open_listener()
-                # Catch up on anything that changed before LISTEN was active.
-                await self._poll_once()
-                backoff = 1.0
-                while not self._stopping:
-                    await asyncio.sleep(self._health_interval)
-                    # asyncpg does not surface a dead LISTEN connection to the
-                    # consumer. A cheap round-trip detects it so we reconnect.
-                    await self._connection.execute(text("SELECT 1"))
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - fail open and try again
-                logger.warning(
-                    "%s listener disconnected; reconnecting in %.1fs",
-                    self._label,
-                    backoff,
-                    exc_info=True,
-                )
-                record_notifier_reconnect(self._channel)
-                set_notifier_healthy(self._channel, False)
-                await self._close_connection()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
+        await self._listen.run()
 
     async def _open_listener(self) -> None:
-        if self._engine is None:
-            raise RuntimeError("listener engine is not configured")
-        connection = await self._engine.connect()
-        try:
-            raw = await connection.get_raw_connection()
-            driver = raw.driver_connection
-            await driver.add_listener(self._channel, self._on_notification)
-        except Exception:
-            await connection.close()
-            raise
-        self._connection = connection
-        self._raw_driver = driver
-        set_notifier_healthy(self._channel, True)
-        logger.info("Listening for %s changes on %s", self._label, self._channel)
+        await self._listen.open()
 
     async def _close_connection(self) -> None:
-        connection = self._connection
-        self._connection = None
-        self._raw_driver = None
-        if connection is not None:
-            try:
-                await connection.close()
-            except Exception:  # noqa: BLE001 - listener close is best-effort during shutdown
-                logger.debug("Failed to close %s listener connection", self._label, exc_info=True)
+        await self._listen.close()
 
     # -- polling fallback --------------------------------------------------
 
