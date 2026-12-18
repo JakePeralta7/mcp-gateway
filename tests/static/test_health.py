@@ -91,16 +91,39 @@ def _build_client(tmp_path, monkeypatch, *, engine, manager, audit_writer=None):
     )
     monkeypatch.setattr(frontend.settings, "web_dist_dir", dist)
     monkeypatch.setattr(frontend.settings, "frontend_mode", "dist")
-    monkeypatch.setattr(health_module.db_session, "engine", engine)
 
     app = FastAPI()
     app.include_router(health_module.router)
     app.include_router(frontend.router)
+    app.state.database_engine = engine
     app.state.manager = manager
     # Present-but-None exercises the not_configured audit leg
     # deterministically, independent of the clickhouse writer singleton.
     app.state.audit_writer = audit_writer
     return TestClient(app), health_module
+
+
+def test_database_engine_prefers_app_state_override() -> None:
+    from mcp_gateway.api import health as health_module
+
+    engine = _FakeEngine("ok")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(database_engine=engine)))
+    assert health_module._database_engine(request) is engine
+
+
+def test_database_engine_falls_back_to_configured_session_engine() -> None:
+    from mcp_gateway.api import health as health_module
+    from mcp_gateway.db import session as db_session_module
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    assert health_module._database_engine(request) is db_session_module.engine
+
+
+def test_database_engine_present_none_means_not_configured() -> None:
+    from mcp_gateway.api import health as health_module
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(database_engine=None)))
+    assert health_module._database_engine(request) is None
 
 
 def test_healthz_is_shallow_and_no_store(tmp_path, monkeypatch) -> None:
