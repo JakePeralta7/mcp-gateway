@@ -76,16 +76,12 @@ def _resolved_imports(path: Path) -> set[str]:
                     package = package.rpartition(".")[0]
                 target = f"{package}.{node.module}" if node.module else package
             resolved.add(target)
-            resolved.update(
-                f"{target}.{alias.name}" for alias in node.names if alias.name != "*"
-            )
+            resolved.update(f"{target}.{alias.name}" for alias in node.names if alias.name != "*")
     return resolved
 
 
 def _imports_shim(path: Path) -> bool:
-    return any(
-        name == SHIM or name.startswith(f"{SHIM}.") for name in _resolved_imports(path)
-    )
+    return any(name == SHIM or name.startswith(f"{SHIM}.") for name in _resolved_imports(path))
 
 
 def test_audit_record_owns_the_public_kernel() -> None:
