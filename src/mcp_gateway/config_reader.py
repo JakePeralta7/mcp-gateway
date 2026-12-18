@@ -17,3 +17,15 @@ class ConfigReader(Protocol):
     """Read-only subset of ``ConfigStore`` used by deep modules."""
 
     def get(self, key: str, default: Any = None) -> Any: ...
+
+
+@runtime_checkable
+class MasterKeyProvider(Protocol):
+    """Minimal secret-key source for the env-at-rest helpers.
+
+    ``ConfigStore`` satisfies it structurally; helpers accept any provider so
+    encryption tests never configure the process-wide singleton.
+    """
+
+    @property
+    def master_key(self) -> bytes: ...

@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from mcp_gateway.config_reader import ConfigReader
+from mcp_gateway import secrets as secret_crypto
+from mcp_gateway.config_reader import ConfigReader, MasterKeyProvider
 from mcp_gateway.db import retry as db_retry
+from mcp_gateway.mcps import env_secrets
+from mcp_gateway.mcps.runtime import ContainerConfig
 from mcp_gateway.proxy import rbac
 
 
@@ -97,3 +100,72 @@ async def test_grant_cache_ttl_falls_back_on_a_bad_value() -> None:
 async def test_grant_cache_ttl_falls_back_when_reader_is_unavailable() -> None:
     reader = _Reader(error=RuntimeError("ConfigStore has not been configured"))
     assert await rbac._get_grant_cache_ttl(reader=reader) == rbac._DEFAULT_GRANT_CACHE_TTL
+
+
+class _KeyProvider:
+    """Structural ``MasterKeyProvider`` double that counts key reads."""
+
+    def __init__(self, key: bytes, *, error: Exception | None = None) -> None:
+        self._key = key
+        self.error = error
+        self.reads = 0
+
+    @property
+    def master_key(self) -> bytes:
+        self.reads += 1
+        if self.error is not None:
+            raise self.error
+        return self._key
+
+
+def test_master_key_provider_is_a_runtime_checkable_protocol() -> None:
+    assert isinstance(_KeyProvider(b"k" * 32), MasterKeyProvider)
+    assert not isinstance(object(), MasterKeyProvider)
+
+
+def test_encrypt_env_reads_the_injected_key_provider() -> None:
+    provider = _KeyProvider(secret_crypto.generate_master_key())
+    stored = env_secrets.encrypt_env_for_storage(
+        {"TOKEN": "s3cret"}, {"TOKEN"}, key_provider=provider
+    )
+    assert provider.reads == 1
+    assert env_secrets.is_encrypted_env_value(stored["TOKEN"])
+
+
+def test_encrypt_env_without_secret_values_never_reads_the_provider() -> None:
+    provider = _KeyProvider(b"k" * 32, error=AssertionError("master key must not be read"))
+    stored = env_secrets.encrypt_env_for_storage(
+        {"URL": "http://x"}, {"TOKEN"}, key_provider=provider
+    )
+    assert stored == {"URL": "http://x"}
+    assert provider.reads == 0
+
+
+def test_decrypt_env_reads_the_injected_key_provider() -> None:
+    key = secret_crypto.generate_master_key()
+    stored = env_secrets.encrypt_env_for_storage(
+        {"TOKEN": "s3cret"}, {"TOKEN"}, key_provider=_KeyProvider(key)
+    )
+    provider = _KeyProvider(key)
+    assert env_secrets.decrypt_env_from_storage(stored, key_provider=provider) == {
+        "TOKEN": "s3cret"
+    }
+    assert provider.reads == 1
+
+
+def test_decrypt_env_plaintext_never_reads_the_provider() -> None:
+    provider = _KeyProvider(b"k" * 32, error=AssertionError("master key must not be read"))
+    assert env_secrets.decrypt_env_from_storage({"A": "b"}, key_provider=provider) == {"A": "b"}
+    assert provider.reads == 0
+
+
+def test_config_with_stored_env_threads_the_key_provider() -> None:
+    key = secret_crypto.generate_master_key()
+    stored = env_secrets.encrypt_env_for_storage(
+        {"TOKEN": "s3cret"}, {"TOKEN"}, key_provider=_KeyProvider(key)
+    )
+    provider = _KeyProvider(key)
+    cfg = ContainerConfig(image="example/mcp", env={"A": "1"})
+    merged = env_secrets.config_with_stored_env(cfg, stored, key_provider=provider)
+    assert merged.env == {"A": "1", "TOKEN": "s3cret"}
+    assert provider.reads == 1

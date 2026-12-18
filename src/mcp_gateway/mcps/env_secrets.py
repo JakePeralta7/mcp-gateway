@@ -20,7 +20,9 @@ launch paths overlay the decrypted ``Mcp.env`` on top of it.
 
 The master key is fetched lazily — only when a stored value actually needs
 encrypting/decrypting — so plaintext-only envs (legacy rows, unit tests)
-never require a configured ``ConfigStore``.
+never require a configured ``ConfigStore``. The helpers accept an injected
+:class:`~mcp_gateway.config_reader.MasterKeyProvider`; the singleton is only
+the default.
 """
 
 from __future__ import annotations
@@ -28,12 +30,15 @@ from __future__ import annotations
 from typing import Any
 
 from mcp_gateway import secrets as secret_crypto
+from mcp_gateway.config_reader import MasterKeyProvider
 from mcp_gateway.mcps.runtime import ContainerConfig
 
 ENCRYPTED_ENV_KEY = "__enc"
 
 
-def _master_key() -> bytes:
+def _master_key(provider: MasterKeyProvider | None = None) -> bytes:
+    if provider is not None:
+        return provider.master_key
     from mcp_gateway.config_store import ConfigStore
 
     return ConfigStore.instance().master_key
@@ -56,7 +61,10 @@ def encrypted_env_names(env: dict[str, Any] | None) -> set[str]:
 
 
 def encrypt_env_for_storage(
-    env: dict[str, Any] | None, secret_names: frozenset[str] | set[str]
+    env: dict[str, Any] | None,
+    secret_names: frozenset[str] | set[str],
+    *,
+    key_provider: MasterKeyProvider | None = None,
 ) -> dict[str, Any]:
     """Return the at-rest shape of ``env``: secret values envelope-encrypted.
 
@@ -75,7 +83,7 @@ def encrypt_env_for_storage(
     needs_key = any(
         name in secret_names and isinstance(value, str) and value for name, value in env.items()
     )
-    key = _master_key() if needs_key else None
+    key = _master_key(key_provider) if needs_key else None
     stored: dict[str, Any] = {}
     for name, value in env.items():
         if isinstance(value, dict) and not is_encrypted_env_value(value):
@@ -90,7 +98,9 @@ def encrypt_env_for_storage(
     return stored
 
 
-def decrypt_env_from_storage(env: dict[str, Any] | None) -> dict[str, str]:
+def decrypt_env_from_storage(
+    env: dict[str, Any] | None, *, key_provider: MasterKeyProvider | None = None
+) -> dict[str, str]:
     """Return plaintext env values, decrypting any encrypted wrappers.
 
     Legacy plaintext strings pass through unchanged. Raises
@@ -108,7 +118,7 @@ def decrypt_env_from_storage(env: dict[str, Any] | None) -> dict[str, str]:
     for name, value in env.items():
         if is_encrypted_env_value(value):
             if key is None:
-                key = _master_key()
+                key = _master_key(key_provider)
             values[name] = secret_crypto.decrypt(value[ENCRYPTED_ENV_KEY], key)
         elif isinstance(value, str):
             values[name] = value
@@ -122,7 +132,12 @@ def decrypt_env_from_storage(env: dict[str, Any] | None) -> dict[str, str]:
     return values
 
 
-def config_with_stored_env(cfg: ContainerConfig, env: dict[str, Any] | None) -> ContainerConfig:
+def config_with_stored_env(
+    cfg: ContainerConfig,
+    env: dict[str, Any] | None,
+    *,
+    key_provider: MasterKeyProvider | None = None,
+) -> ContainerConfig:
     """Overlay decrypted ``Mcp.env`` values onto a snapshot-derived config.
 
     ``container_json`` snapshots store no env values (keys only, masked), so
@@ -131,7 +146,7 @@ def config_with_stored_env(cfg: ContainerConfig, env: dict[str, Any] | None) -> 
     exist in a legacy snapshot keep their snapshotted value; keys the user
     set always win.
     """
-    stored = decrypt_env_from_storage(env)
+    stored = decrypt_env_from_storage(env, key_provider=key_provider)
     if not stored:
         return cfg
     return cfg.model_copy(update={"env": {**cfg.env, **stored}})
