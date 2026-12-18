@@ -67,9 +67,6 @@ class LoopBoundLock:
     asyncio locks are bound to the loop that first uses them; tests and
     ``asyncio.run`` preloads use several loops. Same loop -> same lock;
     a new loop -> a fresh lock, never a lock from a closed loop.
-
-    ``mcps/catalog_store.py`` still has its own local copy of this
-    bookkeeping; it moves here once the BE-08 branch lands.
     """
 
     def __init__(self) -> None:
