@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PolicyOut } from "../../api/types";
-import { type PolicyDraft, toDraft, toPolicyInput, validateDraft } from "./policy-draft";
+import { type PolicyDraft, isValidCidr, toDraft, toPolicyInput } from "./policy-draft";
 
 function policy(partial: Partial<PolicyOut>): PolicyOut {
   return {
@@ -28,6 +28,28 @@ function draft(partial: Partial<PolicyDraft>): PolicyDraft {
     agentIds: [],
     ...partial,
   };
+}
+
+// Test-only fixture: the form validates through its RHF+zod schema, so this
+// helper is kept here instead of shipping an unused validator from the module.
+function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>): string | null {
+  if (!draft.name.trim()) return "Name is required.";
+  for (const perm of draft.perms) {
+    if (perm.mcpId === 0) continue;
+    if (!perm.allTools && perm.toolNames.length === 0 && !(perm.toolClassGrants?.length ?? 0)) {
+      const name = mcpNames?.get(perm.mcpId) ?? `MCP #${perm.mcpId}`;
+      return `${name}: select at least one tool or choose "All tools".`;
+    }
+  }
+  if (!draft.useIpRestriction) return null;
+  for (const ip of draft.allowedIps) {
+    if (!ip.label.trim()) return "IP range label is required.";
+    if (!ip.cidr.trim()) return "CIDR is required for IP range.";
+    if (!isValidCidr(ip.cidr.trim())) {
+      return `Invalid CIDR (or too broad /0): ${ip.cidr}`;
+    }
+  }
+  return null;
 }
 
 describe("toDraft", () => {
