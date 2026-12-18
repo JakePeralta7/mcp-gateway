@@ -24,9 +24,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import text
-
-from mcp_gateway.metrics import record_notifier_reconnect, set_notifier_healthy
+from mcp_gateway.listen import ListenConnection
 
 logger = logging.getLogger(__name__)
 
@@ -44,15 +42,38 @@ class ApprovalNotifier:
 
     def __init__(self, *, health_interval: float = 5.0) -> None:
         self._waiters: dict[int, set[asyncio.Event]] = {}
-        self._connection: Any = None
-        self._raw_driver: Any = None
-        self._listener_task: asyncio.Task | None = None
+        self._listen = ListenConnection(
+            channel=CHANNEL,
+            label="HITL approval decisions",
+            on_notification=self._on_notification,
+            health_interval=health_interval,
+            on_open=self._wake_all_waiters,
+        )
         self._started = False
-        self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._engine: Any = None
-        self._owns_engine = False
-        self._health_interval = health_interval
+
+    # --- compatibility seams ---------------------------------------------
+    # The listener owns this state now; tests still use the historical names.
+
+    @property
+    def _engine(self) -> Any:
+        return self._listen.engine
+
+    @_engine.setter
+    def _engine(self, value: Any) -> None:
+        self._listen.engine = value
+
+    @property
+    def _connection(self) -> Any:
+        return self._listen.connection
+
+    @property
+    def _stopping(self) -> bool:
+        return self._listen.stopping
+
+    @_stopping.setter
+    def _stopping(self, value: bool) -> None:
+        self._listen.stopping = value
 
     # --- waiter API ------------------------------------------------------
 
@@ -95,118 +116,24 @@ class ApprovalNotifier:
         if self._started:
             return
         self._loop = asyncio.get_running_loop()
-        self._stopping = False
-        # LISTEN isolation: run on a dedicated NullPool engine so the held
-        # LISTEN connection never drains the main pool.
-        from mcp_gateway.db.session import make_listen_engine
-
-        listen_engine = make_listen_engine(engine)
-        self._owns_engine = listen_engine is not None
-        self._engine = listen_engine if listen_engine is not None else engine
         self._started = True
-        set_notifier_healthy(CHANNEL, False)
-        try:
-            await self._open_listener()
-        except Exception:  # noqa: BLE001 - the loop below keeps retrying
-            logger.warning(
-                "HITL approval listener unavailable at startup; using fallback "
-                "polling and retrying in the background",
-                exc_info=True,
-            )
-            await self._close_connection()
-        self._listener_task = asyncio.create_task(self._listen_loop())
+        await self._listen.start(engine, open_first=True)
         logger.info("HITL approval listener started on channel %s", CHANNEL)
 
     async def stop(self) -> None:
         """Close the LISTEN connection and drop the listener."""
         self._started = False
-        self._stopping = True
-        if self._listener_task is not None:
-            self._listener_task.cancel()
-            try:
-                await self._listener_task
-            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
-                pass
-            self._listener_task = None
-        driver = self._raw_driver
-        self._raw_driver = None
-        if driver is not None:
-            try:
-                await driver.remove_listener(CHANNEL, self._on_notification)
-            except Exception:  # noqa: BLE001 - listener cleanup is best-effort on disconnect
-                pass
-        await self._close_connection()
-        set_notifier_healthy(CHANNEL, False)
-        if self._owns_engine and self._engine is not None:
-            try:
-                await self._engine.dispose()
-            except Exception:  # noqa: BLE001 - shutting down
-                logger.debug("Failed to dispose approval listen engine", exc_info=True)
-            self._engine = None
-            self._owns_engine = False
+        await self._listen.stop()
         self._waiters.clear()
 
     async def _listen_loop(self) -> None:
-        """Keep the LISTEN connection alive, reconnecting with backoff.
-
-        Mirrors ``ResourceNotifier``: asyncpg does not surface a dead LISTEN
-        connection, so a cheap round-trip every ``health_interval`` detects
-        the drop and triggers a reconnect (1s → 30s backoff).
-        """
-        backoff = 1.0
-        while not self._stopping:
-            try:
-                if self._connection is None:
-                    await self._open_listener()
-                backoff = 1.0
-                while not self._stopping:
-                    await asyncio.sleep(self._health_interval)
-                    if self._connection is None:
-                        raise RuntimeError("health-check connection is not established")
-                    await self._connection.execute(text("SELECT 1"))
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - fail open and try again
-                logger.warning(
-                    "HITL approval listener disconnected; reconnecting in %.1fs",
-                    backoff,
-                    exc_info=True,
-                )
-                record_notifier_reconnect(CHANNEL)
-                set_notifier_healthy(CHANNEL, False)
-                await self._close_connection()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
+        await self._listen.run()
 
     async def _open_listener(self) -> None:
-        if self._engine is None:
-            raise RuntimeError("listener engine is not configured")
-        connection = await self._engine.connect()
-        try:
-            raw = await connection.get_raw_connection()
-            driver = raw.driver_connection
-            await driver.add_listener(CHANNEL, self._on_notification)
-        except Exception:
-            await connection.close()
-            raise
-        self._connection = connection
-        self._raw_driver = driver
-        set_notifier_healthy(CHANNEL, True)
-        logger.info("Listening for HITL approval decisions on %s", CHANNEL)
-        # Re-inspect on (re)connect, mirroring ResourceNotifier poll-after-open:
-        # decisions emitted while disconnected were missed, so wake every
-        # local waiter to re-read its approval row now instead of waiting
-        # out the gatekeeper 1s fallback poll.
-        self._wake_all_waiters()
+        await self._listen.open()
 
     async def _close_connection(self) -> None:
-        connection = self._connection
-        self._connection = None
-        if connection is not None:
-            try:
-                await connection.close()
-            except Exception:  # noqa: BLE001 - connection close is best-effort on disconnect
-                pass
+        await self._listen.close()
 
     # --- notification handling ------------------------------------------
 

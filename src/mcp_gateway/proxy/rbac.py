@@ -15,12 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.db.models import Agent, Policy
-from mcp_gateway.metrics import (
-    record_grant_cache_hit,
-    record_grant_cache_miss,
-    record_notifier_reconnect,
-    set_notifier_healthy,
-)
+from mcp_gateway.listen import ListenConnection
+from mcp_gateway.metrics import record_grant_cache_hit, record_grant_cache_miss
 
 logger = logging.getLogger(__name__)
 
@@ -410,17 +406,40 @@ class GrantCacheNotifier:
         poll_interval: float | None = None,
     ) -> None:
         self._cache = cache
-        self._connection: Any = None
-        self._raw_driver: Any = None
+        self._listen = ListenConnection(
+            channel=GRANT_INVALIDATION_CHANNEL,
+            label="grant-cache invalidations",
+            on_notification=self._on_notification,
+            health_interval=health_interval,
+            on_open=self._reinspect,
+        )
         self._started = False
-        self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._engine: Any = None
-        self._owns_engine = False
-        self._health_interval = health_interval
         self._poll_interval_override = poll_interval
-        self._listen_task: asyncio.Task[None] | None = None
         self._poll_task: asyncio.Task[None] | None = None
+
+    # -- compatibility seams -----------------------------------------------
+    # The listener owns this state now; tests still use the historical names.
+
+    @property
+    def _engine(self) -> Any:
+        return self._listen.engine
+
+    @_engine.setter
+    def _engine(self, value: Any) -> None:
+        self._listen.engine = value
+
+    @property
+    def _connection(self) -> Any:
+        return self._listen.connection
+
+    @property
+    def _stopping(self) -> bool:
+        return self._listen.stopping
+
+    @_stopping.setter
+    def _stopping(self, value: bool) -> None:
+        self._listen.stopping = value
 
     @staticmethod
     def _poll_interval_for_ttl(ttl: float) -> float:
@@ -457,26 +476,8 @@ class GrantCacheNotifier:
         if self._started:
             return
         self._loop = asyncio.get_running_loop()
-        self._stopping = False
-        # LISTEN isolation: dedicated NullPool engine so the held connection
-        # never drains the main pool.
-        from mcp_gateway.db.session import make_listen_engine
-
-        listen_engine = make_listen_engine(engine)
-        self._owns_engine = listen_engine is not None
-        self._engine = listen_engine if listen_engine is not None else engine
         self._started = True
-        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
-        try:
-            await self._open_listener()
-        except Exception:  # noqa: BLE001 - the loops below keep retrying
-            logger.warning(
-                "Grant-cache invalidation listener unavailable at startup; "
-                "relying on poll fallback and retrying in the background",
-                exc_info=True,
-            )
-            await self._close_connection()
-        self._listen_task = asyncio.create_task(self._listen_loop())
+        await self._listen.start(engine, open_first=True)
         self._poll_task = asyncio.create_task(self._poll_loop())
         logger.info(
             "Grant-cache invalidation listener started on channel %s",
@@ -486,100 +487,27 @@ class GrantCacheNotifier:
     async def stop(self) -> None:
         self._started = False
         self._stopping = True
-        for task in (self._listen_task, self._poll_task):
-            if task is None:
-                continue
-            task.cancel()
+        if self._poll_task is not None:
+            self._poll_task.cancel()
             try:
-                await task
-            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutting down
+                await self._poll_task
+            except asyncio.CancelledError:
                 pass
-        self._listen_task = None
-        self._poll_task = None
-        driver = self._raw_driver
-        self._raw_driver = None
-        if driver is not None:
-            try:
-                await driver.remove_listener(GRANT_INVALIDATION_CHANNEL, self._on_notification)
-            except Exception:  # noqa: BLE001 - listener cleanup is best-effort on disconnect
-                pass
-        await self._close_connection()
-        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
-        if self._owns_engine and self._engine is not None:
-            try:
-                await self._engine.dispose()
             except Exception:  # noqa: BLE001 - shutting down
                 pass
-            self._engine = None
-            self._owns_engine = False
-
-    async def _close_connection(self) -> None:
-        connection = self._connection
-        self._connection = None
-        self._raw_driver = None
-        if connection is not None:
-            try:
-                await connection.close()
-            except Exception:  # noqa: BLE001 - connection close is best-effort on disconnect
-                pass
+            self._poll_task = None
+        await self._listen.stop()
 
     # -- listener lifecycle ------------------------------------------------
 
     async def _listen_loop(self) -> None:
-        """Keep the LISTEN connection alive, reconnecting with backoff.
-
-        Mirrors ``ResourceNotifier``: asyncpg does not surface a dead LISTEN
-        connection, so a cheap round-trip every ``health_interval`` detects
-        the drop and triggers a reconnect (1s -> 30s backoff). Each
-        (re)open re-inspects the cache (see ``_open_listener``).
-        """
-        backoff = 1.0
-        while not self._stopping:
-            try:
-                if self._connection is None:
-                    await self._open_listener()
-                backoff = 1.0
-                while not self._stopping:
-                    await asyncio.sleep(self._health_interval)
-                    if self._connection is None:
-                        raise RuntimeError("health-check connection is not established")
-                    await self._connection.execute(text("SELECT 1"))
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - fail open and try again
-                logger.warning(
-                    "Grant-cache invalidation listener disconnected; reconnecting in %.1fs",
-                    backoff,
-                    exc_info=True,
-                )
-                record_notifier_reconnect(GRANT_INVALIDATION_CHANNEL)
-                set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, False)
-                await self._close_connection()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
+        await self._listen.run()
 
     async def _open_listener(self) -> None:
-        if self._engine is None:
-            raise RuntimeError("listener engine is not configured")
-        connection = await self._engine.connect()
-        try:
-            raw = await connection.get_raw_connection()
-            driver = raw.driver_connection
-            await driver.add_listener(GRANT_INVALIDATION_CHANNEL, self._on_notification)
-        except Exception:
-            await connection.close()
-            raise
-        self._connection = connection
-        self._raw_driver = driver
-        set_notifier_healthy(GRANT_INVALIDATION_CHANNEL, True)
-        logger.info(
-            "Listening for grant-cache invalidations on %s",
-            GRANT_INVALIDATION_CHANNEL,
-        )
-        # Re-inspect on (re)connect: notifications emitted while disconnected
-        # were missed, so drop every cached grant and let the next resolve
-        # recompute it from the DB.
-        self._reinspect()
+        await self._listen.open()
+
+    async def _close_connection(self) -> None:
+        await self._listen.close()
 
     def _reinspect(self) -> None:
         """Drop all cached grants (event-loop thread only; see GrantCache)."""
