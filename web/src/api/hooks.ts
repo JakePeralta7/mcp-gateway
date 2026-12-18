@@ -1,8 +1,10 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspace } from "../contexts/workspace-context";
 import * as api from "./endpoints";
+import { useMe } from "./me";
 import { QUERY_KEYS } from "./query-keys";
 
+export { useMe } from "./me";
 export { QUERY_KEYS } from "./query-keys";
 
 import type {
@@ -61,14 +63,6 @@ export function useUsers(enabled = true) {
     queryKey: QUERY_KEYS.users,
     queryFn: ({ signal }) => api.listUsers(signal),
     enabled,
-  });
-}
-
-export function useMe() {
-  return useQuery({
-    queryKey: QUERY_KEYS.me,
-    queryFn: ({ signal }) => api.me(signal),
-    staleTime: 30_000,
   });
 }
 
