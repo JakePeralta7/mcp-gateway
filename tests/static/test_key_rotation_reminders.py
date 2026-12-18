@@ -209,10 +209,11 @@ def test_null_key_issued_at_falls_back_to_created_at() -> None:
 
 def test_create_and_rotate_paths_set_key_issued_at() -> None:
     src = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+    service = (src / "api/agent_service.py").read_text(encoding="utf-8")
+    # One issuance block serves both create and rotate.
+    assert "agent.key_issued_at = datetime.now(UTC)" in service
     for name in ("api/agents.py", "api/user_agents.py"):
-        text = (src / name).read_text(encoding="utf-8")
-        assert "key_issued_at=datetime.now(UTC)" in text, name
-        assert "agent.key_issued_at = datetime.now(UTC)" in text, name
+        assert "key_issued_at" not in (src / name).read_text(encoding="utf-8"), name
 
 
 def test_agent_key_issued_at_column_shape() -> None:
