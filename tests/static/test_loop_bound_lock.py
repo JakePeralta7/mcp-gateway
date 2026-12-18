@@ -82,10 +82,14 @@ def test_no_running_loop_raises() -> None:
         bound.for_current_loop()
 
 
-@pytest.mark.parametrize("relative", ["config_store.py", "skills/catalog_store.py"])
+@pytest.mark.parametrize(
+    "relative", ["config_store.py", "skills/catalog_store.py", "mcps/catalog_store.py"]
+)
 def test_migrated_stores_use_shared_loop_bound_lock(relative: str) -> None:
     source = (_SRC / relative).read_text(encoding="utf-8")
     assert "LoopBoundLock" in source
+    assert "_reload_lock = LoopBoundLock()" in source
+    assert "_reload_lock.for_current_loop()" in source
     assert "_lock_for_current_loop" not in source
     assert "_reload_lock_loop" not in source
     assert "asyncio.Lock()" not in source

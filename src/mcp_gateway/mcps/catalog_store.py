@@ -17,7 +17,6 @@ operator write), as before T25a.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 import re
@@ -35,6 +34,7 @@ from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.revisioned import (
     CATALOG_RESOURCE,
     STATE_ID,
+    LoopBoundLock,
     bump_revision,
     load_revisioned_snapshot,
     lock_revision,
@@ -398,10 +398,9 @@ class CatalogStore:
         self._revision = 0
         self._loaded = False
         # Serialises concurrent reloads so a slow reader cannot overwrite a
-        # newer snapshot applied by another NOTIFY/writer. The lock is bound to
-        # its event loop; tests (and asyncio.run preloads) use several loops.
-        self._reload_lock: asyncio.Lock | None = None
-        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
+        # newer snapshot applied by another NOTIFY/writer. The lock is rebound
+        # whenever the running event loop changes (tests, asyncio.run preloads).
+        self._reload_lock = LoopBoundLock()
 
     @property
     def revision(self) -> int:
@@ -410,17 +409,6 @@ class CatalogStore:
     @property
     def loaded(self) -> bool:
         return self._loaded
-
-    def _lock_for_current_loop(self) -> asyncio.Lock:
-        """Return a reload lock bound to the currently running event loop."""
-        loop = asyncio.get_running_loop()
-        if self._reload_lock_loop is not loop:
-            self._reload_lock_loop = loop
-            self._reload_lock = asyncio.Lock()
-        lock = self._reload_lock
-        if lock is None:
-            raise RuntimeError("reload lock is not initialized")
-        return lock
 
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = factory
@@ -431,7 +419,7 @@ class CatalogStore:
         factory = factory or self._factory
         if factory is None:
             raise RuntimeError("CatalogStore has no session factory")
-        async with self._lock_for_current_loop():
+        async with self._reload_lock.for_current_loop():
 
             async def _load_snapshot(db: AsyncSession) -> dict[str, McpCatalogEntry]:
                 entries: dict[str, McpCatalogEntry] = {}
