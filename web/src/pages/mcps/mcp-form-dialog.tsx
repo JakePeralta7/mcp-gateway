@@ -31,9 +31,9 @@ export function McpFormDialog({
   onSaved: () => void;
 }) {
   const { workspace } = useWorkspace();
-  const catalog = useMcpCatalog();
-  const createMcp = useCreateMcp();
-  const updateMcp = useUpdateMcp();
+  const catalog = useMcpCatalog(workspace?.id);
+  const createMcp = useCreateMcp(workspace?.id);
+  const updateMcp = useUpdateMcp(workspace?.id);
   const isEdit = mcp !== undefined;
   const [saving, setSaving] = useState(false);
 

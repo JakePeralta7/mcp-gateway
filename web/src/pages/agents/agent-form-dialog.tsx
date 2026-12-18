@@ -21,8 +21,8 @@ export function AgentFormDialog({
   onSaved: (apiKey?: string) => void;
 }) {
   const { workspace } = useWorkspace();
-  const createAgent = useCreateAgent();
-  const updateAgent = useUpdateAgent();
+  const createAgent = useCreateAgent(workspace?.id);
+  const updateAgent = useUpdateAgent(workspace?.id);
   const { isAdmin } = useAuthRole();
   // /api/admin/users is superadmin-only; non-admins don't need the owner picker.
   const { data: users } = useUsers(isAdmin);

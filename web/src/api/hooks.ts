@@ -1,5 +1,4 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useWorkspace } from "../contexts/workspace-context";
 import * as api from "./endpoints";
 import { useMe } from "./me";
 import { QUERY_KEYS } from "./query-keys";
@@ -160,17 +159,16 @@ export function useMcps(workspaceId: number) {
   });
 }
 
-export function useMcpCatalog() {
-  const { workspace } = useWorkspace();
+export function useMcpCatalog(workspaceId: number | undefined) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
     // Keep this key distinct from QUERY_KEYS.adminCatalog ("mcp/catalog/admin"),
     // which stores CatalogListOut; this query stores McpCatalogEntry[].
-    queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : (workspace?.id ?? 0)),
+    queryKey: QUERY_KEYS.mcpCatalogEntries(isAdmin ? "global" : (workspaceId ?? 0)),
     queryFn: ({ signal }) =>
-      isAdmin ? api.listMcpCatalog(signal) : api.listUserMcpCatalog(workspace?.id ?? 0, signal),
-    enabled: isAdmin || (workspace != null && me.data != null),
+      isAdmin ? api.listMcpCatalog(signal) : api.listUserMcpCatalog(workspaceId ?? 0, signal),
+    enabled: isAdmin || (workspaceId != null && me.data != null),
   });
 }
 
@@ -387,82 +385,75 @@ export function useCacheStats(workspaceId: number | undefined) {
   });
 }
 
-export function useCreateMcp() {
+export function useCreateMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.createMcp,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
 
-export function useUpdateMcp() {
+export function useUpdateMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: McpIn }) => api.updateMcp(id, body),
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
 
-export function useDeleteMcp() {
+export function useDeleteMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.deleteMcp,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
 
-export function useTestMcp() {
+export function useTestMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.testMcp,
     onSuccess: (_data, id) => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.mcpEvents(id) });
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
 
-export function usePreflightMcp() {
+export function usePreflightMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.preflightMcp,
     onSuccess: (_data, id) => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.mcpEvents(id) });
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
 
-export function useReconnectMcp() {
+export function useReconnectMcp(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.reconnectMcp,
     onSuccess: (_data, id) => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
       client.invalidateQueries({ queryKey: QUERY_KEYS.mcpEvents(id) });
     },
   });
 }
 
-export function usePullMcpImage() {
+export function usePullMcpImage(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.pullMcpImage,
     onSuccess: (_data, _id) => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspace.id) });
+      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
     },
   });
 }
@@ -475,35 +466,35 @@ export function useContainerLogs(id: number | null) {
   });
 }
 
-export function useCreatePolicy() {
+export function useCreatePolicy(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.createPolicy,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
     },
   });
 }
 
-export function useUpdatePolicy() {
+export function useUpdatePolicy(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: PolicyIn }) => api.updatePolicy(id, body),
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
     },
   });
 }
 
-export function useDeletePolicy() {
+export function useDeletePolicy(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   return useMutation({
     mutationFn: api.deletePolicy,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
     },
   });
 }
@@ -519,50 +510,50 @@ export function useAgentMutationApi() {
   };
 }
 
-export function useCreateAgent() {
+export function useCreateAgent(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   const agentApi = useAgentMutationApi();
   return useMutation({
     mutationFn: agentApi.create,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
     },
   });
 }
 
-export function useUpdateAgent() {
+export function useUpdateAgent(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   const agentApi = useAgentMutationApi();
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: AgentIn }) => agentApi.update(id, body),
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
     },
   });
 }
 
-export function useDeleteAgent() {
+export function useDeleteAgent(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   const agentApi = useAgentMutationApi();
   return useMutation({
     mutationFn: agentApi.remove,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
     },
   });
 }
 
-export function useRotateAgentKey() {
+export function useRotateAgentKey(workspaceId: number | undefined) {
   const client = useQueryClient();
-  const { workspace } = useWorkspace();
   const agentApi = useAgentMutationApi();
   return useMutation({
     mutationFn: agentApi.rotate,
     onSuccess: () => {
-      if (workspace) client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspace.id) });
+      if (workspaceId != null)
+        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
     },
   });
 }

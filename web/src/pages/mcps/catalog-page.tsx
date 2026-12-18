@@ -9,7 +9,7 @@ import { McpFormDialog } from "./mcp-form-dialog";
 export function CatalogPage() {
   const { workspace } = useWorkspace();
   const { isAdmin } = useWorkspaceRole(workspace?.id);
-  const catalog = useMcpCatalog();
+  const catalog = useMcpCatalog(workspace?.id);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedPresetKey, setSelectedPresetKey] = useState<string | undefined>();
