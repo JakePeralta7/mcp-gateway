@@ -46,6 +46,11 @@ from mcp_gateway.db.session import configure_engine
 from mcp_gateway.main import create_app
 from mcp_gateway.mcps.runtime import DockerContainerRuntime
 
+# db.session no longer builds the process engine as an import side effect.
+# The e2e stack configures the real test engine explicitly here; the fresh_db
+# fixture re-creates it with NullPool per test.
+configure_engine(_TEST_DB_URL, poolclass=NullPool)
+
 ADMIN_USER = "admin"
 ADMIN_PASS = "correct-horse-battery-staple-42"
 # Known plaintext seeded into setup_state by seed_setup_token() so tests can

@@ -1,6 +1,10 @@
-"""Database package: async SQLAlchemy engine, models, and session management."""
+"""Database package: the SQLAlchemy model base.
+
+Importing this package must not build an engine or read the bootstrap
+environment. Engine/session state lives in :mod:`mcp_gateway.db.session`
+and is configured explicitly by the application lifecycle.
+"""
 
 from mcp_gateway.db.base import Base
-from mcp_gateway.db.session import engine, init_db, session_factory
 
-__all__ = ["Base", "engine", "init_db", "session_factory"]
+__all__ = ["Base"]

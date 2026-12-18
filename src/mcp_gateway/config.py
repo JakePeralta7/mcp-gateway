@@ -504,9 +504,9 @@ class Settings(BaseSettings):
     # docs/content/operations/database.md "Connection pooling" for the
     # arithmetic against Postgres max_connections). LISTEN connections use
     # dedicated NullPool engines in the notifiers, so they never drain this
-    # pool. Restart-required: the engine is built at import and rebuilt once
-    # DB-loaded pool knobs are known (serving preload, or the app lifespan
-    # for direct create_app callers). These are CODE defaults for new
+    # pool. Restart-required: the engine is configured at app startup and
+    # rebuilt once DB-loaded pool knobs are known (serving preload, or the app
+    # lifespan for direct create_app callers). These are CODE defaults for new
     # installs; a persisted DB row still wins on existing installs until an
     # operator adopts the new value (the docs name the adoption step).
     db_pool_size: int = 5
