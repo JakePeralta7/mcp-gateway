@@ -19,6 +19,8 @@ from __future__ import annotations
 import logging
 import os
 import secrets as pysecrets
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +99,16 @@ def _missing_config() -> Exception:
 
 def _config_conflict(expected: int, actual: int) -> Exception:
     return ConfigRevisionConflict(expected, actual)
+
+
+@dataclass(frozen=True)
+class SettingsAssignment:
+    """One planned write from a config reload onto a settings-like target."""
+
+    key: str
+    value: Any
+    applied_value: Any
+    secret: bool
 
 
 class ConfigStore:
@@ -292,26 +304,30 @@ class ConfigStore:
             self._loaded = True
             self._apply_to_settings(initial=initial)
 
-    def _apply_to_settings(self, *, initial: bool) -> None:
-        """Overlay DB values onto the process-level ``settings`` singleton.
+    def _iter_settings_overlay(
+        self, *, initial: bool, target: Any = None
+    ) -> Iterator[SettingsAssignment]:
+        """Yield the ordered settings writes for one reload.
 
-        On the initial load every value is applied. On later reloads only keys
-        marked ``restart_required=False`` are applied: startup-bound components
-        keep their constructor-time snapshots for everything else.
+        Pure: ``target`` is inspected but never mutated, so the
+        desired-vs-applied invariant (restart-required skipping, optional
+        ``""`` -> ``None``, Path coercion) is unit-testable without the
+        process-wide singleton or a database. :meth:`_apply_to_settings` is the
+        only writer.
         """
+        target = settings if target is None else target
         for key in SECRET_KEYS:
-            if not hasattr(settings, key):
+            if not hasattr(target, key):
                 raise ConfigError(f"config key {key} has no Settings field")
             spec = CONFIG_SPECS[key]
             if not initial and spec.restart_required:
                 continue
             secret_value = self._secret_values.get(key, "")
-            setattr(settings, key, secret_value)
-            self._applied_secrets[key] = secret_value
+            yield SettingsAssignment(key, secret_value, secret_value, True)
         for key, value in self._values.items():
             if key not in CONFIG_SPECS:
                 raise ConfigError(f"config key {key} is not registered")
-            if not hasattr(settings, key):
+            if not hasattr(target, key):
                 raise ConfigError(f"config key {key} has no Settings field")
             spec = CONFIG_SPECS[key]
             if not initial and spec.restart_required:
@@ -321,10 +337,26 @@ class ConfigStore:
             applied_value = value
             if spec and spec.optional and value == "":
                 value = None
-            if isinstance(getattr(settings, key), Path) and isinstance(value, str):
+            if isinstance(getattr(target, key), Path) and isinstance(value, str):
                 value = Path(value)
-            setattr(settings, key, value)
-            self._applied_values[key] = applied_value
+            yield SettingsAssignment(key, value, applied_value, False)
+
+    def _apply_to_settings(self, *, initial: bool, target: Any = None) -> None:
+        """Overlay DB values onto a settings-like target.
+
+        On the initial load every value is applied. On later reloads only keys
+        marked ``restart_required=False`` are applied: startup-bound components
+        keep their constructor-time snapshots for everything else. The decision
+        lives in :meth:`_iter_settings_overlay`; this method is the single
+        writer and the only place that records applied state.
+        """
+        target = settings if target is None else target
+        for assignment in self._iter_settings_overlay(initial=initial, target=target):
+            setattr(target, assignment.key, assignment.value)
+            if assignment.secret:
+                self._applied_secrets[assignment.key] = assignment.applied_value
+            else:
+                self._applied_values[assignment.key] = assignment.applied_value
 
     async def _seed_if_empty(self, factory: async_sessionmaker[AsyncSession]) -> None:
         """Insert any missing registry rows (idempotent across restarts/replicas).
