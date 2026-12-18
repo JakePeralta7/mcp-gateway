@@ -9,6 +9,9 @@ used to resolve it independently (the admin API helpers and the manager).
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from mcp_gateway.api.services import _persistence, mcp_cfg
@@ -114,3 +117,26 @@ def test_both_surfaces_fall_back_identically_when_catalog_lookup_misses(
 
     assert mcp_cfg(row) == manager._container_config(row)
     assert _persistence(row) == manager._catalog_persistence(row) == (row.persistent, row.data_path)
+
+
+def test_mcps_router_does_not_import_runtime_adapter_types() -> None:
+    """The router maps manager domain errors; runtime types stay in mcps.
+
+    Acceptance criterion for BE-09: ``api/mcps.py`` must not reach into the
+    container-runtime adapter surface (it used to import
+    ``ImageNotAvailable`` / ``ImagePullFailed``).
+    """
+    router = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "api" / "mcps.py"
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(router.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+    offenders = sorted(
+        name
+        for name in imported
+        if name == "mcp_gateway.mcps.runtime" or name.startswith("mcp_gateway.mcps.runtime.")
+    )
+    assert offenders == []
