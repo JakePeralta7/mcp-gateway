@@ -12,13 +12,6 @@ export function formatDateTime(iso: string | null | undefined): string {
   return d.toLocaleString();
 }
 
-export function formatTime(iso: string | null | undefined): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleTimeString();
-}
-
 export function formatEpochSec(epoch: number | null | undefined): string {
   if (epoch == null || epoch <= 0) return "-";
   return formatDateTime(new Date(epoch * 1000).toISOString());
@@ -83,26 +76,6 @@ export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404;
 }
 
-export function parseCommand(s: string): string[] {
-  const out: string[] = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let m: RegExpExecArray | null;
-  while (true) {
-    m = re.exec(s);
-    if (!m) break;
-    out.push(m[1] ?? m[2] ?? m[3]);
-  }
-  return out;
-}
-
-export function joinCommand(args: string[]): string {
-  return args
-    .map((a) =>
-      a.includes(" ") || a.includes('"') || a.includes("'") ? `"${a.replace(/"/g, '\\"')}"` : a,
-    )
-    .join(" ");
-}
-
 export function truncateMiddle(value: string, head = 6, tail = 4): string {
   if (value.length <= head + tail + 1) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
@@ -130,33 +103,6 @@ export function formatRelative(epochSeconds: number | null | undefined, now = Da
   return `${month} ${date.getDate()}, ${date.getFullYear()}`;
 }
 
-export const AUDIT_ACTIONS: { code: string; label: string }[] = [
-  { code: "admin_login", label: "Admin login" },
-  { code: "admin_login_failed", label: "Admin login failed" },
-  { code: "admin_logout", label: "Admin logout" },
-  { code: "admin_bootstrapped", label: "System initialized" },
-  { code: "agent_created", label: "Agent created" },
-  { code: "agent_updated", label: "Agent updated" },
-  { code: "agent_deleted", label: "Agent deleted" },
-  { code: "agent_key_rotated", label: "Agent key rotated" },
-  { code: "policy_created", label: "Policy created" },
-  { code: "policy_updated", label: "Policy updated" },
-  { code: "policy_permissions_updated", label: "Policy permissions updated" },
-  { code: "policy_deleted", label: "Policy deleted" },
-  { code: "mcp_created", label: "MCP added" },
-  { code: "mcp_updated", label: "MCP updated" },
-  { code: "mcp_deleted", label: "MCP removed" },
-  { code: "mcp_connected", label: "MCP connected" },
-  { code: "mcp_failed", label: "MCP failed" },
-  { code: "mcp_preflight", label: "MCP preflight" },
-  { code: "mcp_reconnected", label: "MCP reconnected" },
-  { code: "mcp_tested", label: "MCP tested" },
-  { code: "tool_call", label: "Tool called" },
-  { code: "tool_call_denied", label: "Tool denied" },
-  { code: "tool_call_unavailable", label: "Tool unavailable" },
-  { code: "cache_flushed", label: "Cache flushed" },
-];
-
 export const AUDIT_STATUS_LABELS: Record<
   string,
   { label: string; tone: "success" | "danger" | "warning" | "neutral" }
@@ -165,14 +111,4 @@ export const AUDIT_STATUS_LABELS: Record<
   denied: { label: "denied", tone: "danger" },
   error: { label: "error", tone: "danger" },
   invalid: { label: "invalid", tone: "warning" },
-};
-
-export const AUDIT_REASON_LABELS: Record<string, string> = {
-  unknown_tool: "tool not found",
-  no_permission: "no permission",
-  mcp_unavailable: "MCP not connected",
-  unauthenticated: "unauthenticated",
-  quota_exceeded: "quota exceeded",
-  invalid_credentials: "invalid credentials",
-  exception: "spawn exception",
 };
