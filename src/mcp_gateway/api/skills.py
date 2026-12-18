@@ -16,9 +16,9 @@ from mcp_gateway.api.schemas.skills import (
     skill_catalog_entry_out,
     skill_catalog_out,
 )
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config import get_public_base_url
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.skills.catalog import SkillCatalogError
 from mcp_gateway.skills.catalog_store import (
     HostedSkill,

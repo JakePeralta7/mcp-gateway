@@ -18,13 +18,13 @@ from mcp_gateway.api.schemas.policies import (
     PolicyPermissionIn,
 )
 from mcp_gateway.api.services import load_mcps, policy_out
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.catalog import load_catalog
 from mcp_gateway.mcps.tool_annotations import TOOL_CLASSES
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.rbac import (
     invalidate_grant_cache_for_agents,
     notify_grant_cache_invalidated,

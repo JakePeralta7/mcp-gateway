@@ -26,11 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
+from mcp_gateway.audit.record import bind_audit_identity
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import Agent
 from mcp_gateway.metrics import record_agent_auth, record_non_owner_response
-from mcp_gateway.proxy.audit import bind_audit_identity
 from mcp_gateway.proxy.auth_strategies import AuthStrategyFactory
 from mcp_gateway.proxy.gateway_server import current_principal
 from mcp_gateway.proxy.rbac import AgentPrincipal

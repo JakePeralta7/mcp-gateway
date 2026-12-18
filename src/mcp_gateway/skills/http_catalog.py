@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from mcp_gateway.proxy.audit import details, record_audit
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.skills.catalog import SKILL_FILE
 from mcp_gateway.skills.catalog_store import HostedCatalog, HostedSkill, skill_catalog_store
 

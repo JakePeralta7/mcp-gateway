@@ -27,13 +27,13 @@ from typing import TYPE_CHECKING, Any
 from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mcp_gateway.audit.record import current_audit_context, details, hash_args, record_audit
 from mcp_gateway.db.approvals import expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.metrics import record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
-from mcp_gateway.proxy.audit import current_audit_context, details, hash_args, record_audit
 from mcp_gateway.proxy.webhook import send_approval_request
 from mcp_gateway.security.approval_tokens import sign_approval_token
 

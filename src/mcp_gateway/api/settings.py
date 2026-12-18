@@ -14,12 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.settings import SettingIn, SettingOut
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config_registry import CONFIG_SPECS
 from mcp_gateway.config_store import ConfigError, ConfigRevisionConflict, ConfigStore
 from mcp_gateway.db.models import AppConfig
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/settings",

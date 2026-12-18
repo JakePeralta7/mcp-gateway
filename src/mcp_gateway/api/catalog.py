@@ -24,6 +24,7 @@ from mcp_gateway.api.schemas.catalog import (
     catalog_entry_out,
 )
 from mcp_gateway.api.services import get_manager
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
@@ -43,7 +44,6 @@ from mcp_gateway.mcps.catalog_store import (
     catalog_store,
     entry_from_row,
 )
-from mcp_gateway.proxy.audit import details, record_audit
 
 if TYPE_CHECKING:
     from mcp_gateway.mcps.manager import McpManager

@@ -10,13 +10,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.api.schemas.trusted_cas import TrustedCADetailOut, TrustedCAIn, TrustedCAOut
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import TrustedCA
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.ca_bundle import refresh_ca_bundle, set_gateway_ca_bundle
 from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/settings/trusted-cas",

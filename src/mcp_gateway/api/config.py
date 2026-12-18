@@ -23,6 +23,7 @@ from mcp_gateway.api.schemas.config import (
     ReloadOut,
     SecretUpdateIn,
 )
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config_registry import (
     CONFIG_SPECS,
@@ -39,7 +40,6 @@ from mcp_gateway.config_store import (
 )
 from mcp_gateway.db.models import AppConfig, AppSecret
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/config",

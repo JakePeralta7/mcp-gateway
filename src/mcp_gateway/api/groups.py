@@ -14,6 +14,7 @@ from mcp_gateway.api.schemas.groups import (
     GroupOut,
 )
 from mcp_gateway.api.services import commit_refresh
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.group_sync import (
     add_group_member_to_workspaces,
@@ -22,7 +23,6 @@ from mcp_gateway.db.group_sync import (
 from mcp_gateway.db.models import Group, GroupMember, User
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.handle import mcp_slug
-from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/groups",
