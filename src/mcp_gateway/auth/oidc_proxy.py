@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from mcp_gateway.config import validate_config_snapshot
-from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
+from mcp_gateway.security.tls import oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 

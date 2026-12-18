@@ -28,13 +28,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import TrustedCA
 
-logger = logging.getLogger(__name__)
+#: Gateway-side OIDC TLS trust now lives in mcp_gateway.security.tls.
+#: Re-exported for one release; migrate importers and then delete.
+from mcp_gateway.security.tls import (
+    oidc_ssl_verify as oidc_ssl_verify,
+)
+from mcp_gateway.security.tls import (
+    set_gateway_ca_bundle as set_gateway_ca_bundle,
+)
 
-#: Host-side bundle currently trusted by the gateway's own OIDC HTTP clients.
-#: Set at startup and whenever trusted CAs are added/removed. This is separate
-#: from the manager's container-side path so OIDC calls can resolve it at
-#: request time (routes are built before the lifespan loads the DB).
-_gateway_ca_bundle: str | None = None
+logger = logging.getLogger(__name__)
 
 #: Where the bundle lives inside MCP containers. Deliberately neutral: it does
 #: not shadow distro-managed stores like /etc/ssl/certs/ or /etc/ssl/cert.pem.
@@ -154,20 +157,3 @@ async def refresh_ca_bundle(db: AsyncSession) -> str | None:
     """Re-query the TrustedCA table and rewrite the host-side bundle."""
     cas = (await db.execute(select(TrustedCA))).scalars().all()
     return write_ca_bundle(cas)
-
-
-def set_gateway_ca_bundle(path: str | None) -> None:
-    """Remember the bundle used by the gateway's own OIDC/JWKS TLS clients."""
-    global _gateway_ca_bundle
-    _gateway_ca_bundle = path
-
-
-def oidc_ssl_verify() -> bool | str:
-    """TLS verification for the gateway's OIDC HTTP clients.
-
-    Trusted CAs from the database are honoured for login, token exchange and
-    AS metadata too, not just for JWT/JWKS validation and MCP containers. A
-    bundle path is returned when one is active; otherwise the configured
-    boolean applies.
-    """
-    return _gateway_ca_bundle or settings.oidc_ssl_verify

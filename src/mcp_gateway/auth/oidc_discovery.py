@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
+from mcp_gateway.security.tls import oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 
