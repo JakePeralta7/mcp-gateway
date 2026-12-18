@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.auth.csrf import set_csrf_cookie
+from mcp_gateway.auth.csrf import set_session_cookie
 from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
 from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from mcp_gateway.config import settings
@@ -446,17 +446,7 @@ async def oidc_callback(
     # Set session cookie and redirect to the app
     response = Response(status_code=302)
     response.headers["Location"] = "/"
-    response.set_cookie(
-        settings.session_cookie_name,
-        raw_token,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
-        path="/",
-    )
-    # The SPA-readable half of the double-submit pair, bound to this session.
-    set_csrf_cookie(response, raw_token)
+    set_session_cookie(response, raw_token)
     # Consume the one-shot state cookie (previously dropped with the old
     # injected Response, so the values lingered until max_age).
     response.delete_cookie("oidc_state", path="/")

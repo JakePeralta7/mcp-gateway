@@ -174,6 +174,42 @@ def clear_csrf_cookie(response: Response) -> None:
     )
 
 
+def set_session_cookie(response: Response, raw_session_token: str) -> None:
+    """Set the HttpOnly session cookie and its CSRF companion together.
+
+    The two cookies are one double-submit pair: the CSRF token is bound to
+    this exact session value, so they must always be issued together.
+    """
+    response.set_cookie(
+        settings.session_cookie_name,
+        raw_session_token,
+        max_age=settings.session_ttl_hours * 3600,
+        httponly=True,
+        secure=settings.session_cookie_secure_effective,
+        samesite="strict",
+        path="/",
+    )
+    set_csrf_cookie(response, raw_session_token)
+
+
+def clear_session_cookie(response: Response) -> None:
+    """Clear the session cookie and its CSRF companion together.
+
+    They are always cleared as a pair so no stale CSRF token outlives the
+    session it is bound to.
+    """
+    response.set_cookie(
+        settings.session_cookie_name,
+        "",
+        max_age=0,
+        httponly=True,
+        secure=settings.session_cookie_secure_effective,
+        samesite="strict",
+        path="/",
+    )
+    clear_csrf_cookie(response)
+
+
 def fresh_set_cookie_header(raw_session_token: str) -> str | None:
     """A ``Set-Cookie`` header value for a fresh token, or None if unconfigured.
 
