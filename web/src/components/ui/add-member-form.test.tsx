@@ -125,4 +125,26 @@ describe("AddMemberForm", () => {
     await expectNoSeriousAxeViolations(container);
   });
 
+  it("dialogs no longer own the add-member state", () => {
+    // Vitest serves modules over a non-file URL, so resolve from the web cwd.
+    const srcRoot = join(process.cwd(), "src");
+    const read = (relative: string) => readFileSync(join(srcRoot, relative), "utf8");
+    const workspaceDialog = read("pages/workspaces/workspace-sharing-dialog.tsx");
+    const groupsPage = read("pages/groups/groups-page.tsx");
+
+    for (const source of [workspaceDialog, groupsPage]) {
+      expect(source).toMatch(
+        /import \{[^}]*AddMemberForm[^}]*\} from "\.\.\/\.\.\/components\/ui\/add-member-form";/,
+      );
+      expect(source).not.toContain("setSelectedUser");
+    }
+    expect(groupsPage).not.toContain("setSelectedRole");
+    // The workspace group-sharing form keeps its own role state (controller
+    // ruling 3), so scope the role-state ratchet to the members tab.
+    const membersTab = workspaceDialog.slice(
+      workspaceDialog.indexOf("function MembersTab"),
+      workspaceDialog.indexOf("function GroupsTab"),
+    );
+    expect(membersTab).not.toContain("setSelectedRole");
+  });
 });
