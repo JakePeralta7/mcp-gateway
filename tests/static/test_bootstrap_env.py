@@ -25,8 +25,8 @@ from mcp_gateway.bootstrap import (
     load_database_url,
 )
 from mcp_gateway.config import Settings
+from mcp_gateway.env_scrub import scrub_gateway_env
 from mcp_gateway.logging_config import redact_text, redact_value
-from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.secrets import (
     MASTER_KEY_ENV,
     NEW_MASTER_KEY_ENV,
