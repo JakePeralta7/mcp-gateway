@@ -60,6 +60,21 @@ function parseEnvelope(body: unknown): Partial<ErrorEnvelope> {
   return (record ?? {}) as unknown as Partial<ErrorEnvelope>;
 }
 
+/**
+ * Historical error payloads accepted during migration, in precedence order:
+ * `detail`, `message`, a bare `fields` map (wrapped so `data.fields` keeps
+ * working), or a non-JSON text body. Canonical fields are read separately.
+ */
+function legacyErrorPayload(body: unknown): unknown {
+  if (typeof body === "string") return body;
+  const record = asRecord(body);
+  if (!record) return undefined;
+  if ("detail" in record) return record.detail;
+  if ("message" in record) return record.message;
+  if ("fields" in record) return { fields: record.fields };
+  return undefined;
+}
+
 function parseFieldErrors(value: unknown): FieldError[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const errors = value.filter((item): item is FieldError => {
@@ -185,15 +200,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       // shapes accepted during migration: `detail` string/object/list, a bare
       // `fields` map, or plain text.
       const envelope = parseEnvelope(body);
-      const legacyDetail =
-        typeof body === "object" && body !== null && "detail" in body
-          ? (body as { detail: unknown }).detail
-          : undefined;
+      const legacyPayload = legacyErrorPayload(body);
       let detail = `http_${resp.status}`;
       let data: unknown;
-      if (legacyDetail !== undefined) {
-        data = legacyDetail;
-        detail = typeof legacyDetail === "string" ? legacyDetail : JSON.stringify(legacyDetail);
+      if (legacyPayload !== undefined) {
+        data = legacyPayload;
+        detail = typeof legacyPayload === "string" ? legacyPayload : JSON.stringify(legacyPayload);
       } else if (typeof envelope.title === "string" && envelope.title) {
         detail = envelope.title;
       }

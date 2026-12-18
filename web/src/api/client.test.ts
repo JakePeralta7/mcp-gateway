@@ -263,6 +263,41 @@ describe("apiFetch canonical error envelope", () => {
     expect(apiError.errors).toBeUndefined();
     expect(apiError.requestId).toBeUndefined();
   });
+
+  test("maps a legacy message body to detail/data and keeps its code", async () => {
+    fetchMock.mockResolvedValue(
+      fakeResponse(400, JSON.stringify({ message: "bad request payload", code: "bad_request" })),
+    );
+
+    const error = await apiFetch("/api/admin/config").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(400);
+    expect(apiError.detail).toBe("bad request payload");
+    expect(apiError.data).toBe("bad request payload");
+    expect(apiError.code).toBe("bad_request");
+  });
+
+  test("keeps a bare fields map under data.fields for the form fallback", async () => {
+    const fields = { name: ["Taken"] };
+    fetchMock.mockResolvedValue(fakeResponse(422, JSON.stringify({ fields })));
+
+    const error = await apiFetch("/api/admin/policies", { method: "POST" }).catch(
+      (caught: unknown) => caught,
+    );
+    const apiError = error as ApiError;
+    expect(apiError.data).toEqual({ fields });
+    expect((apiError.data as { fields: Record<string, string[]> }).fields).toEqual(fields);
+  });
+
+  test("maps a non-JSON text body to detail and data", async () => {
+    fetchMock.mockResolvedValue(fakeResponse(502, "upstream exploded"));
+
+    const error = await apiFetch("/api/admin/mcps").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(502);
+    expect(apiError.detail).toBe("upstream exploded");
+    expect(apiError.data).toBe("upstream exploded");
+  });
 });
 
 describe("apiFetch CSRF header (D6)", () => {
