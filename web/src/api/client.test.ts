@@ -11,11 +11,16 @@ import { createQueryClient } from "./query-client";
 
 const fetchMock = vi.fn();
 
-function fakeResponse(status: number, body: string): Response {
+function fakeResponse(
+  status: number,
+  body: string,
+  headers: Record<string, string> = {},
+): Response {
   return {
     status,
     ok: status >= 200 && status < 300,
     text: () => Promise.resolve(body),
+    headers: new Headers(headers),
   } as unknown as Response;
 }
 
@@ -194,6 +199,104 @@ describe("apiFetch", () => {
     caller.abort(reason);
 
     await expect(request).rejects.toBe(reason);
+  });
+});
+
+describe("apiFetch canonical error envelope", () => {
+  test("carries code, request id and structured field errors", async () => {
+    fetchMock.mockResolvedValue(
+      fakeResponse(
+        422,
+        JSON.stringify({
+          type: "about:blank",
+          title: "Unprocessable Entity",
+          status: 422,
+          detail: [{ loc: ["body", "name"], msg: "Required", type: "missing" }],
+          instance: "/api/admin/policies",
+          code: "validation_error",
+          request_id: "req-42",
+          errors: [{ field: "body.name", code: "missing", detail: "Required" }],
+        }),
+      ),
+    );
+
+    const error = await apiFetch("/api/admin/policies", { method: "POST" }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(422);
+    // Legacy detail stays the primary message/data during migration.
+    expect(Array.isArray(apiError.data)).toBe(true);
+    expect(apiError.detail).toBe(JSON.stringify(apiError.data));
+    expect(apiError.code).toBe("validation_error");
+    expect(apiError.requestId).toBe("req-42");
+    expect(apiError.errors).toEqual([{ field: "body.name", code: "missing", detail: "Required" }]);
+  });
+
+  test("falls back to the canonical title and the x-request-id header", async () => {
+    fetchMock.mockResolvedValue(
+      fakeResponse(
+        503,
+        JSON.stringify({ title: "Service Unavailable", code: "service_unavailable" }),
+        { "x-request-id": "hdr-7" },
+      ),
+    );
+
+    const error = await apiFetch("/api/admin/mcps").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.detail).toBe("Service Unavailable");
+    expect(apiError.code).toBe("service_unavailable");
+    expect(apiError.requestId).toBe("hdr-7");
+    expect(apiError.data).toBeUndefined();
+  });
+
+  test("keeps legacy detail-only bodies working", async () => {
+    fetchMock.mockResolvedValue(fakeResponse(409, JSON.stringify({ detail: "revision_conflict" })));
+
+    const error = await apiFetch("/api/admin/config").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(409);
+    expect(apiError.detail).toBe("revision_conflict");
+    expect(apiError.data).toBe("revision_conflict");
+    expect(apiError.code).toBeUndefined();
+    expect(apiError.errors).toBeUndefined();
+    expect(apiError.requestId).toBeUndefined();
+  });
+
+  test("maps a legacy message body to detail/data and keeps its code", async () => {
+    fetchMock.mockResolvedValue(
+      fakeResponse(400, JSON.stringify({ message: "bad request payload", code: "bad_request" })),
+    );
+
+    const error = await apiFetch("/api/admin/config").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(400);
+    expect(apiError.detail).toBe("bad request payload");
+    expect(apiError.data).toBe("bad request payload");
+    expect(apiError.code).toBe("bad_request");
+  });
+
+  test("keeps a bare fields map under data.fields for the form fallback", async () => {
+    const fields = { name: ["Taken"] };
+    fetchMock.mockResolvedValue(fakeResponse(422, JSON.stringify({ fields })));
+
+    const error = await apiFetch("/api/admin/policies", { method: "POST" }).catch(
+      (caught: unknown) => caught,
+    );
+    const apiError = error as ApiError;
+    expect(apiError.data).toEqual({ fields });
+    expect((apiError.data as { fields: Record<string, string[]> }).fields).toEqual(fields);
+  });
+
+  test("maps a non-JSON text body to detail and data", async () => {
+    fetchMock.mockResolvedValue(fakeResponse(502, "upstream exploded"));
+
+    const error = await apiFetch("/api/admin/mcps").catch((caught: unknown) => caught);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(502);
+    expect(apiError.detail).toBe("upstream exploded");
+    expect(apiError.data).toBe("upstream exploded");
   });
 });
 

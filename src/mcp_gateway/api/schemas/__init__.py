@@ -27,6 +27,7 @@ from mcp_gateway.api.schemas.config import (
     ReloadOut,
     SecretUpdateIn,
 )
+from mcp_gateway.api.schemas.errors import ErrorEnvelope, FieldError
 from mcp_gateway.api.schemas.mcps import (
     McpCatalogEntryOut,
     McpConnectionEventOut,
@@ -76,6 +77,8 @@ __all__ = [
     "ConfigUpdateIn",
     "ConfigUpdateOut",
     "ConfigVisibility",
+    "ErrorEnvelope",
+    "FieldError",
     "BootstrapStatusOut",
     "LoginIn",
     "McpCatalogEntryOut",

@@ -26,6 +26,11 @@ import type { components } from "./schema";
 
 type Schemas = components["schemas"];
 
+/** Canonical error envelope documented on every API operation. */
+export type ErrorEnvelope = Schemas["ErrorEnvelope"];
+/** One field-level entry inside `ErrorEnvelope.errors`. */
+export type FieldError = Schemas["FieldError"];
+
 export type AdminUserOut = Schemas["AdminUserOut"];
 export type SessionUserOut = Schemas["SessionUserOut"];
 export type BootstrapStatusOut = Schemas["BootstrapStatusOut"];
@@ -214,44 +219,12 @@ export interface ContainerLogsResult {
 }
 
 /**
- * Audit rows (ClickHouse). The audit endpoints have no response_model
- * (audit_log.py builds the dict); Task 7 audit: the {total, items,
- * status_counts} wrapper stays as-is (closest existing thing to Page).
+ * Audit rows (ClickHouse). Generated from the list/workspace audit response
+ * models; the ad-hoc SQL query endpoint returns arbitrary rows, so
+ * `normalizeQueryRows` keeps a defensive fallback when shaping those.
  */
-export interface AuditEntry {
-  id: string;
-  ts: number;
-  actor_type: string;
-  actor_id: string | null;
-  /** Agent name / admin username at event time. */
-  actor_name: string | null;
-  operation: string;
-  /** Logical dataset: tool_activity, authentication, agent_change, ... */
-  dataset: string;
-  category: string;
-  action: string;
-  status: string;
-  severity: string;
-  reason: string | null;
-  details: Record<string, unknown> | null;
-  mcp_id: number | null;
-  mcp_name: string | null;
-  tool: string | null;
-  object_type: string;
-  object_id: string | null;
-  object_name: string | null;
-  duration_ms: number | null;
-  ip: string | null;
-  user_agent?: string | null;
-  workspace_id: number | null;
-  summary: string;
-}
-
-export interface AuditResponse {
-  total: number;
-  items: AuditEntry[];
-  status_counts?: Record<string, number>;
-}
+export type AuditEntry = Schemas["AuditEntryOut"];
+export type AuditResponse = Schemas["AuditListResultOut"];
 
 /** GET /api/health returns an untyped dict. */
 export interface McpStatus {

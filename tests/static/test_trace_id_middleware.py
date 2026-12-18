@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 
@@ -245,7 +246,13 @@ async def test_unhandled_exception_500_carries_request_id() -> None:
     assert messages[0]["status"] == 500
     assert _response_header_values(messages, b"x-request-id") == [b"corr-500"]
     assert _response_header_values(messages, b"x-trace-id") == [b"corr-500"]
-    assert messages[1]["body"] == b'{"detail": "internal server error"}'
+    body = json.loads(messages[1]["body"])
+    assert body["status"] == 500
+    assert body["code"] == "internal_error"
+    assert body["detail"] == "internal server error"
+    assert body["request_id"] == "corr-500"
+    assert body["instance"] == "/"
+    assert dict(messages[0]["headers"])[b"content-type"] == b"application/problem+json"
     assert get_current_request_id() == ""
 
 

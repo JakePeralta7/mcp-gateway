@@ -567,6 +567,267 @@
         "title": "ApproveRequest",
         "type": "object"
       },
+      "AuditEntryOut": {
+        "description": "One normalized audit row, exactly as `query_audit` builds it.\n\nThe frontend aliases this component (via `schema.d.ts`) instead of\nhand-declaring the row shape, so a field added here cannot drift from\nthe list/workspace audit responses.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
+          "actor_type": {
+            "title": "Actor Type",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip"
+          },
+          "mcp_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Id"
+          },
+          "mcp_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Name"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Id"
+          },
+          "object_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Name"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "workspace_id",
+          "actor_type",
+          "actor_id",
+          "actor_name",
+          "operation",
+          "dataset",
+          "category",
+          "action",
+          "status",
+          "severity",
+          "reason",
+          "details",
+          "mcp_id",
+          "mcp_name",
+          "tool",
+          "object_type",
+          "object_id",
+          "object_name",
+          "duration_ms",
+          "ip",
+          "user_agent",
+          "summary"
+        ],
+        "title": "AuditEntryOut",
+        "type": "object"
+      },
+      "AuditListResultOut": {
+        "description": "Result of `query_audit` (total count, page rows, status tallies).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "spool_pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolPendingMetaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Counts",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items",
+          "status_counts"
+        ],
+        "title": "AuditListResultOut",
+        "type": "object"
+      },
       "AuditQueryRequest": {
         "properties": {
           "query": {
@@ -1887,6 +2148,119 @@
         "title": "EnvVarOut",
         "type": "object"
       },
+      "ErrorEnvelope": {
+        "additionalProperties": true,
+        "description": "Canonical error body shared by every gateway HTTP error response.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldError"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "title": "ErrorEnvelope",
+        "type": "object"
+      },
+      "FieldError": {
+        "description": "One field-level error inside `ErrorEnvelope.errors`.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code",
+          "detail"
+        ],
+        "title": "FieldError",
+        "type": "object"
+      },
       "GroupIn": {
         "properties": {
           "description": {
@@ -2048,19 +2422,6 @@
           "updated_at"
         ],
         "title": "GroupOut",
-        "type": "object"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
         "type": "object"
       },
       "HttpTarget": {
@@ -3686,6 +4047,30 @@
         "title": "SkillFileOut",
         "type": "object"
       },
+      "SpoolPendingMetaOut": {
+        "description": "Pydantic mirror of `SpoolPendingMeta` for the OpenAPI response model.",
+        "properties": {
+          "oldest_age_seconds": {
+            "title": "Oldest Age Seconds",
+            "type": "number"
+          },
+          "pending_bytes": {
+            "title": "Pending Bytes",
+            "type": "integer"
+          },
+          "pending_events": {
+            "title": "Pending Events",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending_events",
+          "pending_bytes",
+          "oldest_age_seconds"
+        ],
+        "title": "SpoolPendingMetaOut",
+        "type": "object"
+      },
       "TransferOwnershipBody": {
         "properties": {
           "new_owner_id": {
@@ -4038,46 +4423,6 @@
         "title": "UserWorkspaceMembership",
         "type": "object"
       },
-      "ValidationError": {
-        "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
-      },
       "WorkspaceIn": {
         "properties": {
           "description": {
@@ -4335,15 +4680,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Skill Catalog Index",
@@ -4394,15 +4739,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Skill Catalog File",
@@ -4441,15 +4786,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Agents",
@@ -4480,15 +4825,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Agent",
@@ -4515,15 +4860,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Agent",
@@ -4555,15 +4900,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Agent",
@@ -4605,15 +4950,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Agent",
@@ -4647,15 +4992,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Rotate Key",
@@ -4693,15 +5038,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Agent Tools Preview",
@@ -4957,23 +5302,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Audit Api Admin Audit Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditListResultOut"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Audit",
@@ -4998,6 +5341,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Audit Columns",
@@ -5033,15 +5386,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Run Audit Query",
@@ -5074,15 +5427,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Bootstrap",
@@ -5104,6 +5457,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Bootstrap Status",
@@ -5140,15 +5503,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Flush Cache",
@@ -5183,15 +5546,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Cache Stats",
@@ -5214,6 +5577,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Config",
@@ -5245,15 +5618,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Config",
@@ -5276,6 +5649,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Reload Config",
@@ -5302,6 +5685,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Secrets",
@@ -5345,15 +5738,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Clear Secret",
@@ -5396,15 +5789,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Set Secret",
@@ -5430,6 +5823,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Groups",
@@ -5460,15 +5863,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Group",
@@ -5495,15 +5898,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Group",
@@ -5535,15 +5938,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Group",
@@ -5585,15 +5988,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Group",
@@ -5631,15 +6034,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Group Members",
@@ -5681,15 +6084,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Add Group Member",
@@ -5725,15 +6128,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Remove Group Member",
@@ -5784,15 +6187,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Group Member",
@@ -5814,6 +6217,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Catalog Entries",
@@ -5855,15 +6268,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Catalog Entry",
@@ -5885,6 +6298,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Reload Catalog",
@@ -5906,6 +6329,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Catalog Revisions",
@@ -5955,15 +6388,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Rollback Catalog Revision",
@@ -5997,15 +6430,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Catalog Revision",
@@ -6064,15 +6497,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Promote Catalog Revision",
@@ -6108,15 +6541,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Catalog Entry",
@@ -6167,15 +6600,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Catalog Entry",
@@ -6214,15 +6647,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Mcps",
@@ -6253,15 +6686,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Mcp",
@@ -6287,6 +6720,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Catalog Entries",
@@ -6320,15 +6763,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Catalog Entry",
@@ -6355,15 +6798,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Mcp",
@@ -6395,15 +6838,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Mcp",
@@ -6445,15 +6888,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Mcp",
@@ -6499,15 +6942,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Mcp Container Logs",
@@ -6555,15 +6998,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Mcp Events",
@@ -6597,15 +7040,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Preflight Mcp",
@@ -6641,15 +7084,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Pull Mcp Image",
@@ -6685,15 +7128,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Reconnect Mcp",
@@ -6727,15 +7170,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Test Mcp",
@@ -6774,15 +7217,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Policies",
@@ -6813,15 +7256,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Policy",
@@ -6848,15 +7291,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Policy",
@@ -6888,15 +7331,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Policy",
@@ -6938,15 +7381,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Policy",
@@ -6994,15 +7437,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Permissions",
@@ -7029,6 +7472,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Settings",
@@ -7054,6 +7507,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Trusted Cas",
@@ -7084,15 +7547,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Trusted Ca",
@@ -7119,15 +7582,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Trusted Ca",
@@ -7159,15 +7622,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Trusted Ca",
@@ -7202,15 +7665,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Setting",
@@ -7253,15 +7716,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Setting",
@@ -7283,6 +7746,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Skill Catalogs",
@@ -7324,15 +7797,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Skill Catalog",
@@ -7354,6 +7827,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Reload Skill Catalog",
@@ -7389,15 +7872,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Skill Catalog",
@@ -7429,15 +7912,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Skill Catalog",
@@ -7488,15 +7971,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Skill Catalog",
@@ -7539,15 +8022,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Rotate Skill Catalog Token",
@@ -7592,15 +8075,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Users",
@@ -7627,15 +8110,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete User",
@@ -7667,15 +8150,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get User",
@@ -7717,15 +8200,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update User",
@@ -7763,15 +8246,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List User Workspaces",
@@ -7797,6 +8280,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspaces",
@@ -7827,15 +8320,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create Workspace",
@@ -7862,15 +8355,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete Workspace",
@@ -7902,15 +8395,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get Workspace",
@@ -7952,15 +8445,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Workspace",
@@ -7998,15 +8491,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Members",
@@ -8048,15 +8541,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Add Workspace Member",
@@ -8092,15 +8585,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Remove Workspace Member",
@@ -8151,15 +8644,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Workspace Member",
@@ -8217,15 +8710,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Approve Tool Call",
@@ -8283,15 +8776,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Reject Tool Call",
@@ -8317,15 +8810,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Login",
@@ -8340,6 +8833,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Logout",
@@ -8360,6 +8863,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Oidc Authorize",
@@ -8431,15 +8944,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Oidc Callback",
@@ -8462,6 +8975,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Oidc Config",
@@ -8485,6 +9008,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Health",
@@ -8506,6 +9039,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Me",
@@ -8539,15 +9082,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Complete Setup",
@@ -8569,6 +9112,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Setup Status",
@@ -8607,15 +9160,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List My Agents",
@@ -8646,15 +9199,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create My Agent",
@@ -8681,15 +9234,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Delete My Agent",
@@ -8721,15 +9274,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get My Agent",
@@ -8771,15 +9324,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update My Agent",
@@ -8813,15 +9366,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Rotate My Agent Key",
@@ -8847,6 +9400,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List My Workspaces",
@@ -8878,15 +9441,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Create My Workspace",
@@ -8920,15 +9483,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Get My Workspace",
@@ -8967,15 +9530,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Agents",
@@ -9187,23 +9750,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Workspace Audit Api Workspaces  Workspace Id  Audit Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditListResultOut"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Audit",
@@ -9240,15 +9801,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Workspace Cache Stats",
@@ -9286,15 +9847,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Groups",
@@ -9336,15 +9897,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Share Workspace Group",
@@ -9380,15 +9941,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Unshare Workspace Group",
@@ -9427,15 +9988,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Invitable Groups",
@@ -9474,15 +10035,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Invitable Users",
@@ -9521,15 +10082,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Mcp Catalog",
@@ -9568,15 +10129,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Mcps",
@@ -9614,15 +10175,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Members",
@@ -9664,15 +10225,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Add Workspace Member",
@@ -9708,15 +10269,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Remove Workspace Member",
@@ -9767,15 +10328,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Update Workspace Member",
@@ -9814,15 +10375,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "List Workspace Policies",
@@ -9859,15 +10420,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Transfer Ownership",
@@ -9891,6 +10452,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Debug Ping",
@@ -9914,6 +10485,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Healthz",
@@ -9934,6 +10515,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
           }
         },
         "summary": "Readyz",

@@ -1,8 +1,26 @@
+import type { ErrorEnvelope, FieldError } from "./types";
+
+/** Optional canonical-envelope metadata carried alongside the legacy detail. */
+export interface ApiErrorMeta {
+  /** Stable machine-readable code (`validation_error`, `not_found`, ...). */
+  code?: string;
+  /** Canonical field-level errors from `ErrorEnvelope.errors`. */
+  errors?: FieldError[];
+  /** Request correlation id (body `request_id` or `x-request-id` header). */
+  requestId?: string;
+}
+
 export class ApiError extends Error {
   status: number;
   detail: string;
   /** Raw structured detail when the API returns an object (e.g. catalog blockers). */
   data?: unknown;
+  /** Stable machine-readable error code from the canonical envelope. */
+  code?: string;
+  /** Canonical field-level errors (RFC 9457-style `errors` array). */
+  errors?: FieldError[];
+  /** Request correlation id echoed by the server when available. */
+  requestId?: string;
   /**
    * Original failure behind a client-side (status 0) error: the fetch
    * rejection for network failures, or the AbortError when the request
@@ -10,16 +28,65 @@ export class ApiError extends Error {
    */
   declare cause?: unknown;
 
-  constructor(status: number, detail: string, data?: unknown, cause?: unknown) {
+  constructor(
+    status: number,
+    detail: string,
+    data?: unknown,
+    cause?: unknown,
+    meta?: ApiErrorMeta,
+  ) {
     super(detail);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
     this.data = data;
+    this.code = meta?.code;
+    this.errors = meta?.errors;
+    this.requestId = meta?.requestId;
     if (cause !== undefined) {
       this.cause = cause;
     }
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseEnvelope(body: unknown): Partial<ErrorEnvelope> {
+  const record = asRecord(body);
+  return (record ?? {}) as unknown as Partial<ErrorEnvelope>;
+}
+
+/**
+ * Historical error payloads accepted during migration, in precedence order:
+ * `detail`, `message`, a bare `fields` map (wrapped so `data.fields` keeps
+ * working), or a non-JSON text body. Canonical fields are read separately.
+ */
+function legacyErrorPayload(body: unknown): unknown {
+  if (typeof body === "string") return body;
+  const record = asRecord(body);
+  if (!record) return undefined;
+  if ("detail" in record) return record.detail;
+  if ("message" in record) return record.message;
+  if ("fields" in record) return { fields: record.fields };
+  return undefined;
+}
+
+function parseFieldErrors(value: unknown): FieldError[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const errors = value.filter((item): item is FieldError => {
+    const record = asRecord(item);
+    return (
+      record !== null &&
+      typeof record.field === "string" &&
+      typeof record.code === "string" &&
+      typeof record.detail === "string"
+    );
+  });
+  return errors.length > 0 ? errors : undefined;
 }
 
 /** Per-request fetch timeout: no admin-API call may hang past this. */
@@ -129,13 +196,29 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     }
 
     if (!resp.ok) {
+      // Canonical envelope first (RFC 9457-style fields), then the legacy
+      // shapes accepted during migration: `detail` string/object/list, a bare
+      // `fields` map, or plain text.
+      const envelope = parseEnvelope(body);
+      const legacyPayload = legacyErrorPayload(body);
       let detail = `http_${resp.status}`;
       let data: unknown;
-      if (typeof body === "object" && body !== null && "detail" in body) {
-        data = (body as { detail: unknown }).detail;
-        detail = typeof data === "string" ? data : JSON.stringify(data);
+      if (legacyPayload !== undefined) {
+        data = legacyPayload;
+        detail = typeof legacyPayload === "string" ? legacyPayload : JSON.stringify(legacyPayload);
+      } else if (typeof envelope.title === "string" && envelope.title) {
+        detail = envelope.title;
       }
-      throw new ApiError(resp.status, detail, data);
+      const detailRecord = asRecord(data);
+      const code =
+        (typeof envelope.code === "string" ? envelope.code : undefined) ??
+        (detailRecord && typeof detailRecord.code === "string" ? detailRecord.code : undefined);
+      const errors = parseFieldErrors(envelope.errors);
+      const requestId =
+        (typeof envelope.request_id === "string" && envelope.request_id) ||
+        resp.headers?.get?.("x-request-id") ||
+        undefined;
+      throw new ApiError(resp.status, detail, data, undefined, { code, errors, requestId });
     }
 
     return body as T;

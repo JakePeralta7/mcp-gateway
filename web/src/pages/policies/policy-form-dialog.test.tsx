@@ -422,6 +422,22 @@ describe("serverFieldErrorsFromApiError", () => {
     });
   });
 
+  it("prefers canonical envelope errors (dropping the transport prefix)", () => {
+    const err = new ApiError(422, "x", undefined, undefined, {
+      code: "validation_error",
+      errors: [
+        { field: "body.name", code: "missing", detail: "Required" },
+        { field: "body.permissions.0.tool_name", code: "missing", detail: "Pick a tool" },
+        { field: "query.limit", code: "int_parsing", detail: "Not an int" },
+      ],
+    });
+    expect(serverFieldErrorsFromApiError(err)).toEqual({
+      name: ["Required"],
+      "perms.0.toolNames": ["Pick a tool"],
+      limit: ["Not an int"],
+    });
+  });
+
   it("accepts a fields record and returns null without usable fields", () => {
     expect(
       serverFieldErrorsFromApiError(new ApiError(422, "x", { fields: { name: ["Taken"] } })),

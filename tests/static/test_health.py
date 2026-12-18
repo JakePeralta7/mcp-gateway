@@ -334,8 +334,10 @@ def test_unknown_api_paths_return_json_404_not_spa(tmp_path, monkeypatch, path) 
     )
     resp = client.get(path)
     assert resp.status_code == 404
-    assert resp.headers["content-type"].startswith("application/json")
-    assert resp.json() == {"detail": "Not Found"}
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    body = resp.json()
+    assert body["detail"] == "Not Found"
+    assert body["code"] == "not_found"
     assert _SPA_MARKER not in resp.text
 
 
@@ -348,7 +350,8 @@ def test_unknown_api_post_returns_json_404_not_spa(tmp_path, monkeypatch) -> Non
     )
     resp = client.post("/api/unknown", json={})
     assert resp.status_code == 404
-    assert resp.headers["content-type"].startswith("application/json")
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert resp.json()["code"] == "not_found"
     assert _SPA_MARKER not in resp.text
 
 
@@ -362,8 +365,10 @@ def test_probe_shaped_paths_return_json_404_not_spa(tmp_path, monkeypatch, path)
     )
     resp = client.get(path)
     assert resp.status_code == 404
-    assert resp.headers["content-type"].startswith("application/json")
-    assert resp.json() == {"detail": "Not Found"}
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    body = resp.json()
+    assert body["detail"] == "Not Found"
+    assert body["code"] == "not_found"
     assert _SPA_MARKER not in resp.text
 
 

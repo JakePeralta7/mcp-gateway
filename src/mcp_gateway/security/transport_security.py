@@ -14,6 +14,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mcp_gateway.config import settings
+from mcp_gateway.error_handlers import error_response
+from mcp_gateway.middleware.trace_id import get_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +53,13 @@ class TransportSecurityMiddleware(BaseHTTPMiddleware):
                         "allowed": self.allowed_origins,
                     },
                 )
-                return JSONResponse(
-                    {"error": "forbidden", "detail": "Invalid Origin header"},
-                    status_code=403,
+                return error_response(
+                    403,
+                    "Invalid Origin header",
+                    code="invalid_origin",
+                    request_id=get_request_id(request) or None,
+                    instance=request.url.path,
+                    extra={"error": "forbidden"},
                 )
 
         # Host validation
@@ -76,9 +82,13 @@ class TransportSecurityMiddleware(BaseHTTPMiddleware):
                         "allowed": self.allowed_hosts,
                     },
                 )
-                return JSONResponse(
-                    {"error": "forbidden", "detail": "Invalid Host header"},
-                    status_code=403,
+                return error_response(
+                    403,
+                    "Invalid Host header",
+                    code="invalid_host",
+                    request_id=get_request_id(request) or None,
+                    instance=request.url.path,
+                    extra={"error": "forbidden"},
                 )
 
         return await call_next(request)
