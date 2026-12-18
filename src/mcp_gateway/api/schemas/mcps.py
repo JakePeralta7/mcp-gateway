@@ -74,9 +74,12 @@ class McpCatalogEntryOut(BaseModel):
     description: str
     image: str
     command: list[str] = Field(default_factory=list)
+    # Field order is part of the emitted ``required`` order of the inheriting
+    # ``CatalogEntryOut`` response, so it is locked by
+    # ``tests/static/test_catalog_schema_parity.py``.
+    env: list[EnvVarOut] = Field(default_factory=list)
     persistent: bool = False
     data_path: str | None = None
-    env: list[EnvVarOut] = Field(default_factory=list)
     tool_annotations: dict[str, dict[str, bool]] = Field(default_factory=dict)
     transport: str = "stdio"
     container_port: int | None = None
