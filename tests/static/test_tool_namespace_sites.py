@@ -149,7 +149,7 @@ async def test_agent_preview_names_tools_like_the_gatekeeper(
     async def _fake_resolve_grant(db: Any, agent: Any) -> Any:
         return grant
 
-    monkeypatch.setattr(agents_module, "_load_agent", _fake_load_agent)
+    monkeypatch.setattr(agents_module, "load_agent", _fake_load_agent)
     monkeypatch.setattr(agents_module, "resolve_grant", _fake_resolve_grant)
     monkeypatch.setattr(agents_module, "get_manager", lambda request: _Manager())
 

@@ -38,6 +38,8 @@ EXPECTED_PUBLIC_METHODS = frozenset(
         "tick",
         "start",
         "sweep_containers",
+        "pull_image",
+        "container_logs",
         "shutdown",
         "disconnect",
         "reconnect",

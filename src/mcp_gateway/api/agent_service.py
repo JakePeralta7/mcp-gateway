@@ -28,6 +28,7 @@ from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.schemas.agents import AgentCreateOut, AgentOut
 from mcp_gateway.api.services import agent_out, load_policies
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import (
     AuthenticatedUser,
     get_workspace_membership,
@@ -35,7 +36,6 @@ from mcp_gateway.auth.dependencies import (
 )
 from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from mcp_gateway.db.models import Agent, Policy, Workspace
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.proxy.rbac import invalidate_grant_cache, notify_grant_cache_invalidated
 
 
