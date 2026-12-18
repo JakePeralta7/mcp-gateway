@@ -14,6 +14,9 @@ from mcp_gateway.security.tls import oidc_ssl_verify, set_gateway_ca_bundle
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
 
+# Modules owned by unmerged task branches. Shrink when those branches land.
+DEFERRED_IMPORTERS = {"mcp_gateway.auth.oidc_auth"}
+
 
 def _module_name(path: Path) -> str:
     relative = path.resolve().relative_to(SOURCE_ROOT.resolve()).with_suffix("")
@@ -72,7 +75,26 @@ def test_mcps_ca_bundle_is_a_reexport_shim_for_gateway_trust() -> None:
     sources = {
         node.module
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and any(alias.name in owned for alias in node.names)
+        if isinstance(node, ast.ImportFrom) and any(alias.name in owned for alias in node.names)
     }
     assert sources == {"mcp_gateway.security.tls"}
+
+
+def test_gateway_tls_module_is_neutral() -> None:
+    resolved = _resolved_imports(SOURCE_ROOT / "security" / "tls.py")
+    assert not {
+        module
+        for module in resolved
+        if module == "mcp_gateway.mcps" or module.startswith("mcp_gateway.mcps.")
+    }
+    assert not {module for module in resolved if module.startswith("mcp_gateway.auth")}
+
+
+def test_auth_modules_import_security_tls_not_mcps_ca_bundle() -> None:
+    violators = {
+        _module_name(path)
+        for path in (SOURCE_ROOT / "auth").rglob("*.py")
+        if _imports(_resolved_imports(path), "mcp_gateway.mcps.ca_bundle")
+    }
+    extra = sorted(violators - DEFERRED_IMPORTERS)
+    assert violators <= DEFERRED_IMPORTERS, f"unexpected mcps.ca_bundle importers: {extra}"

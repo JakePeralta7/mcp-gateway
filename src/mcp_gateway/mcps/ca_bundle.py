@@ -32,6 +32,8 @@ from mcp_gateway.db.models import TrustedCA
 #: Re-exported for one release; migrate importers and then delete.
 from mcp_gateway.security.tls import (
     oidc_ssl_verify as oidc_ssl_verify,
+)
+from mcp_gateway.security.tls import (
     set_gateway_ca_bundle as set_gateway_ca_bundle,
 )
 
