@@ -544,7 +544,7 @@ def _flatten_diagnostic(det: dict[str, Any]) -> None:
 
 
 def _arguments_hash(arguments: Any) -> str | None:
-    """Canonical SHA-256 of arguments; mirrors ``proxy.audit.hash_args``.
+    """Canonical SHA-256 of arguments; mirrors ``audit.record.hash_args``.
 
     Kept here (not imported) so the audit normalizer never fails on a
     non-serializable value: unhashable payloads simply get no hash.
