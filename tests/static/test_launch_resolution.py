@@ -110,8 +110,7 @@ def test_both_surfaces_fall_back_identically_when_catalog_lookup_misses(
 ) -> None:
     row = _row()
     manager = _manager()
-    monkeypatch.setattr("mcp_gateway.api.services.get_catalog", lambda key: None)
-    monkeypatch.setattr("mcp_gateway.mcps.manager.get_catalog", lambda key: None)
+    monkeypatch.setattr("mcp_gateway.mcps.launch.get_catalog", lambda key: None)
 
     assert mcp_cfg(row) == manager._container_config(row)
     assert _persistence(row) == manager._catalog_persistence(row) == (row.persistent, row.data_path)
