@@ -33,9 +33,9 @@ export function AgentsPage() {
   const { isAdmin } = useAuthRole();
   const me = useMe();
   const agents = useAgents(workspace?.id ?? 0);
-  const updateAgent = useUpdateAgent();
-  const deleteAgent = useDeleteAgent();
-  const rotateAgentKey = useRotateAgentKey();
+  const updateAgent = useUpdateAgent(workspace?.id);
+  const deleteAgent = useDeleteAgent(workspace?.id);
+  const rotateAgentKey = useRotateAgentKey(workspace?.id);
 
   const { run: toggleEnabled } = useAsyncAction(
     (agent: AgentOut, enabled: boolean) =>

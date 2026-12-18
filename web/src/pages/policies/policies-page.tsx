@@ -40,7 +40,7 @@ export function PoliciesPage() {
   const { workspace } = useWorkspace();
   const { isAdmin } = useWorkspaceRole(workspace?.id);
   const policies = usePolicies(workspace?.id ?? 0);
-  const deletePolicy = useDeletePolicy();
+  const deletePolicy = useDeletePolicy(workspace?.id);
 
   const [createOpen, setCreateOpen] = useState(false);
   // Detail-panel selection is URL state (?policy=<id>), derived from the

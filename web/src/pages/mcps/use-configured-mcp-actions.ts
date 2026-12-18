@@ -28,12 +28,12 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
   runDelete: (id: number) => Promise<unknown>;
 } {
   const { workspaceId, canManage } = input;
-  const updateMcp = useUpdateMcp();
-  const deleteMcp = useDeleteMcp();
-  const preflightMcp = usePreflightMcp();
-  const testMcp = useTestMcp();
-  const reconnectMcp = useReconnectMcp();
-  const pullMcpImage = usePullMcpImage();
+  const updateMcp = useUpdateMcp(workspaceId);
+  const deleteMcp = useDeleteMcp(workspaceId);
+  const preflightMcp = usePreflightMcp(workspaceId);
+  const testMcp = useTestMcp(workspaceId);
+  const reconnectMcp = useReconnectMcp(workspaceId);
+  const pullMcpImage = usePullMcpImage(workspaceId);
 
   const [disableTarget, setDisableTarget] = useState<McpOut | null>(null);
 

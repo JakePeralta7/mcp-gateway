@@ -26,6 +26,10 @@ describe("api/contexts module graph", () => {
     expect(context).not.toMatch(/from\s+"\.\.\/api\/hooks"/);
   });
 
+  it("hooks.ts does not import the workspace context", () => {
+    expect(readSource("api/hooks.ts")).not.toMatch(/from\s+"\.\.\/contexts\//);
+  });
+
   it("hooks.ts re-exports useMe from ./me without redefining it", () => {
     const hooks = readSource("api/hooks.ts");
     expect(hooks).toContain('export { useMe } from "./me"');

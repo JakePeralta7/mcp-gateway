@@ -242,8 +242,8 @@ export default function PolicyForm({
   const mcps = useMcps(workspace?.id ?? 0);
   const refetchMcps = mcps.refetch;
   const agents = useAgents(workspace?.id ?? 0);
-  const createPolicy = useCreatePolicy();
-  const updatePolicy = useUpdatePolicy();
+  const createPolicy = useCreatePolicy(workspace?.id);
+  const updatePolicy = useUpdatePolicy(workspace?.id);
   const isEdit = policy !== undefined;
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
