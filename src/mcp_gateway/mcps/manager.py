@@ -16,7 +16,6 @@ import hashlib
 import json
 import logging
 import random
-import re
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -31,12 +30,8 @@ from mcp.types import (
     GetPromptResult,
     InputRequiredResult,
     PingRequest,
-    Prompt,
     ReadResourceResult,
-    Resource,
-    ResourceTemplate,
     Tool,
-    ToolAnnotations,
 )
 
 from mcp_gateway.config import settings
@@ -63,12 +58,15 @@ from mcp_gateway.mcps.diagnostics import (
     resolve_env,
 )
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
-from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
-from mcp_gateway.mcps.primitives import (
-    PrimitivesCapture,
-    capture_primitives,
-    is_namespaceable_uri,
+from mcp_gateway.mcps.filtering import (
+    apply_catalog_annotations,
+    filter_invalid_tool_names,
+    filter_namespaceable_resources,
+    filter_namespaceable_templates,
+    filter_prompts,
 )
+from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
+from mcp_gateway.mcps.primitives import PrimitivesCapture, capture_primitives
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerMount,
@@ -87,11 +85,7 @@ from mcp_gateway.mcps.runtime.registry import (
     validate_transport_registry,
 )
 from mcp_gateway.mcps.subscriptions import DownstreamSubscriptions
-from mcp_gateway.mcps.tool_annotations import (
-    apply_annotations,
-    classify_tool_class,
-    false_to_true_flips,
-)
+from mcp_gateway.mcps.tool_annotations import classify_tool_class
 from mcp_gateway.metrics import (
     record_mcp_connection_event,
     set_mcp_status,
@@ -107,30 +101,6 @@ _PHASE_FAILURE_CODES = {
     "initialize": "initialize_failed",
     "list_tools": "list_tools_failed",
 }
-
-
-# Downstream tool-name charset per SEP-986 (mirrored by the SDK's
-# ``mcp.shared.tool_name_validation``): the installed ``mcp.types.Tool``
-# accepts any string, so the gateway must validate itself before a name
-# this untrusted is embedded in the ``{ws}__{mcp}__{tool}`` namespace.
-_DOWNSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
-_MAX_NAMESPACED_TOOL_NAME_LEN = 128
-
-
-def _invalid_tool_name_reason(tool_name: str, ws_slug: str, slug: str) -> str | None:
-    """Why ``tool_name`` cannot be namespaced safely, or None when it can."""
-    if not _DOWNSTREAM_TOOL_NAME_RE.fullmatch(tool_name):
-        return (
-            f"downstream tool name {tool_name!r} is empty, over 128 chars, or "
-            "contains characters outside [A-Za-z0-9._-]"
-        )
-    namespaced_len = len(f"{ws_slug}__{slug}__{tool_name}")
-    if namespaced_len > _MAX_NAMESPACED_TOOL_NAME_LEN:
-        return (
-            f"namespaced tool name for {tool_name!r} is {namespaced_len} chars, "
-            f"over the {_MAX_NAMESPACED_TOOL_NAME_LEN}-char limit"
-        )
-    return None
 
 
 def _tool_definition_hash(tool: Tool) -> str:
@@ -1200,14 +1170,19 @@ class McpManager:
         tools: list[Tool],
         catalog_annotations: dict[str, dict[str, bool]],
     ) -> None:
-        valid = self._filter_invalid_tool_names(
+        valid = filter_invalid_tool_names(
             ws_slug=handle.ws_slug,
             slug=handle.slug,
             mcp_id=handle.mcp.id,
             mcp_name=handle.mcp.name,
             tools=tools,
         )
-        flips = self._apply_catalog_annotations(handle, valid, catalog_annotations)
+        flips = apply_catalog_annotations(
+            mcp_id=handle.mcp.id,
+            mcp_name=handle.mcp.name,
+            tools=valid,
+            catalog_annotations=catalog_annotations,
+        )
         handle.tools = valid
         await self._record_annotation_flips(handle, flips)
         await self._detect_tool_definition_changes(handle)
@@ -1228,11 +1203,17 @@ class McpManager:
         set against this settled inventory.
         """
         handle.server_capabilities = capture.server_capabilities
-        handle.resources = self._filter_namespaceable_resources(handle, capture.resources)
-        handle.resource_templates = self._filter_namespaceable_templates(
-            handle, capture.resource_templates
+        handle.resources = filter_namespaceable_resources(
+            mcp_id=handle.mcp.id, mcp_name=handle.mcp.name, resources=capture.resources
         )
-        handle.prompts = self._filter_prompts(handle, capture.prompts)
+        handle.resource_templates = filter_namespaceable_templates(
+            mcp_id=handle.mcp.id,
+            mcp_name=handle.mcp.name,
+            templates=capture.resource_templates,
+        )
+        handle.prompts = filter_prompts(
+            mcp_id=handle.mcp.id, mcp_name=handle.mcp.name, prompts=capture.prompts
+        )
         handle.primitives_capture_errors = dict(capture.errors)
         handle.resource_definition_hashes = {
             resource.uri: _definition_hash(resource) for resource in handle.resources
@@ -1248,134 +1229,6 @@ class McpManager:
         # connect or downstream refresh): let per-session diffing see them.
         self._invoke_hook(self._resources_changed_hook, "resources_changed")
         self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
-
-    def _filter_namespaceable_resources(
-        self, handle: McpHandle, resources: list[Resource]
-    ) -> list[Resource]:
-        """Drop schemeless/duplicate resource URIs (fail-closed per item)."""
-        valid: list[Resource] = []
-        seen: set[str] = set()
-        for resource in resources:
-            if not is_namespaceable_uri(resource.uri):
-                logger.warning(
-                    "invalid_resource_uri_skipped",
-                    extra={
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "resource_uri": resource.uri,
-                        "reason": "resource URI has no parseable scheme: prefix",
-                    },
-                )
-                continue
-            if resource.uri in seen:
-                continue
-            seen.add(resource.uri)
-            valid.append(resource)
-        return valid
-
-    def _filter_namespaceable_templates(
-        self, handle: McpHandle, templates: list[ResourceTemplate]
-    ) -> list[ResourceTemplate]:
-        """Drop schemeless/duplicate template URIs (fail-closed per item)."""
-        valid: list[ResourceTemplate] = []
-        seen: set[str] = set()
-        for template in templates:
-            if not is_namespaceable_uri(template.uri_template):
-                logger.warning(
-                    "invalid_resource_template_skipped",
-                    extra={
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "resource_uri_template": template.uri_template,
-                        "reason": "resource template URI has no parseable scheme: prefix",
-                    },
-                )
-                continue
-            if template.uri_template in seen:
-                continue
-            seen.add(template.uri_template)
-            valid.append(template)
-        return valid
-
-    def _filter_prompts(self, handle: McpHandle, prompts: list[Prompt]) -> list[Prompt]:
-        """Drop empty/duplicate prompt names (fail-closed per item)."""
-        valid: list[Prompt] = []
-        seen: set[str] = set()
-        for prompt in prompts:
-            if not prompt.name:
-                logger.warning(
-                    "invalid_prompt_name_skipped",
-                    extra={
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "prompt_name": prompt.name,
-                        "reason": "prompt name is empty",
-                    },
-                )
-                continue
-            if prompt.name in seen:
-                continue
-            seen.add(prompt.name)
-            valid.append(prompt)
-        return valid
-
-    def _filter_invalid_tool_names(
-        self,
-        *,
-        ws_slug: str,
-        slug: str,
-        mcp_id: int,
-        mcp_name: str,
-        tools: list[Tool],
-    ) -> list[Tool]:
-        """Drop tools whose names cannot be namespaced safely (fail-closed per tool)."""
-        valid: list[Tool] = []
-        for tool in tools:
-            reason = _invalid_tool_name_reason(tool.name, ws_slug, slug)
-            if reason is not None:
-                logger.warning(
-                    "invalid_tool_name_skipped",
-                    extra={
-                        "mcp_id": mcp_id,
-                        "mcp_name": mcp_name,
-                        "tool_name": tool.name,
-                        "reason": reason,
-                    },
-                )
-                continue
-            valid.append(tool)
-        return valid
-
-    def _apply_catalog_annotations(
-        self,
-        handle: McpHandle,
-        tools: list[Tool],
-        catalog_annotations: dict[str, dict[str, bool]],
-    ) -> list[tuple[str, str]]:
-        """Overlay catalog annotations; return (tool, key) False->True flips."""
-        flips: list[tuple[str, str]] = []
-        if not catalog_annotations:
-            return flips
-        for tool in tools:
-            ann = catalog_annotations.get(tool.name, catalog_annotations.get("default"))
-            if not ann:
-                continue
-            if tool.annotations is None:
-                tool.annotations = ToolAnnotations(**ann)  # type: ignore[arg-type]
-            else:
-                for key in false_to_true_flips(tool.annotations, ann):
-                    flips.append((tool.name, key))
-                    logger.warning(
-                        "catalog_annotation_override_flip",
-                        extra={
-                            "mcp_id": handle.mcp.id,
-                            "mcp_name": handle.mcp.name,
-                            "tool_name": tool.name,
-                            "annotation": key,
-                        },
-                    )
-                apply_annotations(tool.annotations, ann)
-        return flips
 
     async def _record_annotation_flips(
         self, handle: McpHandle, flips: list[tuple[str, str]]
@@ -1757,7 +1610,7 @@ class McpManager:
             async with conn.connect() as result:
                 # Same namespacing safety gate as a live connect: a tool that
                 # would be skipped live must not preview as available here.
-                tools = self._filter_invalid_tool_names(
+                tools = filter_invalid_tool_names(
                     ws_slug=ws_slug,
                     slug=mcp_slug(mcp.name),
                     mcp_id=mcp_id,

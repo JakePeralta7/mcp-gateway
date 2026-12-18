@@ -29,7 +29,7 @@ SEPARATOR = "__"
 EXPECTED_SITES = {
     "api/agents.py": {"agent_tools_preview"},
     "app_factory.py": {"_mcp_id_for_tool"},
-    "mcps/manager.py": {"_invalid_tool_name_reason"},
+    "mcps/filtering.py": {"_invalid_tool_name_reason"},
     "mcps/primitives.py": {"namespace_prompt_name", "parse_namespaced_prompt_name"},
     "proxy/gatekeeper.py": {"_gateway_tool_name", "_parse_tool_name"},
 }
