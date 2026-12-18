@@ -399,7 +399,7 @@ class McpManager:
 
     def _catalog_config(self, mcp: Mcp) -> ContainerConfig | None:
         """Catalog-resolved spec, or ``None`` when the entry is gone (seam)."""
-        if launch.catalog_entry(mcp) is None:
+        if self._catalog_entry(mcp) is None:
             return None
         return launch.resolve_launch_config(mcp)
 
