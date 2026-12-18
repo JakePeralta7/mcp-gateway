@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from starlette.types import Receive, Scope, Send
 
-from mcp_gateway.proxy.audit import audit_request_context
+from mcp_gateway.audit.record import audit_request_context
 
 CallableNext = Callable[[Scope, Receive, Send], Awaitable[None]]
 

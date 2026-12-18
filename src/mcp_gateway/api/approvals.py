@@ -19,12 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.schemas.approvals import ApproveRequest, RejectRequest
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.db.approvals import approval_status, expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.approval_notifier import CHANNEL, notifier
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.approval_tokens import ApprovalTokenError, verify_approval_token
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])

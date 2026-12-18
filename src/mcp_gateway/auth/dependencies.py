@@ -14,11 +14,11 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.audit.record import bind_audit_identity
 from mcp_gateway.auth.sessions import verify_admin_session, verify_user_session
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import bind_audit_identity
 
 WorkspaceRole = Literal["owner", "admin", "member"]
 
