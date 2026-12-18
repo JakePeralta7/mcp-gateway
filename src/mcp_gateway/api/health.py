@@ -9,7 +9,10 @@ should gate traffic on. Both probes answer ``Cache-Control: no-store``;
 ``/readyz`` never raises and bounds its database probe at 2s, reporting
 dependency failures as a 503 with a ``checks`` map (``ok`` /
 ``unavailable`` / ``not_configured`` per leg) instead of hanging or
-erroring. The audit leg is state-only (no per-probe ClickHouse query):
+erroring. The database leg reads an engine injected on ``app.state``
+(falling back to the process engine), so tests can exercise it without
+patching module internals. The audit leg is state-only (no per-probe
+ClickHouse query):
 ``unavailable`` when the writer is degraded/spooling fails readiness,
 while ``not_configured`` (no audit writer installed) does not.
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -41,10 +45,27 @@ async def healthz(response: Response) -> dict:
     return {"status": "ok"}
 
 
-async def _database_check() -> str:
+_ENGINE_MISSING = object()
+
+
+def _database_engine(request: Request) -> Any:
+    """Return the engine the readiness database leg should ping.
+
+    The application lifespan (and tests) inject the configured engine as
+    ``app.state.database_engine``; a bare app without that wiring keeps
+    pinging the process engine, exactly like ``_audit_check`` falls back to
+    the audit-writer singleton. A present-but-``None`` value means no engine
+    is configured and must not fall back.
+    """
+    engine = getattr(request.app.state, "database_engine", _ENGINE_MISSING)
+    if engine is _ENGINE_MISSING:
+        return db_session.engine
+    return engine
+
+
+async def _database_check(engine: Any) -> str:
     """Return the database leg of ``checks``; never raises."""
     try:
-        engine = db_session.engine
         if engine is None:
             return "not_configured"
 
@@ -125,7 +146,7 @@ async def readyz(request: Request) -> JSONResponse:
     """
     try:
         checks = {
-            "database": await _database_check(),
+            "database": await _database_check(_database_engine(request)),
             "manager": _manager_check(request),
             "audit": _audit_check(request),
         }
