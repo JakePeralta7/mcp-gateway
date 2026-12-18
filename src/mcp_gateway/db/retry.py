@@ -11,6 +11,8 @@ from typing import Any
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mcp_gateway.config_reader import ConfigReader
+
 logger = logging.getLogger(__name__)
 
 RETRYABLE_SQLSTATES = {
@@ -45,11 +47,15 @@ async def is_retryable(exc: Exception) -> bool:
     return False
 
 
-async def get_retry_config(db: Any | None = None) -> dict[str, Any]:
+async def get_retry_config(
+    db: Any | None = None, *, reader: ConfigReader | None = None
+) -> dict[str, Any]:
     """Get retry configuration from the in-memory DB config snapshot.
 
     ``db`` is retained for call-site compatibility. Values are refreshed by the
-    config notifier, so changes take effect without a restart.
+    config notifier, so changes take effect without a restart. ``reader`` injects
+    the runtime config source; when omitted the process-wide ``ConfigStore`` singleton
+    is the composition default.
     """
     defaults = {
         "max_attempts": 3,
@@ -57,13 +63,14 @@ async def get_retry_config(db: Any | None = None) -> dict[str, Any]:
         "max_delay_ms": 5000,
     }
     try:
-        from mcp_gateway.config_store import ConfigStore
+        if reader is None:
+            from mcp_gateway.config_store import ConfigStore
 
-        store = ConfigStore.instance()
+            reader = ConfigStore.instance()
         return {
-            "max_attempts": int(store.get("db_retry_max_attempts", defaults["max_attempts"])),
-            "base_delay_ms": int(store.get("db_retry_base_delay_ms", defaults["base_delay_ms"])),
-            "max_delay_ms": int(store.get("db_retry_max_delay_ms", defaults["max_delay_ms"])),
+            "max_attempts": int(reader.get("db_retry_max_attempts", defaults["max_attempts"])),
+            "base_delay_ms": int(reader.get("db_retry_base_delay_ms", defaults["base_delay_ms"])),
+            "max_delay_ms": int(reader.get("db_retry_max_delay_ms", defaults["max_delay_ms"])),
         }
     except RuntimeError, TypeError, ValueError:
         logger.debug("Config store unavailable, using retry defaults")
