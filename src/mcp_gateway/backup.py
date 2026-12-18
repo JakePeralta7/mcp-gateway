@@ -50,7 +50,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from mcp_gateway import __version__
 from mcp_gateway.bootstrap import DATABASE_URL_ENV, load_database_url
-from mcp_gateway.mcps.env_scrub import scrub_gateway_env
+from mcp_gateway.env_scrub import scrub_gateway_env
 from mcp_gateway.secrets import SecretsError
 
 _MANIFEST_FORMAT_VERSION = 1

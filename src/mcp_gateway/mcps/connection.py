@@ -39,13 +39,13 @@ from mcp.types import (
 )
 
 from mcp_gateway.config import settings
+from mcp_gateway.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.diagnostics import (
     McpDiagnostic,
     preflight_container,
     resolve_env,
     resolve_headers,
 )
-from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.primitives import PrimitivesCapture, capture_primitives
 from mcp_gateway.mcps.runtime import (
     DEFAULT_EGRESS_NETWORK,

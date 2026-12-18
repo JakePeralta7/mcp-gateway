@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import ClassVar
 
 from mcp_gateway.config import settings
+from mcp_gateway.env_scrub import scrub_gateway_env
 from mcp_gateway.mcps.diagnostics import McpDiagnostic
-from mcp_gateway.mcps.env_scrub import scrub_gateway_env
 
 from .base import (
     BUILTIN_NETWORKS,
