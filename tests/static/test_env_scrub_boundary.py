@@ -9,7 +9,11 @@ one release.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
+
+from mcp_gateway import env_scrub
+from mcp_gateway.mcps.env_scrub import scrub_gateway_env as shim_scrub
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
 
@@ -73,9 +77,8 @@ def test_mcps_env_scrub_is_a_reexport_shim() -> None:
     assert {node.module for node in from_nodes} == {"mcp_gateway.env_scrub"}
 
     from mcp_gateway import env_scrub
-    from mcp_gateway.mcps import env_scrub as shim
 
-    assert shim.scrub_gateway_env is env_scrub.scrub_gateway_env
+    assert shim_scrub is env_scrub.scrub_gateway_env
 
 
 def test_no_src_module_imports_the_mcps_shim() -> None:
@@ -96,3 +99,62 @@ def test_no_src_module_imports_the_mcps_shim() -> None:
                 offenders.setdefault(str(path.relative_to(SOURCE_ROOT)), set()).add(target)
 
     assert offenders == {}
+
+
+def _set_controlled_env(monkeypatch, tmp_path: Path) -> tuple[str, str]:
+    venv_entry = str(tmp_path / ".venv" / "bin")
+    normal_entry = str(tmp_path / "bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([venv_entry, normal_entry]))
+    for key in (
+        "MCP_GATEWAY_DATABASE_URL",
+        "MCP_GATEWAY_MASTER_KEY",
+        "MCP_GATEWAY_NEW_MASTER_KEY",
+        "GATEWAY_PROBE",
+        "MCP_GATEWAY_INTERNAL_PROBE",
+        "UV_PROBE",
+        "VIRTUAL_ENV",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        monkeypatch.setenv(key, "leak-me")
+    monkeypatch.setenv("MCP_GATEWAY_REPLICA_ID", "replica-1")
+    return venv_entry, normal_entry
+
+
+def test_scrub_drops_gateway_secrets_and_venv_path(monkeypatch, tmp_path: Path) -> None:
+    venv_entry, normal_entry = _set_controlled_env(monkeypatch, tmp_path)
+
+    cleaned = env_scrub.scrub_gateway_env()
+
+    for key in (
+        "MCP_GATEWAY_DATABASE_URL",
+        "MCP_GATEWAY_MASTER_KEY",
+        "MCP_GATEWAY_NEW_MASTER_KEY",
+        "GATEWAY_PROBE",
+        "MCP_GATEWAY_INTERNAL_PROBE",
+        "UV_PROBE",
+        "VIRTUAL_ENV",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        assert key not in cleaned
+    assert cleaned["MCP_GATEWAY_REPLICA_ID"] == "replica-1"
+    path_entries = cleaned["PATH"].split(os.pathsep)
+    assert venv_entry not in path_entries
+    assert normal_entry in path_entries
+
+
+def test_scrub_returns_a_copy(monkeypatch) -> None:
+    monkeypatch.setenv("SCRUB_COPY_PROBE", "present")
+
+    cleaned = env_scrub.scrub_gateway_env()
+
+    assert cleaned is not os.environ
+    del cleaned["SCRUB_COPY_PROBE"]
+    assert os.environ["SCRUB_COPY_PROBE"] == "present"
+
+
+def test_shim_and_neutral_module_are_behaviorally_identical(monkeypatch, tmp_path: Path) -> None:
+    _set_controlled_env(monkeypatch, tmp_path)
+
+    assert shim_scrub() == env_scrub.scrub_gateway_env()
