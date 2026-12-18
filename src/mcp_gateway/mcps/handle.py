@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from mcp import ClientSession
@@ -34,12 +35,26 @@ def data_volume_name(ws_slug: str, mcp_slug_: str) -> str:
     return f"{_CONTAINER_PREFIX}{ws_slug}-{mcp_slug_}-data"
 
 
+class McpStatus(StrEnum):
+    """Connection states for one MCP handle.
+
+    Values stay wire- and log-compatible with the legacy strings
+    ``McpHandle.status`` carried before this enum existed.
+    """
+
+    REGISTERED = "registered"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
 @dataclass
 class McpHandle:
     """Runtime state for a single connected MCP."""
 
     mcp: Mcp
-    status: str = "registered"  # registered | connecting | connected | failed | stopped
+    status: str = "registered"  # one of McpStatus; str until consumers migrate
     phase: str = "registered"
     session: ClientSession | None = None
     # Negotiated downstream era from the last successful connect:
@@ -113,4 +128,38 @@ class McpHandle:
 
     @property
     def connected(self) -> bool:
-        return self.status == "connected" and self.session is not None
+        return self.status == McpStatus.CONNECTED and self.session is not None
+
+    @property
+    def status_state(self) -> McpStatus:
+        """The status as ``McpStatus``, normalizing legacy string writes."""
+        return McpStatus(self.status)
+
+    def transition(self, state: McpStatus, *, session: ClientSession | None = None) -> None:
+        """Move to ``state`` while keeping "session only while connected" true.
+
+        ``CONNECTED`` requires a live session (the argument or the current
+        one); every other state clears it. Diagnostic fields (``error``,
+        ``diagnostic_code``, ``phase``, backoff) stay with the caller until
+        ``McpManager`` migrates onto this API (follow-up).
+        """
+        if state is McpStatus.CONNECTED:
+            live_session = session if session is not None else self.session
+            if live_session is None:
+                raise ValueError("a connected MCP handle requires a live session")
+            self.session = live_session
+        else:
+            self.session = None
+        self.status = state
+
+    def mark_connecting(self) -> None:
+        self.transition(McpStatus.CONNECTING)
+
+    def mark_connected(self, session: ClientSession) -> None:
+        self.transition(McpStatus.CONNECTED, session=session)
+
+    def mark_failed(self) -> None:
+        self.transition(McpStatus.FAILED)
+
+    def mark_stopped(self) -> None:
+        self.transition(McpStatus.STOPPED)
