@@ -922,7 +922,7 @@ async def _settle(rounds: int = 20) -> None:
 
 async def test_modern_listen_driver_prompts_list_changed_schedules_refresh() -> None:
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
-    manager._listen_reconnect_delay_seconds = 0.0
+    manager._subscriptions.reconnect_delay_seconds = 0.0
     filters: list[tuple[bool, bool, tuple[str, ...]]] = []
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
@@ -939,9 +939,11 @@ async def test_modern_listen_driver_prompts_list_changed_schedules_refresh() -> 
         )
         yield _FakeSubscription(queue)
 
-    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    manager._subscriptions.listen_factory = _fake_listen  # type: ignore[assignment]
     refreshed: list[int] = []
-    manager._schedule_primitives_refresh = lambda handle: refreshed.append(handle.mcp.id)  # type: ignore[method-assign]
+    manager._subscriptions.schedule_primitives_refresh = (  # type: ignore[method-assign]
+        lambda handle: refreshed.append(handle.mcp.id)
+    )
     handle = _handle(session=object())
     handle.era = "modern"
     await manager.downstream_subscribe_resource(handle, _STATIC)
@@ -955,7 +957,7 @@ async def test_modern_listen_driver_prompts_list_changed_schedules_refresh() -> 
     await _settle()
     assert refreshed == [1, 1]
     await manager.downstream_unsubscribe_resource(handle, _STATIC)
-    await manager._stop_and_join_resource_listen(handle)
+    await manager._subscriptions.stop_and_join_listen(handle)
 
 
 async def test_modern_prompts_only_handle_recapture_updates_inventory() -> None:
@@ -982,7 +984,7 @@ async def test_modern_prompts_only_handle_recapture_updates_inventory() -> None:
 
     capture_session = _CaptureSession()
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
-    manager._listen_reconnect_delay_seconds = 0.0
+    manager._subscriptions.reconnect_delay_seconds = 0.0
     filters: list[tuple[bool, bool, tuple[str, ...]]] = []
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
@@ -999,11 +1001,11 @@ async def test_modern_prompts_only_handle_recapture_updates_inventory() -> None:
         )
         yield _FakeSubscription(queue)
 
-    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    manager._subscriptions.listen_factory = _fake_listen  # type: ignore[assignment]
     handle = _handle(session=capture_session)
     handle.era = "modern"
     handle.server_capabilities = prompts_only_caps
-    await manager._start_resource_listen(handle)
+    await manager._subscriptions.start_listen(handle)
     await _settle()
     # Prompts-only handle: driver starts and requests only the prompts flag.
     assert filters == [(False, True, ())]
@@ -1013,4 +1015,4 @@ async def test_modern_prompts_only_handle_recapture_updates_inventory() -> None:
     await queue.put(PromptsListChanged())
     await _settle()
     assert [p.name for p in handle.prompts] == ["renamed"]
-    await manager._stop_and_join_resource_listen(handle)
+    await manager._subscriptions.stop_and_join_listen(handle)

@@ -711,7 +711,7 @@ class _FakeSubscription:
 
 async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
-    manager._listen_reconnect_delay_seconds = 0.0
+    manager._subscriptions.reconnect_delay_seconds = 0.0
     filters: list[tuple[bool, bool, tuple[str, ...]]] = []
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
@@ -728,9 +728,11 @@ async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
         )
         yield _FakeSubscription(queue)
 
-    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    manager._subscriptions.listen_factory = _fake_listen  # type: ignore[assignment]
     refreshed: list[int] = []
-    manager._schedule_primitives_refresh = lambda handle: refreshed.append(handle.mcp.id)  # type: ignore[method-assign]
+    manager._subscriptions.schedule_primitives_refresh = (  # type: ignore[method-assign]
+        lambda handle: refreshed.append(handle.mcp.id)
+    )
     updated: list[tuple[Any, str]] = []
     manager.set_resource_updated_hook(lambda handle, uri: updated.append((handle, uri)))
     handle = _handle(session=object(), era="modern", resources=[_resource(_ORIGINAL)])
@@ -748,7 +750,7 @@ async def test_modern_downstream_listen_driver_events_and_refilter() -> None:
     await manager.downstream_unsubscribe_resource(handle, _ORIGINAL)
     await _settle()
     assert filters[-1] == (True, False, ())
-    manager._stop_resource_listen(handle)
+    manager._subscriptions.stop_listen(handle)
     await _settle()
 
 
@@ -762,7 +764,7 @@ async def test_legacy_manager_subscribe_and_reconnect_restore() -> None:
     assert downstream.unsubscribes == [_ORIGINAL]
     await manager.downstream_subscribe_resource(handle, _ORIGINAL)
     downstream.subscribes.clear()
-    await manager._restore_downstream_resource_subscriptions(handle)
+    await manager._subscriptions.restore(handle)
     assert downstream.subscribes == [_ORIGINAL]
 
 
@@ -915,10 +917,10 @@ async def test_manager_subscribe_failure_rolls_back_desired_set() -> None:
     handle = _handle(session=downstream, era="legacy", resources=[_resource(_ORIGINAL)])
     with pytest.raises(RuntimeError):
         await manager.downstream_subscribe_resource(handle, _ORIGINAL)
-    assert not manager._downstream_resource_subscriptions.get(1)
+    assert not manager._subscriptions.desired(1)
     # Reconnect restore replays nothing after the failed subscribe.
     downstream.fail = False
-    await manager._restore_downstream_resource_subscriptions(handle)
+    await manager._subscriptions.restore(handle)
     assert downstream.subscribes == []
     # Retry: exactly one successful downstream subscribe call.
     await manager.downstream_subscribe_resource(handle, _ORIGINAL)
@@ -948,7 +950,7 @@ async def test_gateway_subscribe_downstream_failure_maps_32603(
 
 async def test_listen_restart_awaits_old_task_exit() -> None:
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
-    manager._listen_reconnect_delay_seconds = 0.0
+    manager._subscriptions.reconnect_delay_seconds = 0.0
     queue: asyncio.Queue[Any] = asyncio.Queue()
     entered: list[tuple[tuple[str, ...], bool | None]] = []
     holder: dict[str, Any] = {}
@@ -967,12 +969,13 @@ async def test_listen_restart_awaits_old_task_exit() -> None:
         )
         yield _FakeSubscription(queue)
 
-    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    manager._subscriptions.listen_factory = _fake_listen  # type: ignore[assignment]
     handle = _handle(session=object(), era="modern", resources=[_resource(_ORIGINAL)])
     handle.connected = True
     await manager.downstream_subscribe_resource(handle, "file:///a.txt")
     await _settle()
-    first_task = manager._resource_listen_tasks[1]
+    first_task = manager._subscriptions.listen_task(1)
+    assert first_task is not None
     holder["task"] = first_task
     await manager.downstream_subscribe_resource(handle, "file:///b.txt")
     await _settle()
@@ -981,8 +984,8 @@ async def test_listen_restart_awaits_old_task_exit() -> None:
         (("file:///a.txt",), None),
         (("file:///a.txt", "file:///b.txt"), True),
     ]
-    await manager._stop_and_join_resource_listen(handle)
-    assert 1 not in manager._resource_listen_tasks
+    await manager._subscriptions.stop_and_join_listen(handle)
+    assert manager._subscriptions.listen_task(1) is None
 
 
 async def test_run_exception_after_driver_start_joins_driver(
@@ -997,7 +1000,7 @@ async def test_run_exception_after_driver_start_joins_driver(
             return None
 
     manager = McpManager(runtime=_PreflightRuntime())  # type: ignore[arg-type]
-    manager._listen_reconnect_delay_seconds = 0.0
+    manager._subscriptions.reconnect_delay_seconds = 0.0
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
     @asynccontextmanager
@@ -1010,7 +1013,7 @@ async def test_run_exception_after_driver_start_joins_driver(
     ) -> Any:
         yield _FakeSubscription(queue)
 
-    manager._listen_factory = _fake_listen  # type: ignore[assignment]
+    manager._subscriptions.listen_factory = _fake_listen  # type: ignore[assignment]
     handle = McpHandle(
         mcp=SimpleNamespace(id=1, workspace_id=1, name="alpha", transport="stdio"),  # type: ignore[arg-type]
         slug="alpha",
@@ -1039,8 +1042,9 @@ async def test_run_exception_after_driver_start_joins_driver(
 
     async def _record_event(**kwargs: Any) -> None:
         if "task" not in holder:
-            holder["task"] = manager._resource_listen_tasks[1]
-            holder["generation"] = manager._resource_listen_generations[1]
+            holder["task"] = manager._subscriptions.listen_task(1)
+            assert holder["task"] is not None
+            holder["generation"] = manager._subscriptions.listen_generation(1)
             # Yield once so the driver task takes its first step before the
             # failure (the real _record_event awaits the DB here); without
             # it the task is cancelled before ever starting.
@@ -1065,6 +1069,6 @@ async def test_run_exception_after_driver_start_joins_driver(
 
     await manager._run(handle)
     assert holder["task"].done()
-    assert 1 not in manager._resource_listen_tasks
-    assert manager._resource_listen_generations[1] > holder["generation"]
+    assert manager._subscriptions.listen_task(1) is None
+    assert manager._subscriptions.listen_generation(1) > holder["generation"]
     assert handle.status == "failed"

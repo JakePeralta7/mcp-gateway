@@ -18,26 +18,13 @@ import logging
 import random
 import re
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession
-from mcp.client.subscriptions import (
-    ListenNotSupportedError,
-    SubscriptionLost,
-)
-from mcp.client.subscriptions import (
-    listen as _sdk_listen,
-)
-from mcp.shared.subscriptions import (
-    PromptsListChanged,
-    ResourcesListChanged,
-    ResourceUpdated,
-)
 from mcp.types import (
     CallToolResult,
     EmptyResult,
@@ -99,6 +86,7 @@ from mcp_gateway.mcps.runtime.registry import (
     resolve_transport_adapter,
     validate_transport_registry,
 )
+from mcp_gateway.mcps.subscriptions import DownstreamSubscriptions
 from mcp_gateway.mcps.tool_annotations import (
     apply_annotations,
     classify_tool_class,
@@ -119,32 +107,6 @@ _PHASE_FAILURE_CODES = {
     "initialize": "initialize_failed",
     "list_tools": "list_tools_failed",
 }
-
-
-@asynccontextmanager
-async def _modern_listen(
-    session: Any,
-    *,
-    resources_list_changed: bool = False,
-    prompts_list_changed: bool = False,
-    resource_subscriptions: tuple[str, ...] = (),
-) -> AsyncIterator[Any]:
-    """Open one modern-era downstream subscriptions/listen stream (T30b G11).
-
-    Thin wrapper over the SDK listen() entry point (itself built on session
-    privates -- task group / stamp / dispatcher) so tests can substitute a
-    fake factory on the manager instance. Entering sends the listen request
-    and yields the Subscription once acked; exiting ends the stream. The
-    filter is per-stream: changing the watched URI set means re-listening
-    (the manager driver does exactly that).
-    """
-    async with _sdk_listen(
-        session,
-        resources_list_changed=resources_list_changed,
-        prompts_list_changed=prompts_list_changed,
-        resource_subscriptions=resource_subscriptions,
-    ) as subscription:
-        yield subscription
 
 
 # Downstream tool-name charset per SEP-986 (mirrored by the SDK's
@@ -276,20 +238,16 @@ class McpManager:
         self._resources_changed_hook: Callable[[], Any] | None = None
         self._prompts_changed_hook: Callable[[], Any] | None = None
         self._resource_updated_hook: Callable[[McpHandle, str], None] | None = None
-        # Downstream resource subscriptions the agent edge currently wants,
-        # per MCP id (original URIs). Owned by the gateway subscription
-        # registry refcount transitions; applied to the live session
-        # (legacy subscribe/unsubscribe, or the modern listen filter) and
-        # re-applied after a reconnect. NOT cleared on disconnect: agent
-        # subscriptions survive a downstream reconnect; restore replays it.
-        self._downstream_resource_subscriptions: dict[int, set[str]] = {}
-        # Modern-era downstream listen driver (one task per MCP): consumes
-        # ResourcesListChanged / ResourceUpdated events off a listen stream.
-        # Generations invalidate stale tasks after a filter rebuild.
-        self._resource_listen_tasks: dict[int, asyncio.Task[None]] = {}
-        self._resource_listen_generations: dict[int, int] = {}
-        self._listen_factory: Callable[..., Any] = _modern_listen
-        self._listen_reconnect_delay_seconds = 1.0
+        # Downstream subscriptions the agent edge currently wants (original
+        # URIs), plus the modern listen driver. Owned by the gateway
+        # subscription registry refcount transitions; applied to the live
+        # session (legacy subscribe/unsubscribe, or the modern listen filter)
+        # and re-applied after a reconnect. The desired set is NOT cleared on
+        # disconnect: agent subscriptions survive a downstream reconnect.
+        self._subscriptions = DownstreamSubscriptions(
+            schedule_primitives_refresh=self._schedule_primitives_refresh,
+            fire_resource_updated=self._fire_resource_updated,
+        )
 
     @property
     def started(self) -> bool:
@@ -1127,8 +1085,8 @@ class McpManager:
                 # Agent-edge resource subscriptions (T30b): replay the
                 # desired downstream set onto this fresh session (legacy
                 # subscribe calls / modern listen filter) before serving.
-                await self._restore_downstream_resource_subscriptions(handle)
-                await self._start_resource_listen(handle)
+                await self._subscriptions.restore(handle)
+                await self._subscriptions.start_listen(handle)
 
                 await self._record_event(
                     mcp_id=m.id,
@@ -1159,7 +1117,7 @@ class McpManager:
                     # The session is ending: stop consuming its listen
                     # stream. The desired-subscription set survives for
                     # the reconnect restore (see __init__).
-                    self._stop_resource_listen(handle)
+                    self._subscriptions.stop_listen(handle)
         except asyncio.CancelledError:
             raise
         except (McpConnectionFailed, ImageNotAvailable, ImagePullFailed) as exc:
@@ -1183,7 +1141,7 @@ class McpManager:
             # 1): pre-connect-wait exceptions and cancellation never reach
             # the inner wait-finally stop. The desired-subscription set
             # survives for the reconnect restore.
-            await self._stop_and_join_resource_listen(handle)
+            await self._subscriptions.stop_and_join_listen(handle)
             handle.session = None
             if handle.status not in ("failed", "stopped"):
                 if handle._stop.is_set():
@@ -1742,25 +1700,7 @@ class McpManager:
         reconnect restore replays the intent, and rolled back on failure so
         desired always equals live downstream subscriptions (fix round 1).
         """
-        if not handle.connected or handle.session is None:
-            raise RuntimeError(f"mcp {handle.mcp.name} is not connected")
-        self._downstream_resource_subscriptions.setdefault(handle.mcp.id, set()).add(uri)
-        if handle.era == "modern":
-            await self._start_resource_listen(handle)
-            return
-        try:
-            await handle.session.subscribe_resource(uri)
-        except Exception:
-            # Roll back the desired-set add (fix round 1): the desired set
-            # must equal the live downstream subscriptions after a failure,
-            # or the reconnect restore would replay a subscription no agent
-            # holds and a retry would double-subscribe downstream.
-            desired = self._downstream_resource_subscriptions.get(handle.mcp.id)
-            if desired is not None:
-                desired.discard(uri)
-                if not desired:
-                    self._downstream_resource_subscriptions.pop(handle.mcp.id, None)
-            raise
+        await self._subscriptions.subscribe(handle, uri)
 
     async def downstream_unsubscribe_resource(self, handle: McpHandle, uri: str) -> None:
         """Release one downstream subscription (refcount reached zero).
@@ -1771,178 +1711,7 @@ class McpManager:
         succeeded, and the reconnect restore replays the CURRENT desired
         set, so a missed release cannot resurrect a dead subscription.
         """
-        desired = self._downstream_resource_subscriptions.get(handle.mcp.id)
-        if desired is not None:
-            desired.discard(uri)
-        if handle.era == "modern":
-            await self._start_resource_listen(handle)
-            return
-        session = handle.session
-        if session is None:
-            return
-        try:
-            await session.unsubscribe_resource(uri)
-        except Exception:  # noqa: BLE001 - release is best-effort, see docstring
-            logger.warning(
-                "downstream resource unsubscribe failed for mcp %s uri %s",
-                handle.mcp.name,
-                uri,
-                exc_info=True,
-            )
-
-    async def _restore_downstream_resource_subscriptions(self, handle: McpHandle) -> None:
-        """Replay desired downstream subscriptions onto a fresh session.
-
-        Legacy era: one subscribe call per desired uri (best-effort per
-        uri -- one refusing uri must not starve the others). Modern era is
-        covered by the listen driver filter; nothing to replay here.
-        """
-        if handle.era == "modern":
-            return
-        session = handle.session
-        if session is None:
-            return
-        for uri in sorted(self._downstream_resource_subscriptions.get(handle.mcp.id, set())):
-            try:
-                await session.subscribe_resource(uri)
-            except Exception:  # noqa: BLE001 - per-uri restore is best-effort
-                logger.warning(
-                    "downstream resource re-subscribe failed for mcp %s uri %s",
-                    handle.mcp.name,
-                    uri,
-                    exc_info=True,
-                )
-
-    async def _start_resource_listen(self, handle: McpHandle) -> None:
-        """(Re)start the modern downstream listen driver for one handle.
-
-        No-ops for legacy handles, missing sessions, and handles whose
-        captured capabilities advertise neither resources nor prompts
-        (T31 fix 1: prompts-only modern handles also get a stream, since
-        their list changes otherwise never trigger a recapture). The
-        per-stream filter requests each list_changed flag only when the
-        corresponding capability is advertised. Restarting bumps
-        the generation, cancels the old task, and AWAITS its exit before
-        opening the new stream, so old/new listen streams never overlap
-        (fix round 1).
-        """
-        if handle.era != "modern":
-            return
-        caps = getattr(handle, "server_capabilities", None)
-        if caps is None or (
-            getattr(caps, "resources", None) is None and getattr(caps, "prompts", None) is None
-        ):
-            return
-        session = handle.session
-        if session is None:
-            return
-        generation = self._resource_listen_generations.get(handle.mcp.id, 0) + 1
-        self._resource_listen_generations[handle.mcp.id] = generation
-        old = self._resource_listen_tasks.get(handle.mcp.id)
-        if old is not None and not old.done():
-            old.cancel()
-            await asyncio.gather(old, return_exceptions=True)
-        self._resource_listen_tasks[handle.mcp.id] = asyncio.create_task(
-            self._run_resource_listen(handle, session, generation)
-        )
-
-    def _stop_resource_listen(self, handle: McpHandle) -> asyncio.Task[None] | None:
-        """Cancel the listen driver, invalidate its generation, return its task.
-
-        The task stays registered (cancelled) until the async join reaps
-        it, so the _run outer finally can find it even when the sync stop
-        already ran in the inner wait finally. Idempotent (fix round 1).
-        """
-        self._resource_listen_generations[handle.mcp.id] = (
-            self._resource_listen_generations.get(handle.mcp.id, 0) + 1
-        )
-        task = self._resource_listen_tasks.get(handle.mcp.id)
-        if task is not None and not task.done():
-            task.cancel()
-        return task
-
-    async def _stop_and_join_resource_listen(self, handle: McpHandle) -> None:
-        """Stop the listen driver and await its exit (all _run exit paths).
-
-        Called from the _run outer finally: covers exits before the
-        post-connect wait try (pre-try exceptions, cancellation) that
-        never reach the inner stop.
-        """
-        task = self._stop_resource_listen(handle)
-        if task is None:
-            return
-        try:
-            await asyncio.gather(task, return_exceptions=True)
-        finally:
-            if self._resource_listen_tasks.get(handle.mcp.id) is task:
-                self._resource_listen_tasks.pop(handle.mcp.id, None)
-
-    async def _run_resource_listen(self, handle: McpHandle, session: Any, generation: int) -> None:
-        """Consume one handle modern listen stream; re-listen on loss.
-
-        ResourcesListChanged / PromptsListChanged schedule a primitives
-        recapture (whose finalize fires the resources/prompts-changed
-        hooks); ResourceUpdated for a
-        still-desired uri fires the updated observer. SubscriptionLost
-        triggers a recapture plus re-listen with the then-current filter.
-        Any other failure degrades to reconnect-only change detection
-        (the pre-T30b posture) instead of looping against a broken stream.
-        """
-
-        def _current() -> bool:
-            return (
-                self._resource_listen_generations.get(handle.mcp.id) == generation
-                and handle.session is session
-            )
-
-        while _current():
-            desired = tuple(
-                sorted(self._downstream_resource_subscriptions.get(handle.mcp.id, set()))
-            )
-            caps_now = getattr(handle, "server_capabilities", None)
-            try:
-                async with self._listen_factory(
-                    session,
-                    resources_list_changed=(
-                        caps_now is not None and getattr(caps_now, "resources", None) is not None
-                    ),
-                    prompts_list_changed=(
-                        caps_now is not None and getattr(caps_now, "prompts", None) is not None
-                    ),
-                    resource_subscriptions=desired,
-                ) as subscription:
-                    async for event in subscription:
-                        if not _current():
-                            return
-                        if isinstance(event, (ResourcesListChanged, PromptsListChanged)):
-                            self._schedule_primitives_refresh(handle)
-                        elif isinstance(event, ResourceUpdated):
-                            still_desired = self._downstream_resource_subscriptions.get(
-                                handle.mcp.id, set()
-                            )
-                            if event.uri in still_desired:
-                                self._fire_resource_updated(handle, str(event.uri))
-            except asyncio.CancelledError:
-                raise
-            except ListenNotSupportedError:
-                logger.debug("downstream listen unsupported for mcp %s; degrading", handle.mcp.name)
-                return
-            except SubscriptionLost:
-                logger.warning("downstream listen lost for mcp %s; re-listening", handle.mcp.name)
-                if not _current():
-                    return
-                self._schedule_primitives_refresh(handle)
-            except Exception:  # noqa: BLE001 - degrade, never loop-spam a broken stream
-                logger.warning(
-                    "downstream listen driver failed for mcp %s; degrading to reconnect-only",
-                    handle.mcp.name,
-                    exc_info=True,
-                )
-                return
-            if not _current():
-                return
-            if self._listen_reconnect_delay_seconds > 0:
-                await asyncio.sleep(self._listen_reconnect_delay_seconds)
+        await self._subscriptions.unsubscribe(handle, uri)
 
     async def test_connection(
         self,

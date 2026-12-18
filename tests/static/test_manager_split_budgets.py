@@ -18,9 +18,9 @@ from pathlib import Path
 
 MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mcps" / "manager.py"
 
-MAX_MODULE_LINES = 2100  # 2039 today (audit count); headroom for in-flight manager branches
-MAX_MANAGER_METHODS = 78  # 74 today; BE-09 reserves pull_image/container_logs (+2)
-MAX_INIT_STATE_ATTRS = 21  # 21 today; exact - no in-flight branch adds state
+MAX_MODULE_LINES = 1825  # measured after the DownstreamSubscriptions split (OOP-13 F1)
+MAX_MANAGER_METHODS = 71  # measured after the DownstreamSubscriptions split (OOP-13 F1)
+MAX_INIT_STATE_ATTRS = 17  # measured after the DownstreamSubscriptions split (OOP-13 F1)
 # Measured 5 on base 6de5d13 (handle.status = ... in manager.py). The brief
 # said 8, but the exact-form count is 5; keeping 8 would let a new write slip
 # through. OOP-13's acceptance target is 0, so this only ever shrinks.
@@ -62,7 +62,6 @@ EXPECTED_PUBLIC_METHODS = frozenset(
 
 EXPECTED_MODULE_FUNCTIONS = frozenset(
     {
-        "_modern_listen",
         "_invalid_tool_name_reason",
         "_tool_definition_hash",
         "_definition_hash",
