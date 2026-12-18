@@ -59,6 +59,14 @@ import type {
 } from "../../lib/route-search";
 import { countLabel, errorDetail, formatEpochSec, formatRelative } from "../../lib/utils";
 import { McpFormDialog } from "./mcp-form-dialog";
+import {
+  attentionRank,
+  effectiveStatus,
+  healthSummary,
+  isConnected,
+  isRetrying,
+  needsAttention,
+} from "./mcp-health";
 
 type SortKey = McpSortKey;
 type HealthFilter = McpHealthFilter;
@@ -70,79 +78,6 @@ type LastOp = {
   summary: string;
   detail?: string;
 };
-
-function isConnected(mcp: McpOut): boolean {
-  return mcp.status === "connected";
-}
-
-function needsAttention(mcp: McpOut): boolean {
-  if (!mcp.enabled) return false;
-  const s = (mcp.status ?? "").toLowerCase();
-  const p = (mcp.phase ?? "").toLowerCase();
-  return (
-    s === "error" ||
-    s === "disconnected" ||
-    s === "failed" ||
-    p === "error" ||
-    p === "failed" ||
-    Boolean(mcp.error) ||
-    Boolean(mcp.diagnostic?.message && s !== "connected")
-  );
-}
-
-function isRetrying(mcp: McpOut): boolean {
-  if (!mcp.enabled || isConnected(mcp)) return false;
-  if (mcp.next_retry_at && mcp.next_retry_at * 1000 > Date.now()) return true;
-  const p = (mcp.phase ?? "").toLowerCase();
-  const s = (mcp.status ?? "").toLowerCase();
-  return (
-    p === "connecting" ||
-    p === "reconnecting" ||
-    p.includes("retry") ||
-    p.includes("backoff") ||
-    s === "connecting" ||
-    s === "registered"
-  );
-}
-
-function effectiveStatus(mcp: McpOut): string {
-  if (!mcp.enabled) return "disabled";
-  return mcp.status ?? "unknown";
-}
-
-function attentionRank(mcp: McpOut): number {
-  if (needsAttention(mcp)) return 0;
-  if (isRetrying(mcp)) return 1;
-  if (!mcp.enabled) return 3;
-  if (isConnected(mcp)) return 4;
-  return 2;
-}
-
-function healthSummary(mcp: McpOut): { text: string; tone: "danger" | "warn" | "muted" } | null {
-  const msg = mcp.diagnostic?.message || mcp.error || null;
-  if (needsAttention(mcp)) {
-    return {
-      text: msg ?? "Needs attention. Open details for diagnostics and logs.",
-      tone: "danger",
-    };
-  }
-  if (isRetrying(mcp)) {
-    if (mcp.next_retry_at) {
-      return {
-        text: `Retry ${formatRelative(mcp.next_retry_at)}${msg ? ` · ${msg}` : ""}`,
-        tone: "warn",
-      };
-    }
-    return { text: msg ?? "Connecting or waiting to retry.", tone: "warn" };
-  }
-  if (!mcp.enabled) {
-    return { text: "Disabled — not exposed to agents.", tone: "muted" };
-  }
-  if (msg && isConnected(mcp)) {
-    return { text: msg, tone: "muted" };
-  }
-  return null;
-}
 
 export function ConfiguredPage() {
   const { workspace } = useWorkspace();
