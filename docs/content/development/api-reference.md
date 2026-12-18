@@ -11,6 +11,28 @@ introduced by the database-authoritative configuration program. The OpenAPI
 schema (served at `/openapi.json`; no interactive Swagger/ReDoc UI is served
 at runtime) remains the authoritative request/response contract.
 
+## Error envelope
+
+HTTP errors use the canonical RFC 9457-style envelope, served as
+`application/problem+json` (clients must also accept `application/json`):
+
+| Field | Meaning |
+| --- | --- |
+| `type` | URI reference; currently `about:blank` |
+| `title` | Short human-readable summary |
+| `status` | HTTP status (matches the response) |
+| `detail` | Explanation for this occurrence |
+| `instance` | Request path |
+| `code` | Stable machine-readable code (`validation_error`, `not_found`, ...) |
+| `request_id` | Request correlation id (also `x-request-id`), when available |
+| `errors` | Optional `[{field, code, detail}]` field errors (validation) |
+
+The historical `detail` payload is kept as an additive legacy alias during
+migration: a string for plain errors, FastAPI's list for validation errors,
+and the structured object for errors such as catalog blockers. New clients
+should read `code`/`errors` and treat `detail` as display text; the alias will
+be deprecated once every consumer has migrated.
+
 ## Setup
 
 | Method | Path | Purpose |

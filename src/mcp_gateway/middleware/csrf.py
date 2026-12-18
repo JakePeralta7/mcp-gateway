@@ -29,18 +29,18 @@ cookie (the route handler remains the authority in every case):
 WebSocket scopes pass through: the only WS route is the Vite dev
 proxy in ``frontend.py``, registered only when ``_use_vite()`` holds
 (dev mode; in dist mode no WebSocket route exists) and not
-cookie-authenticated, so it carries no gateway authority. Rejections are 403 ``{"detail":
-"csrf_invalid"}`` (the gateway house shape) carrying a freshly minted
-CSRF cookie bound to the presented session, so the next attempt with
-the refreshed cookie succeeds -- the SPA surfaces a 403 as a normal API
-error with no silent retry. Safe ``/api`` responses likewise re-mint
-when the presented token is missing/expired, which recovers a cleared
-CSRF cookie without a dedicated refresh endpoint.
+cookie-authenticated, so it carries no gateway authority. Rejections are
+403 canonical envelopes (``code="csrf_invalid"``, the legacy ``detail``
+string preserved) carrying a freshly minted CSRF cookie bound to the
+presented session, so the next attempt with the refreshed cookie
+succeeds -- the SPA surfaces a 403 as a normal API error with no silent
+retry. Safe ``/api`` responses likewise re-mint when the presented token
+is missing/expired, which recovers a cleared CSRF cookie without a
+dedicated refresh endpoint.
 """
 
 from __future__ import annotations
 
-import json
 from http.cookies import SimpleCookie
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -54,6 +54,7 @@ from mcp_gateway.auth.csrf import (
     validate_csrf_token,
 )
 from mcp_gateway.config import settings
+from mcp_gateway.error_handlers import error_response
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -149,22 +150,17 @@ class CsrfMiddleware:
             await self.app(scope, receive, send)
             return
 
-        body = json.dumps({"detail": "csrf_invalid"}).encode("utf-8")
-        response_headers = [
-            (b"content-type", b"application/json"),
-            (b"content-length", str(len(body)).encode("ascii")),
-        ]
         set_cookie = fresh_set_cookie_header(session_token)
-        if set_cookie is not None:
-            response_headers.append((b"set-cookie", set_cookie.encode("latin-1")))
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 403,
-                "headers": response_headers,
-            }
+        state = scope.get("state") or {}
+        response = error_response(
+            403,
+            "csrf_invalid",
+            code="csrf_invalid",
+            request_id=state.get("request_id"),
+            instance=path,
+            headers={"set-cookie": set_cookie} if set_cookie is not None else None,
         )
-        await send({"type": "http.response.body", "body": body})
+        await response(scope, receive, send)
 
     @staticmethod
     def _wrap_send(send: Send, set_cookie: str) -> Send:

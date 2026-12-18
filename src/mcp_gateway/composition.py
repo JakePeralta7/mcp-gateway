@@ -80,6 +80,15 @@ def resolve_router(spec: FeatureSpec) -> APIRouter:
 
 
 def include_features(app: FastAPI) -> None:
-    """Include every registered router in declaration order."""
+    """Include every registered router in declaration order.
+
+    API routers also carry the canonical error-envelope response docs so the
+    exported OpenAPI snapshot (and the generated frontend types) describe the
+    bodies the error handlers actually emit. The frontend catch-all serves
+    HTML, not API errors, so it is excluded.
+    """
+    from mcp_gateway.error_handlers import error_responses
+
     for spec in features():
-        app.include_router(resolve_router(spec))
+        responses = None if spec.sentinel == FRONTEND_LAST else error_responses()
+        app.include_router(resolve_router(spec), responses=responses)

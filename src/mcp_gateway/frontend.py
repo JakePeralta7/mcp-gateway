@@ -15,9 +15,11 @@ from pathlib import Path
 import httpx
 import websockets
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from mcp_gateway.config import settings
+from mcp_gateway.error_handlers import error_response
+from mcp_gateway.middleware.trace_id import get_request_id
 
 router = APIRouter(tags=["web"])
 
@@ -118,7 +120,12 @@ async def serve_web(path: str, request: Request) -> Response:
     if path.startswith(".well-known/"):
         return Response("Not found", status_code=404)
     if _is_machine_path(path):
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
+        return error_response(
+            404,
+            "Not Found",
+            request_id=get_request_id(request) or None,
+            instance=request.url.path,
+        )
     if _use_vite():
         return await _proxy_http(request, path)
     if _dist_dir() is not None:

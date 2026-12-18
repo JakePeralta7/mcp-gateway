@@ -26,6 +26,7 @@ function entry(ts: number): AuditEntry {
     object_name: null,
     duration_ms: null,
     ip: null,
+    user_agent: null,
     workspace_id: null,
     summary: "event",
   };

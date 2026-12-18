@@ -9,7 +9,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from mcp_gateway.api.schemas.audit_log import AuditListResult, AuditQueryRequest, SpoolPendingMeta
+from mcp_gateway.api.schemas.audit_log import (
+    AuditListResult,
+    AuditListResultOut,
+    AuditQueryRequest,
+    SpoolPendingMeta,
+)
 from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
 from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 from mcp_gateway.auth.dependencies import require_admin
@@ -207,7 +212,7 @@ async def query_audit(
     return result
 
 
-@router.get("")
+@router.get("", response_model=AuditListResultOut)
 async def list_audit(
     workspace_id: int | None = Query(default=None, ge=1),
     actor_type: str | None = None,

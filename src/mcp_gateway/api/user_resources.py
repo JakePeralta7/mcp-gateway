@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.audit_log import query_audit
 from mcp_gateway.api.schemas.agents import AgentOut
+from mcp_gateway.api.schemas.audit_log import AuditListResultOut
 from mcp_gateway.api.schemas.mcps import McpCatalogEntryOut, McpOut
 from mcp_gateway.api.schemas.policies import PolicyOut
 from mcp_gateway.api.services import (
@@ -133,7 +134,7 @@ async def workspace_cache_stats(
     }
 
 
-@router.get("/{workspace_id}/audit")
+@router.get("/{workspace_id}/audit", response_model=AuditListResultOut)
 async def list_workspace_audit(
     workspace_id: int,
     operation: str | None = None,

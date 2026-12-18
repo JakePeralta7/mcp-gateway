@@ -44,6 +44,7 @@ def build_schema() -> dict[str, object]:
     from fastapi import FastAPI
 
     from mcp_gateway.composition import FRONTEND_LAST, features, resolve_router
+    from mcp_gateway.error_handlers import error_responses
 
     app = FastAPI(title="mcp-gateway API surface", version="1.0.0")
     seen: set[int] = set()
@@ -54,7 +55,7 @@ def build_schema() -> dict[str, object]:
         if id(router) in seen:
             continue
         seen.add(id(router))
-        app.include_router(router)
+        app.include_router(router, responses=error_responses())
     return app.openapi()
 
 

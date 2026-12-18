@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 
@@ -12,6 +11,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mcp_gateway.error_handlers import error_response
+from mcp_gateway.middleware.trace_id import get_request_id
 from mcp_gateway.security.client_ip import client_ip_from_request
 from mcp_gateway.security.rate_limit import increment_fixed_window
 
@@ -20,19 +21,26 @@ logger = logging.getLogger(__name__)
 _BODY_METHODS = ("POST", "PUT", "PATCH")
 
 
-async def _send_json(send: Send, status: int, payload: dict[str, str]) -> None:
-    body = json.dumps(payload).encode("utf-8")
-    await send(
-        {
-            "type": "http.response.start",
-            "status": status,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode("ascii")),
-            ],
-        }
+async def _send_error(
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    status: int,
+    detail: str,
+    *,
+    code: str,
+    extra: dict[str, str] | None = None,
+) -> None:
+    state = scope.get("state") or {}
+    response = error_response(
+        status,
+        detail,
+        code=code,
+        request_id=state.get("request_id"),
+        instance=scope.get("path"),
+        extra=extra,
     )
-    await send({"type": "http.response.body", "body": body})
+    await response(scope, receive, send)
 
 
 class RequestSizeLimitMiddleware:
@@ -67,24 +75,36 @@ class RequestSizeLimitMiddleware:
             try:
                 declared = int(content_length)
             except ValueError:
-                await _send_json(
+                await _send_error(
+                    scope,
+                    receive,
                     send,
                     400,
-                    {"error": "invalid_content_length", "detail": "Invalid Content-Length"},
+                    "Invalid Content-Length",
+                    code="invalid_content_length",
+                    extra={"error": "invalid_content_length"},
                 )
                 return
             if declared < 0:
-                await _send_json(
+                await _send_error(
+                    scope,
+                    receive,
                     send,
                     400,
-                    {"error": "invalid_content_length", "detail": "Invalid Content-Length"},
+                    "Invalid Content-Length",
+                    code="invalid_content_length",
+                    extra={"error": "invalid_content_length"},
                 )
                 return
             if declared > self.max_size_bytes:
-                await _send_json(
+                await _send_error(
+                    scope,
+                    receive,
                     send,
                     413,
-                    {"error": "request_too_large", "detail": "Request body too large"},
+                    "Request body too large",
+                    code="request_too_large",
+                    extra={"error": "request_too_large"},
                 )
                 return
             await self.app(scope, receive, send)
@@ -101,10 +121,14 @@ class RequestSizeLimitMiddleware:
                 continue
             body += message.get("body", b"")
             if len(body) > self.max_size_bytes:
-                await _send_json(
+                await _send_error(
+                    scope,
+                    receive,
                     send,
                     413,
-                    {"error": "request_too_large", "detail": "Request body too large"},
+                    "Request body too large",
+                    code="request_too_large",
+                    extra={"error": "request_too_large"},
                 )
                 return
             more_body = message.get("more_body", False)
@@ -182,10 +206,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 f"Too many requests. Maximum {self.requests_per_window} "
                 f"requests per {self.window_seconds} seconds."
             )
-            return JSONResponse(
-                {"error": "rate_limit_exceeded", "detail": detail},
-                status_code=429,
+            return error_response(
+                429,
+                detail,
+                code="rate_limit_exceeded",
+                request_id=get_request_id(request) or None,
+                instance=request.url.path,
                 headers={"Retry-After": str(decision.retry_after_seconds)},
+                extra={"error": "rate_limit_exceeded"},
             )
 
         return await call_next(request)

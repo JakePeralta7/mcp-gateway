@@ -190,7 +190,9 @@ def test_admin_write_without_token_is_403_with_fresh_cookie() -> None:
     client.cookies.set(settings.session_cookie_name, _SESSION_A)
     resp = client.post("/api/admin/mcps", json={})
     assert resp.status_code == 403
-    assert resp.json() == {"detail": "csrf_invalid"}
+    body = resp.json()
+    assert body["detail"] == "csrf_invalid"
+    assert body["code"] == "csrf_invalid"
     set_cookie = resp.headers.get("set-cookie", "")
     assert "mcp_csrf=" in set_cookie
     fresh = set_cookie.split("mcp_csrf=", 1)[1].split(";", 1)[0]
@@ -213,7 +215,9 @@ def test_admin_write_with_other_sessions_token_is_403() -> None:
     client.cookies.set(CSRF_COOKIE, foreign)
     resp = client.post("/api/admin/mcps", json={}, headers={CSRF_HEADER: foreign})
     assert resp.status_code == 403
-    assert resp.json() == {"detail": "csrf_invalid"}
+    body = resp.json()
+    assert body["detail"] == "csrf_invalid"
+    assert body["code"] == "csrf_invalid"
 
 
 def test_logout_is_enforced() -> None:
@@ -266,7 +270,9 @@ def test_enforcement_independent_of_secure_flag(monkeypatch: pytest.MonkeyPatch)
         client.cookies.set(settings.session_cookie_name, _SESSION_A)
         resp = client.post("/api/admin/mcps", json={})
         assert resp.status_code == 403, secure
-        assert resp.json() == {"detail": "csrf_invalid"}
+        body = resp.json()
+    assert body["detail"] == "csrf_invalid"
+    assert body["code"] == "csrf_invalid"
 
 
 # ---------------------------------------------------------------------------

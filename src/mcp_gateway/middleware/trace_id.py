@@ -21,6 +21,7 @@ bound, so JSON log formatters omit the field entirely outside a request.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -37,10 +38,27 @@ trace_id_var: ContextVar[str | None] = ContextVar("mcp_gateway_trace_id", defaul
 #: Request id for the request currently being handled on this context.
 request_id_var: ContextVar[str | None] = ContextVar("mcp_gateway_request_id", default=None)
 
-#: Body sent when a downstream exception escapes before any response started.
-#: Mirrors ``error_handlers.UNHANDLED_EXCEPTION_DETAIL`` so the synthesized
-#: 500 keeps the uniform ``{detail}`` shape.
-_UNHANDLED_EXCEPTION_BODY = b'{"detail": "internal server error"}'
+#: Media type of the canonical error envelope (RFC 9457).
+_PROBLEM_JSON = b"application/problem+json"
+
+
+def _unhandled_exception_body(request_id: str, path: str) -> bytes:
+    """Body for a downstream exception escaping before any response started.
+
+    Built from the shared envelope builder so the synthesized 500 matches the
+    registered exception handler's shape (canonical fields plus the legacy
+    ``detail`` alias) and carries the request id.
+    """
+    from mcp_gateway.error_handlers import UNHANDLED_EXCEPTION_DETAIL, build_error_envelope
+
+    payload = build_error_envelope(
+        500,
+        UNHANDLED_EXCEPTION_DETAIL,
+        code="internal_error",
+        request_id=request_id,
+        instance=path or None,
+    )
+    return json.dumps(payload).encode("utf-8")
 
 
 class TraceIDFilter(logging.Filter):
@@ -107,8 +125,8 @@ class TraceIDMiddleware:
     otherwise a generated UUID. Both ids are echoed on the response and
     bound for log correlation during the request.
 
-    An unhandled exception downstream has no response yet: a plain 500 in
-    the uniform ``{detail}`` shape is sent here (Starlette's
+    An unhandled exception downstream has no response yet: a canonical
+    ``application/problem+json`` 500 envelope is sent here (Starlette's
     ``ServerErrorMiddleware``, outside this middleware, sees the response
     has started and does not send a second one) and the exception still
     propagates for server/test logging. Cancellation is never synthesized
@@ -194,22 +212,18 @@ class TraceIDMiddleware:
                     scope.get("method", ""),
                     scope.get("path", ""),
                 )
+                body = _unhandled_exception_body(request_id, str(scope.get("path") or ""))
                 await send_with_trace_id(
                     {
                         "type": "http.response.start",
                         "status": 500,
                         "headers": [
-                            (b"content-type", b"application/json"),
-                            (
-                                b"content-length",
-                                str(len(_UNHANDLED_EXCEPTION_BODY)).encode("ascii"),
-                            ),
+                            (b"content-type", _PROBLEM_JSON),
+                            (b"content-length", str(len(body)).encode("ascii")),
                         ],
                     }
                 )
-                await send_with_trace_id(
-                    {"type": "http.response.body", "body": _UNHANDLED_EXCEPTION_BODY}
-                )
+                await send_with_trace_id({"type": "http.response.body", "body": body})
             raise
         finally:
             request_id_var.reset(request_token)

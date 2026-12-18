@@ -144,15 +144,27 @@ function normalizeFieldRecord(value: unknown): Record<string, string[]> | null {
 }
 
 /**
- * Extracts per-field server errors from a Gateway `ApiError`. The API client
- * carries no `fields` (unlike Dispatch): a FastAPI 422 arrives as
- * `data = [{ loc: ["body", ...snake_case], msg }]`, which this translates to
- * form field paths (dropping the `body` prefix, mapping snake_case segments).
- * A `data.fields` record (or a future `err.fields`) is accepted too. Returns
- * null when the error carries no usable field entries.
+ * Extracts per-field server errors from a Gateway `ApiError`. Canonical
+ * envelopes carry `errors = [{ field, code, detail }]` (the authoritative
+ * shape); the legacy forms are still accepted during migration. A FastAPI
+ * 422 arrives as `data = [{ loc: ["body", ...snake_case], msg }]`, which this
+ * translates to form field paths (dropping the transport prefix, mapping
+ * snake_case segments). A `data.fields` record (or a future `err.fields`) is
+ * accepted too. Returns null when the error carries no usable field entries.
  */
 export function serverFieldErrorsFromApiError(err: unknown): Record<string, string[]> | null {
   if (!(err instanceof ApiError)) return null;
+  if (err.errors?.length) {
+    const out: Record<string, string[]> = {};
+    for (const item of err.errors) {
+      const segments = item.field.split(".");
+      if (["body", "query", "path", "header", "cookie"].includes(segments[0])) segments.shift();
+      if (segments.length === 0) continue;
+      const key = translateServerPath(segments.join("."));
+      out[key] = [...(out[key] ?? []), item.detail];
+    }
+    if (Object.keys(out).length > 0) return out;
+  }
   const data: unknown = err.data;
   if (Array.isArray(data)) {
     const out: Record<string, string[]> = {};
