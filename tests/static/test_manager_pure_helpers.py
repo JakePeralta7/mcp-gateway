@@ -13,9 +13,9 @@ from mcp.types import Resource, Tool, ToolAnnotations
 
 from mcp_gateway.mcps.connection import McpConnectionFailed
 from mcp_gateway.mcps.diagnostics import McpDiagnostic
+from mcp_gateway.mcps.filtering import _invalid_tool_name_reason
 from mcp_gateway.mcps.manager import (
     _definition_hash,
-    _invalid_tool_name_reason,
     _tool_definition_hash,
     diagnostic_for_exception,
 )

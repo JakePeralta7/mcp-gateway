@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.mcps.manager import _MAX_NAMESPACED_TOOL_NAME_LEN, _invalid_tool_name_reason
+from mcp_gateway.mcps.filtering import _MAX_NAMESPACED_TOOL_NAME_LEN, _invalid_tool_name_reason
 from mcp_gateway.mcps.primitives import namespace_prompt_name, parse_namespaced_prompt_name
 from mcp_gateway.proxy.gatekeeper import _gateway_tool_name, _parse_tool_name
 
