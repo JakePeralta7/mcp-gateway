@@ -6,6 +6,7 @@ replicas with ``NOTIFY`` plus polling. This module owns only those shared facts:
 
 * the singleton id and revision SQL, derived from the ORM state model;
 * the NOTIFY channel and listener label for each resource;
+* the loop-bound reload lock shared by the stores;
 * row-locked read/bump helpers used by each store.
 
 Validation, CRUD and snapshot construction stay in the owning store.
@@ -58,6 +59,33 @@ REVISIONED_RESOURCES: dict[str, RevisionedResourceSpec] = {
 CONFIG_RESOURCE = REVISIONED_RESOURCES["config"]
 CATALOG_RESOURCE = REVISIONED_RESOURCES["catalog"]
 SKILL_CATALOG_RESOURCE = REVISIONED_RESOURCES["skill_catalog"]
+
+
+class LoopBoundLock:
+    """An asyncio.Lock recreated whenever the running event loop changes.
+
+    asyncio locks are bound to the loop that first uses them; tests and
+    ``asyncio.run`` preloads use several loops. Same loop -> same lock;
+    a new loop -> a fresh lock, never a lock from a closed loop.
+
+    ``mcps/catalog_store.py`` still has its own local copy of this
+    bookkeeping; it moves here once the BE-08 branch lands.
+    """
+
+    def __init__(self) -> None:
+        self._lock: asyncio.Lock | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def for_current_loop(self) -> asyncio.Lock:
+        """Return a lock bound to the currently running event loop."""
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self._lock = asyncio.Lock()
+        lock = self._lock
+        if lock is None:
+            raise RuntimeError("loop-bound lock is not initialized")
+        return lock
 
 
 async def lock_revision(

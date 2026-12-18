@@ -7,7 +7,6 @@ so other replicas reload their in-memory catalog snapshot.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import secrets
 from collections import defaultdict
@@ -25,6 +24,7 @@ from mcp_gateway.db.models import SkillCatalogState, Workspace
 from mcp_gateway.db.revisioned import (
     SKILL_CATALOG_RESOURCE,
     STATE_ID,
+    LoopBoundLock,
     bump_revision,
     load_revisioned_snapshot,
     lock_revision,
@@ -124,8 +124,7 @@ class SkillCatalogStore:
         # Serialises concurrent reloads so a slow reader cannot overwrite a
         # newer snapshot applied by another NOTIFY/writer. The lock is bound to
         # its event loop; tests (and asyncio.run preloads) use several loops.
-        self._reload_lock: asyncio.Lock | None = None
-        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
+        self._reload_lock = LoopBoundLock()
 
     @property
     def revision(self) -> int:
@@ -163,17 +162,6 @@ class SkillCatalogStore:
             items = [item for item in items if item.enabled]
         return items
 
-    def _lock_for_current_loop(self) -> asyncio.Lock:
-        """Return a reload lock bound to the currently running event loop."""
-        loop = asyncio.get_running_loop()
-        if self._reload_lock_loop is not loop:
-            self._reload_lock_loop = loop
-            self._reload_lock = asyncio.Lock()
-        lock = self._reload_lock
-        if lock is None:
-            raise RuntimeError("reload lock is not initialized")
-        return lock
-
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = factory
         await self._ensure_state(factory)
@@ -184,7 +172,7 @@ class SkillCatalogStore:
         if factory is None:
             raise RuntimeError("SkillCatalogStore has no session factory")
 
-        async with self._lock_for_current_loop():
+        async with self._reload_lock.for_current_loop():
 
             async def _load_snapshot(db: AsyncSession) -> dict[int, HostedSkill]:
                 by_id: dict[int, HostedSkill] = {}

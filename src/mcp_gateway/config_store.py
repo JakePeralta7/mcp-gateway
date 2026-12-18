@@ -16,7 +16,6 @@ never returned by a read API and never written in plaintext.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import secrets as pysecrets
@@ -34,6 +33,7 @@ from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState, Mcp
 from mcp_gateway.db.revisioned import (
     CONFIG_RESOURCE,
     STATE_ID,
+    LoopBoundLock,
     bump_revision,
     load_revisioned_snapshot,
     lock_revision,
@@ -114,8 +114,7 @@ class ConfigStore:
         # Serialises concurrent reloads so a slow reader cannot overwrite a
         # newer snapshot applied by another NOTIFY/writer. The lock is bound to
         # its event loop; tests (and asyncio.run preloads) use several loops.
-        self._reload_lock: asyncio.Lock | None = None
-        self._reload_lock_loop: asyncio.AbstractEventLoop | None = None
+        self._reload_lock = LoopBoundLock()
         self._factory: async_sessionmaker[AsyncSession] | None = None
 
     # -- process-wide singleton -------------------------------------------
@@ -209,17 +208,6 @@ class ConfigStore:
             result.update(self._secret_values)
         return result
 
-    def _lock_for_current_loop(self) -> asyncio.Lock:
-        """Return a reload lock bound to the currently running event loop."""
-        loop = asyncio.get_running_loop()
-        if self._reload_lock_loop is not loop:
-            self._reload_lock_loop = loop
-            self._reload_lock = asyncio.Lock()
-        lock = self._reload_lock
-        if lock is None:
-            raise RuntimeError("reload lock is not initialized")
-        return lock
-
     # -- loading -----------------------------------------------------------
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
         """Seed (if needed) and load the whole config into memory."""
@@ -236,7 +224,7 @@ class ConfigStore:
         factory = factory or self._factory
         if factory is None:
             raise RuntimeError("ConfigStore has no session factory")
-        async with self._lock_for_current_loop():
+        async with self._reload_lock.for_current_loop():
 
             async def _load_snapshot(
                 db: AsyncSession,
