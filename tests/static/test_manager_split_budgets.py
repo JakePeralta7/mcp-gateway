@@ -20,7 +20,7 @@ MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mc
 
 MAX_MODULE_LINES = 1678  # measured after the filtering-helper extraction (OOP-13 F1)
 MAX_MANAGER_METHODS = 66  # measured after the filtering-helper extraction (OOP-13 F1)
-MAX_INIT_STATE_ATTRS = 17  # measured after the DownstreamSubscriptions split (OOP-13 F1)
+MAX_INIT_STATE_ATTRS = 18  # +1: injected DB session factory (OOP-13 F1)
 # Measured 5 on base 6de5d13 (handle.status = ... in manager.py). The brief
 # said 8, but the exact-form count is 5; keeping 8 would let a new write slip
 # through. OOP-13's acceptance target is 0, so this only ever shrinks.

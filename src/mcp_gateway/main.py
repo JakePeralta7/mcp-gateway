@@ -85,7 +85,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
 
     if container_runtime is None:
         container_runtime = get_runtime()
-    manager = McpManager(runtime=container_runtime)
+    manager = McpManager(runtime=container_runtime, session_factory=session_factory)
     tool_cache = TTLCache(
         max_entries=settings.tool_cache_max_entries,
         default_ttl_seconds=settings.tool_cache_ttl_seconds,
