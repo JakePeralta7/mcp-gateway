@@ -1,11 +1,15 @@
 {
   "backendOnly": {
+    "agent_tools_preview_api_admin_agents__agent_id__tools_get": "Agent access is shown from assigned policies in the agent list; no admin UI screen consumes the tool preview route.",
     "approve_tool_call_api_approvals__approval_id__approve_post": "External HITL approver calls this with a decision token; the admin UI does not post approvals.",
     "get_agent_api_admin_agents__agent_id__get": "Admin agent detail is embedded in the list response; no client wrapper needs the single-item route.",
+    "get_catalog_entry_api_admin_mcps_catalog__key__get": "Catalog entry detail is embedded in the catalog list response; the browser and MCP form read from the list.",
     "get_mcp_api_admin_mcps__mcp_id__get": "Configured MCP detail is embedded in the list response; diagnostics use the action endpoints.",
     "get_my_agent_api_user_agents__agent_id__get": "User agent detail is embedded in the workspace-scoped list response.",
     "get_my_workspace_api_workspaces__workspace_id__get": "The workspace provider reads the list and selects locally; no single-workspace fetch is needed.",
+    "get_workspace_api_admin_workspaces__workspace_id__get": "Admin workspace detail is embedded in the workspace list response; editing uses the list row.",
     "get_policy_api_admin_policies__policy_id__get": "Policy detail is embedded in the workspace-scoped list response.",
+    "get_setting_api_admin_settings__key__get": "The settings page reads the DB-backed config list and saves through the config API; this legacy keyed settings route has no client consumer.",
     "debug_ping_debug_ping_get": "Operator liveness ping retained from the former main.py debug router; deployment tooling may call it directly, not the admin API client (healthz is the canonical probe).",
     "healthz_healthz_get": "Deployment probes and container health checks call this directly, not the admin API client.",
     "readyz_readyz_get": "Load balancers gate traffic on this readiness probe directly, not the admin API client.",

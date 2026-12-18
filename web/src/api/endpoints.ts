@@ -4,7 +4,6 @@ import type {
   AgentCreateOut,
   AgentIn,
   AgentOut,
-  AgentPermissionPreview,
   AuditFilter,
   AuditQueryResponse,
   AuditResponse,
@@ -110,10 +109,6 @@ export async function createWorkspace(body: WorkspaceIn): Promise<WorkspaceOut> 
   return apiFetch("/api/admin/workspaces", { method: "POST", body: JSON.stringify(body) });
 }
 
-export async function getWorkspace(id: number, signal?: AbortSignal): Promise<WorkspaceOut> {
-  return apiFetch(`/api/admin/workspaces/${id}`, { signal });
-}
-
 export async function updateWorkspace(id: number, body: WorkspaceIn): Promise<WorkspaceOut> {
   return apiFetch(`/api/admin/workspaces/${id}`, { method: "PUT", body: JSON.stringify(body) });
 }
@@ -172,13 +167,6 @@ export async function containerLogs(
 
 export async function listMcpCatalog(signal?: AbortSignal): Promise<McpCatalogEntryOut[]> {
   return apiFetch("/api/admin/mcps/catalog", { signal });
-}
-
-export async function getMcpCatalogEntry(
-  key: string,
-  signal?: AbortSignal,
-): Promise<McpCatalogEntryOut> {
-  return apiFetch(`/api/admin/mcps/catalog/${key}`, { signal });
 }
 
 // --- Admin catalog management (Postgres-backed) ---
@@ -302,13 +290,6 @@ export async function deleteAgent(id: number): Promise<void> {
 
 export async function rotateAgentKey(id: number): Promise<AgentCreateOut> {
   return apiFetch(`/api/admin/agents/${id}/rotate-key`, { method: "POST" });
-}
-
-export async function agentToolsPreview(
-  id: number,
-  signal?: AbortSignal,
-): Promise<AgentPermissionPreview[]> {
-  return apiFetch(`/api/admin/agents/${id}/tools`, { signal });
 }
 
 export async function listAudit(filter: AuditFilter, signal?: AbortSignal): Promise<AuditResponse> {
@@ -620,10 +601,6 @@ export async function transferWorkspaceOwnership(
 
 export async function listSettings(signal?: AbortSignal): Promise<SettingOut[]> {
   return apiFetch("/api/admin/settings", { signal });
-}
-
-export async function getSetting(key: string, signal?: AbortSignal): Promise<SettingOut> {
-  return apiFetch(`/api/admin/settings/${encodeURIComponent(key)}`, { signal });
 }
 
 export async function updateSetting(key: string, body: SettingIn): Promise<SettingOut> {
