@@ -10,6 +10,7 @@ Usage::
     uv run python scripts/check_architecture.py --composition
     uv run python scripts/check_architecture.py --config
     uv run python scripts/check_architecture.py --middleware
+    uv run python scripts/check_architecture.py --persistence
     uv run python scripts/check_architecture.py --resources
 
 Every check must be able to fail. Checks are added here as their architecture
@@ -54,6 +55,7 @@ from scripts.architecture.catalogs import check_catalogs  # noqa: E402
 from scripts.architecture.composition import check_composition  # noqa: E402
 from scripts.architecture.config import check_config  # noqa: E402
 from scripts.architecture.middleware import check_middleware  # noqa: E402
+from scripts.architecture.persistence import check_persistence  # noqa: E402
 from scripts.architecture.resources import check_resources  # noqa: E402
 
 Check = Callable[[], list[str]]
@@ -66,6 +68,7 @@ CHECKS: dict[str, Check] = {
     "composition": check_composition,
     "config": check_config,
     "middleware": check_middleware,
+    "persistence": check_persistence,
     "resources": check_resources,
 }
 
