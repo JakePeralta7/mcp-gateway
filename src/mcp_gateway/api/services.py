@@ -25,12 +25,9 @@ from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
 from mcp_gateway.auth.key_reminders import rotation_reminder
 from mcp_gateway.config import get_public_base_url
 from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
-from mcp_gateway.mcps.catalog import entry_config, get_catalog
-from mcp_gateway.mcps.env_secrets import (
-    config_with_stored_env,
-    decrypt_env_from_storage,
-    encrypted_env_names,
-)
+from mcp_gateway.mcps import launch
+from mcp_gateway.mcps.catalog import get_catalog
+from mcp_gateway.mcps.env_secrets import encrypted_env_names
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerConfig, ContainerStartFailed
@@ -238,26 +235,17 @@ def catalog_entry_out(entry, *, strip_headers: bool = False) -> McpCatalogEntryO
 
 
 def mcp_cfg(mcp: Mcp) -> ContainerConfig:
-    """Resolve the launch spec; the catalog YAML is authoritative.
+    """Resolve the launch spec through the single ``mcps.launch`` resolver.
 
-    Falls back to the DB snapshot only for MCPs whose catalog entry no longer
-    exists, mirroring the manager's launch resolution.
+    Kept as a thin wrapper: external and private callers (including
+    ``tests/e2e/test_secret_env.py``) import this name.
     """
-    if mcp.catalog_key:
-        entry = get_catalog(mcp.catalog_key)
-        if entry is not None:
-            return entry_config(entry, decrypt_env_from_storage(mcp.env))
-    # Snapshot env values are masked; the stored env (decrypted) is authoritative.
-    return config_with_stored_env(ContainerConfig(**mcp.container_json), mcp.env)
+    return launch.resolve_launch_config(mcp)
 
 
 def _persistence(mcp: Mcp) -> tuple[bool, str | None]:
-    """Resolve persistence from the catalog entry; the YAML is authoritative."""
-    if mcp.catalog_key:
-        entry = get_catalog(mcp.catalog_key)
-        if entry is not None:
-            return entry.persistent, entry.data_path
-    return mcp.persistent, mcp.data_path
+    """Resolve persistence through the single ``mcps.launch`` resolver."""
+    return launch.resolve_persistence(mcp)
 
 
 async def _endpoint(manager: McpManager, mcp: Mcp, cfg: ContainerConfig, handle) -> str | None:

@@ -56,19 +56,14 @@ from mcp_gateway.config import settings
 from mcp_gateway.db import session as db_session
 from mcp_gateway.db.models import Mcp, McpConnectionEvent
 from mcp_gateway.db.retry import run_with_fresh_session
-from mcp_gateway.mcps import leases
+from mcp_gateway.mcps import launch, leases
 from mcp_gateway.mcps.ca_bundle import (
     CONTAINER_CA_DIR,
     CONTAINER_CA_PATH,
     ca_env_vars,
     default_bundle_path,
 )
-from mcp_gateway.mcps.catalog import (
-    McpCatalogEntry,
-    apply_egress_proxy_env,
-    entry_config,
-    get_catalog,
-)
+from mcp_gateway.mcps.catalog import McpCatalogEntry, apply_egress_proxy_env
 from mcp_gateway.mcps.connection import (
     McpConnection,
     McpConnectionFailed,
@@ -80,7 +75,7 @@ from mcp_gateway.mcps.diagnostics import (
     preflight_container,
     resolve_env,
 )
-from mcp_gateway.mcps.env_secrets import config_with_stored_env, decrypt_env_from_storage
+from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
 from mcp_gateway.mcps.primitives import (
     PrimitivesCapture,
@@ -399,21 +394,18 @@ class McpManager:
     # heal and catalog edits reach existing MCPs without manual re-saves.
 
     def _catalog_entry(self, mcp: Mcp) -> McpCatalogEntry | None:
-        if not mcp.catalog_key:
-            return None
-        return get_catalog(mcp.catalog_key)
+        """Catalog entry via the single resolver (characterization seam)."""
+        return launch.catalog_entry(mcp)
 
     def _catalog_config(self, mcp: Mcp) -> ContainerConfig | None:
-        entry = self._catalog_entry(mcp)
-        if entry is None:
+        """Catalog-resolved spec, or ``None`` when the entry is gone (seam)."""
+        if self._catalog_entry(mcp) is None:
             return None
-        return entry_config(entry, decrypt_env_from_storage(mcp.env))
+        return launch.resolve_launch_config(mcp)
 
     def _catalog_persistence(self, mcp: Mcp) -> tuple[bool, str | None]:
-        entry = self._catalog_entry(mcp)
-        if entry is not None:
-            return entry.persistent, entry.data_path
-        return mcp.persistent, mcp.data_path
+        """Persistence via the single resolver (characterization seam)."""
+        return launch.resolve_persistence(mcp)
 
     def _desired_key(self, mcp: Mcp) -> str:
         """SHA-256 of the canonical desired-state string for one MCP.
@@ -424,14 +416,9 @@ class McpManager:
         through the handle's repr/debugger paths. Comparison semantics are
         unchanged: equal keys mean equal desired state.
         """
-        cfg = self._catalog_config(mcp)
-        if cfg is not None:
-            cfg_json = json.dumps(cfg.model_dump(), sort_keys=True, default=str)
-        else:
-            cfg_json = json.dumps(
-                self._container_config(mcp).model_dump(), sort_keys=True, default=str
-            )
-        persistent, data_path = self._catalog_persistence(mcp)
+        cfg = launch.resolve_launch_config(mcp)
+        cfg_json = json.dumps(cfg.model_dump(), sort_keys=True, default=str)
+        persistent, data_path = launch.resolve_persistence(mcp)
         # The workspace slug (not its display name) is part of the tool
         # namespace and container name and is immutable on rename. MCP renames
         # still change identity, so they go through the reconnect/reconcile path.
@@ -761,7 +748,7 @@ class McpManager:
                 volume_name = self._names(mcp)[3]
 
         # Persistence is catalog-authoritative; the DB snapshot may be stale.
-        persistent, _ = self._catalog_persistence(mcp)
+        persistent, _ = launch.resolve_persistence(mcp)
         if persistent and volume_name:
             try:
                 await self.runtime.remove_volume(volume_name)
@@ -770,9 +757,8 @@ class McpManager:
                 logger.debug("Volume cleanup skipped for %s", volume_name)
 
     def _container_config(self, mcp: Mcp) -> ContainerConfig:
-        # Fallback for a gone catalog entry: the snapshot's env values are
-        # masked, so overlay the decrypted mcps.env column (see env_secrets).
-        return config_with_stored_env(ContainerConfig(**mcp.container_json), mcp.env)
+        """Snapshot fallback for a gone catalog entry (seam)."""
+        return launch.snapshot_launch_config(mcp)
 
     def _with_ca_trust(self, cfg: ContainerConfig) -> ContainerConfig:
         """Mount the trusted-CA bundle and set the standard trust env vars.
@@ -846,12 +832,10 @@ class McpManager:
         snapshots self-heal. ``container_json`` is only used when the catalog
         entry no longer exists.
         """
-        cfg = self._catalog_config(mcp)
-        if cfg is None:
-            cfg = self._container_config(mcp)
+        cfg = launch.resolve_launch_config(mcp)
         cfg = self._with_ca_trust(cfg)
         cfg = self._with_egress_proxy(cfg)
-        persistent, data_path = self._catalog_persistence(mcp)
+        persistent, data_path = launch.resolve_persistence(mcp)
         if not include_persistent or not persistent or not data_path:
             return cfg
         if not ws_slug:
@@ -1028,6 +1012,39 @@ class McpManager:
             address_mode=self._http_address_mode(),
             in_container=self._runs_in_container(),
         )
+
+    # -- manager-owned runtime access -------------------------------------
+    # Routers call these methods instead of reaching into ``manager.runtime``,
+    # so runtime adapter types stay inside the mcps package.
+
+    async def pull_image(self, mcp: Mcp) -> str:
+        """Ensure the MCP's image is present, forcing a registry pull.
+
+        Resolves the launch spec through the single resolver, forces
+        ``pull_policy="always"`` (an explicit admin pull must re-check the
+        registry instead of trusting a local cache), and translates adapter
+        errors into domain errors. Returns the image reference.
+        """
+        cfg = launch.resolve_launch_config(mcp).model_copy(update={"pull_policy": "always"})
+        try:
+            await self.runtime.ensure_image(cfg)
+        except ImageNotAvailable as exc:
+            raise McpImageUnavailable(cfg.image_ref()) from exc
+        except ImagePullFailed as exc:
+            raise McpImagePullFailed(cfg.image_ref()) from exc
+        return cfg.image_ref()
+
+    async def container_logs(self, mcp_id: int, tail: int = 200) -> str:
+        """Recent container logs for an MCP, or ``""`` when nothing is running.
+
+        ``tail`` is clamped to the runtime's accepted 1..5000 window. Runtime
+        timeouts keep propagating unchanged (the router does not map them).
+        """
+        handle = self.handle(mcp_id)
+        if handle is None or not handle.container_name:
+            return ""
+        tail = max(1, min(tail, 5000))
+        return await self.runtime.logs(handle.container_name, tail=tail)
 
     async def _run(self, handle: McpHandle) -> None:
         m = handle.mcp

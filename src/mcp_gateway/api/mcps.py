@@ -32,8 +32,8 @@ from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.catalog import entry_config, get_catalog
 from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
+from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import mcp_slug
-from mcp_gateway.mcps.runtime import ImageNotAvailable, ImagePullFailed
 from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
@@ -490,14 +490,13 @@ async def pull_mcp_image(
     if mcp is None:
         raise HTTPException(status_code=404, detail="mcp not found")
 
-    cfg = mcp_cfg(mcp).model_copy(update={"pull_policy": "always"})
     manager = get_manager(request)
     try:
-        await manager.runtime.ensure_image(cfg)
-    except ImageNotAvailable as exc:
+        image = await manager.pull_image(mcp)
+    except McpImageUnavailable as exc:
         logger.exception("mcp image pull unavailable (mcp_id=%s)", mcp_id)
         raise HTTPException(status_code=409, detail="image not available") from exc
-    except ImagePullFailed as exc:
+    except McpImagePullFailed as exc:
         logger.exception("mcp image pull failed (mcp_id=%s)", mcp_id)
         raise HTTPException(status_code=502, detail="image pull failed") from exc
 
@@ -505,9 +504,9 @@ async def pull_mcp_image(
         operation="mcp_image_pulled",
         status="ok",
         workspace_id=mcp.workspace_id,
-        details=details(mcp_id=mcp.id, mcp_name=mcp.name, image=cfg.image_ref()),
+        details=details(mcp_id=mcp.id, mcp_name=mcp.name, image=image),
     )
-    return {"id": mcp.id, "image": cfg.image_ref(), "status": "pulled"}
+    return {"id": mcp.id, "image": image, "status": "pulled"}
 
 
 @router.get("/{mcp_id}/container-logs")
@@ -521,9 +520,5 @@ async def mcp_container_logs(
     if mcp is None:
         raise HTTPException(status_code=404, detail="mcp not found")
 
-    handle = get_manager(request).handle(mcp_id)
-    if handle is None or not handle.container_name:
-        return {"logs": ""}
-    tail = max(1, min(tail, 5000))
-    logs = await get_manager(request).runtime.logs(handle.container_name, tail=tail)
+    logs = await get_manager(request).container_logs(mcp_id, tail=tail)
     return {"logs": logs}
