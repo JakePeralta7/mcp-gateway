@@ -75,6 +75,7 @@ from mcp_gateway.mcps.diagnostics import (
     preflight_container,
     resolve_env,
 )
+from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
 from mcp_gateway.mcps.primitives import (
     PrimitivesCapture,
@@ -1011,6 +1012,39 @@ class McpManager:
             address_mode=self._http_address_mode(),
             in_container=self._runs_in_container(),
         )
+
+    # -- manager-owned runtime access -------------------------------------
+    # Routers call these methods instead of reaching into ``manager.runtime``,
+    # so runtime adapter types stay inside the mcps package.
+
+    async def pull_image(self, mcp: Mcp) -> str:
+        """Ensure the MCP's image is present, forcing a registry pull.
+
+        Resolves the launch spec through the single resolver, forces
+        ``pull_policy="always"`` (an explicit admin pull must re-check the
+        registry instead of trusting a local cache), and translates adapter
+        errors into domain errors. Returns the image reference.
+        """
+        cfg = launch.resolve_launch_config(mcp).model_copy(update={"pull_policy": "always"})
+        try:
+            await self.runtime.ensure_image(cfg)
+        except ImageNotAvailable as exc:
+            raise McpImageUnavailable(cfg.image_ref()) from exc
+        except ImagePullFailed as exc:
+            raise McpImagePullFailed(cfg.image_ref()) from exc
+        return cfg.image_ref()
+
+    async def container_logs(self, mcp_id: int, tail: int = 200) -> str:
+        """Recent container logs for an MCP, or ``""`` when nothing is running.
+
+        ``tail`` is clamped to the runtime's accepted 1..5000 window. Runtime
+        timeouts keep propagating unchanged (the router does not map them).
+        """
+        handle = self.handle(mcp_id)
+        if handle is None or not handle.container_name:
+            return ""
+        tail = max(1, min(tail, 5000))
+        return await self.runtime.logs(handle.container_name, tail=tail)
 
     async def _run(self, handle: McpHandle) -> None:
         m = handle.mcp
