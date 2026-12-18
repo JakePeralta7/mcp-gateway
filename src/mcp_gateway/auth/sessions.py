@@ -4,11 +4,14 @@ Sessions are random tokens stored only as SHA-256 digests, with an expiry and
 an optional revocation timestamp. Mirroring the Pronaos pattern: httpOnly
 cookie on the client, DB-backed sessions on the server.
 
-Supports both admin (AdminSession) and user (UserSession) sessions.
+Supports both admin (AdminSession) and user (UserSession) sessions through one
+parameterized implementation; the public wrappers differ only in their spec.
 """
 
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +37,70 @@ def issue_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+@dataclass(frozen=True)
+class _SessionSpec:
+    """What distinguishes an admin session from a user session."""
+
+    model: type[Any]
+    owner_model: type[Any]
+    owner_attr: str
+
+
+_ADMIN_SPEC = _SessionSpec(AdminSession, AdminUser, "admin_user_id")
+_USER_SPEC = _SessionSpec(UserSession, User, "user_id")
+
+
+async def _create_session(
+    db: AsyncSession,
+    spec: _SessionSpec,
+    *,
+    owner_id: int,
+    ip: str | None,
+    user_agent: str | None,
+) -> str:
+    raw = issue_session_token()
+    session = spec.model(
+        token_hash=hash_token(raw),
+        ip=ip,
+        user_agent=(user_agent or "")[:255] or None,
+        expires_at=_utcnow() + timedelta(hours=settings.session_ttl_hours),
+        **{spec.owner_attr: owner_id},
+    )
+    db.add(session)
+    await db.commit()
+    return raw
+
+
+async def _find_session(db: AsyncSession, spec: _SessionSpec, raw_token: str) -> Any | None:
+    stmt = select(spec.model).where(spec.model.token_hash == hash_token(raw_token))
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _verify_session(db: AsyncSession, spec: _SessionSpec, raw_token: str) -> Any | None:
+    if not raw_token:
+        return None
+    session = await _find_session(db, spec, raw_token)
+    if session is None:
+        return None
+    if session.revoked_at is not None:
+        return None
+    if session.expires_at < _utcnow():
+        return None
+    owner = await db.get(spec.owner_model, getattr(session, spec.owner_attr))
+    await _maybe_purge_expired(db)
+    return owner
+
+
+async def _revoke_session(db: AsyncSession, spec: _SessionSpec, raw_token: str) -> int | None:
+    session = await _find_session(db, spec, raw_token)
+    if session is not None and session.revoked_at is None:
+        owner_id: int = getattr(session, spec.owner_attr)
+        session.revoked_at = _utcnow()
+        await db.commit()
+        return owner_id
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Admin sessions
 # ---------------------------------------------------------------------------
@@ -45,51 +112,18 @@ async def create_admin_session(
     ip: str | None,
     user_agent: str | None,
 ) -> str:
-    raw = issue_session_token()
-    session = AdminSession(
-        token_hash=hash_token(raw),
-        admin_user_id=admin_user.id,
-        ip=ip,
-        user_agent=(user_agent or "")[:255] or None,
-        expires_at=_utcnow() + timedelta(hours=settings.session_ttl_hours),
+    return await _create_session(
+        db, _ADMIN_SPEC, owner_id=admin_user.id, ip=ip, user_agent=user_agent
     )
-    db.add(session)
-    await db.commit()
-    return raw
 
 
 async def verify_admin_session(db: AsyncSession, raw_token: str) -> AdminUser | None:
-    if not raw_token:
-        return None
-    session = (
-        await db.execute(
-            select(AdminSession).where(AdminSession.token_hash == hash_token(raw_token))
-        )
-    ).scalar_one_or_none()
-    if session is None:
-        return None
-    if session.revoked_at is not None:
-        return None
-    if session.expires_at < _utcnow():
-        return None
-    user = await db.get(AdminUser, session.admin_user_id)
-    await _maybe_purge_expired(db)
-    return user
+    return await _verify_session(db, _ADMIN_SPEC, raw_token)
 
 
 async def revoke_admin_session(db: AsyncSession, raw_token: str) -> int | None:
     """Revoke a session; returns the owning admin's id when it was active."""
-    session = (
-        await db.execute(
-            select(AdminSession).where(AdminSession.token_hash == hash_token(raw_token))
-        )
-    ).scalar_one_or_none()
-    if session is not None and session.revoked_at is None:
-        admin_user_id = session.admin_user_id
-        session.revoked_at = _utcnow()
-        await db.commit()
-        return admin_user_id
-    return None
+    return await _revoke_session(db, _ADMIN_SPEC, raw_token)
 
 
 # ---------------------------------------------------------------------------
@@ -103,47 +137,16 @@ async def create_user_session(
     ip: str | None,
     user_agent: str | None,
 ) -> str:
-    raw = issue_session_token()
-    session = UserSession(
-        token_hash=hash_token(raw),
-        user_id=user.id,
-        ip=ip,
-        user_agent=(user_agent or "")[:255] or None,
-        expires_at=_utcnow() + timedelta(hours=settings.session_ttl_hours),
-    )
-    db.add(session)
-    await db.commit()
-    return raw
+    return await _create_session(db, _USER_SPEC, owner_id=user.id, ip=ip, user_agent=user_agent)
 
 
 async def verify_user_session(db: AsyncSession, raw_token: str) -> User | None:
-    if not raw_token:
-        return None
-    session = (
-        await db.execute(select(UserSession).where(UserSession.token_hash == hash_token(raw_token)))
-    ).scalar_one_or_none()
-    if session is None:
-        return None
-    if session.revoked_at is not None:
-        return None
-    if session.expires_at < _utcnow():
-        return None
-    user = await db.get(User, session.user_id)
-    await _maybe_purge_expired(db)
-    return user
+    return await _verify_session(db, _USER_SPEC, raw_token)
 
 
 async def revoke_user_session(db: AsyncSession, raw_token: str) -> int | None:
     """Revoke a session; returns the owning user's id when it was active."""
-    session = (
-        await db.execute(select(UserSession).where(UserSession.token_hash == hash_token(raw_token)))
-    ).scalar_one_or_none()
-    if session is not None and session.revoked_at is None:
-        user_id = session.user_id
-        session.revoked_at = _utcnow()
-        await db.commit()
-        return user_id
-    return None
+    return await _revoke_session(db, _USER_SPEC, raw_token)
 
 
 async def revoke_all_user_sessions(db: AsyncSession, user_id: int) -> None:
