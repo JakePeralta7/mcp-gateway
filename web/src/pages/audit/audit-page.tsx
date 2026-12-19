@@ -10,7 +10,6 @@ import { countLabel, errorDetail } from "../../lib/utils";
 import {
   applyTimeBounds,
   buildBaseQuery,
-  normalizeQueryRows,
   rangeBounds,
   stripLimitOffset,
   TIME_RANGES,
@@ -47,7 +46,7 @@ export function AuditPage() {
       const safeQuery = stripLimitOffset(trimmed);
       sqlMutation.mutate(safeQuery, {
         onSuccess: (response) => {
-          setSqlRows(normalizeQueryRows(response.rows ?? []));
+          setSqlRows(response.rows ?? []);
           setVisibleCount(100);
           setSqlExecuted(true);
         },

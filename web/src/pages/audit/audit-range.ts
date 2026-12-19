@@ -1,5 +1,3 @@
-import type { AuditEntry } from "../../api/types";
-
 export const DEFAULT_QUERY = "SELECT * FROM audit_logs ORDER BY ts DESC";
 
 export const TIME_RANGES = [
@@ -149,79 +147,4 @@ export function applyTimeBounds(sql: string, range: RangeBounds): string {
   if (range.to != null) conditions.push(`ts <= ${range.to}`);
 
   return joinWhere({ ...parts, conditions });
-}
-
-function toEpochSeconds(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
-  }
-  if (typeof value === "string" && value.trim()) {
-    if (/^\d+$/.test(value.trim())) return toEpochSeconds(Number(value));
-    const parsed = Date.parse(value);
-    if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
-  }
-  return 0;
-}
-
-function asString(value: unknown): string {
-  return value == null ? "" : String(value);
-}
-
-/**
- * Custom SQL can select any column subset, so rows are normalised into the
- * same shape as the list API before they reach the results table.
- */
-export function normalizeQueryRows(rows: Record<string, unknown>[]): AuditEntry[] {
-  return rows.map((row, index) => {
-    const actorType = asString(row.actor_type) || "unknown";
-    const operation = asString(row.operation) || "unknown";
-    let details: Record<string, unknown> | null = null;
-    if (typeof row.details === "object" && row.details !== null) {
-      details = row.details as Record<string, unknown>;
-    } else if (typeof row.details === "string") {
-      try {
-        const parsed = JSON.parse(row.details);
-        if (typeof parsed === "object" && parsed !== null) {
-          details = parsed as Record<string, unknown>;
-        }
-      } catch {
-        // Invalid JSON or empty string — leave as null
-      }
-    }
-    const workspaceId =
-      row.workspace_id == null || row.workspace_id === "" ? null : Number(row.workspace_id);
-
-    return {
-      id: asString(row.id) || `row-${index}`,
-      ts: toEpochSeconds(row.ts),
-      actor_type: actorType,
-      actor_id: row.actor_id == null ? null : asString(row.actor_id),
-      actor_name: row.actor_name == null ? null : asString(row.actor_name),
-      operation,
-      dataset: asString(row.dataset),
-      category: asString(row.category),
-      action: asString(row.action),
-      status: asString(row.status) || "ok",
-      severity: asString(row.severity) || "info",
-      reason: row.reason == null ? null : asString(row.reason),
-      details,
-      mcp_id: toNumberOrNull(row.mcp_id),
-      mcp_name: row.mcp_name == null ? null : asString(row.mcp_name),
-      tool: row.tool == null ? null : asString(row.tool),
-      object_type: asString(row.object_type),
-      object_id: row.object_id == null ? null : asString(row.object_id),
-      object_name: row.object_name == null ? null : asString(row.object_name),
-      duration_ms: toNumberOrNull(row.duration_ms),
-      ip: row.ip == null ? null : asString(row.ip),
-      user_agent: row.user_agent == null ? null : asString(row.user_agent),
-      workspace_id: workspaceId != null && Number.isFinite(workspaceId) ? workspaceId : null,
-      summary: asString(row.summary) || `${actorType}: ${operation.replace(/_/g, " ")}`,
-    };
-  });
-}
-
-function toNumberOrNull(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
 }

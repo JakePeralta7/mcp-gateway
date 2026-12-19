@@ -82,5 +82,28 @@ class AuditListResultOut(BaseModel):
     spool_pending: SpoolPendingMetaOut | None = None
 
 
+class AuditColumnOut(BaseModel):
+    """One entry of the audit query editor's column metadata."""
+
+    name: str
+    type: str
+    description: str
+
+
+class AuditColumnsOut(BaseModel):
+    """Column metadata for the audit query editor."""
+
+    columns: list[AuditColumnOut]
+
+
+class AuditQueryResultOut(BaseModel):
+    """Result of the ad-hoc audit SQL editor; rows match the list API."""
+
+    success: bool
+    rows: list[AuditEntryOut]
+    count: int
+    spool_pending: SpoolPendingMetaOut | None = None
+
+
 class AuditQueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=_MAX_QUERY_LENGTH)

@@ -567,6 +567,47 @@
         "title": "ApproveRequest",
         "type": "object"
       },
+      "AuditColumnOut": {
+        "description": "One entry of the audit query editor's column metadata.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "description"
+        ],
+        "title": "AuditColumnOut",
+        "type": "object"
+      },
+      "AuditColumnsOut": {
+        "description": "Column metadata for the audit query editor.",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/AuditColumnOut"
+            },
+            "title": "Columns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns"
+        ],
+        "title": "AuditColumnsOut",
+        "type": "object"
+      },
       "AuditEntryOut": {
         "description": "One normalized audit row, exactly as `query_audit` builds it.\n\nThe frontend aliases this component (via `schema.d.ts`) instead of\nhand-declaring the row shape, so a field added here cannot drift from\nthe list/workspace audit responses.",
         "properties": {
@@ -841,6 +882,43 @@
           "query"
         ],
         "title": "AuditQueryRequest",
+        "type": "object"
+      },
+      "AuditQueryResultOut": {
+        "description": "Result of the ad-hoc audit SQL editor; rows match the list API.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "spool_pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolPendingMetaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "rows",
+          "count"
+        ],
+        "title": "AuditQueryResultOut",
         "type": "object"
       },
       "BootstrapIn": {
@@ -5334,9 +5412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Audit Columns Api Admin Audit Columns Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditColumnsOut"
                 }
               }
             },
@@ -5361,7 +5437,7 @@
     },
     "/api/admin/audit/query": {
       "post": {
-        "description": "Run a validated read-only query and return rows as dicts.",
+        "description": "Run a validated read-only query and return normalized audit rows.",
         "operationId": "run_audit_query_api_admin_audit_query_post",
         "requestBody": {
           "content": {
@@ -5378,9 +5454,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Audit Query Api Admin Audit Query Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditQueryResultOut"
                 }
               }
             },

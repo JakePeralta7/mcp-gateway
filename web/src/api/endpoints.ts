@@ -4,6 +4,7 @@ import type {
   AgentCreateOut,
   AgentIn,
   AgentOut,
+  AuditColumnsResponse,
   AuditFilter,
   AuditQueryResponse,
   AuditResponse,
@@ -319,9 +320,7 @@ export async function executeAuditQuery(query: string): Promise<AuditQueryRespon
   });
 }
 
-export async function getAuditColumns(signal?: AbortSignal): Promise<{
-  columns: Array<{ name: string; type: string; description: string }>;
-}> {
+export async function getAuditColumns(signal?: AbortSignal): Promise<AuditColumnsResponse> {
   return apiFetch("/api/admin/audit/columns", { signal });
 }
 

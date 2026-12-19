@@ -18,9 +18,11 @@
  * OpenAPI response schema is `{ [key: string]: unknown }` and there is no
  * component to alias. Backend shape changes are out of scope for this wave.
  * Per the Task 7 pagination audit (docs/pattern-unification/pagination-audit.md,
- * mcp-gateway section): audit wrappers `{total, items, status_counts}` and the
- * audit query/columns surfaces stay as-is, and bare-list shapes stay bare
- * lists (those alias fine as `Component[]`).
+ * mcp-gateway section): audit wrappers `{total, items, status_counts}` stay
+ * as-is (operation parameters are not a components schema), and bare-list
+ * shapes stay bare lists (those alias fine as `Component[]`). The audit
+ * query/columns endpoints now declare response models, so their rows are
+ * generated components too.
  */
 import type { components } from "./schema";
 
@@ -220,8 +222,8 @@ export interface ContainerLogsResult {
 
 /**
  * Audit rows (ClickHouse). Generated from the list/workspace audit response
- * models; the ad-hoc SQL query endpoint returns arbitrary rows, so
- * `normalizeQueryRows` keeps a defensive fallback when shaping those.
+ * models and from the ad-hoc SQL query endpoint (`AuditQueryResultOut`), which
+ * shares the backend row shaper: the client stores rows as-is.
  */
 export type AuditEntry = Schemas["AuditEntryOut"];
 export type AuditResponse = Schemas["AuditListResultOut"];
@@ -272,12 +274,8 @@ export interface AuditFilter {
   offset: number;
 }
 
-/**
- * POST /api/admin/audit/query returns an untyped dict (Task 7 audit:
- * editor/SQL surface, stays as-is; consumed via executeAuditQuery).
- */
-export interface AuditQueryResponse {
-  success: boolean;
-  rows: Record<string, unknown>[];
-  count: number;
-}
+/** POST /api/admin/audit/query: rows match the list API. */
+export type AuditQueryResponse = Schemas["AuditQueryResultOut"];
+/** GET /api/admin/audit/columns: query editor column metadata. */
+export type AuditColumnsResponse = Schemas["AuditColumnsOut"];
+export type AuditColumn = Schemas["AuditColumnOut"];

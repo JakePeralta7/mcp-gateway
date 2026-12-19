@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from mcp_gateway.api.schemas.audit_log import (
+    AuditColumnsOut,
+    AuditEntryOut,
     AuditListResult,
     AuditListResultOut,
     AuditQueryRequest,
+    AuditQueryResultOut,
     SpoolPendingMeta,
+    SpoolPendingMetaOut,
 )
 from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
 from mcp_gateway.audit.schema import parse_details, summarize_audit_row
@@ -62,6 +68,104 @@ def _spool_pending_meta(writer: Any) -> SpoolPendingMeta | None:
     except Exception:  # noqa: BLE001 - metadata must never fail a read
         logger.debug("audit_spool_pending_meta_failed", exc_info=True)
         return None
+
+
+def _epoch_seconds(value: Any) -> int:
+    """Coerce a driver/JSON timestamp value to epoch seconds.
+
+    Datetimes are UTC-attached when naive (clickhouse-connect returns
+    DateTime64 naive even though the column is UTC), millisecond numbers use
+    the frontend's historical >1e12 heuristic, numeric and ISO strings are
+    parsed, and anything else becomes 0.
+    """
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return int(value.timestamp())
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            return 0
+        return int(value / 1000) if value > 1e12 else int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        try:
+            return _epoch_seconds(float(text))
+        except ValueError:
+            pass
+        try:
+            return _epoch_seconds(datetime.fromisoformat(text.replace("Z", "+00:00")))
+        except ValueError:
+            return 0
+    return 0
+
+
+def _int_or_none(value: Any) -> int | None:
+    """Tolerant integer coercion: None for empty/non-numeric, floats truncate."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return int(value)
+    try:
+        number = float(value)
+    except TypeError, ValueError:
+        return None
+    if not math.isfinite(number):
+        return None
+    return int(number)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _text_or_none(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _text_or_default(value: Any, default: str) -> str:
+    return default if value is None else str(value)
+
+
+def audit_row_out(raw: Mapping[str, Any], *, fallback_id: str = "") -> dict[str, Any]:
+    """Shape one raw audit row into the `AuditEntryOut` contract.
+
+    Shared by the filtered list and the ad-hoc SQL editor so both surfaces
+    agree field for field. Tolerant coercions only fire where the raw driver
+    value would otherwise be invalid for the model (numeric strings,
+    millisecond timestamps, JSON-string details); well-typed rows pass
+    through unchanged.
+    """
+    row: dict[str, Any] = {
+        "id": str(raw.get("id") or fallback_id),
+        "ts": _epoch_seconds(raw.get("ts")),
+        "workspace_id": _int_or_none(raw.get("workspace_id")),
+        "actor_type": _text(raw.get("actor_type")),
+        "actor_id": _text_or_none(raw.get("actor_id")),
+        "actor_name": _text_or_none(raw.get("actor_name")),
+        "operation": _text(raw.get("operation")),
+        "dataset": _text(raw.get("dataset")),
+        "category": _text(raw.get("category")),
+        "action": _text(raw.get("action")),
+        "status": _text_or_default(raw.get("status"), "ok"),
+        "severity": _text_or_default(raw.get("severity"), "info"),
+        "reason": _text_or_none(raw.get("reason")),
+        "details": parse_details(raw.get("details")),
+        "mcp_id": _int_or_none(raw.get("mcp_id")),
+        "mcp_name": _text_or_none(raw.get("mcp_name")),
+        "tool": _text_or_none(raw.get("tool")),
+        "object_type": _text(raw.get("object_type")),
+        "object_id": _text_or_none(raw.get("object_id")),
+        "object_name": _text_or_none(raw.get("object_name")),
+        "duration_ms": _int_or_none(raw.get("duration_ms")),
+        "ip": _text_or_none(raw.get("ip")),
+        "user_agent": _text_or_none(raw.get("user_agent")),
+    }
+    row["summary"] = summarize_audit_row(row)
+    return row
 
 
 async def query_audit(
@@ -158,48 +262,7 @@ async def query_audit(
     total = int(total_rows[0].get("count()", 0)) if total_rows else 0
     status_counts = {str(r.get("status") or "unknown"): int(r.get("count", 0)) for r in status_rows}
 
-    items = []
-    for r in rows:
-        det = parse_details(r.get("details"))
-
-        ts_val = r.get("ts")
-        if isinstance(ts_val, datetime):
-            # clickhouse-connect returns DateTime64 as a naive datetime even
-            # though the column is defined UTC. Attach the timezone so
-            # .timestamp() doesn't misinterpret it as local time.
-            if ts_val.tzinfo is None:
-                ts_val = ts_val.replace(tzinfo=UTC)
-            ts_int = int(ts_val.timestamp())
-        else:
-            ts_int = int(ts_val or 0)
-
-        row_dict: dict[str, Any] = {
-            "id": str(r.get("id", "")),
-            "ts": ts_int,
-            "workspace_id": r.get("workspace_id"),
-            "actor_type": r.get("actor_type", ""),
-            "actor_id": r.get("actor_id"),
-            "actor_name": r.get("actor_name"),
-            "operation": r.get("operation", ""),
-            "dataset": r.get("dataset", ""),
-            "category": r.get("category", ""),
-            "action": r.get("action", ""),
-            "status": r.get("status", "ok"),
-            "severity": r.get("severity", "info"),
-            "reason": r.get("reason"),
-            "details": det,
-            "mcp_id": r.get("mcp_id"),
-            "mcp_name": r.get("mcp_name"),
-            "tool": r.get("tool"),
-            "object_type": r.get("object_type", ""),
-            "object_id": r.get("object_id"),
-            "object_name": r.get("object_name"),
-            "duration_ms": r.get("duration_ms"),
-            "ip": r.get("ip"),
-            "user_agent": r.get("user_agent"),
-        }
-        row_dict["summary"] = summarize_audit_row(row_dict)
-        items.append(row_dict)
+    items = [audit_row_out(r) for r in rows]
 
     result: AuditListResult = {
         "total": total,
@@ -393,15 +456,15 @@ def _validated_query(raw: str) -> str:
     return f"SELECT * FROM ({query}) LIMIT {_MAX_QUERY_ROWS}"
 
 
-@router.get("/columns")
+@router.get("/columns", response_model=AuditColumnsOut)
 async def audit_columns() -> dict[str, Any]:
     """Column metadata for the audit query editor."""
     return {"columns": column_metadata()}
 
 
-@router.post("/query")
-async def run_audit_query(body: AuditQueryRequest) -> dict[str, Any]:
-    """Run a validated read-only query and return rows as dicts."""
+@router.post("/query", response_model=AuditQueryResultOut)
+async def run_audit_query(body: AuditQueryRequest) -> AuditQueryResultOut:
+    """Run a validated read-only query and return normalized audit rows."""
     writer = get_writer()
     if writer is None:
         raise HTTPException(status_code=503, detail="audit store unavailable")
@@ -416,21 +479,13 @@ async def run_audit_query(body: AuditQueryRequest) -> dict[str, Any]:
         logger.warning("audit_query_failed", exc_info=True)
         raise HTTPException(status_code=503, detail="audit query unavailable") from exc
 
-    # Parse details column (stored as JSON string in ClickHouse) for consistency
-    # with the list API, so custom queries also get structured payloads.
-    normalized_rows = []
-    for r in rows:
-        row_copy = dict(r)
-        det = parse_details(r.get("details"))
-        row_copy["details"] = det
-        normalized_rows.append(row_copy)
-
-    response: dict[str, Any] = {
-        "success": True,
-        "rows": normalized_rows,
-        "count": len(normalized_rows),
-    }
+    # Same shaper as the filtered list: custom SQL gets structured details,
+    # defaults for omitted columns and the backend-computed summary.
+    shaped_rows = [audit_row_out(row, fallback_id=f"row-{index}") for index, row in enumerate(rows)]
     spool_pending = _spool_pending_meta(writer)
-    if spool_pending is not None:
-        response["spool_pending"] = spool_pending
-    return response
+    return AuditQueryResultOut(
+        success=True,
+        rows=[AuditEntryOut(**row) for row in shaped_rows],
+        count=len(shaped_rows),
+        spool_pending=(SpoolPendingMetaOut(**spool_pending) if spool_pending is not None else None),
+    )

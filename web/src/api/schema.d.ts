@@ -163,7 +163,7 @@ export interface paths {
         put?: never;
         /**
          * Run Audit Query
-         * @description Run a validated read-only query and return rows as dicts.
+         * @description Run a validated read-only query and return normalized audit rows.
          */
         post: operations["run_audit_query_api_admin_audit_query_post"];
         delete?: never;
@@ -1824,6 +1824,26 @@ export interface components {
             approved_by: string;
         };
         /**
+         * AuditColumnOut
+         * @description One entry of the audit query editor's column metadata.
+         */
+        AuditColumnOut: {
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /**
+         * AuditColumnsOut
+         * @description Column metadata for the audit query editor.
+         */
+        AuditColumnsOut: {
+            /** Columns */
+            columns: components["schemas"]["AuditColumnOut"][];
+        };
+        /**
          * AuditEntryOut
          * @description One normalized audit row, exactly as `query_audit` builds it.
          *
@@ -1902,6 +1922,19 @@ export interface components {
         AuditQueryRequest: {
             /** Query */
             query: string;
+        };
+        /**
+         * AuditQueryResultOut
+         * @description Result of the ad-hoc audit SQL editor; rows match the list API.
+         */
+        AuditQueryResultOut: {
+            /** Count */
+            count: number;
+            /** Rows */
+            rows: components["schemas"]["AuditEntryOut"][];
+            spool_pending?: components["schemas"]["SpoolPendingMetaOut"] | null;
+            /** Success */
+            success: boolean;
         };
         /** BootstrapIn */
         BootstrapIn: {
@@ -3713,9 +3746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AuditColumnsOut"];
                 };
             };
             /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
@@ -3748,9 +3779,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AuditQueryResultOut"];
                 };
             };
             /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
