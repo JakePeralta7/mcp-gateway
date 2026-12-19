@@ -13,10 +13,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from quoin_auth import hash_session_token as hash_token
+from quoin_auth import new_session_token
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.auth.keys import hash_token
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminSession, AdminUser, User, UserSession
 
@@ -32,9 +33,7 @@ _last_purge_monotonic: float | None = None
 
 
 def issue_session_token() -> str:
-    import secrets
-
-    return secrets.token_urlsafe(32)
+    return new_session_token()
 
 
 @dataclass(frozen=True)

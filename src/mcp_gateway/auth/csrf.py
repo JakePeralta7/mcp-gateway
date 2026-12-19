@@ -9,6 +9,10 @@ cookie value, so a token cannot be transplanted across sessions and any
 tampering (including extending the expiry) breaks the MAC. Validation is
 constant-time and expiry-aware.
 
+The token codec, session binding and cookie attribute dictionaries come from
+the shared ``quoin-auth`` package (EAB-1); this module keeps only the
+gateway's policy around them (key, cookie names/flags, TTL, response glue).
+
 Deviations from the Dispatch template, and why:
 
 - *Persistent shared secret instead of a per-process one.* Dispatch runs
@@ -40,20 +44,16 @@ key configured, validation fails closed and minting raises.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import secrets
 import time
-from typing import Any
+from typing import Any, cast
 
 from fastapi import Request, Response
+from quoin_auth import CsrfCodec, cookie_args, session_binding
 
 from mcp_gateway.config import settings
 
 CSRF_COOKIE = "mcp_csrf"
 CSRF_HEADER = "X-CSRF-Token"
-_TOKEN_VERSION = "gateway-csrf-v1"
-_MAX_TOKEN_LEN = 256
 
 
 def csrf_max_age_seconds() -> int:
@@ -61,31 +61,10 @@ def csrf_max_age_seconds() -> int:
     return settings.session_ttl_hours * 3600
 
 
-def _signing_key() -> bytes | None:
+def _codec() -> CsrfCodec | None:
+    """The codec for the current persistent key, or None when unconfigured."""
     raw = settings.csrf_secret
-    return raw.encode("utf-8") if raw else None
-
-
-def _constant_time_equals(left: str | None, right: str | None) -> bool:
-    """Constant-time text equality that never raises on non-ASCII input."""
-    if left is None or right is None:
-        return False
-    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
-
-
-def session_binding(raw_session_token: str | None) -> str:
-    if not raw_session_token:
-        return "anonymous"
-    digest = hashlib.sha256(raw_session_token.encode("utf-8")).hexdigest()
-    return f"session:{digest}"
-
-
-def _expected_mac(key: bytes, binding: str, nonce: str, expiry: int) -> str:
-    return hmac.new(
-        key,
-        f"{_TOKEN_VERSION}|{binding}|{nonce}|{expiry}".encode("ascii"),
-        hashlib.sha256,
-    ).hexdigest()
+    return CsrfCodec(raw.encode("utf-8")) if raw else None
 
 
 def mint_csrf_token(
@@ -95,15 +74,17 @@ def mint_csrf_token(
     now: int | None = None,
 ) -> str:
     """Mint a token for *binding*; raises when no signing key is configured."""
-    key = _signing_key()
-    if key is None:
+    codec = _codec()
+    if codec is None:
         raise RuntimeError("csrf_secret is not configured; cannot mint CSRF tokens")
     issued_at = int(time.time()) if now is None else now
     ttl = csrf_max_age_seconds() if max_age_seconds is None else max_age_seconds
-    expiry = issued_at + ttl
-    nonce = secrets.token_urlsafe(16)
-    mac = _expected_mac(key, binding, nonce, expiry)
-    return f"{nonce}.{expiry}.{mac}"
+    if ttl <= 0:
+        # CsrfCodec rejects non-positive lifetimes. Mint one second earlier
+        # instead so the embedded expiry is still issued_at + ttl and callers
+        # asking for an already-expired token keep that behaviour.
+        return codec.mint(binding, ttl_seconds=1, now=issued_at + ttl - 1)
+    return codec.mint(binding, ttl_seconds=ttl, now=issued_at)
 
 
 def mint_for_session(raw_session_token: str) -> str:
@@ -113,34 +94,22 @@ def mint_for_session(raw_session_token: str) -> str:
 
 def validate_csrf_token(binding: str, token: str | None, *, now: int | None = None) -> bool:
     """Constant-time check of shape, expiry, and HMAC for *binding*."""
-    key = _signing_key()
-    if key is None or not token or len(token) > _MAX_TOKEN_LEN or not token.isascii():
+    codec = _codec()
+    if codec is None:
         return False
-    parts = token.split(".")
-    if len(parts) != 3:
-        return False
-    nonce, raw_expiry, mac = parts
-    if not nonce or not mac:
-        return False
-    try:
-        expiry = int(raw_expiry)
-    except ValueError:
-        return False
-    current = int(time.time()) if now is None else now
-    if expiry < current:
-        return False
-    return _constant_time_equals(mac, _expected_mac(key, binding, nonce, expiry))
+    return codec.validate(binding, token, now=now)
 
 
 def csrf_valid_values(
     *, session_token: str | None, csrf_cookie: str | None, csrf_header: str | None
 ) -> bool:
     """Double-submit check over raw values (middleware and tests)."""
-    if not csrf_cookie or not csrf_header:
+    codec = _codec()
+    if codec is None:
         return False
-    if not _constant_time_equals(csrf_cookie, csrf_header):
-        return False
-    return validate_csrf_token(session_binding(session_token), csrf_cookie)
+    return codec.valid_values(
+        session_token=session_token, csrf_cookie=csrf_cookie, csrf_header=csrf_header
+    )
 
 
 def csrf_valid(request: Request) -> bool:
@@ -154,13 +123,16 @@ def csrf_valid(request: Request) -> bool:
 
 def _cookie_args(*, max_age: int, httponly: bool) -> dict[str, Any]:
     """One attribute set for the session/CSRF cookie pair (HttpOnly differs)."""
-    return {
-        "path": "/",
-        "max_age": max_age,
-        "httponly": httponly,
-        "secure": settings.session_cookie_secure_effective,
-        "samesite": "strict",
-    }
+    return cast(
+        dict[str, Any],
+        cookie_args(
+            max_age=max_age,
+            httponly=httponly,
+            secure=settings.session_cookie_secure_effective,
+            samesite="strict",
+            path="/",
+        ),
+    )
 
 
 def set_csrf_cookie(response: Response, raw_session_token: str) -> None:
@@ -219,7 +191,7 @@ def fresh_set_cookie_header(raw_session_token: str) -> str | None:
     Used by the pure-ASGI middleware, which cannot call ``set_cookie`` on a
     downstream response directly.
     """
-    if _signing_key() is None:
+    if _codec() is None:
         return None
     probe = Response()
     set_csrf_cookie(probe, raw_session_token)

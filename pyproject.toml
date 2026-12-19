@@ -31,6 +31,11 @@ dependencies = [
     "websockets>=17.4,<18",
     "pyyaml>=6.0.4,<7",
     "authlib>=1.9.10,<2",
+    # Exact pin, deliberately not a range: quoin-auth is the shared
+    # auth-primitives package adopted under EAB-1, and only the reviewed
+    # release may enter the lock. tests/static/test_quoin_auth_adoption.py
+    # ratchets the pin and the migrated call sites.
+    "quoin-auth==0.1.0",
     "joserfc>=1.8.0,<2",
     "clickhouse-connect>=1.13.0,<2",
     "aiohttp>=3.14.5,<4",
