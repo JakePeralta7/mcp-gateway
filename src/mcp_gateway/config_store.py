@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway import secrets as secret_crypto
 from mcp_gateway.config import settings, validate_config_snapshot
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, ConfigSpec
 from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState, Mcp
 from mcp_gateway.db.revisioned import (
@@ -128,6 +129,9 @@ class ConfigStore:
         # its event loop; tests (and asyncio.run preloads) use several loops.
         self._reload_lock = LoopBoundLock()
         self._factory: async_sessionmaker[AsyncSession] | None = None
+        # Published atomically after each applied reload; readers keep the
+        # instance they captured, so a concurrent reload cannot mix revisions.
+        self._published_snapshot = RuntimeSnapshot(revision=0, loaded=False)
 
     # -- process-wide singleton -------------------------------------------
     _instance: ConfigStore | None = None
@@ -219,6 +223,27 @@ class ConfigStore:
         if include_secrets:
             result.update(self._secret_values)
         return result
+
+    def runtime_snapshot(self) -> RuntimeSnapshot:
+        """Return the latest published immutable view.
+
+        This is one atomic attribute read, so it is safe from the threadpool
+        FastAPI uses for sync dependencies while a reload runs in the event
+        loop. Capture it once per request and read every setting from it.
+        """
+        return self._published_snapshot
+
+    def _publish_snapshot(self) -> RuntimeSnapshot:
+        snapshot = RuntimeSnapshot(
+            revision=self._revision,
+            loaded=self._loaded,
+            values=self._values,
+            secrets=self._secret_values,
+            applied_values=self._applied_values,
+            applied_secrets=self._applied_secrets,
+        )
+        self._published_snapshot = snapshot
+        return snapshot
 
     # -- loading -----------------------------------------------------------
     async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
@@ -357,6 +382,9 @@ class ConfigStore:
                 self._applied_secrets[assignment.key] = assignment.applied_value
             else:
                 self._applied_values[assignment.key] = assignment.applied_value
+        # Publish only after the whole plan applied: a failed overlay leaves
+        # the previous snapshot (and revision) visible to readers.
+        self._publish_snapshot()
 
     async def _seed_if_empty(self, factory: async_sessionmaker[AsyncSession]) -> None:
         """Insert any missing registry rows (idempotent across restarts/replicas).
