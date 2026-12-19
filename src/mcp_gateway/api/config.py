@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.api.deps import get_config_store
+from mcp_gateway.api.deps import get_config_store, get_runtime_snapshot
 from mcp_gateway.api.schemas.config import (
     ConfigEntryOut,
     ConfigListOut,
@@ -26,6 +26,7 @@ from mcp_gateway.api.schemas.config import (
 )
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.config_registry import (
     CONFIG_SPECS,
     SECRET_KEYS,
@@ -128,6 +129,7 @@ def _update_out(revision: int, keys: list[str], store: ConfigStore) -> ConfigUpd
 async def list_config(
     db: AsyncSession = Depends(get_session),
     store: ConfigStore = Depends(get_config_store),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> ConfigListOut:
     """List all config keys with current values (secrets masked)."""
     config_rows = {row.key: row for row in (await db.execute(select(AppConfig))).scalars().all()}
@@ -144,15 +146,17 @@ async def list_config(
                     store,
                     spec,
                     config_row,
-                    value=store.get(key) if store.loaded else spec.default,
+                    value=snapshot.get(key, spec.default) if snapshot.loaded else spec.default,
                     effective_value=(
-                        store.get_effective(key, spec.default) if store.loaded else spec.default
+                        snapshot.get_effective(key, spec.default)
+                        if snapshot.loaded
+                        else spec.default
                     ),
                     choices=list(spec.choices) if spec.choices else None,
                 )
             )
     return ConfigListOut(
-        revision=store.revision,
+        revision=snapshot.revision,
         sections=sections(),
         section_labels=section_labels(),
         wizard_groups=wizard_groups(),
@@ -180,6 +184,7 @@ async def update_config(
     body: ConfigUpdateIn,
     request: Request,
     store: ConfigStore = Depends(get_config_store),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> ConfigUpdateOut:
     """Validate and atomically update one or more non-secret config keys."""
     for key in body.changes:
@@ -191,7 +196,7 @@ async def update_config(
                 status_code=400, detail=f"{key} is a secret; use /config/secrets/{key}"
             )
 
-    before = {key: store.get(key) for key in body.changes}
+    before = {key: snapshot.get(key, CONFIG_SPECS[key].default) for key in body.changes}
     try:
         revision = await store.update(
             body.changes,

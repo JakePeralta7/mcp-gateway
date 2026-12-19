@@ -13,15 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.api.deps import get_config_store
+from mcp_gateway.api.deps import get_config_store, get_runtime_snapshot
 from mcp_gateway.api.schemas.setup import CompleteSetupIn, CompleteSetupOut, SetupStatusOut
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
-from mcp_gateway.config_store import (
-    ConfigError,
-    ConfigRevisionConflict,
-    ConfigStore,
-)
+from mcp_gateway.config_reader import RuntimeSnapshot
+from mcp_gateway.config_store import ConfigError, ConfigRevisionConflict, ConfigStore
 from mcp_gateway.db.models import AdminUser
 from mcp_gateway.db.session import get_session
 
@@ -33,12 +30,14 @@ logger = logging.getLogger(__name__)
 @router.get("/status", response_model=SetupStatusOut)
 async def setup_status(
     db: AsyncSession = Depends(get_session),
-    store: ConfigStore = Depends(get_config_store),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> SetupStatusOut:
     count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
     return SetupStatusOut(
         needs_admin=count == 0,
-        setup_completed=bool(store.get("setup_completed", False)) if store.loaded else False,
+        setup_completed=(
+            bool(snapshot.get("setup_completed", False)) if snapshot.loaded else False
+        ),
     )
 
 

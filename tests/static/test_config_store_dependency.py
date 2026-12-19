@@ -33,6 +33,17 @@ STORE_ROUTES = [
 ]
 
 
+def _dependency_names(dependant: Any) -> set[str]:
+    """Every provider reachable from a route, including nested dependencies."""
+    names: set[str] = set()
+    for dependency in dependant.dependencies:
+        call = getattr(dependency, "call", None)
+        if call is not None:
+            names.add(call.__name__)
+        names |= _dependency_names(dependency)
+    return names
+
+
 def _direct_instance_calls(path: Path) -> list[int]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     return [
@@ -58,12 +69,7 @@ def test_every_store_using_route_declares_the_dependency() -> None:
             if route.path != path:
                 continue
             seen.add((router.prefix, path))
-            calls = {
-                dep.call.__name__
-                for dep in route.dependant.dependencies
-                if getattr(dep, "call", None) is not None
-            }
-            assert "get_config_store" in calls, path
+            assert "get_config_store" in _dependency_names(route.dependant), path
     assert len(seen) == len(STORE_ROUTES)
 
 

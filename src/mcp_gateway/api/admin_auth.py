@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.api.deps import get_config_store
+from mcp_gateway.api.deps import get_runtime_snapshot
 from mcp_gateway.api.schemas.auth import (
     AdminUserOut,
     BootstrapIn,
@@ -35,7 +35,7 @@ from mcp_gateway.auth.sessions import (
     revoke_user_session,
 )
 from mcp_gateway.config import settings
-from mcp_gateway.config_store import ConfigStore
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
 from mcp_gateway.proxy.audit import details, record_audit
@@ -51,20 +51,20 @@ logger = logging.getLogger(__name__)
 # can never both create an admin.
 
 
-def _setup_completed(store: ConfigStore) -> bool:
-    return bool(store.get("setup_completed", False)) if store.loaded else False
+def _setup_completed(snapshot: RuntimeSnapshot) -> bool:
+    return bool(snapshot.get("setup_completed", False)) if snapshot.loaded else False
 
 
 @router.get("/admin/bootstrap-status", response_model=BootstrapStatusOut)
 async def bootstrap_status(
     db: AsyncSession = Depends(get_session),
-    store: ConfigStore = Depends(get_config_store),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> BootstrapStatusOut:
     count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
     needs_bootstrap = count == 0
     return BootstrapStatusOut(
         needs_bootstrap=needs_bootstrap,
-        setup_completed=_setup_completed(store),
+        setup_completed=_setup_completed(snapshot),
         token_required=needs_bootstrap,
     )
 
