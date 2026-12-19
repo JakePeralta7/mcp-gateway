@@ -21,7 +21,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from dulwich.client import get_transport_and_path
 from dulwich.config import ConfigDict
@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 HEX_SHA = re.compile(r"^[0-9a-f]{40}$")
 _REF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//")
 _LFS_PREFIX = b"version https://git-lfs"
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MAX_REDIRECTS = 5
 _MODE_TYPE = 0o170000
 _MODE_TREE = 0o040000
 _MODE_SYMLINK = 0o120000
@@ -513,24 +515,48 @@ class _BoundedResponse:
 
 
 class _GuardedPoolManager:
-    """urllib3 pool-manager proxy: host policy on request/redirect + byte cap."""
+    """urllib3 pool-manager proxy: host policy on every hop + byte cap.
+
+    Automatic redirects are disabled; this proxy follows redirects itself so
+    each hop is validated against HTTPS and the host allowlist before any
+    request is made (urllib3 would otherwise follow a redirect internally
+    before dulwich ever sees the final URL). Authentication is only ever sent
+    to an allowlisted host because a cross-host hop is rejected first.
+    """
 
     def __init__(self, manager: Any, guard: FetchGuard) -> None:
         self._manager = manager
         self._guard = guard
 
     def request(self, method: str, url: str, **kwargs: Any) -> _BoundedResponse:
-        self._guard.check_url(url)
-        response = self._manager.request(method, url, **kwargs)
-        final_url = response.geturl() if hasattr(response, "geturl") else None
-        if isinstance(final_url, str) and final_url != url:
-            # urllib3 follows some redirects internally; validate the final
-            # target before dulwich reads a single byte of it.
-            self._guard.check_url(final_url)
-        return _BoundedResponse(response, self._guard)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._manager, name)
+        kwargs["redirect"] = False
+        current = url
+        for _hop in range(_MAX_REDIRECTS + 1):
+            self._guard.check_url(current)
+            response = self._manager.request(method, current, **kwargs)
+            status = int(getattr(response, "status", 200))
+            location = (
+                response.headers.get("Location")
+                if status in _REDIRECT_STATUSES and hasattr(response, "headers")
+                else None
+            )
+            if not location:
+                return _BoundedResponse(response, self._guard)
+            target = urljoin(current, location)
+            self._guard.check_url(target)
+            release = getattr(response, "release_conn", None)
+            if release is not None:
+                release()
+            close = getattr(response, "close", None)
+            if close is not None:
+                close()
+            if status in (301, 302, 303) and method != "GET":
+                method = "GET"
+                kwargs.pop("body", None)
+            elif "body" in kwargs and not isinstance(kwargs["body"], bytes):
+                raise SkillSourceError("fetch_failed", "cannot replay request body across redirect")
+            current = target
+        raise SkillSourceError("fetch_failed", "too many redirects")
 
 
 def _git_config(timeout_seconds: int) -> ConfigDict:
@@ -539,10 +565,14 @@ def _git_config(timeout_seconds: int) -> ConfigDict:
     return config
 
 
-def _install_guard(client: Any, guard: FetchGuard) -> None:
+def _install_guard(client: Any, guard: FetchGuard, *, repo_url: str) -> None:
+    """Attach the guard to a client; HTTP transports without one fail closed."""
     manager = getattr(client, "pool_manager", None)
     if manager is not None:
         client.pool_manager = _GuardedPoolManager(manager, guard)
+        return
+    if urlsplit(repo_url).scheme.lower() in {"http", "https"}:
+        raise SkillSourceError("unsupported", "HTTP transport cannot be guarded")
 
 
 def resolve_remote_ref(
@@ -569,7 +599,7 @@ def resolve_remote_ref(
             username=username,
             password=token,
         )
-        _install_guard(client, guard)
+        _install_guard(client, guard, repo_url=repo_url)
         remote_refs = client.get_refs(path.encode() if isinstance(path, str) else path)
         return _resolve_remote_ref(remote_refs.refs, clean_ref).decode("ascii")
     except SkillSourceError:
@@ -618,7 +648,7 @@ def fetch_snapshot(
                     username=username,
                     password=token,
                 )
-                _install_guard(client, guard)
+                _install_guard(client, guard, repo_url=repo_url)
                 if commit is not None:
                     target = commit.encode("ascii")
                 else:

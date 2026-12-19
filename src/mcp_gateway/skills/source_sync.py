@@ -18,11 +18,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.config import settings
@@ -57,6 +59,47 @@ logger = logging.getLogger(__name__)
 SYSTEM_ACTOR = "skill-source-scheduler"
 SOURCE_LOCK_CLASS = 0x534B4C  # "SKL" (int4)
 MAX_BACKOFF_SECONDS = 6 * 60 * 60
+
+
+def _engine_from_factory(factory: async_sessionmaker[AsyncSession]) -> AsyncEngine:
+    """Return the engine a sessionmaker is bound to (never a pooled session)."""
+    bind = getattr(factory, "kw", {}).get("bind")
+    if bind is None:
+        raise RuntimeError("session factory has no bound engine")
+    return bind
+
+
+@asynccontextmanager
+async def _source_lock(engine: AsyncEngine, source_id: int) -> AsyncIterator[bool]:
+    """Hold one dedicated connection for the whole per-source lock scope.
+
+    Session advisory locks belong to a DBAPI connection, so the unlock must run
+    on the exact connection that acquired it. Holding an ``engine.connect()``
+    context (the db/migrate.py pattern) pins that connection; committing after
+    acquisition ends the transaction without returning it to the pool, so there
+    is no idle-in-transaction window and no leak if the body is cancelled.
+    """
+    async with engine.connect() as connection:
+        acquired = bool(
+            (
+                await connection.execute(
+                    text("SELECT pg_try_advisory_lock(:class::int, :id::int)"),
+                    {"class": SOURCE_LOCK_CLASS, "id": source_id},
+                )
+            ).scalar()
+        )
+        if not acquired:
+            yield False
+            return
+        await connection.commit()  # end the lock txn; the session lock persists
+        try:
+            yield True
+        finally:
+            await connection.execute(
+                text("SELECT pg_advisory_unlock(:class::int, :id::int)"),
+                {"class": SOURCE_LOCK_CLASS, "id": source_id},
+            )
+            await connection.commit()
 
 
 def backoff_seconds(interval: int, failure_count: int) -> int:
@@ -158,24 +201,6 @@ def _snapshot_row(row: SkillSource) -> _SourceSnapshotRow:
         last_good_commit=row.last_good_commit,
         last_status=row.last_status,
         failure_count=row.failure_count,
-    )
-
-
-async def _try_lock(db: AsyncSession, source_id: int) -> bool:
-    return bool(
-        (
-            await db.execute(
-                text("SELECT pg_try_advisory_lock(:class::int, :id::int)"),
-                {"class": SOURCE_LOCK_CLASS, "id": source_id},
-            )
-        ).scalar()
-    )
-
-
-async def _unlock(db: AsyncSession, source_id: int) -> None:
-    await db.execute(
-        text("SELECT pg_advisory_unlock(:class::int, :id::int)"),
-        {"class": SOURCE_LOCK_CLASS, "id": source_id},
     )
 
 
@@ -345,146 +370,138 @@ async def sync_source(
             error=error.message,
         )
 
-    async with factory() as lock_db:
-        if not await _try_lock(lock_db, source_id):
+    async with _source_lock(_engine_from_factory(factory), source_id) as acquired:
+        if not acquired:
             return SyncOutcome(source_id=source_id, status="locked")
-        # Session advisory locks survive COMMIT; end the transaction the lock
-        # SELECT opened so the connection is not idle-in-transaction for the
-        # whole fetch.
-        await lock_db.commit()
         resolved: str | None = None
         try:
-            try:
-                resolved = commit or await asyncio.to_thread(
-                    resolve_remote_ref,
-                    repo_url,
-                    ref,
-                    token=token,
-                    timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
-                    max_bytes=settings.skills_sync_max_repo_bytes,
-                    allowed_hosts=settings.skills_sync_allowed_hosts,
+            resolved = commit or await asyncio.to_thread(
+                resolve_remote_ref,
+                repo_url,
+                ref,
+                token=token,
+                timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
+                max_bytes=settings.skills_sync_max_repo_bytes,
+                allowed_hosts=settings.skills_sync_allowed_hosts,
+            )
+            # Skip when the served snapshot is already this commit
+            # (track or pin mode), or when an identical revision is
+            # already staged awaiting review - review-first must not
+            # append the same revision every interval.
+            if commit is None and (
+                resolved == source.last_good_commit
+                or (resolved == source.last_commit and source.last_status == "staged")
+            ):
+                delay = sync_delay(source.schedule_seconds, jitter_fraction=_jitter())
+                async with factory() as db:
+                    async with db.begin():
+                        fresh = await db.get(SkillSource, source_id)
+                        if fresh is not None:
+                            fresh.next_sync_at = next_sync_at(delay)
+                return SyncOutcome(
+                    source_id=source_id,
+                    status="unchanged",
+                    commit=resolved,
+                    catalog_revision=skill_catalog_store.revision,
                 )
-                # Skip when the served snapshot is already this commit
-                # (track or pin mode), or when an identical revision is
-                # already staged awaiting review - review-first must not
-                # append the same revision every interval.
-                if commit is None and (
-                    resolved == source.last_good_commit
-                    or (resolved == source.last_commit and source.last_status == "staged")
-                ):
-                    delay = sync_delay(source.schedule_seconds, jitter_fraction=_jitter())
-                    async with factory() as db:
-                        async with db.begin():
-                            fresh = await db.get(SkillSource, source_id)
-                            if fresh is not None:
-                                fresh.next_sync_at = next_sync_at(delay)
-                    return SyncOutcome(
-                        source_id=source_id,
-                        status="unchanged",
-                        commit=resolved,
-                        catalog_revision=skill_catalog_store.revision,
-                    )
-                snapshot = await asyncio.to_thread(
-                    fetch_snapshot,
-                    repo_url,
-                    ref,
-                    subdir=subdir,
-                    token=token,
+            snapshot = await asyncio.to_thread(
+                fetch_snapshot,
+                repo_url,
+                ref,
+                subdir=subdir,
+                token=token,
+                workspace_id=source.workspace_id,
+                is_global=source.is_global,
+                limits=_limits(),
+                commit=commit,
+                timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
+                allowed_hosts=settings.skills_sync_allowed_hosts,
+            )
+            incoming = {item.validated.name: item.validated.version for item in snapshot.skills}
+            existing = {
+                entry.name: entry.version
+                for entry in skill_catalog_store.entries()
+                if entry.workspace_id == source.workspace_id or source.is_global
+            }
+            diff = plan_snapshot(existing, incoming)
+            should_apply = source.auto_apply if apply is None else apply
+            catalog_revision: int | None = None
+            if should_apply:
+                result = await skill_catalog_store.apply_source_snapshot(
+                    source_id=source.id,
                     workspace_id=source.workspace_id,
                     is_global=source.is_global,
-                    limits=_limits(),
-                    commit=commit,
-                    timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
-                    allowed_hosts=settings.skills_sync_allowed_hosts,
-                )
-                incoming = {item.validated.name: item.validated.version for item in snapshot.skills}
-                existing = {
-                    entry.name: entry.version
-                    for entry in skill_catalog_store.entries()
-                    if entry.workspace_id == source.workspace_id or source.is_global
-                }
-                diff = plan_snapshot(existing, incoming)
-                should_apply = source.auto_apply if apply is None else apply
-                catalog_revision: int | None = None
-                if should_apply:
-                    result = await skill_catalog_store.apply_source_snapshot(
-                        source_id=source.id,
-                        workspace_id=source.workspace_id,
-                        is_global=source.is_global,
-                        commit=snapshot.commit,
-                        skills=[(item.path, item.validated) for item in snapshot.skills],
-                        actor=actor,
-                        expected_revision=expected_revision,
-                        factory=factory,
-                    )
-                    diff = {key: list(value) for key, value in result.diff.items()}
-                    catalog_revision = result.revision
-                # Two transactions by design: the catalog apply above is the
-                # authoritative atomic write, then status/revision history is
-                # recorded. A crash between them leaves the catalog applied
-                # and the source stale; the next run re-applies idempotently
-                # (same names/versions) and repairs the history.
-                revision_id = await _mark_success(
-                    factory,
-                    source,
-                    snapshot,
-                    applied=should_apply,
-                    diff=diff,
+                    commit=snapshot.commit,
+                    skills=[(item.path, item.validated) for item in snapshot.skills],
                     actor=actor,
+                    expected_revision=expected_revision,
+                    factory=factory,
                 )
-            except SkillCatalogRevisionConflict:
-                raise
-            except SkillCatalogError:
-                # Name collision with a hand-authored or other-source entry:
-                # the snapshot aborted as a whole and the catalog is intact.
-                error = SkillSourceError(
-                    "conflict", "a skill name conflicts with an existing catalog entry"
-                )
-                await _mark_failure(factory, source, error, commit=commit or resolved, actor=actor)
-                return SyncOutcome(
-                    source_id=source_id,
-                    status="failed",
-                    error_category=error.category,
-                    error=error.message,
-                )
-            except SkillSourceError as exc:
-                await _mark_failure(factory, source, exc, commit=commit or resolved, actor=actor)
-                return SyncOutcome(
-                    source_id=source_id,
-                    status="failed",
-                    error_category=exc.category,
-                    error=exc.message,
-                )
-            except Exception:  # noqa: BLE001 - unexpected git/store failure
-                logger.exception("Unexpected skill source sync failure")
-                error = SkillSourceError("fetch_failed", "skill source sync failed")
-                await _mark_failure(factory, source, error, commit=commit, actor=actor)
-                return SyncOutcome(
-                    source_id=source_id,
-                    status="failed",
-                    error_category=error.category,
-                    error=error.message,
-                )
-            await _audit_outcome(
+                diff = {key: list(value) for key, value in result.diff.items()}
+                catalog_revision = result.revision
+            # Two transactions by design: the catalog apply above is the
+            # authoritative atomic write, then status/revision history is
+            # recorded. A crash between them leaves the catalog applied
+            # and the source stale; the next run re-applies idempotently
+            # (same names/versions) and repairs the history.
+            revision_id = await _mark_success(
+                factory,
                 source,
-                "skill_source_synced",
-                commit=snapshot.commit,
+                snapshot,
                 applied=should_apply,
-                added=len(diff["added"]),
-                updated=len(diff["updated"]),
-                removed=len(diff["removed"]),
+                diff=diff,
+                actor=actor,
             )
+        except SkillCatalogRevisionConflict:
+            raise
+        except SkillCatalogError:
+            # Name collision with a hand-authored or other-source entry:
+            # the snapshot aborted as a whole and the catalog is intact.
+            error = SkillSourceError(
+                "conflict", "a skill name conflicts with an existing catalog entry"
+            )
+            await _mark_failure(factory, source, error, commit=commit or resolved, actor=actor)
             return SyncOutcome(
                 source_id=source_id,
-                status="applied" if should_apply else "staged",
-                commit=snapshot.commit,
-                revision_id=revision_id,
-                catalog_revision=catalog_revision,
-                diff=diff,
+                status="failed",
+                error_category=error.category,
+                error=error.message,
             )
-        finally:
-            await _unlock(lock_db, source_id)
-            await lock_db.commit()
+        except SkillSourceError as exc:
+            await _mark_failure(factory, source, exc, commit=commit or resolved, actor=actor)
+            return SyncOutcome(
+                source_id=source_id,
+                status="failed",
+                error_category=exc.category,
+                error=exc.message,
+            )
+        except Exception:  # noqa: BLE001 - unexpected git/store failure
+            logger.exception("Unexpected skill source sync failure")
+            error = SkillSourceError("fetch_failed", "skill source sync failed")
+            await _mark_failure(factory, source, error, commit=commit, actor=actor)
+            return SyncOutcome(
+                source_id=source_id,
+                status="failed",
+                error_category=error.category,
+                error=error.message,
+            )
+        await _audit_outcome(
+            source,
+            "skill_source_synced",
+            commit=snapshot.commit,
+            applied=should_apply,
+            added=len(diff["added"]),
+            updated=len(diff["updated"]),
+            removed=len(diff["removed"]),
+        )
+        return SyncOutcome(
+            source_id=source_id,
+            status="applied" if should_apply else "staged",
+            commit=snapshot.commit,
+            revision_id=revision_id,
+            catalog_revision=catalog_revision,
+            diff=diff,
+        )
 
 
 async def apply_revision(

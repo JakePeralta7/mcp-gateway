@@ -381,50 +381,92 @@ def test_fetch_guard_bounds_bytes_hosts_and_deadline():
     assert config.get((b"http",), b"timeout") == b"123"
 
 
-def test_guarded_pool_manager_aborts_oversize_and_cross_host_redirect():
-    from mcp_gateway.skills.git_source import FetchGuard, _GuardedPoolManager
+def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
+    from mcp_gateway.skills.git_source import (
+        FetchGuard,
+        _GuardedPoolManager,
+        _install_guard,
+    )
 
     class _Response:
-        def __init__(self, chunks, final_url):
+        def __init__(self, chunks=(), *, status=200, headers=None):
             self._chunks = list(chunks)
-            self._final_url = final_url
+            self.status = status
+            self.headers = headers or {}
+            self.released = False
+            self.closed = False
 
         def read(self, amt=None):
             return self._chunks.pop(0) if self._chunks else b""
 
-        def geturl(self):
-            return self._final_url
+        def release_conn(self):
+            self.released = True
+
+        def close(self):
+            self.closed = True
 
     class _Manager:
-        def __init__(self, response):
-            self.response = response
+        def __init__(self, responses):
+            self.responses = list(responses)
             self.requested = []
+            self.kwargs = []
 
         def request(self, method, url, **kwargs):
             self.requested.append(url)
-            return self.response
+            self.kwargs.append(kwargs)
+            return self.responses.pop(0)
 
     guard = FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",))
-    manager = _Manager(_Response([b"abc", b"def"], "https://github.com/o/r"))
-    bounded = _GuardedPoolManager(manager, guard)
+    bounded = _GuardedPoolManager(_Manager([_Response([b"abc", b"def"])]), guard)
     response = bounded.request("GET", "https://github.com/o/r")
     assert response.read() == b"abc"
     with pytest.raises(SkillSourceError, match="maximum size"):
         response.read()
 
-    redirecting = _GuardedPoolManager(
-        _Manager(_Response([], "https://evil.example/steal")),
-        FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",)),
+    # An allowed same-host redirect is followed explicitly, one hop at a time.
+    redirect_manager = _Manager(
+        [
+            _Response(status=302, headers={"Location": "https://github.com/moved"}),
+            _Response([b"ok"]),
+        ]
     )
-    with pytest.raises(SkillSourceError, match="not allowed"):
-        redirecting.request("GET", "https://github.com/o/r")
+    followed = _GuardedPoolManager(
+        redirect_manager,
+        FetchGuard(max_bytes=50, timeout_seconds=60, allowed_hosts=("github.com",)),
+    )
+    assert followed.request("GET", "https://github.com/o/r").read() == b"ok"
+    assert redirect_manager.requested == [
+        "https://github.com/o/r",
+        "https://github.com/moved",
+    ]
+    # Automatic redirect following is disabled on every hop.
+    assert all(call.get("redirect") is False for call in redirect_manager.kwargs)
+
+    # Cross-host and downgrade redirects are rejected before the next request.
+    for location in ("https://evil.example/steal", "http://github.com/downgrade"):
+        blocked_manager = _Manager([_Response(status=302, headers={"Location": location})])
+        blocked = _GuardedPoolManager(
+            blocked_manager,
+            FetchGuard(max_bytes=50, timeout_seconds=60, allowed_hosts=("github.com",)),
+        )
+        with pytest.raises(SkillSourceError, match="not allowed"):
+            blocked.request("GET", "https://github.com/o/r")
+        assert blocked_manager.requested == ["https://github.com/o/r"]
 
     blocked = _GuardedPoolManager(
-        _Manager(_Response([], "https://github.com/o/r")),
+        _Manager([_Response()]),
         FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",)),
     )
     with pytest.raises(SkillSourceError, match="not allowed"):
         blocked.request("GET", "https://evil.example/o/r")
+
+    # A client without a pool manager is only acceptable for local transports.
+    class _Client:
+        pass
+
+    with pytest.raises(SkillSourceError, match="cannot be guarded"):
+        _install_guard(_Client(), guard, repo_url="https://github.com/o/r")
+    _install_guard(_Client(), guard, repo_url="C:/tmp/repo")
 
 
 def test_pin_mode_requires_a_commit_sha():
@@ -434,3 +476,67 @@ def test_pin_mode_requires_a_commit_sha():
     validate_source_mode("main", "track")
     with pytest.raises(ValueError, match="40-character"):
         validate_source_mode("main", "pin")
+
+
+async def test_source_lock_pins_one_connection_and_releases():
+    """The advisory lock and its unlock must run on the same connection."""
+    from mcp_gateway.skills.source_sync import _source_lock
+
+    class _Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar(self):
+            return self.value
+
+    class _Conn:
+        def __init__(self, acquired=True):
+            self.calls = []
+            self.acquired = acquired
+
+        async def execute(self, statement, params=None):
+            sql = str(statement)
+            if "try_advisory_lock" in sql:
+                self.calls.append("lock")
+            elif "advisory_unlock" in sql:
+                self.calls.append("unlock")
+            else:
+                self.calls.append(sql)
+            return _Result(self.acquired)
+
+        async def commit(self):
+            self.calls.append("commit")
+
+    class _Ctx:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def __aenter__(self):
+            return self.conn
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Engine:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def connect(self):
+            return _Ctx(self.conn)
+
+    conn = _Conn()
+    async with _source_lock(_Engine(conn), 9) as acquired:
+        assert acquired
+    # Same connection object for acquire, unlock and both commits.
+    assert conn.calls == ["lock", "commit", "unlock", "commit"]
+
+    failing = _Conn()
+    with pytest.raises(RuntimeError):
+        async with _source_lock(_Engine(failing), 9):
+            raise RuntimeError("boom")
+    assert failing.calls == ["lock", "commit", "unlock", "commit"]
+
+    busy = _Conn(acquired=False)
+    async with _source_lock(_Engine(busy), 9) as acquired:
+        assert acquired is False
+    assert busy.calls == ["lock"]
