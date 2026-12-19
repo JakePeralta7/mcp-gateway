@@ -132,6 +132,11 @@ def _frontmatter(manifest: str) -> dict[str, object]:
     return frontmatter
 
 
+def frontmatter(manifest: str) -> dict[str, object]:
+    """Public wrapper over frontmatter parsing for source discovery."""
+    return _frontmatter(manifest)
+
+
 def validate_and_build(payload: object) -> ValidatedSkill:
     """Validate API input and compute file digests plus the catalog version."""
     if not isinstance(payload, dict):

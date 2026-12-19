@@ -202,6 +202,26 @@ DATASETS: dict[str, EventSpec] = {
     "skill_catalog_file_served": EventSpec(
         "skill_catalog_activity", "operations", "serve_file", "skill_catalog"
     ),
+    # Git-backed skill sources
+    "skill_source_created": EventSpec(
+        "skill_source_change", "configuration", "create", "skill_source"
+    ),
+    "skill_source_updated": EventSpec(
+        "skill_source_change", "configuration", "update", "skill_source"
+    ),
+    "skill_source_deleted": EventSpec(
+        "skill_source_change", "configuration", "delete", "skill_source"
+    ),
+    "skill_source_credential_rotated": EventSpec(
+        "skill_source_change", "configuration", "rotate_credential", "skill_source"
+    ),
+    "skill_source_rolled_back": EventSpec(
+        "skill_source_change", "configuration", "rollback", "skill_source"
+    ),
+    "skill_source_synced": EventSpec("skill_source_activity", "operations", "sync", "skill_source"),
+    "skill_source_sync_failed": EventSpec(
+        "skill_source_activity", "operations", "sync_failed", "skill_source"
+    ),
 }
 
 # Operations whose display text cannot be derived from object_type + action
@@ -299,6 +319,27 @@ _SUMMARY_OVERRIDES: dict[str, SummarySpec] = {
     "skill_catalog_file_served": SummarySpec(
         kind="skill_file", subject="skill catalog", name_keys=("name", "skill_name")
     ),
+    "skill_source_created": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_updated": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_deleted": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_credential_rotated": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_rolled_back": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_synced": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
+    "skill_source_sync_failed": SummarySpec(
+        kind="generic", subject="skill source", name_keys=("source_label", "object_name")
+    ),
 }
 
 DATASETS = {
@@ -324,6 +365,7 @@ _SUBJECT_LABELS = {
     "mcp": "MCP",
     "tool": "tool",
     "skill_catalog": "skill catalog",
+    "skill_source": "skill source",
     "catalog_entry": "catalog entry",
     "trusted_ca": "trusted CA",
     "setting": "setting",
@@ -703,6 +745,14 @@ def _object_identity(
         return (
             str(catalog_id) if catalog_id is not None else None,
             str(name) if name else None,
+        )
+
+    if spec.object_type == "skill_source":
+        source_id = det.get("skill_source_id")
+        label = det.get("source_label")
+        return (
+            str(source_id) if source_id is not None else None,
+            str(label) if label else None,
         )
 
     if spec.object_type == "mcp":

@@ -415,6 +415,66 @@
       "tag": "admin-skills"
     },
     {
+      "id": "list_skill_sources_api_admin_skills_sources_get",
+      "method": "GET",
+      "path": "/api/admin/skills/sources",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "create_skill_source_api_admin_skills_sources_post",
+      "method": "POST",
+      "path": "/api/admin/skills/sources",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "get_skill_source_api_admin_skills_sources__source_id__get",
+      "method": "GET",
+      "path": "/api/admin/skills/sources/{source_id}",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "update_skill_source_api_admin_skills_sources__source_id__put",
+      "method": "PUT",
+      "path": "/api/admin/skills/sources/{source_id}",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "delete_skill_source_api_admin_skills_sources__source_id__delete",
+      "method": "DELETE",
+      "path": "/api/admin/skills/sources/{source_id}",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "list_skill_source_revisions_api_admin_skills_sources__source_id__revisions_get",
+      "method": "GET",
+      "path": "/api/admin/skills/sources/{source_id}/revisions",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "apply_skill_source_revision_api_admin_skills_sources__source_id__revisions__revision_id__apply_post",
+      "method": "POST",
+      "path": "/api/admin/skills/sources/{source_id}/revisions/{revision_id}/apply",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "rollback_skill_source_api_admin_skills_sources__source_id__rollback_post",
+      "method": "POST",
+      "path": "/api/admin/skills/sources/{source_id}/rollback",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "rotate_skill_source_credential_api_admin_skills_sources__source_id__rotate_credential_post",
+      "method": "POST",
+      "path": "/api/admin/skills/sources/{source_id}/rotate-credential",
+      "tag": "admin-skill-sources"
+    },
+    {
+      "id": "sync_skill_source_api_admin_skills_sources__source_id__sync_post",
+      "method": "POST",
+      "path": "/api/admin/skills/sources/{source_id}/sync",
+      "tag": "admin-skill-sources"
+    },
+    {
       "id": "get_skill_catalog_api_admin_skills__entry_id__get",
       "method": "GET",
       "path": "/api/admin/skills/{entry_id}",
