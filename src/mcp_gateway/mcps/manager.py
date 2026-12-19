@@ -15,7 +15,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import random
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -64,7 +63,7 @@ from mcp_gateway.mcps.filtering import (
     filter_namespaceable_templates,
     filter_prompts,
 )
-from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name, mcp_slug
+from mcp_gateway.mcps.handle import McpHandle, McpStatus, container_name, data_volume_name, mcp_slug
 from mcp_gateway.mcps.primitives import PrimitivesCapture, capture_primitives
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
@@ -394,7 +393,7 @@ class McpManager:
                     # the volume, possibly from a non-owning replica while this
                     # container was still running. Stop the container and drop
                     # the volume here too so it cannot be orphaned.
-                    await self._disconnect(handle, status="stopped", drop_volume=True)
+                    await self._disconnect(handle, status=McpStatus.STOPPED, drop_volume=True)
                     self._handles.pop(mid, None)
                     continue
                 if mid not in owned:
@@ -402,12 +401,12 @@ class McpManager:
                     continue
                 if not mcp.enabled:
                     # Disabling is reversible. Stop the runtime, keep the data.
-                    await self._disconnect(handle, status="stopped")
+                    await self._disconnect(handle, status=McpStatus.STOPPED)
                     self._handles.pop(mid, None)
                     continue
                 desired_key = self._desired_key(mcp)
                 if handle.desired_key != desired_key:
-                    await self._disconnect(handle, status="failed")
+                    await self._disconnect(handle, status=McpStatus.FAILED)
                     # Adopt the new desired state and retry promptly instead
                     # of parking a config-changed handle in "failed" with no
                     # reconnect deadline.
@@ -561,7 +560,7 @@ class McpManager:
         async with self._lock:
             for mid, handle in list(self._handles.items()):
                 if mid in owned:
-                    await self._disconnect(handle, status="stopped")
+                    await self._disconnect(handle, status=McpStatus.STOPPED)
 
         if factory is not None:
             try:
@@ -576,13 +575,13 @@ class McpManager:
         if handle._task and not handle._task.done():
             return
         handle._stop = asyncio.Event()
-        handle.status = "connecting"
+        handle.mark_connecting()
         handle.error = None
         handle.reconnect_at = None
         handle._task = asyncio.create_task(self._run(handle))
 
     async def _disconnect(
-        self, handle: McpHandle, status: str = "stopped", drop_volume: bool = False
+        self, handle: McpHandle, status: McpStatus = McpStatus.STOPPED, drop_volume: bool = False
     ) -> None:
         handle._stop.set()
         if handle._task:
@@ -593,8 +592,7 @@ class McpManager:
                 pass
             handle._task = None
 
-        handle.session = None
-        handle.status = status
+        handle.transition(status)
         if handle.container_name:
             try:
                 await self.runtime.remove(handle.container_name)
@@ -611,7 +609,7 @@ class McpManager:
 
     async def disconnect(self, handle: McpHandle) -> None:
         async with self._lock:
-            await self._disconnect(handle, status="stopped")
+            await self._disconnect(handle, status=McpStatus.STOPPED)
 
     async def reconnect(self, mcp: Mcp) -> McpHandle:
         """Force a reconnect of an MCP regardless of its current status.
@@ -628,7 +626,7 @@ class McpManager:
         async with self._lock:
             previous = self._handles.get(mcp.id)
             if previous is not None:
-                await self._disconnect(previous, status="stopped")
+                await self._disconnect(previous, status=McpStatus.STOPPED)
             ws_slug, slug, cname, volume = self._names(mcp)
             handle = McpHandle(
                 mcp=mcp,
@@ -667,7 +665,7 @@ class McpManager:
         async with self._lock:
             handle = self._handles.pop(mcp.id, None)
             if handle is not None:
-                await self._disconnect(handle, status="stopped")
+                await self._disconnect(handle, status=McpStatus.STOPPED)
                 # Prefer the name captured at launch: a rename keeps the old
                 # volume mounted, so the derived name may no longer match.
                 volume_name = handle.volume_name or self._names(mcp)[3]
@@ -1039,7 +1037,7 @@ class McpManager:
                 )
                 self._finalize_connected_primitives(handle, result.primitives)
 
-                handle.status = "connected"
+                handle.mark_connected(result.session)
                 handle.phase = "connected"
                 handle.error = None
                 set_mcp_status(handle.ws_slug, handle.slug, 1)
@@ -1111,10 +1109,9 @@ class McpManager:
             # the inner wait-finally stop. The desired-subscription set
             # survives for the reconnect restore.
             await self._subscriptions.stop_and_join_listen(handle)
-            handle.session = None
             if handle.status not in ("failed", "stopped"):
                 if handle._stop.is_set():
-                    handle.status = "stopped"
+                    handle.mark_stopped()
                 else:
                     # Unexpected exit: not a deliberate disconnect (nothing set
                     # _stop), so treat it as a failure, schedule a backoff
@@ -1128,7 +1125,7 @@ class McpManager:
                         executable=cfg.image_ref() if cfg is not None else None,
                         container=({"image": cfg.image_ref()} if cfg is not None else None),
                     )
-                    self._mark_failed(handle, diagnostic)
+                    handle.record_failure(diagnostic)
                     await self._record_event(
                         mcp_id=handle.mcp.id,
                         operation="connect",
@@ -1360,20 +1357,6 @@ class McpManager:
             except Exception:  # noqa: BLE001  connection lost
                 return
 
-    def _mark_failed(self, handle: McpHandle, diagnostic: McpDiagnostic) -> None:
-        """Apply the failure-state mutations shared by every failed attempt."""
-        handle.status = "failed"
-        handle.phase = diagnostic.phase
-        handle.error = diagnostic.message
-        handle.diagnostic_code = diagnostic.code
-        handle.diagnostic_message = diagnostic.message
-        handle.finished_at = time.time()
-        handle.attempts += 1
-        # Capped exponential backoff with jitter; the old fixed 5s delay
-        # hammered a persistently broken MCP every tick.
-        delay = min(60.0, 5.0 * (2 ** min(handle.attempts - 1, 5)))
-        handle.reconnect_at = time.time() + delay + random.uniform(0, 1)
-
     async def _fail_attempt(
         self,
         handle: McpHandle,
@@ -1381,7 +1364,7 @@ class McpManager:
         operation: str,
         started_at: float | None,
     ) -> None:
-        self._mark_failed(handle, diagnostic)
+        handle.record_failure(diagnostic)
         set_mcp_status(handle.ws_slug, handle.slug, -1)
         record_mcp_connection_event(handle.ws_slug, handle.slug, operation, "error")
         await self._record_event(

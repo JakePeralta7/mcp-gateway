@@ -9,15 +9,20 @@ volume names used to run each MCP's container and to tear it down.
 from __future__ import annotations
 
 import asyncio
+import random
 import re
+import time
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp import ClientSession
 from mcp.types import Prompt, Resource, ResourceTemplate, ServerCapabilities, Tool
 
 from mcp_gateway.db.models import Mcp
+
+if TYPE_CHECKING:
+    from mcp_gateway.mcps.diagnostics import McpDiagnostic
 
 _CONTAINER_PREFIX = "mcp-gw-"
 
@@ -139,9 +144,9 @@ class McpHandle:
         """Move to ``state`` while keeping "session only while connected" true.
 
         ``CONNECTED`` requires a live session (the argument or the current
-        one); every other state clears it. Diagnostic fields (``error``,
-        ``diagnostic_code``, ``phase``, backoff) stay with the caller until
-        ``McpManager`` migrates onto this API (follow-up).
+        one); every other state clears it. This is a pure status/session
+        transition: diagnostic fields and backoff bookkeeping live in
+        :meth:`record_failure`.
         """
         if state is McpStatus.CONNECTED:
             live_session = session if session is not None else self.session
@@ -163,3 +168,27 @@ class McpHandle:
 
     def mark_stopped(self) -> None:
         self.transition(McpStatus.STOPPED)
+
+    def record_failure(
+        self,
+        diagnostic: McpDiagnostic,
+        *,
+        now: float | None = None,
+        jitter: float | None = None,
+    ) -> None:
+        """Mark failed and apply the shared diagnostic/backoff bookkeeping.
+
+        ``now``/``jitter`` are injectable so the capped exponential backoff is
+        testable without clock or randomness patching; production callers omit
+        them.
+        """
+        timestamp = time.time() if now is None else now
+        self.phase = diagnostic.phase
+        self.error = diagnostic.message
+        self.diagnostic_code = diagnostic.code
+        self.diagnostic_message = diagnostic.message
+        self.finished_at = timestamp
+        self.attempts += 1
+        delay = min(60.0, 5.0 * (2 ** min(self.attempts - 1, 5)))
+        self.reconnect_at = timestamp + delay + (random.uniform(0, 1) if jitter is None else jitter)
+        self.mark_failed()

@@ -402,9 +402,9 @@ def test_failed_reconnects_use_capped_exponential_backoff() -> None:
 
     # Delay doubles from a 5s base (plus up to 1s of jitter); windows are
     # widened so a slow/loaded CI runner cannot flake the upper bound.
-    manager._mark_failed(handle, diagnostic)
+    handle.record_failure(diagnostic)
     first = handle.reconnect_at - time.time()
-    manager._mark_failed(handle, diagnostic)
+    handle.record_failure(diagnostic)
     second = handle.reconnect_at - time.time()
 
     assert handle.attempts == 2
@@ -413,7 +413,7 @@ def test_failed_reconnects_use_capped_exponential_backoff() -> None:
 
     # The delay is capped at 60s (plus jitter) no matter how many attempts.
     handle.attempts = 10
-    manager._mark_failed(handle, diagnostic)
+    handle.record_failure(diagnostic)
     capped = handle.reconnect_at - time.time()
     assert 60 <= capped <= 62
 
