@@ -26,6 +26,23 @@ MIGRATED = [
     SRC / "proxy" / "gatekeeper.py",
 ]
 
+#: Auth/security request modules migrated off the process ``settings``
+#: singleton (OBS-01/EAB-43 auth slice). They take an explicit
+#: ``AuthRuntime``/value parameter instead; importing or reading the
+#: singleton here is a regression, not a budget.
+NO_SETTINGS_AUTH_SECURITY = [
+    "auth/csrf.py",
+    "auth/dependencies.py",
+    "auth/keys.py",
+    "auth/oidc_auth.py",
+    "auth/sessions.py",
+    "middleware/csrf.py",
+    "security/approval_tokens.py",
+    "security/client_ip.py",
+    "security/tls.py",
+    "security/transport_security.py",
+]
+
 #: Every remaining direct ``ConfigStore.instance()`` call site, by module,
 #: with the reason it is justified. Request paths take an injected
 #: ``ConfigReader``/``RuntimeSnapshot`` instead; new entries here need a
@@ -110,6 +127,50 @@ def _direct_instance_calls(path: Path) -> list[int]:
 def test_api_modules_do_not_reach_the_config_singleton_directly() -> None:
     offenders = {path.name: _direct_instance_calls(path) for path in MIGRATED}
     assert offenders == {path.name: [] for path in MIGRATED}
+
+
+def _settings_singleton_sites(path: Path) -> tuple[list[int], list[int]]:
+    """(import lines, attribute-read lines) of the process settings singleton."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imports: list[int] = []
+    reads: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "mcp_gateway.config":
+            if any(alias.name == "settings" for alias in node.names):
+                imports.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            if any(alias.name == "mcp_gateway.config.settings" for alias in node.names):
+                imports.append(node.lineno)
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "settings"
+        ):
+            reads.append(node.lineno)
+    return imports, reads
+
+
+def test_auth_security_modules_do_not_reach_the_config_singleton_directly() -> None:
+    """The same modules never resolve ``ConfigStore.instance()`` themselves."""
+    offenders = {
+        module: _direct_instance_calls(SRC / module) for module in NO_SETTINGS_AUTH_SECURITY
+    }
+    assert offenders == {module: [] for module in NO_SETTINGS_AUTH_SECURITY}
+
+
+def test_auth_security_modules_do_not_read_the_process_settings_singleton() -> None:
+    """The migrated auth/security modules have a zero settings budget.
+
+    They consume an explicitly injected ``AuthRuntime`` (request snapshot or
+    middleware constructor argument); a new import or read re-introduces the
+    global-state coupling this slice removed.
+    """
+    offenders = {
+        module: _settings_singleton_sites(SRC / module)
+        for module in NO_SETTINGS_AUTH_SECURITY
+        if any(_settings_singleton_sites(SRC / module))
+    }
+    assert offenders == {}
 
 
 def test_every_store_using_route_declares_the_dependency() -> None:

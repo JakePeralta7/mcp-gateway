@@ -20,10 +20,10 @@ from mcp_gateway.auth.sessions import (
     _USER_SPEC,
     purge_expired_sessions,
 )
-from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminUser, User
 
 _NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+_TTL_HOURS = 12
 
 
 class _Result:
@@ -119,7 +119,7 @@ async def test_create_hashes_the_token_and_commits_once(kind: _Kind, fixed_now: 
     db = _FakeSession()
     owner = SimpleNamespace(id=7)
 
-    raw = await kind.create(db, owner, "203.0.113.9", "unit-agent")
+    raw = await kind.create(db, owner, "203.0.113.9", "unit-agent", ttl_hours=_TTL_HOURS)
 
     assert raw
     assert db.commits == 1
@@ -130,18 +130,18 @@ async def test_create_hashes_the_token_and_commits_once(kind: _Kind, fixed_now: 
     assert stored.token_hash != raw
     assert getattr(stored, kind.owner_attr) == 7
     assert stored.ip == "203.0.113.9"
-    assert stored.expires_at == fixed_now + timedelta(hours=settings.session_ttl_hours)
+    assert stored.expires_at == fixed_now + timedelta(hours=_TTL_HOURS)
 
 
 async def test_create_truncates_user_agent(kind: _Kind) -> None:
     owner = SimpleNamespace(id=1)
 
     truncated = _FakeSession()
-    await kind.create(truncated, owner, None, "a" * 300)
+    await kind.create(truncated, owner, None, "a" * 300, ttl_hours=_TTL_HOURS)
     assert truncated.added[0].user_agent == "a" * 255
 
     empty = _FakeSession()
-    await kind.create(empty, owner, None, "")
+    await kind.create(empty, owner, None, "", ttl_hours=_TTL_HOURS)
     assert empty.added[0].user_agent is None
 
 
@@ -228,7 +228,7 @@ def test_no_duplicated_session_bodies() -> None:
     source = inspect.getsource(sessions)
     for marker in (
         "token_hash=hash_token(",
-        "expires_at=_utcnow() + timedelta(hours=settings.session_ttl_hours)",
+        "expires_at=_utcnow() + timedelta(hours=ttl_hours)",
         "session.revoked_at = _utcnow()",
         "if session.expires_at < _utcnow():",
     ):

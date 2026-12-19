@@ -31,9 +31,9 @@ from mcp_gateway.security.tls import oidc_ssl_verify
 logger = logging.getLogger(__name__)
 
 
-def _verify(ssl_verify: bool | str | None) -> bool | str:
-    """Resolve deferred TLS verification (None -> trusted-CA bundle/settings)."""
-    return oidc_ssl_verify() if ssl_verify is None else ssl_verify
+def _verify(ssl_verify: bool | str | None, configured: bool) -> bool | str:
+    """Resolve deferred TLS verification (None -> trusted-CA bundle/configured)."""
+    return oidc_ssl_verify(configured) if ssl_verify is None else ssl_verify
 
 
 # ---------------------------------------------------------------------------
@@ -144,10 +144,13 @@ def as_metadata_endpoint(
     *,
     client_id: str = "",
     ssl_verify: bool | str | None = None,
+    ssl_verify_default: bool = True,
     discovery: OidcDiscovery | None = None,
 ):
     """Return a Starlette route handler for ``/.well-known/oauth-authorization-server``."""
-    loader = discovery or OidcDiscovery(issuer_url, ssl_verify=ssl_verify)
+    loader = discovery or OidcDiscovery(
+        issuer_url, ssl_verify=ssl_verify, ssl_verify_default=ssl_verify_default
+    )
 
     async def handler(request: Request) -> Response:
         try:
@@ -227,6 +230,8 @@ def authorize_endpoint(
     redirect_uri: str,
     *,
     upstream_redirect_uri: str | None = None,
+    ssl_verify: bool | str | None = None,
+    ssl_verify_default: bool = True,
     discovery: OidcDiscovery | None = None,
 ):
     """Return a Starlette route handler for ``GET /oauth/authorize``.
@@ -237,7 +242,9 @@ def authorize_endpoint(
     provider's response lands at the gateway callback, which can rewrite the
     RFC 9207 ``iss`` parameter to the facade issuer.
     """
-    loader = discovery or OidcDiscovery(issuer_url)
+    loader = discovery or OidcDiscovery(
+        issuer_url, ssl_verify=ssl_verify, ssl_verify_default=ssl_verify_default
+    )
 
     async def handler(request: Request) -> Response:
         params = dict(request.query_params)
@@ -366,6 +373,7 @@ def token_endpoint(
     client_secret: str,
     redirect_uri: str,
     ssl_verify: bool | str | None = None,
+    ssl_verify_default: bool = True,
     discovery: OidcDiscovery | None = None,
     upstream_redirect_uri: str | None = None,
 ):
@@ -378,7 +386,9 @@ def token_endpoint(
     the configured client callback; the provider sees ``upstream_redirect_uri``
     so it matches the authorize request that reached the gateway callback.
     """
-    loader = discovery or OidcDiscovery(issuer_url, ssl_verify=ssl_verify)
+    loader = discovery or OidcDiscovery(
+        issuer_url, ssl_verify=ssl_verify, ssl_verify_default=ssl_verify_default
+    )
 
     async def handler(request: Request) -> Response:
         raw_body = await request.body()
@@ -439,7 +449,9 @@ def token_endpoint(
 
         logger.debug("Token proxy → %s (client_id=%s)", token_url, client_id)
 
-        async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
+        async with httpx.AsyncClient(
+            timeout=10.0, verify=_verify(ssl_verify, ssl_verify_default)
+        ) as client:
             resp = await client.post(
                 token_url,
                 content=body,

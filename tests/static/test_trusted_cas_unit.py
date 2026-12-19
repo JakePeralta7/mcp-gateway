@@ -208,8 +208,8 @@ def test_oidc_ssl_verify_uses_gateway_ca_bundle(monkeypatch: pytest.MonkeyPatch)
     assert ca_bundle.set_gateway_ca_bundle is set_gateway_ca_bundle
     # Restore the module global after the test so it cannot leak into others.
     monkeypatch.setattr(tls, "_gateway_ca_bundle", None)
-    monkeypatch.setattr(settings, "oidc_ssl_verify", True)
     set_gateway_ca_bundle("/tmp/gateway-ca.pem")
-    assert oidc_ssl_verify() == "/tmp/gateway-ca.pem"
+    assert oidc_ssl_verify(True) == "/tmp/gateway-ca.pem"
     set_gateway_ca_bundle(None)
-    assert oidc_ssl_verify() is True
+    assert oidc_ssl_verify(True) is True
+    assert oidc_ssl_verify(False) is False

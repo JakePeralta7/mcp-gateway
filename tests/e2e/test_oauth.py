@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from fastapi.testclient import TestClient
 
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
@@ -80,33 +79,21 @@ class TestOIDCCallbackState:
         assert resp.status_code == 400
         assert resp.json()["detail"] == "Missing authorization code"
 
-    def test_missing_state_cookie_is_rejected(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from mcp_gateway.config import settings
-
-        monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
+    def test_missing_state_cookie_is_rejected(self, client: TestClient, runtime_config) -> None:
+        runtime_config(oidc_issuer_url="http://127.0.0.1:9")
         resp = client.get("/api/auth/oidc/callback", params={"code": "abc", "state": "x"})
         assert resp.status_code == 400
         assert resp.json()["detail"] == "Missing OIDC state cookie"
 
-    def test_garbage_state_cookie_is_rejected(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from mcp_gateway.config import settings
-
-        monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
+    def test_garbage_state_cookie_is_rejected(self, client: TestClient, runtime_config) -> None:
+        runtime_config(oidc_issuer_url="http://127.0.0.1:9")
         client.cookies.set("oidc_state", "not-json")
         resp = client.get("/api/auth/oidc/callback", params={"code": "abc", "state": "x"})
         assert resp.status_code == 400
         assert resp.json()["detail"] == "Invalid OIDC state cookie"
 
-    def test_state_mismatch_is_rejected(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from mcp_gateway.config import settings
-
-        monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
+    def test_state_mismatch_is_rejected(self, client: TestClient, runtime_config) -> None:
+        runtime_config(oidc_issuer_url="http://127.0.0.1:9")
         client.cookies.set("oidc_state", self._cookie())
         resp = client.get(
             "/api/auth/oidc/callback",
@@ -116,13 +103,11 @@ class TestOIDCCallbackState:
         assert resp.json()["detail"] == "Invalid OIDC state parameter"
 
     def test_matching_state_proceeds_to_token_exchange(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+        self, client: TestClient, runtime_config
     ) -> None:
         """Positive control: a matching state passes the CSRF check and the
         flow continues into validated discovery (unreachable) -> 502."""
-        from mcp_gateway.config import settings
-
-        monkeypatch.setattr(settings, "oidc_issuer_url", "http://127.0.0.1:9")
+        runtime_config(oidc_issuer_url="http://127.0.0.1:9")
         client.cookies.set("oidc_state", self._cookie())
         resp = client.get(
             "/api/auth/oidc/callback",

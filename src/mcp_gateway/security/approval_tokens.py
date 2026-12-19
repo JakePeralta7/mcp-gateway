@@ -30,8 +30,6 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.config import settings
-
 _MAX_TOKEN_LEN = 256
 
 
@@ -56,21 +54,22 @@ def _sign(key: str, payload: str) -> str:
     return _b64url(mac.digest())
 
 
-async def _signing_key(db: AsyncSession) -> str:
-    """Return the configured secret from the DB-backed config snapshot.
+def _signing_key(secret: str) -> str:
+    """Return the explicitly injected approval signing key.
 
-    ``db`` is kept for call-site compatibility; the key itself is loaded at app
-    start (and on rotation) by ``ConfigStore`` into ``settings``. Never log it.
+    Callers resolve it from their runtime config (request snapshot or
+    composition-injected provider); this module never reads a global. Never
+    log the value.
     """
-    key = settings.approval_secret
-    if not key:
+    if not secret:
         raise ApprovalTokenError("server", "approval signing key unavailable")
-    return key
+    return secret
 
 
 async def sign_approval_token(
     db: AsyncSession,
     *,
+    secret: str,
     approval_id: int,
     action: str,
     expires_at: datetime,
@@ -78,9 +77,10 @@ async def sign_approval_token(
     """Sign a decision token for one approval link.
 
     ``expires_at`` should be the approval's own expiry, so the link never
-    outlives the pending approval.
+    outlives the pending approval. ``db`` stays for call-site compatibility;
+    ``secret`` is the injected signing key.
     """
-    key = await _signing_key(db)
+    key = _signing_key(secret)
     expiry = int(expires_at.timestamp())
     nonce = _b64url(secrets.token_bytes(16))
     payload = f"{approval_id}.{action}.{expiry}.{nonce}"
@@ -90,6 +90,7 @@ async def sign_approval_token(
 async def verify_approval_token(
     db: AsyncSession,
     *,
+    secret: str,
     approval_id: int,
     action: str,
     token: str,
@@ -118,7 +119,7 @@ async def verify_approval_token(
         raise ApprovalTokenError("expired", "approval token expired")
 
     payload = f"{token_id}.{raw_action}.{expiry}.{nonce}"
-    expected = _sign(await _signing_key(db), payload).encode("ascii")
+    expected = _sign(_signing_key(secret), payload).encode("ascii")
     supplied = sig.encode("ascii")
 
     if not hmac.compare_digest(expected, supplied):

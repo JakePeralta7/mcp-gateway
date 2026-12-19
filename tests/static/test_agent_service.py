@@ -246,7 +246,7 @@ def test_agent_out_with_subject_includes_oidc_subject() -> None:
 def test_issue_agent_key_sets_hash_prefix_and_issued_at() -> None:
     agent = _agent()
     before = datetime.now(UTC)
-    raw = issue_agent_key(agent)
+    raw = issue_agent_key(agent, "mcpk_")
     assert agent.api_key_hash == hash_token(raw)
     assert agent.key_prefix == key_prefix(raw)
     assert agent.key_issued_at is not None

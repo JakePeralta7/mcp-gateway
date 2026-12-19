@@ -68,6 +68,7 @@ class JWTValidator:
         audience: str,
         jwks_cache_ttl: int = 3600,
         ssl_verify: bool | str | None = True,
+        ssl_verify_default: bool = True,
         jwks_uri: str | None = None,
         discovery: OidcDiscovery | None = None,
     ) -> None:
@@ -75,11 +76,15 @@ class JWTValidator:
         self.audience = audience
         self.jwks_cache_ttl = jwks_cache_ttl
         self.ssl_verify = ssl_verify
+        # Configured fallback injected by the composition root for the
+        # deferred (None) TLS-resolution path; never a global lookup.
+        self.ssl_verify_default = ssl_verify_default
         self._jwks_uri = jwks_uri
         self._discovery = discovery or OidcDiscovery(
             issuer_url,
             cache_ttl=jwks_cache_ttl,
             ssl_verify=ssl_verify,
+            ssl_verify_default=ssl_verify_default,
         )
         self._owns_discovery = discovery is None
 
@@ -97,7 +102,11 @@ class JWTValidator:
 
     async def _get_http(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
-            verify = oidc_ssl_verify() if self.ssl_verify is None else self.ssl_verify
+            verify = (
+                oidc_ssl_verify(self.ssl_verify_default)
+                if self.ssl_verify is None
+                else self.ssl_verify
+            )
             self._http = httpx.AsyncClient(timeout=10.0, verify=verify)
         return self._http
 

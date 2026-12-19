@@ -66,8 +66,13 @@ class AuditContext:
         actor_type: str = "system",
         actor_id: str | None = None,
         actor_name: str | None = None,
+        trusted_proxies: str = "",
     ) -> AuditContext:
-        """Build the transport half of the context from an ASGI HTTP scope."""
+        """Build the transport half of the context from an ASGI HTTP scope.
+
+        ``trusted_proxies`` is injected by the audit-context middleware from
+        the composition root; empty trusts no proxy header (the safe default).
+        """
         headers = {
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in scope.get("headers") or []
@@ -84,7 +89,7 @@ class AuditContext:
             actor_type=actor_type,
             actor_id=actor_id,
             actor_name=actor_name,
-            ip=client_ip_from_scope(scope),
+            ip=client_ip_from_scope(scope, trusted_proxies),
             user_agent=headers.get("user-agent"),
             trace_id=trace_id,
             mcp_session_id=mcp_session_id,
@@ -92,9 +97,11 @@ class AuditContext:
 
 
 @contextmanager
-def audit_request_context(scope: Scope) -> Iterator[None]:
+def audit_request_context(scope: Scope, *, trusted_proxies: str = "") -> Iterator[None]:
     """Install a fresh transport context for one HTTP request."""
-    token = _current_audit_context.set(AuditContext.from_scope(scope))
+    token = _current_audit_context.set(
+        AuditContext.from_scope(scope, trusted_proxies=trusted_proxies)
+    )
     try:
         yield
     finally:

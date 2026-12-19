@@ -179,9 +179,23 @@ def agent_out_with_subject(agent: Agent, *, reader: ConfigReader | None = None) 
     return agent_out(agent, reader=reader).model_copy(update={"oidc_subject": agent.oidc_subject})
 
 
-def issue_agent_key(agent: Agent) -> str:
+def _agent_key_prefix(reader: ConfigReader | None) -> str:
+    """Configured agent key prefix from the injected reader.
+
+    Falls back to the registry default only when no reader was supplied (unit
+    tests and non-request callers); request paths always pass their snapshot.
+    """
+    from mcp_gateway.config_registry import CONFIG_SPECS
+
+    spec = CONFIG_SPECS["agent_key_prefix"]
+    if reader is None:
+        return str(spec.default)
+    return str(spec.validate(reader.get("agent_key_prefix", spec.default)))
+
+
+def issue_agent_key(agent: Agent, prefix: str) -> str:
     """The one key-issuance block, shared by create and rotate."""
-    raw_key = generate_agent_api_key()
+    raw_key = generate_agent_api_key(prefix)
     agent.api_key_hash = hash_token(raw_key)
     agent.key_prefix = key_prefix(raw_key)
     agent.key_issued_at = datetime.now(UTC)
@@ -292,7 +306,7 @@ async def create_agent(
         oidc_subject=write.oidc_subject if scope.set_oidc_subject else None,
         tool_exposure_mode=write.tool_exposure_mode,
     )
-    raw_key = issue_agent_key(agent)
+    raw_key = issue_agent_key(agent, _agent_key_prefix(reader))
     agent.policies = await load_policies(db, write.policy_ids or [], write.workspace_id)
     db.add(agent)
     await db.commit()
@@ -348,7 +362,7 @@ async def rotate_agent_key(
 ) -> AgentCreateOut:
     await _ensure_scope_admin(db, agent.workspace_id, scope, auth)
     old_key_prefix = agent.key_prefix
-    raw_key = issue_agent_key(agent)
+    raw_key = issue_agent_key(agent, _agent_key_prefix(reader))
     await db.commit()
 
     loaded = await _reload_agent(db, agent, scope)

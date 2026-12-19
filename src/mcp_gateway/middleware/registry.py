@@ -6,9 +6,12 @@ their middleware modules; the app factory only applies this registry.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
+
+from mcp_gateway.auth.runtime import AuthRuntime
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -131,18 +134,38 @@ def apply_middlewares(
     app: FastAPI,
     *,
     max_request_size_bytes: int,
+    auth_runtime: AuthRuntime,
+    auth_runtime_provider: Callable[[], AuthRuntime],
     db_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> None:
-    """Add every registered middleware in Starlette's reversed wrap order."""
+    """Add every registered middleware in Starlette's reversed wrap order.
+
+    ``auth_runtime`` is the composition root's explicit auth/security policy
+    snapshot for construction-bound middleware; ``auth_runtime_provider``
+    resolves it per request for the CSRF middleware (the app lifespan may load
+    the DB config after construction). Middlewares receive values as
+    constructor arguments instead of reading the process settings singleton.
+    """
     validate_rate_limit_policy()
     kwargs_by_name: dict[str, dict[str, Any]] = {
         "request_size": {"max_size_bytes": max_request_size_bytes},
+        "csrf": {"runtime_provider": auth_runtime_provider},
+        "transport_security": {
+            "allowed_origins": list(auth_runtime.allowed_origins),
+            "allowed_hosts": list(auth_runtime.allowed_hosts),
+        },
+        "audit_context": {"trusted_proxies": auth_runtime.trusted_proxies},
     }
     for spec in middleware_specs():
         middleware_class = resolve_middleware_class(spec.class_path)
         if spec.name == "rate_limit":
             for config in rate_limit_configs():
-                app.add_middleware(cast(Any, middleware_class), db_factory=db_factory, **config)
+                app.add_middleware(
+                    cast(Any, middleware_class),
+                    db_factory=db_factory,
+                    trusted_proxies=auth_runtime.trusted_proxies,
+                    **config,
+                )
             continue
         app.add_middleware(cast(Any, middleware_class), **kwargs_by_name.get(spec.name, {}))
 

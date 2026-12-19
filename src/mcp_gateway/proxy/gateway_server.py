@@ -207,6 +207,7 @@ class GatewayServer:
         self._tools_list_page_size = tools_list_page_size
         self._resources_list_page_size = resources_list_page_size
         self._prompts_list_page_size = prompts_list_page_size
+
         # Cursor signing key, resolved lazily at encode/decode time (the
         # security/approval_tokens.py pattern: read the secret at call
         # time, never snapshot it at construction): derived from the
@@ -214,8 +215,11 @@ class GatewayServer:
         # across replicas, survives restarts, rotation fails closed),
         # else the process-wide random fallback from proxy/tools_list.
         # An explicit cursor_key (tests) pins one fixed key instead.
+        def approval_secret_provider() -> str:
+            return app_settings.approval_secret or ""
+
         _secret_provider = (
-            None if cursor_key is not None else lambda: app_settings.approval_secret or None
+            None if cursor_key is not None else lambda: approval_secret_provider() or None
         )
         self._cursor_codec = CursorCodec(cursor_key, secret_provider=_secret_provider)
         # Resources/templates lists paginate under their own signing domain
@@ -235,6 +239,9 @@ class GatewayServer:
             settings=resolve_proxy_settings(settings, **legacy),
             config_reader_provider=config_reader_provider,
         )
+        # HITL decision tokens sign with the persisted approval secret,
+        # resolved lazily so startup order or rotation never snapshots it.
+        self.gatekeeper.hitl_approvals.approval_secret_provider = approval_secret_provider
         # Per-session tools/list_changed emission (T27b). The notifier
         # diffs each registered session's RBAC-filtered visible set
         # (recomputed through the gatekeeper) against the set it last

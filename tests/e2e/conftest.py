@@ -219,19 +219,57 @@ def client(app):
         import httpx
 
         from mcp_gateway.auth.csrf import mint_for_session
-        from mcp_gateway.config import settings as gw_settings
+        from mcp_gateway.auth.runtime import AuthRuntime
+        from mcp_gateway.config_store import ConfigStore
         from tests.e2e.csrf_hook import attach_csrf_header
+
+        runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
 
         def _attach_csrf(request: httpx.Request) -> None:
             attach_csrf_header(
                 request,
                 c.cookies,
-                session_cookie_name=gw_settings.session_cookie_name,
-                mint=mint_for_session,
+                session_cookie_name=runtime.session_cookie_name,
+                mint=lambda raw: mint_for_session(raw, runtime),
             )
 
         c.event_hooks = {"request": [_attach_csrf]}
         yield c
+
+
+@pytest.fixture
+def runtime_config(client: TestClient):
+    """Override the request ``RuntimeSnapshot`` for the rest of the test.
+
+    Auth/OIDC tests used to monkeypatch the process settings singleton. Request
+    paths now read one injected snapshot, so the supported test seam is a
+    FastAPI dependency override that merges explicit values over the store's
+    loaded revision (secrets stay available for CSRF/session helpers). The app
+    is function-scoped, so the override cannot leak into another test.
+    """
+    from mcp_gateway.api.deps import get_runtime_snapshot
+    from mcp_gateway.config_reader import RuntimeSnapshot
+    from mcp_gateway.config_registry import SECRET_KEYS
+    from mcp_gateway.config_store import ConfigStore
+
+    def _override(*, secrets: dict[str, str] | None = None, **values: Any) -> None:
+        base = ConfigStore.instance().runtime_snapshot()
+        # A secret key passed positionally still lands in the secret channel:
+        # RuntimeSnapshot reads it through get_effective_secret.
+        inline_secrets = {key: value for key, value in values.items() if key in SECRET_KEYS}
+        plain_values = {key: value for key, value in values.items() if key not in SECRET_KEYS}
+        extra_secrets = {**inline_secrets, **dict(secrets or {})}
+        snapshot = RuntimeSnapshot(
+            revision=base.revision,
+            loaded=True,
+            values={**base.values, **plain_values},
+            secrets={**base.secrets, **extra_secrets},
+            applied_values={**base.applied_values, **plain_values},
+            applied_secrets={**base.applied_secrets, **extra_secrets},
+        )
+        client.app.dependency_overrides[get_runtime_snapshot] = lambda: snapshot
+
+    return _override
 
 
 def audit_rows_from_clickhouse() -> list[tuple[str, str, str | None]]:
@@ -449,24 +487,33 @@ def login_oidc_user(client: TestClient, user_id: int) -> None:
     """Set a valid user session cookie on the TestClient for ``user_id``."""
     import asyncio
 
+    from mcp_gateway.auth.runtime import AuthRuntime
     from mcp_gateway.auth.sessions import create_user_session
-    from mcp_gateway.config import settings
+    from mcp_gateway.config_store import ConfigStore
     from mcp_gateway.db.models import User
     from mcp_gateway.db.session import session_factory
+
+    runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
 
     async def _login() -> str:
         assert session_factory is not None
         async with session_factory() as db:
             user = await db.get(User, user_id)
             assert user is not None
-            return await create_user_session(db, user, ip="127.0.0.1", user_agent="test")
+            return await create_user_session(
+                db,
+                user,
+                ip="127.0.0.1",
+                user_agent="test",
+                ttl_hours=runtime.session_ttl_hours,
+            )
 
     raw = asyncio.run(_login())
     # Replace any admin/previous-user session; httpx keeps cookies with the
     # same name but different domain/path attributes, which would otherwise let
     # the stale admin session win in current_user_or_admin().
     client.cookies.clear()
-    client.cookies.set(settings.session_cookie_name, raw)
+    client.cookies.set(runtime.session_cookie_name, raw)
 
 
 def add_workspace_member(
