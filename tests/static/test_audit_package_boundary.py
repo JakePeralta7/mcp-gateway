@@ -24,17 +24,6 @@ PUBLIC_KERNEL = (
     "record_audit",
 )
 
-# Modules owned by unmerged task branches. Shrink when those branches land.
-DEFERRED_IMPORTERS = {
-    "mcp_gateway.api.admin_auth",
-    "mcp_gateway.api.agents",
-    "mcp_gateway.api.mcps",
-    "mcp_gateway.api.services",
-    "mcp_gateway.api.user_agents",
-    "mcp_gateway.auth.oidc_auth",
-    "mcp_gateway.cli",
-}
-
 SHIM = "mcp_gateway.proxy.audit"
 
 
@@ -132,7 +121,7 @@ def test_non_proxy_modules_import_audit_record_not_the_shim() -> None:
         for path in SOURCE_ROOT.rglob("*.py")
         if not path.is_relative_to(SOURCE_ROOT / "proxy") and _imports_shim(path)
     }
-    assert violators <= DEFERRED_IMPORTERS, (
+    assert not violators, (
         "import the audit kernel from mcp_gateway.audit.record instead of "
-        f"{SHIM}: {sorted(violators - DEFERRED_IMPORTERS)}"
+        f"{SHIM}: {sorted(violators)}"
     )

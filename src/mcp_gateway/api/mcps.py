@@ -25,6 +25,7 @@ from mcp_gateway.api.services import (
     mcp_cfg,
     mcp_to_out,
 )
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
@@ -34,7 +35,6 @@ from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import mcp_slug
-from mcp_gateway.proxy.audit import details, record_audit
 
 router = APIRouter(
     prefix="/api/admin/mcps", tags=["admin-mcps"], dependencies=[Depends(require_admin)]

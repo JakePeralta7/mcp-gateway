@@ -14,9 +14,6 @@ from mcp_gateway.security.tls import oidc_ssl_verify, set_gateway_ca_bundle
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
 
-# Modules owned by unmerged task branches. Shrink when those branches land.
-DEFERRED_IMPORTERS = {"mcp_gateway.auth.oidc_auth"}
-
 
 def _module_name(path: Path) -> str:
     relative = path.resolve().relative_to(SOURCE_ROOT.resolve()).with_suffix("")
@@ -96,5 +93,4 @@ def test_auth_modules_import_security_tls_not_mcps_ca_bundle() -> None:
         for path in (SOURCE_ROOT / "auth").rglob("*.py")
         if _imports(_resolved_imports(path), "mcp_gateway.mcps.ca_bundle")
     }
-    extra = sorted(violators - DEFERRED_IMPORTERS)
-    assert violators <= DEFERRED_IMPORTERS, f"unexpected mcps.ca_bundle importers: {extra}"
+    assert not violators, f"unexpected mcps.ca_bundle importers: {sorted(violators)}"

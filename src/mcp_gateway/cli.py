@@ -25,12 +25,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from mcp_gateway.audit.clickhouse import get_writer, set_writer
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.bootstrap import AlreadyBootstrappedError, create_first_admin
 from mcp_gateway.config import bootstrap
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db import session as db_session
 from mcp_gateway.logging_config import configure_logging
-from mcp_gateway.proxy.audit import details, record_audit
 
 logger = logging.getLogger(__name__)
 

@@ -22,15 +22,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.csrf import set_session_cookie
 from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
 from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import User
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
+from mcp_gateway.security.tls import oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 
