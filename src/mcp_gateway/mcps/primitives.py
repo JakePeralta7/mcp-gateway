@@ -243,6 +243,45 @@ def strip_prompt_namespace(namespaced_name: str) -> str:
     return parsed.original_name
 
 
+# -- Tool namespacing ---------------------------------------------------------
+
+# Gateway-visible tool names are `{ws}__{mcp}__{tool}`; the advertised name
+# must stay within the MCP wire limit.
+MAX_NAMESPACED_TOOL_NAME_LEN = 128
+
+
+@dataclass(frozen=True)
+class ParsedToolName:
+    """Structural parse of a gateway-namespaced tool name."""
+
+    ws_slug: str
+    mcp_slug: str
+    original_name: str
+
+
+def namespace_tool_name(ws_slug: str, mcp_slug: str, tool_name: str) -> str:
+    """Advertise a tool as `{ws}__{mcp}__{tool}`."""
+    return f"{ws_slug}__{mcp_slug}__{tool_name}"
+
+
+def parse_namespaced_tool_name(name: str) -> ParsedToolName | None:
+    """Parse a namespaced tool name by its first two `__` separators.
+
+    Slugs never contain `__`, so the first-two split is unambiguous and the
+    downstream tool name may itself contain `__`. Returns None when the
+    structure or either slug is invalid, or the original name is empty.
+    """
+    parts = name.split("__", 2)
+    if len(parts) != 3:
+        return None
+    ws_slug, mcp_slug, original_name = parts
+    if _SLUG_RE.fullmatch(ws_slug) is None or _SLUG_RE.fullmatch(mcp_slug) is None:
+        return None
+    if not original_name:
+        return None
+    return ParsedToolName(ws_slug=ws_slug, mcp_slug=mcp_slug, original_name=original_name)
+
+
 # -- Template matching ----------------------------------------------------------
 
 

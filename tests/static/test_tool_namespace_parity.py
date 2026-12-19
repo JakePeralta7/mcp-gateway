@@ -1,18 +1,24 @@
 """Parity ratchets for the two tool/prompt namespace codecs.
 
-Every assertion here characterizes mcp-gateway `main` @ 6de5d13. The cases
-marked **KNOWN GAP** deliberately pin today's divergence between the tool
-codec in `proxy/gatekeeper.py` and the prompt codec in `mcps/primitives.py`;
-when the tool namespace codec moves into `mcps/primitives.py` those cases
-must flip to agreement (that rewrite is the ratchet working, not a failure).
+The canonical tool codec now lives in `mcps/primitives.py`; the gatekeeper
+copy is the legacy pin until OOP-15's claimed surface migrates it. The cases
+marked **KNOWN GAP** deliberately pin the remaining divergence between that
+legacy copy and the prompt codec, and must flip to agreement when the
+gatekeeper migrates.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.mcps.filtering import _MAX_NAMESPACED_TOOL_NAME_LEN, _invalid_tool_name_reason
-from mcp_gateway.mcps.primitives import namespace_prompt_name, parse_namespaced_prompt_name
+from mcp_gateway.mcps.filtering import _invalid_tool_name_reason
+from mcp_gateway.mcps.primitives import (
+    MAX_NAMESPACED_TOOL_NAME_LEN,
+    namespace_prompt_name,
+    namespace_tool_name,
+    parse_namespaced_prompt_name,
+    parse_namespaced_tool_name,
+)
 from mcp_gateway.proxy.gatekeeper import _gateway_tool_name, _parse_tool_name
 
 
@@ -62,14 +68,14 @@ def test_trailing_newline_slug_known_gap() -> None:
 
 
 def test_length_limit_constant_is_128() -> None:
-    assert _MAX_NAMESPACED_TOOL_NAME_LEN == 128
+    assert MAX_NAMESPACED_TOOL_NAME_LEN == 128
 
 
 def test_namespaced_length_limit_is_the_formatter_length() -> None:
     for n in (118, 119, 120):
         name = "a" * n
         accepted = _invalid_tool_name_reason(name, "ws", "mcp") is None
-        within_budget = len(_gateway_tool_name("ws", "mcp", name)) <= _MAX_NAMESPACED_TOOL_NAME_LEN
+        within_budget = len(namespace_tool_name("ws", "mcp", name)) <= MAX_NAMESPACED_TOOL_NAME_LEN
         assert accepted == within_budget, n
     # ws + mcp + two separators is 9 chars: 119 is exactly 128, 120 is 129.
     assert _invalid_tool_name_reason("a" * 119, "ws", "mcp") is None
@@ -77,6 +83,12 @@ def test_namespaced_length_limit_is_the_formatter_length() -> None:
     assert reason is not None
     assert "129 chars" in reason
     assert "128-char limit" in reason
+
+
+@pytest.mark.parametrize("name", ["ws__mcp__", "ws\n__mcp__tool"])
+def test_target_tool_codec_agrees_with_prompt_codec(name: str) -> None:
+    assert parse_namespaced_tool_name(name) is None
+    assert parse_namespaced_prompt_name(name) is None
 
 
 @pytest.mark.parametrize(

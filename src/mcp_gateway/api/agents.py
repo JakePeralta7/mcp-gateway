@@ -33,6 +33,7 @@ from mcp_gateway.api.schemas.agents import (
 from mcp_gateway.api.services import get_manager
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.session import get_session
+from mcp_gateway.mcps.primitives import namespace_tool_name
 from mcp_gateway.mcps.tool_annotations import classify_tool_class
 from mcp_gateway.proxy.rbac import resolve_grant
 
@@ -134,7 +135,7 @@ async def agent_tools_preview(
         if handle.mcp.workspace_id != agent.workspace_id:
             continue
         tools = [
-            f"{handle.ws_slug}__{handle.slug}__{t.name}"
+            namespace_tool_name(handle.ws_slug, handle.slug, t.name)
             for t in handle.tools
             if grant.allows(handle.mcp.id, t.name, classify_tool_class(t))
         ]
