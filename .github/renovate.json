@@ -4,9 +4,57 @@
   "labels": ["dependencies"],
   "packageRules": [
     {
-      "description": "All other Python deps grouped in one PR (specific groups below win over this rule)",
+      "description": "Catch-all first: specific groups below override this groupName",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "Catch-all first: specific image groups below override this groupName",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "groupName": "docker"
+    },
+    {
+      "description": "Python dependencies grouped in one PR (specific groups below win over this rule)",
       "matchManagers": ["pip_requirements", "pip_setup", "pep621", "pipenv", "poetry"],
-      "groupName": "python dependencies"
+      "groupName": "python"
+    },
+    {
+      "description": "Python runtime image joins the Python group",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "groupName": "python"
+    },
+    {
+      "description": "Node/npm dependencies move together",
+      "matchManagers": ["npm"],
+      "groupName": "node"
+    },
+    {
+      "description": "Node runtime image joins the Node group",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["node"],
+      "groupName": "node"
+    },
+    {
+      "description": "pnpm CLI and its GitHub Action",
+      "matchPackageNames": ["pnpm", "pnpm/action-setup"],
+      "groupName": "pnpm"
+    },
+    {
+      "description": "Postgres service images",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "groupName": "postgres"
+    },
+    {
+      "description": "uv setup action and Dockerfile uv image",
+      "matchPackageNames": ["astral-sh/setup-uv", "ghcr.io/astral-sh/uv"],
+      "groupName": "uv"
+    },
+    {
+      "description": "Node setup action",
+      "matchPackageNames": ["actions/setup-node"],
+      "groupName": "setup-node"
     },
     {
       "description": "FastMCP, its slim build and the mcp SDK move together; the gateway relies on FastMCP private APIs guarded by tests/static/test_tool_search.py",

@@ -310,3 +310,24 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   `.env` is git-ignored; `.env.example` holds generic placeholders only. `compose.yaml`
   assembles the DSN from Postgres env vars and fail-fasts on unset `MCP_GATEWAY_MASTER_KEY`;
   otherwise it offers no env-based runtime configuration fallback.
+
+## Toolchain baseline and exceptions
+
+The ecosystem baseline is recorded in the hub's `docs/toolchain-baseline.md`
+(XAPP-09/EAB-8). This repo's pin ledger is `docs/toolchain.md`, enforced by
+`tests/static/test_version_trains.py`; dependency updates use the Renovate
+groups in `.github/renovate.json` (`python`, `node`, `pnpm`, `postgres`,
+`uv`, `setup-node`, `github-actions`, `docker`, plus the repo-specific
+`fastmcp + mcp` and `opentelemetry` groups).
+
+Exceptions from the ecosystem baseline:
+
+- `setup-uv action`: both backend jobs pin
+  `v9.0.0@c771a70e6277c0a99b617c7a806ffedaca235ff9` instead of the canonical
+  `v10.4.2@36300bab3f61b84e19f32b6bd26b7897f3c7e951`; retires when both jobs
+  move (also tracked in `docs/toolchain.md`).
+- `Python floor`: `requires-python = ">=3.14"` while CI and the image run
+  3.15; the floor is a compatibility promise, not the runtime.
+
+The exact Postgres patch tag and digest, Node patch tag and Python patch tag
+are per-app pins inside the baseline majors; `docs/toolchain.md` records them.
