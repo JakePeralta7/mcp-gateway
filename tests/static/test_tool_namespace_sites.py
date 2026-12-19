@@ -1,10 +1,9 @@
 """Ratchet for the ad-hoc `{ws}__{mcp}__{tool}` namespace encoder sites.
 
-`EXPECTED_SITES` is a freeze, not a target: consolidating the codec into
-`mcps/primitives.py` must shrink it, and any addition is a regression. The
-owner-hint KNOWN GAP is closed: `app_factory.py` now parses with the canonical
-validated codec. The gatekeeper copy remains frozen here until its claimed
-OOP-15 surface migrates.
+`EXPECTED_SITES` is a freeze, not a target: any addition is a regression.
+The codec is consolidated in `mcps/primitives.py`: the owner hint and the
+gatekeeper both parse/format through it, so only the canonical module may
+contain the separator literal.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from mcp.types import Tool
 import mcp_gateway.api.agents as agents_module
 from mcp_gateway.api.agents import agent_tools_preview
 from mcp_gateway.app_factory import make_owner_hint
-from mcp_gateway.proxy.gatekeeper import _gateway_tool_name, _parse_tool_name
+from mcp_gateway.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
 SEPARATOR = "__"
@@ -33,7 +32,6 @@ EXPECTED_SITES = {
         "namespace_tool_name",
         "parse_namespaced_tool_name",
     },
-    "proxy/gatekeeper.py": {"_gateway_tool_name", "_parse_tool_name"},
 }
 
 
@@ -101,10 +99,10 @@ def test_namespace_encoding_sites_are_frozen() -> None:
 
 
 @pytest.mark.asyncio
-async def test_owner_hint_rejects_invalid_slugs_like_the_gatekeeper() -> None:
+async def test_owner_hint_rejects_invalid_slugs_like_the_codec() -> None:
     manager = _FakeManager()
     hint = await make_owner_hint(manager, _FakeFactory())(1, "WS__mcp__tool")
-    assert _parse_tool_name("WS__mcp__tool") is None
+    assert parse_namespaced_tool_name("WS__mcp__tool") is None
     assert manager.calls == []
     assert hint is None
 
@@ -113,9 +111,9 @@ async def test_owner_hint_rejects_invalid_slugs_like_the_gatekeeper() -> None:
 async def test_owner_hint_uses_the_first_two_separators() -> None:
     manager = _FakeManager()
     await make_owner_hint(manager, _FakeFactory())(1, "ws__mcp__a__b")
-    parsed = _parse_tool_name("ws__mcp__a__b")
+    parsed = parse_namespaced_tool_name("ws__mcp__a__b")
     assert parsed is not None
-    assert manager.calls == [(parsed[0], parsed[1])]
+    assert manager.calls == [(parsed.ws_slug, parsed.mcp_slug)]
 
 
 @pytest.mark.asyncio
@@ -128,7 +126,7 @@ async def test_owner_hint_ignores_names_without_three_parts(name: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_preview_names_tools_like_the_gatekeeper(
+async def test_agent_preview_names_tools_like_the_codec(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handle = SimpleNamespace(
@@ -155,4 +153,4 @@ async def test_agent_preview_names_tools_like_the_gatekeeper(
     monkeypatch.setattr(agents_module, "get_manager", lambda request: _Manager())
 
     preview = await agent_tools_preview(1, object(), None)
-    assert preview[0].tools == [_gateway_tool_name("ws", "mcp", "do__thing")]
+    assert preview[0].tools == [namespace_tool_name("ws", "mcp", "do__thing")]

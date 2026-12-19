@@ -11,12 +11,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mcp_gateway.auth.sessions import _PURGE_INTERVAL_SECONDS, _maybe_purge_expired
+from mcp_gateway.mcps.primitives import ParsedToolName, parse_namespaced_tool_name
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     DockerContainerRuntime,
     validate_env_vars,
 )
-from mcp_gateway.proxy.gatekeeper import _parse_tool_name
 from mcp_gateway.security.client_ip import resolve_client_ip
 from mcp_gateway.security.ssrf import check_webhook_url, is_reserved_ip
 
@@ -103,7 +103,7 @@ class TestSSRFProtection:
 
 
 class TestToolNameParsing:
-    """M2: _parse_tool_name uses split (left-split) not rsplit."""
+    """M2: the namespace codec splits left, not right."""
 
     @pytest.mark.parametrize(
         "name,expected",
@@ -116,7 +116,8 @@ class TestToolNameParsing:
         ],
     )
     def test_parse_tool_name_table(self, name: str, expected) -> None:
-        assert _parse_tool_name(name) == expected
+        parsed = parse_namespaced_tool_name(name)
+        assert parsed == (ParsedToolName(*expected) if expected else None)
 
 
 class TestEnvFileValidation:
