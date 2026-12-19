@@ -213,22 +213,22 @@ async def test_member_workspace_catalog_strips_literal_header_secret(
     assert "literal-header-secret" not in serialized
 
 
-def test_admin_catalog_serializers_still_return_headers() -> None:
-    """Admin paths unchanged: both admin serializers round-trip header values.
+def test_admin_catalog_serializer_still_returns_headers() -> None:
+    """One catalog serializer: admin modes round-trip header values.
 
     The admin catalog editor (``api/schemas/catalog.py``) keeps its
-    GET→PUT round-trip contract, and the admin mcps catalog view keeps
-    the default (non-stripping) ``api/services.catalog_entry_out``.
+    GET→PUT round-trip contract in metadata mode, and the admin mcps
+    catalog view keeps the default (non-stripping) runtime mode.
     """
-    from mcp_gateway.api.schemas.catalog import catalog_entry_out as admin_editor_out
-    from mcp_gateway.api.services import catalog_entry_out as services_out
+    from mcp_gateway.api.schemas.catalog import catalog_entry_out
 
     entry = _literal_header_entry()
     expected = {"Authorization": "Bearer literal-header-secret"}
-    assert admin_editor_out(entry).headers == expected
-    assert services_out(entry).headers == expected
-    # Opt-in member stripping is the only difference.
-    assert services_out(entry, strip_headers=True).headers == {}
+    assert catalog_entry_out(entry).headers == expected
+    assert catalog_entry_out(entry, with_metadata=True).headers == expected
+    # Opt-in member stripping is the only difference, in both modes.
+    assert catalog_entry_out(entry, strip_headers=True).headers == {}
+    assert catalog_entry_out(entry, strip_headers=True, with_metadata=True).headers == {}
 
 
 # -- catalog --------------------------------------------------------------

@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.schemas.agents import AgentOut
-from mcp_gateway.api.schemas.mcps import EnvVarOut, McpCatalogEntryOut, McpOut
+from mcp_gateway.api.schemas.catalog import catalog_entry_out as catalog_entry_out
+from mcp_gateway.api.schemas.mcps import McpOut
 from mcp_gateway.api.schemas.policies import (
     AllowedIPOut,
     PolicyAgentOut,
@@ -193,45 +194,6 @@ async def load_policies(
 async def load_mcps(db: AsyncSession, workspace_id: int) -> dict[int, str]:
     mcps = (await db.execute(select(Mcp).where(Mcp.workspace_id == workspace_id))).scalars().all()
     return {p.id: p.name for p in mcps}
-
-
-def catalog_entry_out(entry, *, strip_headers: bool = False) -> McpCatalogEntryOut:
-    """Serialize a catalog entry for the MCP catalog views.
-
-    ``strip_headers`` is for member-facing views (the workspace catalog
-    route in ``user_resources.py``): a header value may be a literal
-    credential rather than an ``${ENV}`` template, so members must never
-    be echoed header values — the same strip-all pattern as the member
-    ``redact_all`` view in ``_redact``. The default keeps admin views
-    (and the admin catalog editor, a separate serializer) unchanged.
-    """
-    return McpCatalogEntryOut(
-        key=entry.key,
-        name=entry.name,
-        description=entry.description,
-        image=entry.image,
-        command=list(entry.command),
-        persistent=entry.persistent,
-        data_path=entry.data_path,
-        transport=entry.transport,
-        container_port=entry.container_port,
-        path=entry.path,
-        publish=entry.publish,
-        network=entry.network,
-        disable_network=entry.disable_network,
-        headers={} if strip_headers else dict(entry.headers),
-        tool_annotations=dict(entry.tool_annotations),
-        env=[
-            EnvVarOut(
-                name=v.name,
-                description=v.description,
-                required=v.required,
-                default=v.default,
-                secret=v.secret,
-            )
-            for v in entry.env
-        ],
-    )
 
 
 def mcp_cfg(mcp: Mcp) -> ContainerConfig:

@@ -96,9 +96,8 @@ async def list_catalog_entries(
     entries = []
     for row in sorted(rows, key=lambda r: r.key):
         entry = entry_from_row(row)
-        out = catalog_entry_out(entry)
-        out.drifted = _drifted(entry, shipped)
-        entries.append(out)
+        drifted = _drifted(entry, shipped)
+        entries.append(catalog_entry_out(entry, with_metadata=True, drifted=drifted))
     return CatalogListOut(revision=catalog_store.revision, entries=entries)
 
 
