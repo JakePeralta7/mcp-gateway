@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal, overload
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -125,9 +125,45 @@ class CatalogPromoteOut(BaseModel):
     hitl_recheck_report: dict[str, Any] = Field(default_factory=dict)
 
 
-def catalog_entry_out(entry: McpCatalogEntry, *, drifted: bool = False) -> CatalogEntryOut:
-    """Serialize a runtime catalog entry for the admin API."""
-    return CatalogEntryOut(
+@overload
+def catalog_entry_out(
+    entry: McpCatalogEntry,
+    *,
+    strip_headers: bool = False,
+    with_metadata: Literal[False] = False,
+    drifted: bool = False,
+) -> McpCatalogEntryOut: ...
+@overload
+def catalog_entry_out(
+    entry: McpCatalogEntry,
+    *,
+    strip_headers: bool = False,
+    with_metadata: Literal[True],
+    drifted: bool = False,
+) -> CatalogEntryOut: ...
+def catalog_entry_out(
+    entry: McpCatalogEntry,
+    *,
+    strip_headers: bool = False,
+    with_metadata: bool = False,
+    drifted: bool = False,
+) -> McpCatalogEntryOut:
+    """Serialize a catalog entry for the MCP catalog views.
+
+    One implementation for both surfaces: the default returns the
+    ``McpCatalogEntryOut`` runtime contract (the admin mcps catalog view and
+    the member workspace catalog), while ``with_metadata=True`` returns the
+    DB-backed admin catalog editor's ``CatalogEntryOut`` with its
+    catalog-store metadata.
+
+    ``strip_headers`` is for member-facing views (the workspace catalog
+    route in ``user_resources.py``): a header value may be a literal
+    credential rather than an ``${ENV}`` template, so members must never
+    be echoed header values - the same strip-all pattern as the member
+    ``redact_all`` view in ``_redact``. The default keeps admin views
+    unchanged.
+    """
+    shared: dict[str, Any] = dict(
         key=entry.key,
         name=entry.name,
         description=entry.description,
@@ -152,12 +188,17 @@ def catalog_entry_out(entry: McpCatalogEntry, *, drifted: bool = False) -> Catal
         publish=entry.publish,
         network=entry.network,
         disable_network=entry.disable_network,
-        headers=dict(entry.headers),
-        high_privilege=getattr(entry, "high_privilege", False),
-        source=entry.source,
-        seed_hash=entry.seed_hash,
-        drifted=drifted,
-        revision=entry.revision,
-        updated_at=entry.updated_at,
-        updated_by=entry.updated_by,
+        headers={} if strip_headers else dict(entry.headers),
+        high_privilege=entry.high_privilege,
     )
+    if with_metadata:
+        return CatalogEntryOut(
+            **shared,
+            source=entry.source,
+            seed_hash=entry.seed_hash,
+            drifted=drifted,
+            revision=entry.revision,
+            updated_at=entry.updated_at,
+            updated_by=entry.updated_by,
+        )
+    return McpCatalogEntryOut(**shared)
