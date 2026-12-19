@@ -12,7 +12,11 @@ import re
 
 from mcp.types import Prompt, Resource, ResourceTemplate, Tool, ToolAnnotations
 
-from mcp_gateway.mcps.primitives import is_namespaceable_uri
+from mcp_gateway.mcps.primitives import (
+    MAX_NAMESPACED_TOOL_NAME_LEN,
+    is_namespaceable_uri,
+    namespace_tool_name,
+)
 from mcp_gateway.mcps.tool_annotations import apply_annotations, false_to_true_flips
 
 logger = logging.getLogger(__name__)
@@ -22,7 +26,6 @@ logger = logging.getLogger(__name__)
 # accepts any string, so the gateway must validate itself before a name
 # this untrusted is embedded in the {ws}__{mcp}__{tool} namespace.
 _DOWNSTREAM_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
-_MAX_NAMESPACED_TOOL_NAME_LEN = 128
 
 
 def _invalid_tool_name_reason(tool_name: str, ws_slug: str, slug: str) -> str | None:
@@ -32,11 +35,11 @@ def _invalid_tool_name_reason(tool_name: str, ws_slug: str, slug: str) -> str | 
             f"downstream tool name {tool_name!r} is empty, over 128 chars, or "
             "contains characters outside [A-Za-z0-9._-]"
         )
-    namespaced_len = len(f"{ws_slug}__{slug}__{tool_name}")
-    if namespaced_len > _MAX_NAMESPACED_TOOL_NAME_LEN:
+    namespaced_len = len(namespace_tool_name(ws_slug, slug, tool_name))
+    if namespaced_len > MAX_NAMESPACED_TOOL_NAME_LEN:
         return (
             f"namespaced tool name for {tool_name!r} is {namespaced_len} chars, "
-            f"over the {_MAX_NAMESPACED_TOOL_NAME_LEN}-char limit"
+            f"over the {MAX_NAMESPACED_TOOL_NAME_LEN}-char limit"
         )
     return None
 

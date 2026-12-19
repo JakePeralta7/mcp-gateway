@@ -2,9 +2,9 @@
 
 `EXPECTED_SITES` is a freeze, not a target: consolidating the codec into
 `mcps/primitives.py` must shrink it, and any addition is a regression. The
-behavioral cases characterize `main` @ 6de5d13; the one marked **KNOWN GAP**
-pins the owner-hint copy in `app_factory.py`, which parses without the slug
-validation the gatekeeper applies.
+owner-hint KNOWN GAP is closed: `app_factory.py` now parses with the canonical
+validated codec. The gatekeeper copy remains frozen here until its claimed
+OOP-15 surface migrates.
 """
 
 from __future__ import annotations
@@ -27,10 +27,12 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
 SEPARATOR = "__"
 
 EXPECTED_SITES = {
-    "api/agents.py": {"agent_tools_preview"},
-    "app_factory.py": {"_mcp_id_for_tool"},
-    "mcps/filtering.py": {"_invalid_tool_name_reason"},
-    "mcps/primitives.py": {"namespace_prompt_name", "parse_namespaced_prompt_name"},
+    "mcps/primitives.py": {
+        "namespace_prompt_name",
+        "parse_namespaced_prompt_name",
+        "namespace_tool_name",
+        "parse_namespaced_tool_name",
+    },
     "proxy/gatekeeper.py": {"_gateway_tool_name", "_parse_tool_name"},
 }
 
@@ -99,12 +101,11 @@ def test_namespace_encoding_sites_are_frozen() -> None:
 
 
 @pytest.mark.asyncio
-async def test_owner_hint_accepts_prefix_the_gatekeeper_rejects() -> None:
-    # KNOWN GAP: app_factory splits without the slug validation the gatekeeper applies.
+async def test_owner_hint_rejects_invalid_slugs_like_the_gatekeeper() -> None:
     manager = _FakeManager()
     hint = await make_owner_hint(manager, _FakeFactory())(1, "WS__mcp__tool")
     assert _parse_tool_name("WS__mcp__tool") is None
-    assert manager.calls == [("WS", "mcp")]
+    assert manager.calls == []
     assert hint is None
 
 
