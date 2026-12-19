@@ -17,7 +17,15 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from mcp_gateway.api import admin_auth, config, setup
+from mcp_gateway.api import (
+    admin_auth,
+    agents,
+    config,
+    setup,
+    skills,
+    user_agents,
+    user_resources,
+)
 from mcp_gateway.api import settings as settings_api
 from mcp_gateway.api.deps import get_config_store, get_runtime_snapshot
 from mcp_gateway.config_reader import RuntimeSnapshot
@@ -212,6 +220,10 @@ def _dependency_names(dependant: Any) -> set[str]:
         (settings_api.router, "/api/admin/settings/{key}"),
         (setup.router, "/api/setup/status"),
         (admin_auth.router, "/api/admin/bootstrap-status"),
+        (agents.router, "/api/admin/agents"),
+        (user_agents.router, "/api/user/agents"),
+        (skills.router, "/api/admin/skills"),
+        (user_resources.router, "/api/workspaces/{workspace_id}/agents"),
     ],
 )
 def test_read_routes_resolve_the_request_snapshot(router: Any, path: str) -> None:
@@ -219,6 +231,20 @@ def test_read_routes_resolve_the_request_snapshot(router: Any, path: str) -> Non
     assert routes
     for route in routes:
         assert "get_runtime_snapshot" in _dependency_names(route.dependant), path
+
+
+def test_agent_mcp_url_reads_the_injected_snapshot() -> None:
+    """URL fields resolve from the caller's snapshot, never the store singleton."""
+
+    from mcp_gateway.api.services import _mcp_url
+
+    snapshot = RuntimeSnapshot(
+        revision=2,
+        loaded=True,
+        values={"public_base_url": "https://snap.example/"},
+    )
+
+    assert _mcp_url("agent-guid", snapshot) == "https://snap.example/mcp/agent-guid"
 
 
 def test_settings_object_is_only_mutated_by_the_config_applier() -> None:

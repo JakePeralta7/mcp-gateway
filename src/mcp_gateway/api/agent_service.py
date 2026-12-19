@@ -35,6 +35,7 @@ from mcp_gateway.auth.dependencies import (
     has_role,
 )
 from mcp_gateway.auth.keys import generate_agent_api_key, hash_token, key_prefix
+from mcp_gateway.config_reader import ConfigReader
 from mcp_gateway.db.models import Agent, Policy, Workspace
 from mcp_gateway.proxy.rbac import invalidate_grant_cache, notify_grant_cache_invalidated
 
@@ -168,14 +169,14 @@ async def _ensure_scope_admin(
     await ensure_workspace_admin(db, workspace_id, auth)
 
 
-def agent_out_with_subject(agent: Agent) -> AgentOut:
+def agent_out_with_subject(agent: Agent, *, reader: ConfigReader | None = None) -> AgentOut:
     """The one agent mapper: shared fields plus the OIDC subject.
 
     ``agent_out`` predates ``oidc_subject``; patching it here (rather than in
     each router) makes the admin and user views agree, which is the drift this
-    slice fixes.
+    slice fixes. ``reader`` is the request-scoped config view for URL fields.
     """
-    return agent_out(agent).model_copy(update={"oidc_subject": agent.oidc_subject})
+    return agent_out(agent, reader=reader).model_copy(update={"oidc_subject": agent.oidc_subject})
 
 
 def issue_agent_key(agent: Agent) -> str:
@@ -271,6 +272,8 @@ async def create_agent(
     write: AgentWrite,
     scope: AgentScope,
     auth: AuthenticatedUser | None = None,
+    *,
+    reader: ConfigReader | None = None,
 ) -> AgentCreateOut:
     workspace = await db.get(Workspace, write.workspace_id)
     if workspace is None:
@@ -297,7 +300,7 @@ async def create_agent(
     loaded = await _reload_agent(db, agent, scope)
     await invalidate_agent_grants(db, loaded.id)
     await _audit_agent_created(loaded)
-    out = agent_out_with_subject(loaded)
+    out = agent_out_with_subject(loaded, reader=reader)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
 
@@ -307,6 +310,8 @@ async def update_agent(
     write: AgentWrite,
     scope: AgentScope,
     auth: AuthenticatedUser | None = None,
+    *,
+    reader: ConfigReader | None = None,
 ) -> AgentOut:
     if write.workspace_id != agent.workspace_id:
         raise HTTPException(status_code=400, detail="agent workspace is immutable")
@@ -330,7 +335,7 @@ async def update_agent(
     loaded = await _reload_agent(db, agent, scope)
     await invalidate_agent_grants(db, loaded.id)
     await _audit_agent_updated(loaded)
-    return agent_out_with_subject(loaded)
+    return agent_out_with_subject(loaded, reader=reader)
 
 
 async def rotate_agent_key(
@@ -338,6 +343,8 @@ async def rotate_agent_key(
     agent: Agent,
     scope: AgentScope,
     auth: AuthenticatedUser | None = None,
+    *,
+    reader: ConfigReader | None = None,
 ) -> AgentCreateOut:
     await _ensure_scope_admin(db, agent.workspace_id, scope, auth)
     old_key_prefix = agent.key_prefix
@@ -347,7 +354,7 @@ async def rotate_agent_key(
     loaded = await _reload_agent(db, agent, scope)
     await invalidate_agent_grants(db, loaded.id)
     await _audit_agent_key_rotated(loaded, old_key_prefix)
-    out = agent_out_with_subject(loaded)
+    out = agent_out_with_subject(loaded, reader=reader)
     return AgentCreateOut(**out.model_dump(), api_key=raw_key)
 
 

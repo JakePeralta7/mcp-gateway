@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from mcp_gateway.api.audit_log import query_audit
+from mcp_gateway.api.deps import get_runtime_snapshot
 from mcp_gateway.api.schemas.agents import AgentOut
 from mcp_gateway.api.schemas.audit_log import AuditListResultOut
 from mcp_gateway.api.schemas.mcps import McpCatalogEntryOut, McpOut
@@ -27,6 +28,7 @@ from mcp_gateway.api.services import (
     policy_out,
 )
 from mcp_gateway.auth.dependencies import require_workspace_role
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.db.models import Agent, Mcp, Policy
 from mcp_gateway.db.session import get_session
 from mcp_gateway.mcps.catalog import list_catalog
@@ -72,6 +74,7 @@ async def list_workspace_agents(
     workspace_id: int,
     membership=Depends(require_workspace_role("member")),
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> list[AgentOut]:
     """List agents in a workspace the caller belongs to (no plaintext keys).
 
@@ -93,7 +96,11 @@ async def list_workspace_agents(
     agents = (await db.execute(stmt)).scalars().all()
     own_user_id = membership.user_id if membership is not None else None
     return [
-        agent_out(a, include_guid=own_user_id is not None and a.owner_user_id == own_user_id)
+        agent_out(
+            a,
+            include_guid=own_user_id is not None and a.owner_user_id == own_user_id,
+            reader=snapshot,
+        )
         for a in agents
     ]
 
