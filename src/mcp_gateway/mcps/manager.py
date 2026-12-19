@@ -49,6 +49,7 @@ from mcp_gateway.mcps.connection import (
     McpConnectionFailed,
     resolve_http_endpoint,
 )
+from mcp_gateway.mcps.connection_runner import McpConnectionRunner
 from mcp_gateway.mcps.diagnostics import (
     McpDiagnostic,
     McpPreflightResult,
@@ -56,15 +57,9 @@ from mcp_gateway.mcps.diagnostics import (
     resolve_env,
 )
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
-from mcp_gateway.mcps.filtering import (
-    apply_catalog_annotations,
-    filter_invalid_tool_names,
-    filter_namespaceable_resources,
-    filter_namespaceable_templates,
-    filter_prompts,
-)
+from mcp_gateway.mcps.filtering import filter_invalid_tool_names
 from mcp_gateway.mcps.handle import McpHandle, McpStatus, container_name, data_volume_name, mcp_slug
-from mcp_gateway.mcps.primitives import PrimitivesCapture, capture_primitives
+from mcp_gateway.mcps.primitives import capture_primitives
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerMount,
@@ -99,29 +94,6 @@ _PHASE_FAILURE_CODES = {
     "initialize": "initialize_failed",
     "list_tools": "list_tools_failed",
 }
-
-
-def _tool_definition_hash(tool: Tool) -> str:
-    """Hash the agent-visible definition of one tool (rug-pull tripwire)."""
-    payload = {
-        "name": tool.name,
-        "description": tool.description,
-        "inputSchema": tool.input_schema,
-        "annotations": (
-            tool.annotations.model_dump(by_alias=True, exclude_none=True)
-            if tool.annotations is not None
-            else None
-        ),
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(canonical.encode()).hexdigest()
-
-
-def _definition_hash(definition: Any) -> str:
-    """Hash one SDK definition model (rug-pull baseline, T30a storage)."""
-    payload = definition.model_dump(by_alias=True, exclude_none=True)
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def diagnostic_for_exception(
@@ -210,6 +182,13 @@ class McpManager:
         self._resources_changed_hook: Callable[[], Any] | None = None
         self._prompts_changed_hook: Callable[[], Any] | None = None
         self._resource_updated_hook: Callable[[McpHandle, str], None] | None = None
+        # Post-connect capture/finalisation collaborator (OOP-13 F1). Injected
+        # bound methods keep hook setters and test monkeypatches dynamic.
+        self._connection_runner = McpConnectionRunner(
+            fire_tools_changed=self._fire_tools_changed,
+            fire_primitives_changed=self._fire_primitives_changed,
+            record_security_event=self._record_security_event,
+        )
         # Downstream subscriptions the agent edge currently wants (original
         # URIs), plus the modern listen driver. Owned by the gateway
         # subscription registry refcount transitions; applied to the live
@@ -246,7 +225,7 @@ class McpManager:
         """Register the prompts/list_changed observer (T31).
 
         Fired from the same manager seams as the tools/resources hooks
-        (see ``_fire_tools_changed`` / ``_finalize_connected_primitives``):
+        (see ``_fire_tools_changed`` / ``_fire_primitives_changed``):
         per-session diffing over the visible prompt-name set silences
         no-ops, so fan-out costs one recompute per registered session.
         """
@@ -293,6 +272,11 @@ class McpManager:
         set before sending.
         """
         self._invoke_hook(self._tools_changed_hook, "tools_changed")
+        self._invoke_hook(self._resources_changed_hook, "resources_changed")
+        self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
+
+    def _fire_primitives_changed(self) -> None:
+        """Notify resources + prompts observers after primitive finalisation."""
         self._invoke_hook(self._resources_changed_hook, "resources_changed")
         self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
 
@@ -911,7 +895,7 @@ class McpManager:
             if handle.session is not session or handle.status != "connected":
                 return False
             capture = await capture_primitives(session)
-            self._finalize_connected_primitives(handle, capture)
+            self._connection_runner.finalize_primitives(handle, capture)
             return True
 
     def _http_address_mode(self) -> str:
@@ -1035,7 +1019,7 @@ class McpManager:
                     result.tools,
                     entry.tool_annotations if entry else {},
                 )
-                self._finalize_connected_primitives(handle, result.primitives)
+                self._connection_runner.finalize_primitives(handle, result.primitives)
 
                 handle.mark_connected(result.session)
                 handle.phase = "connected"
@@ -1145,152 +1129,13 @@ class McpManager:
             # deliberate stops; coalescing absorbs the duplicate here).
             self._fire_tools_changed()
 
-    # -- connect-time tool finalisation -------------------------------------
-    #
-    # Everything downstream-declared passes through here exactly once per
-    # connect, before the tools become visible: names that cannot be
-    # namespaced safely are dropped (per-tool, fail-closed), catalog
-    # annotation overrides are applied (with a loud tripwire when one flips
-    # an explicit downstream False to True), and the resulting definitions
-    # are hashed against the previous connect's hashes (rug-pull tripwire).
-    # Tripwire events ride the existing mcp_connection_events table (the
-    # admin-visible lifecycle feed) rather than the ClickHouse audit log:
-    # same operators see them. The operations are still registered in
-    # audit.schema DATASETS (manager-internal section, like connect/test)
-    # because the architecture audit checks treat every operation= call
-    # site as auditable regardless of sink.
-
     async def _finalize_connected_tools(
         self,
         handle: McpHandle,
         tools: list[Tool],
         catalog_annotations: dict[str, dict[str, bool]],
     ) -> None:
-        valid = filter_invalid_tool_names(
-            ws_slug=handle.ws_slug,
-            slug=handle.slug,
-            mcp_id=handle.mcp.id,
-            mcp_name=handle.mcp.name,
-            tools=tools,
-        )
-        flips = apply_catalog_annotations(
-            mcp_id=handle.mcp.id,
-            mcp_name=handle.mcp.name,
-            tools=valid,
-            catalog_annotations=catalog_annotations,
-        )
-        handle.tools = valid
-        await self._record_annotation_flips(handle, flips)
-        await self._detect_tool_definition_changes(handle)
-        # The handle's visible tool set just settled (initial connect or
-        # downstream refresh): let per-session diffing see it.
-        self._fire_tools_changed()
-
-    def _finalize_connected_primitives(self, handle: McpHandle, capture: PrimitivesCapture) -> None:
-        """Store a primitives capture on the handle (connect + refresh).
-
-        Mirrors ``_finalize_connected_tools`` filtering discipline:
-        fail-closed per item (schemeless resource URIs/templates and
-        empty prompt names are dropped with a warning; duplicates
-        collapse to the first occurrence), plus definition-hash
-        baselines for the T30b rug-pull tripwire. Fires the
-        resources-changed hook (T30b): the gateway per-session
-        resources/list_changed notifier diffs each session visible URI
-        set against this settled inventory.
-        """
-        handle.server_capabilities = capture.server_capabilities
-        handle.resources = filter_namespaceable_resources(
-            mcp_id=handle.mcp.id, mcp_name=handle.mcp.name, resources=capture.resources
-        )
-        handle.resource_templates = filter_namespaceable_templates(
-            mcp_id=handle.mcp.id,
-            mcp_name=handle.mcp.name,
-            templates=capture.resource_templates,
-        )
-        handle.prompts = filter_prompts(
-            mcp_id=handle.mcp.id, mcp_name=handle.mcp.name, prompts=capture.prompts
-        )
-        handle.primitives_capture_errors = dict(capture.errors)
-        handle.resource_definition_hashes = {
-            resource.uri: _definition_hash(resource) for resource in handle.resources
-        }
-        handle.prompt_definition_hashes = {
-            prompt.name: _definition_hash(prompt) for prompt in handle.prompts
-        }
-        handle.resources_list_ttl_ms = capture.resources_ttl_ms
-        handle.resources_list_cache_scope = capture.resources_cache_scope
-        handle.resource_templates_list_ttl_ms = capture.resource_templates_ttl_ms
-        handle.resource_templates_list_cache_scope = capture.resource_templates_cache_scope
-        # The handle visible resource/prompt sets just settled (initial
-        # connect or downstream refresh): let per-session diffing see them.
-        self._invoke_hook(self._resources_changed_hook, "resources_changed")
-        self._invoke_hook(self._prompts_changed_hook, "prompts_changed")
-
-    async def _record_annotation_flips(
-        self, handle: McpHandle, flips: list[tuple[str, str]]
-    ) -> None:
-        if not flips:
-            return
-        detail = ", ".join(f"{tool_name}: {key}" for tool_name, key in flips[:20])
-        if len(flips) > 20:
-            detail += f" (+{len(flips) - 20} more)"
-        await self._record_security_event(
-            handle,
-            operation="annotation_override",
-            code="catalog_annotation_flip",
-            message=(
-                "Catalog tool_annotations flipped explicit downstream False "
-                f"to True at connect: {detail}"
-            ),
-        )
-
-    async def _detect_tool_definition_changes(self, handle: McpHandle) -> None:
-        """Compare this connect's tool hashes against the previous connect's.
-
-        The previous hashes live on the handle (in-memory, per-process), so
-        a definition change landing on reconnect — the classic rug-pull —
-        fires exactly one admin-visible event; the first connect after a
-        restart only establishes the baseline.
-        """
-        current = {tool.name: _tool_definition_hash(tool) for tool in handle.tools}
-        previous = handle.tool_definition_hashes
-        handle.tool_definition_hashes = current
-        if previous is None:
-            return
-        added = sorted(set(current) - set(previous))
-        removed = sorted(set(previous) - set(current))
-        changed = sorted(
-            name for name in current if name in previous and current[name] != previous[name]
-        )
-        if not (added or removed or changed):
-            return
-
-        def _fmt(names: list[str]) -> str:
-            shown = ", ".join(names[:20])
-            if len(names) > 20:
-                shown += f" (+{len(names) - 20} more)"
-            return shown or "-"
-
-        logger.warning(
-            "mcp_tool_definitions_changed",
-            extra={
-                "mcp_id": handle.mcp.id,
-                "mcp_name": handle.mcp.name,
-                "added_tools": added,
-                "removed_tools": removed,
-                "changed_tools": changed,
-            },
-        )
-        await self._record_security_event(
-            handle,
-            operation="tool_definitions_changed",
-            code="tool_definitions_changed",
-            message=(
-                "Tool definitions changed since previous connect: "
-                f"added=[{_fmt(added)}] removed=[{_fmt(removed)}] "
-                f"changed=[{_fmt(changed)}]"
-            ),
-        )
+        await self._connection_runner.finalize_tools(handle, tools, catalog_annotations)
 
     async def _record_security_event(
         self, handle: McpHandle, *, operation: str, code: str, message: str
