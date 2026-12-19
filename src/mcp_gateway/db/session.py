@@ -36,6 +36,46 @@ def _pg_statement_timeout_connect_args(statement_timeout_ms: int) -> dict[str, A
     return {"server_settings": {"statement_timeout": str(statement_timeout_ms)}}
 
 
+def engine_kwargs(
+    url: str,
+    *,
+    poolclass: type[Pool] | None = None,
+    statement_timeout_ms: int | None = None,
+) -> dict[str, Any]:
+    """Explicit ``create_async_engine`` kwargs (EAB-7 engine-kwargs helper).
+
+    The single owner of the pool shape: the main engine, the LISTEN engine and
+    the migration engine all derive from here. Sizing comes from Settings and
+    is only passed for the default QueuePool on Postgres; an explicit
+    poolclass (NullPool) rejects size arguments. statement_timeout is
+    transmitted for the main pool (Settings value) and, when explicitly
+    given, for transient roles too (0 for LISTEN/migration).
+    """
+    kwargs: dict[str, Any] = {
+        "echo": False,
+        "poolclass": poolclass,
+        "pool_pre_ping": True,
+    }
+    if make_url(url).get_dialect().name != "postgresql":
+        return kwargs
+    if poolclass is None:
+        kwargs.update(
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_recycle=settings.db_pool_recycle_seconds,
+            pool_timeout=settings.db_pool_timeout_seconds,
+        )
+        timeout = (
+            settings.db_statement_timeout_ms
+            if statement_timeout_ms is None
+            else statement_timeout_ms
+        )
+        kwargs["connect_args"] = _pg_statement_timeout_connect_args(timeout)
+    elif statement_timeout_ms is not None:
+        kwargs["connect_args"] = _pg_statement_timeout_connect_args(statement_timeout_ms)
+    return kwargs
+
+
 def configure_engine(
     database_url: str | None = None, *, poolclass: type[Pool] | None = None
 ) -> None:
@@ -51,16 +91,9 @@ def configure_engine(
     """
     global engine, session_factory, _engine_pool_values
     url = database_url or settings.database_url
-    kwargs: dict = {"echo": False, "poolclass": poolclass, "pool_pre_ping": True}
+    kwargs = engine_kwargs(url, poolclass=poolclass)
     _engine_pool_values = None
     if poolclass is None and make_url(url).get_dialect().name == "postgresql":
-        kwargs.update(
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-            pool_recycle=settings.db_pool_recycle_seconds,
-            pool_timeout=settings.db_pool_timeout_seconds,
-            connect_args=_pg_statement_timeout_connect_args(settings.db_statement_timeout_ms),
-        )
         _engine_pool_values = (
             settings.db_pool_size,
             settings.db_max_overflow,
@@ -119,13 +152,11 @@ def make_listen_engine(source: object) -> AsyncEngine | None:
         url = source
     if url is None:
         return None
-    kwargs: dict[str, Any] = {"echo": False, "poolclass": NullPool, "pool_pre_ping": True}
     # LISTEN role: statement_timeout is always transmitted as '0' (an idle
     # listener must never be cancelled, and a server-global default must not
-    # re-enable it). Non-Postgres dialects reject server_settings, so the
-    # connect_args are only added for Postgres URLs.
-    if make_url(url).get_dialect().name == "postgresql":
-        kwargs["connect_args"] = _pg_statement_timeout_connect_args(0)
+    # re-enable it). Non-Postgres dialects reject server_settings, which the
+    # shared helper already handles.
+    kwargs = engine_kwargs(url, poolclass=NullPool, statement_timeout_ms=0)
     try:
         return create_async_engine(url, **kwargs)
     except Exception:  # noqa: BLE001 - fall back to the shared engine
@@ -150,9 +181,7 @@ def make_migration_engine(source: object) -> AsyncEngine | None:
         url = source
     if url is None:
         return None
-    kwargs: dict[str, Any] = {"echo": False, "poolclass": NullPool, "pool_pre_ping": True}
-    if make_url(url).get_dialect().name == "postgresql":
-        kwargs["connect_args"] = _pg_statement_timeout_connect_args(0)
+    kwargs = engine_kwargs(url, poolclass=NullPool, statement_timeout_ms=0)
     try:
         return create_async_engine(url, **kwargs)
     except Exception:  # noqa: BLE001 - fall back to the caller's engine

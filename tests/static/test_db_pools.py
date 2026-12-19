@@ -215,3 +215,36 @@ def test_documented_budget_matches_code_and_compose() -> None:
         assert re.search(rf"\|\s*{worst_case}\s*\|", doc), (
             f"database.md budget table is missing the {replicas}-replica worst case {worst_case}"
         )
+
+
+def test_engine_kwargs_helper_owns_the_pool_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One helper feeds the main, LISTEN and migration engines (EAB-7): sizing
+    # only on the default QueuePool, statement_timeout only when transmitted.
+    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 7)
+    monkeypatch.setattr("mcp_gateway.config.settings.db_max_overflow", 3)
+    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_recycle_seconds", 111)
+    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_timeout_seconds", 9)
+    monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 2222)
+
+    main = db_session_module.engine_kwargs(UNUSED_URL)
+    assert (main["pool_size"], main["max_overflow"]) == (7, 3)
+    assert (main["pool_recycle"], main["pool_timeout"]) == (111, 9)
+    assert main["connect_args"] == {"server_settings": {"statement_timeout": "2222"}}
+
+    listen = db_session_module.engine_kwargs(
+        UNUSED_URL, poolclass=NullPool, statement_timeout_ms=0
+    )
+    assert listen["poolclass"] is NullPool
+    assert "pool_size" not in listen
+    assert listen["connect_args"] == {"server_settings": {"statement_timeout": "0"}}
+
+    # An explicit poolclass without a requested timeout keeps the old test
+    # shape (no connect_args).
+    assert "connect_args" not in db_session_module.engine_kwargs(UNUSED_URL, poolclass=NullPool)
+
+    # Non-Postgres URLs reject server_settings and pool sizing.
+    assert db_session_module.engine_kwargs("sqlite+aiosqlite://") == {
+        "echo": False,
+        "poolclass": None,
+        "pool_pre_ping": True,
+    }
