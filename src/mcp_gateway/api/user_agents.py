@@ -28,9 +28,11 @@ from mcp_gateway.api.agent_service import (
 from mcp_gateway.api.agent_service import (
     update_agent as update_agent_service,
 )
+from mcp_gateway.api.deps import get_runtime_snapshot
 from mcp_gateway.api.schemas.agents import AgentCreateOut, AgentOut
 from mcp_gateway.api.schemas.user_agents import UserAgentIn
 from mcp_gateway.auth.dependencies import AuthenticatedUser, current_user_or_admin
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.db.session import get_session
 
 router = APIRouter(prefix="/api/user/agents", tags=["user-agents"])
@@ -58,6 +60,7 @@ async def list_my_agents(
     auth: AuthenticatedUser = Depends(current_user_or_admin),
     db: AsyncSession = Depends(get_session),
     workspace_id: int = Query(..., ge=1),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> list[AgentOut]:
     scope = _scope(auth)
     agents = (
@@ -65,7 +68,7 @@ async def list_my_agents(
         .scalars()
         .all()
     )
-    return [agent_out_with_subject(agent) for agent in agents]
+    return [agent_out_with_subject(agent, reader=snapshot) for agent in agents]
 
 
 @router.post("", status_code=201, response_model=AgentCreateOut)
@@ -74,9 +77,10 @@ async def create_my_agent(
     request: Request,
     auth: AuthenticatedUser = Depends(current_user_or_admin),
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> AgentCreateOut:
     scope = _scope(auth)
-    return await create_agent_service(db, _write(body), scope, auth)
+    return await create_agent_service(db, _write(body), scope, auth, reader=snapshot)
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
@@ -84,12 +88,13 @@ async def get_my_agent(
     agent_id: int,
     auth: AuthenticatedUser = Depends(current_user_or_admin),
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> AgentOut:
     scope = _scope(auth)
     agent = await load_agent(db, agent_id, owner_user_id=scope.owner_user_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
-    return agent_out_with_subject(agent)
+    return agent_out_with_subject(agent, reader=snapshot)
 
 
 @router.put("/{agent_id}", response_model=AgentOut)
@@ -99,12 +104,13 @@ async def update_my_agent(
     request: Request,
     auth: AuthenticatedUser = Depends(current_user_or_admin),
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> AgentOut:
     scope = _scope(auth)
     agent = await load_agent(db, agent_id, owner_user_id=scope.owner_user_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
-    return await update_agent_service(db, agent, _write(body), scope, auth)
+    return await update_agent_service(db, agent, _write(body), scope, auth, reader=snapshot)
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -127,9 +133,10 @@ async def rotate_my_agent_key(
     request: Request,
     auth: AuthenticatedUser = Depends(current_user_or_admin),
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> AgentCreateOut:
     scope = _scope(auth)
     agent = await load_agent(db, agent_id, owner_user_id=scope.owner_user_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
-    return await rotate_agent_key_service(db, agent, scope, auth)
+    return await rotate_agent_key_service(db, agent, scope, auth, reader=snapshot)

@@ -26,6 +26,7 @@ from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.key_reminders import rotation_reminder
 from mcp_gateway.config import get_public_base_url
+from mcp_gateway.config_reader import ConfigReader
 from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
 from mcp_gateway.mcps import launch
 from mcp_gateway.mcps.catalog import get_catalog
@@ -76,10 +77,10 @@ async def create_workspace_record(db: AsyncSession, body: WorkspaceIn) -> Worksp
     return ws
 
 
-def _mcp_url(agent_guid: str | None) -> str | None:
+def _mcp_url(agent_guid: str | None, reader: ConfigReader | None = None) -> str | None:
     if not agent_guid:
         return None
-    base = get_public_base_url()
+    base = get_public_base_url(reader)
     return f"{base}/mcp/{agent_guid}"
 
 
@@ -133,7 +134,9 @@ def policy_out(policy: Policy, mcps: dict[int, str]) -> PolicyOut:
     )
 
 
-def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
+def agent_out(
+    agent: Agent, *, include_guid: bool = True, reader: ConfigReader | None = None
+) -> AgentOut:
     # Shared read views pass include_guid=False for agents the caller does not
     # own: the GUID is the /mcp/{guid} credential-bearing URL, so other users'
     # agents must not be enumerable there. Owners still see their own.
@@ -157,7 +160,7 @@ def agent_out(agent: Agent, *, include_guid: bool = True) -> AgentOut:
         policies=[agent_policy_out(p) for p in agent.policies],
         auth_type=agent.auth_type,
         guid=guid,
-        mcp_url=_mcp_url(guid),
+        mcp_url=_mcp_url(guid, reader),
         owner_user_id=agent.owner_user_id,
         owner_username=agent.owner.username if agent.owner else None,
         tool_exposure_mode=agent.tool_exposure_mode,

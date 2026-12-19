@@ -6,6 +6,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from mcp_gateway.api.deps import get_runtime_snapshot
 from mcp_gateway.api.schemas.skills import (
     SkillCatalogEntryIn,
     SkillCatalogEntryOut,
@@ -19,6 +20,7 @@ from mcp_gateway.api.schemas.skills import (
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.config import get_public_base_url
+from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.skills.catalog import SkillCatalogError
 from mcp_gateway.skills.catalog_store import (
     HostedSkill,
@@ -64,7 +66,12 @@ async def _audit(
     )
 
 
-def _mutation(entry: HostedSkill, *, reveal_token: bool = False) -> SkillCatalogMutationOut:
+def _mutation(
+    entry: HostedSkill,
+    *,
+    snapshot: RuntimeSnapshot,
+    reveal_token: bool = False,
+) -> SkillCatalogMutationOut:
     token = entry.catalog_token if reveal_token else None
     return SkillCatalogMutationOut(
         id=entry.id,
@@ -74,13 +81,15 @@ def _mutation(entry: HostedSkill, *, reveal_token: bool = False) -> SkillCatalog
         workspace_id=entry.workspace_id,
         is_global=entry.is_global,
         catalog_token=token,
-        catalog_url=catalog_url(get_public_base_url(), token) if token else None,
+        catalog_url=catalog_url(get_public_base_url(snapshot), token) if token else None,
     )
 
 
 @router.get("", response_model=SkillCatalogListOut)
-async def list_skill_catalogs() -> SkillCatalogListOut:
-    base_url = get_public_base_url()
+async def list_skill_catalogs(
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
+) -> SkillCatalogListOut:
+    base_url = get_public_base_url(snapshot)
     entries = [
         await skill_catalog_entry_out(entry, public_base_url=base_url)
         for entry in skill_catalog_store.entries()
@@ -100,6 +109,7 @@ async def create_skill_catalog(
     body: SkillCatalogEntryIn,
     request: Request,
     expected_revision: int,
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> SkillCatalogMutationOut:
     try:
         entry = await skill_catalog_store.create(
@@ -121,7 +131,7 @@ async def create_skill_catalog(
         version=entry.version,
         is_global=entry.is_global,
     )
-    return _mutation(entry, reveal_token=True)
+    return _mutation(entry, snapshot=snapshot, reveal_token=True)
 
 
 @router.post("/reload", response_model=SkillCatalogReloadOut)
@@ -132,11 +142,14 @@ async def reload_skill_catalog(request: Request) -> SkillCatalogReloadOut:
 
 
 @router.get("/{entry_id}", response_model=SkillCatalogEntryOut)
-async def get_skill_catalog(entry_id: int) -> SkillCatalogEntryOut:
+async def get_skill_catalog(
+    entry_id: int,
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
+) -> SkillCatalogEntryOut:
     entry = skill_catalog_store.get_by_id(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="skill catalog not found")
-    return await skill_catalog_entry_out(entry, public_base_url=get_public_base_url())
+    return await skill_catalog_entry_out(entry, public_base_url=get_public_base_url(snapshot))
 
 
 @router.put("/{entry_id}", response_model=SkillCatalogMutationOut)
@@ -145,6 +158,7 @@ async def update_skill_catalog(
     body: SkillCatalogEntryIn,
     request: Request,
     expected_revision: int,
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> SkillCatalogMutationOut:
     try:
         entry = await skill_catalog_store.update(
@@ -170,7 +184,7 @@ async def update_skill_catalog(
         version=entry.version,
         is_global=entry.is_global,
     )
-    return _mutation(entry)
+    return _mutation(entry, snapshot=snapshot)
 
 
 @router.delete("/{entry_id}", status_code=204)
@@ -207,6 +221,7 @@ async def rotate_skill_catalog_token(
     entry_id: int,
     request: Request,
     expected_revision: int,
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> SkillCatalogMutationOut:
     try:
         entry = await skill_catalog_store.rotate_token(
@@ -229,4 +244,4 @@ async def rotate_skill_catalog_token(
         workspace_id=entry.workspace_id,
         name=entry.name,
     )
-    return _mutation(entry, reveal_token=True)
+    return _mutation(entry, snapshot=snapshot, reveal_token=True)
