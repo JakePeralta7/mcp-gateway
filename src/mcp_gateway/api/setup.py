@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.api.schemas.setup import CompleteSetupIn, CompleteSetupOut, SetupStatusOut
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
@@ -29,14 +30,12 @@ router = APIRouter(prefix="/api/setup", tags=["setup"])
 logger = logging.getLogger(__name__)
 
 
-def _store() -> ConfigStore:
-    return ConfigStore.instance()
-
-
 @router.get("/status", response_model=SetupStatusOut)
-async def setup_status(db: AsyncSession = Depends(get_session)) -> SetupStatusOut:
+async def setup_status(
+    db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
+) -> SetupStatusOut:
     count = (await db.execute(select(func.count(AdminUser.id)))).scalar_one()
-    store = _store()
     return SetupStatusOut(
         needs_admin=count == 0,
         setup_completed=bool(store.get("setup_completed", False)) if store.loaded else False,
@@ -47,9 +46,9 @@ async def setup_status(db: AsyncSession = Depends(get_session)) -> SetupStatusOu
 async def complete_setup(
     request: Request,
     body: CompleteSetupIn,
+    store: ConfigStore = Depends(get_config_store),
 ) -> CompleteSetupOut:
     """Validate the whole config snapshot and mark the first-run wizard complete."""
-    store = _store()
     try:
         store.validate_current()
     except ConfigError as exc:
