@@ -44,6 +44,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from typing import Any
 
 from fastapi import Request, Response
 
@@ -63,6 +64,13 @@ def csrf_max_age_seconds() -> int:
 def _signing_key() -> bytes | None:
     raw = settings.csrf_secret
     return raw.encode("utf-8") if raw else None
+
+
+def _constant_time_equals(left: str | None, right: str | None) -> bool:
+    """Constant-time text equality that never raises on non-ASCII input."""
+    if left is None or right is None:
+        return False
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
 def session_binding(raw_session_token: str | None) -> str:
@@ -121,7 +129,7 @@ def validate_csrf_token(binding: str, token: str | None, *, now: int | None = No
     current = int(time.time()) if now is None else now
     if expiry < current:
         return False
-    return hmac.compare_digest(mac, _expected_mac(key, binding, nonce, expiry))
+    return _constant_time_equals(mac, _expected_mac(key, binding, nonce, expiry))
 
 
 def csrf_valid_values(
@@ -130,7 +138,7 @@ def csrf_valid_values(
     """Double-submit check over raw values (middleware and tests)."""
     if not csrf_cookie or not csrf_header:
         return False
-    if not hmac.compare_digest(csrf_cookie, csrf_header):
+    if not _constant_time_equals(csrf_cookie, csrf_header):
         return False
     return validate_csrf_token(session_binding(session_token), csrf_cookie)
 
@@ -144,6 +152,17 @@ def csrf_valid(request: Request) -> bool:
     )
 
 
+def _cookie_args(*, max_age: int, httponly: bool) -> dict[str, Any]:
+    """One attribute set for the session/CSRF cookie pair (HttpOnly differs)."""
+    return {
+        "path": "/",
+        "max_age": max_age,
+        "httponly": httponly,
+        "secure": settings.session_cookie_secure_effective,
+        "samesite": "strict",
+    }
+
+
 def set_csrf_cookie(response: Response, raw_session_token: str) -> None:
     """Set the SPA-readable CSRF cookie alongside a fresh session cookie.
 
@@ -154,11 +173,7 @@ def set_csrf_cookie(response: Response, raw_session_token: str) -> None:
     response.set_cookie(
         CSRF_COOKIE,
         mint_for_session(raw_session_token),
-        path="/",
-        max_age=csrf_max_age_seconds(),
-        httponly=False,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
+        **_cookie_args(max_age=csrf_max_age_seconds(), httponly=False),
     )
 
 
@@ -166,11 +181,7 @@ def clear_csrf_cookie(response: Response) -> None:
     response.set_cookie(
         CSRF_COOKIE,
         "",
-        path="/",
-        max_age=0,
-        httponly=False,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
+        **_cookie_args(max_age=0, httponly=False),
     )
 
 
@@ -183,11 +194,7 @@ def set_session_cookie(response: Response, raw_session_token: str) -> None:
     response.set_cookie(
         settings.session_cookie_name,
         raw_session_token,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
-        path="/",
+        **_cookie_args(max_age=settings.session_ttl_hours * 3600, httponly=True),
     )
     set_csrf_cookie(response, raw_session_token)
 
@@ -201,11 +208,7 @@ def clear_session_cookie(response: Response) -> None:
     response.set_cookie(
         settings.session_cookie_name,
         "",
-        max_age=0,
-        httponly=True,
-        secure=settings.session_cookie_secure_effective,
-        samesite="strict",
-        path="/",
+        **_cookie_args(max_age=0, httponly=True),
     )
     clear_csrf_cookie(response)
 

@@ -81,6 +81,14 @@ def test_header_must_equal_cookie() -> None:
     assert not csrf_valid_values(session_token=_SESSION_A, csrf_cookie=None, csrf_header=token)
 
 
+def test_non_ascii_pairs_rejected_without_raising() -> None:
+    # hmac.compare_digest raises TypeError on non-ASCII str; the helper
+    # must encode first and simply report a mismatch.
+    assert not csrf_valid_values(session_token=_SESSION_A, csrf_cookie="tökén", csrf_header="tökén")
+    assert not validate_csrf_token(session_binding(_SESSION_A), "nonce.1.tökén")
+    assert not validate_csrf_token(session_binding(_SESSION_A), "x" * 300)
+
+
 def test_malformed_tokens_rejected() -> None:
     binding = session_binding(_SESSION_A)
     for bad in (None, "", "no-dots", "a.b", "a.notanint.c", ".123.abc", "x" * 300):
