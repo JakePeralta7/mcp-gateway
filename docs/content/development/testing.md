@@ -175,6 +175,11 @@ cannot leak OAuth2 settings into the suite.
 - `--auth`, `--catalogs`, `--composition`, and `--middleware` enforce the
   strategy, catalog, route, and middleware registries: no silent fallbacks,
   orphan routers, duplicate priorities, or auth routes without rate limits
+- `scripts/check_architecture.py --boundaries` enforces the package import
+  direction: non-proxy modules import the audit kernel from
+  `mcp_gateway.audit.record` (never the `mcp_gateway.proxy.audit` shim), and
+  `mcp_gateway.auth` does not import the `mcps` trust helpers (use
+  `mcp_gateway.security.tls`)
 - `scripts/check_architecture.py --resources` keeps the revisioned snapshot
   seams aligned: notifier instances, poller SQL, revision helpers, and reload
   hooks must match `REVISIONED_RESOURCES` with no hardcoded channel/table SQL

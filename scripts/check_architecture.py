@@ -6,6 +6,7 @@ Usage::
     uv run python scripts/check_architecture.py --api
     uv run python scripts/check_architecture.py --audit
     uv run python scripts/check_architecture.py --auth
+    uv run python scripts/check_architecture.py --boundaries
     uv run python scripts/check_architecture.py --catalogs
     uv run python scripts/check_architecture.py --composition
     uv run python scripts/check_architecture.py --config
@@ -51,6 +52,7 @@ _ensure_bootstrap_env()
 from scripts.architecture.api import check_api  # noqa: E402
 from scripts.architecture.audit import check_audit  # noqa: E402
 from scripts.architecture.auth import check_auth  # noqa: E402
+from scripts.architecture.boundaries import check_boundaries  # noqa: E402
 from scripts.architecture.catalogs import check_catalogs  # noqa: E402
 from scripts.architecture.composition import check_composition  # noqa: E402
 from scripts.architecture.config import check_config  # noqa: E402
@@ -64,6 +66,7 @@ CHECKS: dict[str, Check] = {
     "api": check_api,
     "audit": check_audit,
     "auth": check_auth,
+    "boundaries": check_boundaries,
     "catalogs": check_catalogs,
     "composition": check_composition,
     "config": check_config,

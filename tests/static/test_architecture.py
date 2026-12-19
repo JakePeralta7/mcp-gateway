@@ -8,6 +8,7 @@ from pathlib import Path
 from scripts.architecture.api import check_api
 from scripts.architecture.audit import SOURCE_ROOT, check_audit, main_py_path
 from scripts.architecture.auth import check_auth
+from scripts.architecture.boundaries import check_boundaries
 from scripts.architecture.catalogs import check_catalogs
 from scripts.architecture.composition import check_composition
 from scripts.architecture.config import check_config
@@ -315,6 +316,51 @@ def test_persistence_check_accepts_db_only_imports(tmp_path: Path) -> None:
 
 def test_persistence_check_passes_on_repo_source() -> None:
     assert check_persistence(SOURCE_ROOT) == []
+
+
+def _boundary_source(tmp_path: Path, relative: str, source: str) -> Path:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+def test_boundaries_check_rejects_non_proxy_importing_audit_shim(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path, "api/thing.py", "from mcp_gateway.proxy.audit import record_audit\n"
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "mcp_gateway.api.thing imports mcp_gateway.proxy.audit" in violations[0]
+
+
+def test_boundaries_check_rejects_relative_audit_shim_import(tmp_path: Path) -> None:
+    root = _boundary_source(tmp_path, "api/thing.py", "from ..proxy.audit import hash_args\n")
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "mcp_gateway.api.thing imports mcp_gateway.proxy.audit" in violations[0]
+
+
+def test_boundaries_check_allows_proxy_internal_audit_shim_import(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path, "proxy/server.py", "from mcp_gateway.proxy.audit import hash_args\n"
+    )
+    assert check_boundaries(root) == []
+
+
+def test_boundaries_check_rejects_auth_importing_mcps_trust(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path,
+        "auth/login.py",
+        "from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify\n",
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "mcp_gateway.auth.login imports mcp_gateway.mcps.ca_bundle" in violations[0]
+
+
+def test_boundaries_check_passes_on_repo_source() -> None:
+    assert check_boundaries(SOURCE_ROOT) == []
 
 
 def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:
