@@ -441,7 +441,7 @@ def test_finalize_stores_capture_and_filters() -> None:
         prompts=[_prompt("greet"), _prompt(""), _prompt("greet")],
         errors={"prompts": "recorded earlier"},
     )
-    manager._finalize_connected_primitives(handle, capture)
+    manager._connection_runner.finalize_primitives(handle, capture)
     assert handle.server_capabilities is not None
     assert [r.uri for r in handle.resources] == ["file:///good"]
     assert [t.uri_template for t in handle.resource_templates] == ["file:///{id}"]
