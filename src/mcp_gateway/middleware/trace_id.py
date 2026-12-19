@@ -230,11 +230,6 @@ class TraceIDMiddleware:
             trace_id_var.reset(token)
 
 
-def get_trace_id(request: Request) -> str:
-    """Helper to get trace_id from request state (or the context var)."""
-    return getattr(request.state, "trace_id", "") or get_current_trace_id()
-
-
 def get_request_id(request: Request) -> str:
     """Helper to get request_id from request state (or the context var)."""
     return getattr(request.state, "request_id", "") or get_current_request_id()

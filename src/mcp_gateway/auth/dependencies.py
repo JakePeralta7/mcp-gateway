@@ -11,13 +11,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mcp_gateway.audit.record import bind_audit_identity
 from mcp_gateway.auth.sessions import verify_admin_session, verify_user_session
 from mcp_gateway.config import settings
-from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
+from mcp_gateway.db.models import AdminUser, User, WorkspaceMember
 from mcp_gateway.db.session import get_session
 
 WorkspaceRole = Literal["owner", "admin", "member"]
@@ -112,31 +111,6 @@ async def require_admin(
     request.state.actor_name = admin.username
     bind_audit_identity(actor_type="admin", actor_id=str(admin.id), actor_name=admin.username)
     return admin
-
-
-async def get_user_workspaces(
-    request: Request,
-    db: AsyncSession = Depends(get_session),
-    auth: AuthenticatedUser = Depends(current_user_or_admin),
-) -> list[Workspace]:
-    """Return workspaces the authenticated user has access to.
-
-    Admins see all workspaces. OIDC users see workspaces where they are a member.
-    """
-    if auth.is_admin:
-        stmt = select(Workspace).order_by(Workspace.name)
-        return list((await db.execute(stmt)).scalars().all())
-
-    if auth.user is None:
-        return []
-
-    stmt = (
-        select(Workspace)
-        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
-        .where(WorkspaceMember.user_id == auth.user.id)
-        .order_by(Workspace.name)
-    )
-    return list((await db.execute(stmt)).scalars().all())
 
 
 async def get_workspace_membership(

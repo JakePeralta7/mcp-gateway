@@ -335,11 +335,6 @@ async def invalidate_grant_cache_for_agents(agent_ids: Iterable[int]) -> None:
     await _default_grant_cache.invalidate(agent_ids)
 
 
-def clear_grant_cache() -> None:
-    """Clear the entire local grant cache."""
-    _default_grant_cache.invalidate_sync(None)
-
-
 def _notification_payload(agent_ids: Iterable[int]) -> str:
     payload = ",".join(str(int(agent_id)) for agent_id in agent_ids)
     if not payload or len(payload) > _MAX_NOTIFY_PAYLOAD:
