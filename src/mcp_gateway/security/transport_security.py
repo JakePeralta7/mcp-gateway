@@ -60,7 +60,6 @@ class TransportSecurityMiddleware(BaseHTTPMiddleware):
                     code="invalid_origin",
                     request_id=get_request_id(request) or None,
                     instance=request.url.path,
-                    extra={"error": "forbidden"},
                 )
 
         # Host validation
@@ -89,7 +88,6 @@ class TransportSecurityMiddleware(BaseHTTPMiddleware):
                     code="invalid_host",
                     request_id=get_request_id(request) or None,
                     instance=request.url.path,
-                    extra={"error": "forbidden"},
                 )
 
         return await call_next(request)

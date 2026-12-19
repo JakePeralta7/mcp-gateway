@@ -29,7 +29,6 @@ async def _send_error(
     detail: str,
     *,
     code: str,
-    extra: dict[str, str] | None = None,
 ) -> None:
     state = scope.get("state") or {}
     response = error_response(
@@ -38,7 +37,6 @@ async def _send_error(
         code=code,
         request_id=state.get("request_id"),
         instance=scope.get("path"),
-        extra=extra,
     )
     await response(scope, receive, send)
 
@@ -82,7 +80,6 @@ class RequestSizeLimitMiddleware:
                     400,
                     "Invalid Content-Length",
                     code="invalid_content_length",
-                    extra={"error": "invalid_content_length"},
                 )
                 return
             if declared < 0:
@@ -93,7 +90,6 @@ class RequestSizeLimitMiddleware:
                     400,
                     "Invalid Content-Length",
                     code="invalid_content_length",
-                    extra={"error": "invalid_content_length"},
                 )
                 return
             if declared > self.max_size_bytes:
@@ -104,7 +100,6 @@ class RequestSizeLimitMiddleware:
                     413,
                     "Request body too large",
                     code="request_too_large",
-                    extra={"error": "request_too_large"},
                 )
                 return
             await self.app(scope, receive, send)
@@ -128,7 +123,6 @@ class RequestSizeLimitMiddleware:
                     413,
                     "Request body too large",
                     code="request_too_large",
-                    extra={"error": "request_too_large"},
                 )
                 return
             more_body = message.get("more_body", False)
@@ -216,7 +210,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 request_id=get_request_id(request) or None,
                 instance=request.url.path,
                 headers={"Retry-After": str(decision.retry_after_seconds)},
-                extra={"error": "rate_limit_exceeded"},
             )
 
         return await call_next(request)

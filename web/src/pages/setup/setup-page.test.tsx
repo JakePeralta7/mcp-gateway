@@ -224,6 +224,51 @@ describe("SetupPage admin step", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("maps a 422 whose canonical string detail names the password policy", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        detail:
+          "Password must be at least 15 characters and must not be a common or blocklisted password.",
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    const link = await screen.findByRole("link", {
+      name: /Password must be at least 15 characters/,
+    });
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+  });
+
+  it("ignores a legacy array detail on a 422", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        message: "Unprocessable Entity",
+        body: [{ loc: ["body", "password"], msg: "Password must be at least 15 characters." }],
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    expect(
+      await screen.findByText(
+        "The request could not be completed. Check your input and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Password must be at least 15 characters/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("submits via form submit (Enter) with the setup token in the bootstrap payload", async () => {
     renderSetupPage();
     fillAdminStep({ token: "  minted-token  " });

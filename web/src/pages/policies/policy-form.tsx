@@ -143,27 +143,11 @@ function normalizeFieldRecord(value: unknown): Record<string, string[]> | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/** Historical error payloads accepted during migration (detail, message,
- * a bare fields map, or plain text), matching the old client's `data`. */
-function legacyErrorData(body: unknown): unknown {
-  if (typeof body === "string") return body;
-  if (Array.isArray(body)) return body;
-  if (typeof body !== "object" || body === null) return undefined;
-  const record = body as Record<string, unknown>;
-  if ("detail" in record) return record.detail;
-  if ("message" in record) return record.message;
-  if ("fields" in record) return { fields: record.fields };
-  return undefined;
-}
-
 /**
  * Extracts per-field server errors from a Gateway `ApiError`. Canonical
  * envelopes carry `errors = [{ field, code, detail }]` (the authoritative
- * shape); the legacy forms are still accepted during migration. A FastAPI
- * 422 arrives as `data = [{ loc: ["body", ...snake_case], msg }]`, which this
- * translates to form field paths (dropping the transport prefix, mapping
- * snake_case segments). A `data.fields` record (or a future `err.fields`) is
- * accepted too. Returns null when the error carries no usable field entries.
+ * shape) and the shared error derives a `fields` view from it. Returns null
+ * when the error carries no usable field entries.
  */
 export function serverFieldErrorsFromApiError(err: unknown): Record<string, string[]> | null {
   if (!(err instanceof ApiError)) return null;
@@ -177,28 +161,6 @@ export function serverFieldErrorsFromApiError(err: unknown): Record<string, stri
       out[key] = [...(out[key] ?? []), item.detail];
     }
     if (Object.keys(out).length > 0) return out;
-  }
-  // Shared ApiError carries the raw parsed body; the legacy display payload
-  // is still derived from it here for the FastAPI loc-list and fields-map
-  // fallbacks below.
-  const data: unknown = legacyErrorData(err.body);
-  if (Array.isArray(data)) {
-    const out: Record<string, string[]> = {};
-    for (const item of data) {
-      if (typeof item !== "object" || item === null) continue;
-      const { loc, msg } = item as { loc?: unknown; msg?: unknown };
-      if (!Array.isArray(loc) || typeof msg !== "string") continue;
-      const segments = loc.map(String);
-      if (segments[0] === "body") segments.shift();
-      if (segments.length === 0) continue;
-      const key = segments.map((s) => SERVER_SEGMENT_MAP[s] ?? s).join(".");
-      out[key] = [...(out[key] ?? []), msg];
-    }
-    if (Object.keys(out).length > 0) return out;
-  }
-  if (typeof data === "object" && data !== null && "fields" in data) {
-    const record = normalizeFieldRecord((data as { fields: unknown }).fields);
-    if (record) return record;
   }
   return normalizeFieldRecord(err.fields);
 }

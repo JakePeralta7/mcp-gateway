@@ -6,7 +6,7 @@ Based on RFC 9457 (Problem Details for HTTP APIs):
   "type": "about:blank",
   "title": "Unprocessable Entity",
   "status": 422,
-  "detail": "human-readable explanation",
+  "detail": "Request validation failed",
   "instance": "/api/admin/agents",
   "code": "validation_error",
   "request_id": "correlation-id",
@@ -14,17 +14,16 @@ Based on RFC 9457 (Problem Details for HTTP APIs):
 }
 ```
 
-The gateway emits the canonical fields as authoritative while keeping the
-historical `detail` payload as an additive legacy alias during migration,
-so `detail` may still be an object or a list for older consumers. The
-schema below documents the canonical shape; `extra="allow"` keeps the
-legacy aliases (and app-specific additions such as catalog `blockers`)
-visible to generated clients.
+`detail` is always a string (or null): RFC 9457 requires it, so structured
+information never travels there. The canonical extension members carry it
+instead: `code` and `request_id` identify the failure, `errors` holds field
+errors, and `blockers` names resources that prevent an operation.
+`extra="forbid"` keeps the documented contract canonical: a removed legacy
+alias (`message`, `fields`, `error`, `validation_errors`, `error_code`) or a
+non-string `detail` fails schema validation instead of silently reappearing.
 """
 
 from __future__ import annotations
-
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -40,15 +39,14 @@ class FieldError(BaseModel):
 class ErrorEnvelope(BaseModel):
     """Canonical error body shared by every gateway HTTP error response."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     type: str
     title: str
     status: int
-    # Canonical responses carry a string; validation and structured errors
-    # keep their historical list/object payload here during migration.
-    detail: str | list[dict[str, Any]] | dict[str, Any] | None
+    detail: str | None
     instance: str | None = None
     code: str
     request_id: str | None = None
     errors: list[FieldError] | None = None
+    blockers: list[str] | None = None

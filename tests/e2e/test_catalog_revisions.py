@@ -169,7 +169,10 @@ async def test_preflight_rejection_leaves_live_rows_untouched(
         params={"expected_revision": _catalog_revision(client)},
     )
     assert resp.status_code == 422, resp.text
-    assert resp.json()["detail"]["code"] == "catalog_preflight_failed"
+    body = resp.json()
+    assert body["code"] == "catalog_preflight_failed"
+    assert isinstance(body["detail"], str) and body["detail"]
+    assert body["errors"]
     assert _live_image() == original_image
     assert _list_revisions(client)["promoted_revision_id"] == data["revisions"][0]["id"]
 

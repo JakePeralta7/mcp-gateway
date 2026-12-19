@@ -3,14 +3,15 @@
 Every body produced here carries the canonical RFC 9457-style fields
 (``type``, ``title``, ``status``, ``detail``, ``instance``, ``code``, and
 when available ``request_id`` and ``errors``) as the authoritative envelope.
-The historical ``detail`` payload is preserved as an additive legacy alias so
-existing clients keep working during migration:
+``detail`` is always a canonical string (or null). Structured payloads
+from historical ``HTTPException`` details are lifted into canonical extension
+members instead of travelling inside ``detail``:
 
-* a string detail is both the canonical and the legacy detail;
-* validation errors keep FastAPI's list-of-items detail and add the
-  canonical ``errors`` field-error array;
-* structured ``HTTPException`` details (for example catalog blockers) keep
-  their object under ``detail`` and contribute their ``code``.
+* validation errors carry a summary string plus the ``errors`` field-error
+  array;
+* structured details (for example catalog blockers) contribute their
+  ``code``, a readable ``message`` as ``detail``, and named extensions such
+  as ``blockers`` and ``errors``.
 
 Responses use ``application/problem+json`` (RFC 9457); clients must also
 accept ``application/json`` during migration. Framework-generated errors
@@ -21,6 +22,7 @@ router so ``web/src/api/schema.d.ts`` owns the frontend error types.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -28,7 +30,6 @@ from http import HTTPStatus
 from typing import Any, cast
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -87,6 +88,105 @@ def _code_for(status: int, detail: Any) -> str:
     return _default_code(status)
 
 
+def _stringify(value: Any) -> str:
+    """Render an arbitrary structured value as display text."""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except TypeError, ValueError:
+        return str(value)
+
+
+def _coerce_error_items(items: Sequence[Any], *, default_code: str) -> list[dict[str, str]]:
+    """Project arbitrary structured error items onto canonical field errors."""
+    projected: list[dict[str, str]] = []
+    for item in items:
+        if isinstance(item, Mapping):
+            if {"field", "code", "detail"} <= item.keys():
+                projected.append(
+                    {
+                        "field": str(item["field"]),
+                        "code": str(item["code"]),
+                        "detail": str(item["detail"]),
+                    }
+                )
+            elif "loc" in item:
+                projected.extend(field_errors([item]))
+            else:
+                projected.append(
+                    {
+                        "field": "request",
+                        "code": default_code,
+                        "detail": _stringify(dict(item)),
+                    }
+                )
+        else:
+            projected.append({"field": "request", "code": default_code, "detail": _stringify(item)})
+    return projected
+
+
+def _normalize_errors(value: Any, *, default_code: str) -> list[dict[str, str]] | None:
+    """Normalize an ``errors`` extension to canonical field errors."""
+    if value is None:
+        return None
+    if isinstance(value, Mapping):
+        items: list[Any] = [
+            {"field": field, "code": default_code, "detail": _stringify(message)}
+            for field, message in value.items()
+        ]
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        items = list(value)
+    else:
+        items = [value]
+    return _coerce_error_items(items, default_code=default_code) or None
+
+
+def _split_detail(status: int, detail: Any) -> tuple[str | None, dict[str, Any]]:
+    """Split a historical ``detail`` payload into canonical detail + extensions.
+
+    Strings pass through. Mappings contribute their ``message`` (or nested
+    ``detail``) as the canonical string and every other structured key
+    (``blockers``, ``errors``, ...) as a top-level extension. Lists are
+    treated as validation-style payloads and projected onto ``errors``.
+    """
+    if detail is None:
+        return _title(status), {}
+    if isinstance(detail, str):
+        return detail, {}
+    if isinstance(detail, Mapping):
+        payload = dict(detail)
+        message = payload.pop("message", None)
+        nested_detail = payload.pop("detail", None)
+        if message is None:
+            message = nested_detail
+        code = payload.get("code")
+        default_code = code if isinstance(code, str) and code else _default_code(status)
+        extensions: dict[str, Any] = {}
+        errors = _normalize_errors(payload.pop("errors", None), default_code=default_code)
+        if errors:
+            extensions["errors"] = errors
+        blockers = payload.pop("blockers", None)
+        if blockers is not None:
+            if isinstance(blockers, Sequence) and not isinstance(blockers, (str, bytes, bytearray)):
+                extensions["blockers"] = [str(item) for item in blockers]
+            else:
+                extensions["blockers"] = [str(blockers)]
+        for key, value in payload.items():
+            if key == "code":
+                continue
+            extensions.setdefault(key, value)
+        canonical = message if isinstance(message, str) and message else _title(status)
+        return canonical, extensions
+    if isinstance(detail, Sequence) and not isinstance(detail, (str, bytes, bytearray)):
+        items = list(detail)
+        errors = _coerce_error_items(items, default_code=_default_code(status))
+        looks_like_validation = any(isinstance(item, Mapping) and "loc" in item for item in items)
+        canonical = "Request validation failed" if looks_like_validation else _title(status)
+        return canonical, {"errors": errors} if errors else {}
+    return _stringify(detail), {}
+
+
 def build_error_envelope(
     status: int,
     detail: Any = None,
@@ -97,22 +197,28 @@ def build_error_envelope(
     request_id: str | None = None,
     instance: str | None = None,
 ) -> dict[str, Any]:
-    """Build one canonical error body, preserving ``detail`` verbatim.
+    """Build one canonical error body with a string ``detail``.
 
-    Used by the exception handlers here and by the trace middleware's
-    last-resort 500 so both paths emit the same shape.
+    Structured historical details are split into canonical extension members
+    by :func:`_split_detail`; the explicit keyword arguments stay
+    authoritative over anything derived from the payload. Used by the
+    exception handlers here and by the trace middleware's last-resort 500 so
+    both paths emit the same shape.
     """
+    canonical_detail, extensions = _split_detail(status, detail)
     payload: dict[str, Any] = {
         "type": ABOUT_BLANK,
         "title": title or _title(status),
         "status": status,
-        "detail": detail,
+        "detail": canonical_detail,
         "code": code or _code_for(status, detail),
     }
     if instance is not None:
         payload["instance"] = instance
     if request_id:
         payload["request_id"] = request_id
+    for key, value in extensions.items():
+        payload.setdefault(key, value)
     if errors is not None:
         payload["errors"] = errors
     return payload
@@ -143,14 +249,12 @@ def error_response(
     instance: str | None = None,
     errors: list[dict[str, str]] | None = None,
     headers: Mapping[str, str] | None = None,
-    extra: Mapping[str, Any] | None = None,
 ) -> JSONResponse:
     """Canonical ``JSONResponse`` for middleware that answers directly.
 
     Middleware rejections (CSRF, body size, rate limit, transport security,
     the API-space 404) bypass the exception handlers, so they use this helper
-    to emit the same envelope. ``extra`` keeps their legacy keys (for example
-    ``error``) as additive aliases without overwriting canonical fields.
+    to emit the same envelope.
     """
     payload = build_error_envelope(
         status,
@@ -160,8 +264,6 @@ def error_response(
         request_id=request_id,
         instance=instance,
     )
-    for key, value in (extra or {}).items():
-        payload.setdefault(key, value)
     return JSONResponse(
         status_code=status,
         content=payload,
@@ -186,11 +288,10 @@ def _json_response(
 
 async def _request_validation_handler(request: Request, exc: Exception) -> JSONResponse:
     validation_exc = cast(RequestValidationError, exc)
-    raw_errors = jsonable_encoder(validation_exc.errors())
     return _json_response(
         build_error_envelope(
             422,
-            raw_errors,
+            "Request validation failed",
             code="validation_error",
             errors=field_errors(validation_exc.errors()),
             request_id=get_request_id(request) or None,
@@ -238,8 +339,9 @@ def error_responses() -> dict[int | str, dict[str, Any]]:
             "description": (
                 "Canonical error envelope (RFC 9457-style fields). Served as "
                 "`application/problem+json`; clients must also accept "
-                "`application/json`. The historical `detail` payload is kept as "
-                "an additive legacy alias during migration."
+                "`application/json`. `detail` is always a string; structured "
+                "information rides in `code`, `request_id`, `errors` and "
+                "`blockers`."
             ),
         }
     }

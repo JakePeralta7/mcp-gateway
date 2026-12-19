@@ -21,17 +21,17 @@ HTTP errors use the canonical RFC 9457-style envelope, served as
 | `type` | URI reference; currently `about:blank` |
 | `title` | Short human-readable summary |
 | `status` | HTTP status (matches the response) |
-| `detail` | Explanation for this occurrence |
+| `detail` | Human-readable explanation for this occurrence; always a string (or null) |
 | `instance` | Request path |
 | `code` | Stable machine-readable code (`validation_error`, `not_found`, ...) |
 | `request_id` | Request correlation id (also `x-request-id`), when available |
-| `errors` | Optional `[{field, code, detail}]` field errors (validation) |
+| `errors` | Optional `[{field, code, detail}]` field errors (validation, preflight) |
+| `blockers` | Optional resource names preventing an operation (for example MCPs still using a catalog entry) |
 
-The historical `detail` payload is kept as an additive legacy alias during
-migration: a string for plain errors, FastAPI's list for validation errors,
-and the structured object for errors such as catalog blockers. New clients
-should read `code`/`errors` and treat `detail` as display text; the alias will
-be deprecated once every consumer has migrated.
+`detail` is always a canonical string. Structured information travels in the
+canonical extension members instead of inside `detail`: `code` and
+`request_id` identify the failure, `errors` carries field-level problems, and
+`blockers` names resources that prevent an operation.
 
 ## Setup
 
@@ -84,8 +84,10 @@ UI and API agree on validation.
 
 Catalog writes use a global revision and `pg_notify('mcp_gateway_catalog')`.
 Unknown fields are rejected. A deletion referenced by an MCP returns `409`
-with detail `{"code": "catalog_in_use", "message": "...", "blockers": ["mcp-a"]}`;
+with `code: "catalog_in_use"`, a string `detail`, and `blockers: ["mcp-a"]`;
 revision conflicts use a separate `409` so the UI can keep the in-use dialog open.
+A failed revision preflight returns `422` with
+`code: "catalog_preflight_failed"` and the rejected entries in `errors`.
 
 ## Audit query
 

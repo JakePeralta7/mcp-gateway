@@ -27,7 +27,7 @@ def test_rate_limit_on_login_endpoint(client: TestClient) -> None:
     resp = rejected[0]
     assert resp.headers.get("Retry-After") is not None
     body = resp.json()
-    assert body["error"] == "rate_limit_exceeded"
+    assert body["code"] == "rate_limit_exceeded"
 
 
 @pytest.mark.security
@@ -45,8 +45,7 @@ def test_oversized_body_returns_413(client: TestClient) -> None:
     resp = client.post("/api/admin/policies", json=huge_policy)
     assert resp.status_code == 413
     body = resp.json()
-    assert "error" in body
-    assert body["error"] == "request_too_large"
+    assert body["code"] == "request_too_large"
 
 
 @pytest.mark.security
