@@ -12,12 +12,15 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from mcp_gateway.bootstrap import load_bootstrap
+
+if TYPE_CHECKING:
+    from mcp_gateway.config_reader import ConfigReader
 
 
 def validate_config_snapshot(values: Mapping[str, Any]) -> None:
@@ -600,7 +603,7 @@ bootstrap = load_bootstrap()
 settings = Settings(database_url=bootstrap.database_url)
 
 
-def get_public_base_url() -> str:
+def get_public_base_url(reader: ConfigReader | None = None) -> str:
     """Return the configured public base URL with trailing slash removed.
 
     ``public_base_url`` is restart-required because startup-bound OAuth and
@@ -608,15 +611,24 @@ def get_public_base_url() -> str:
     lag behind the database. Request-time URL construction (e.g. the agent MCP
     URL shown in the admin UI) must use the saved value immediately; only the
     startup-bound consumers need to wait for a restart.
+
+    ``reader`` is an optional injected runtime-config source for unit tests and
+    embedders; production callers keep the process-wide ``ConfigStore`` default.
     """
     value: object = settings.public_base_url
-    try:
-        from mcp_gateway.config_store import ConfigStore
+    if reader is not None:
+        try:
+            value = reader.get("public_base_url", value)
+        except RuntimeError:
+            value = settings.public_base_url
+    else:
+        try:
+            from mcp_gateway.config_store import ConfigStore
 
-        store = ConfigStore.instance()
-        if store.loaded:
-            value = store.get("public_base_url", value)
-    except RuntimeError:
-        # ConfigStore is not configured yet (early startup / direct unit use).
-        pass
+            store = ConfigStore.instance()
+            if store.loaded:
+                value = store.get("public_base_url", value)
+        except RuntimeError:
+            # ConfigStore is not configured yet (early startup / direct unit use).
+            pass
     return (value or "").rstrip("/") if isinstance(value, str) else ""

@@ -1,6 +1,7 @@
 """Injected runtime-config reader seams (OBS-01).
 
-The retry policy and the grant-cache TTL are read by deep modules that must stay
+The retry policy, the grant-cache TTL, the public base URL and the
+catalog-revision retention window are read by deep modules that must stay
 unit-testable without configuring the process-wide ``ConfigStore`` singleton.
 """
 
@@ -8,10 +9,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from mcp_gateway import config
 from mcp_gateway import secrets as secret_crypto
+from mcp_gateway.config import settings
 from mcp_gateway.config_reader import ConfigReader, MasterKeyProvider
+from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db import retry as db_retry
-from mcp_gateway.mcps import env_secrets
+from mcp_gateway.mcps import catalog_store, env_secrets
 from mcp_gateway.mcps.runtime import ContainerConfig
 from mcp_gateway.proxy import rbac
 
@@ -169,3 +175,93 @@ def test_config_with_stored_env_threads_the_key_provider() -> None:
     merged = env_secrets.config_with_stored_env(cfg, stored, key_provider=provider)
     assert merged.env == {"A": "1", "TOKEN": "s3cret"}
     assert provider.reads == 1
+
+
+def test_catalog_revision_keep_reads_the_injected_reader() -> None:
+    reader = _Reader({"catalog_revision_retention": 9})
+    assert catalog_store._catalog_revision_keep(reader) == 9
+    assert [key for key, _default in reader.calls] == ["catalog_revision_retention"]
+
+
+def test_catalog_revision_keep_rejects_bool_and_non_numeric() -> None:
+    fallback = int(settings.catalog_revision_retention)
+    assert (
+        catalog_store._catalog_revision_keep(_Reader({"catalog_revision_retention": True}))
+        == fallback
+    )
+    assert (
+        catalog_store._catalog_revision_keep(_Reader({"catalog_revision_retention": "many"}))
+        == fallback
+    )
+
+
+def test_catalog_revision_keep_falls_back_when_reader_is_unavailable() -> None:
+    reader = _Reader(error=RuntimeError("ConfigStore has not been configured"))
+    assert catalog_store._catalog_revision_keep(reader) == int(settings.catalog_revision_retention)
+
+
+def test_public_base_url_reads_the_injected_reader() -> None:
+    reader = _Reader({"public_base_url": "https://gw.example/"})
+    assert config.get_public_base_url(reader) == "https://gw.example"
+    assert [key for key, _default in reader.calls] == ["public_base_url"]
+
+
+def test_public_base_url_keeps_the_settings_default_for_a_missing_key() -> None:
+    assert config.get_public_base_url(_Reader()) == settings.public_base_url.rstrip("/")
+
+
+def test_public_base_url_rejects_a_non_string_value() -> None:
+    assert config.get_public_base_url(_Reader({"public_base_url": 42})) == ""
+
+
+def test_public_base_url_falls_back_when_reader_is_unavailable() -> None:
+    reader = _Reader(error=RuntimeError("ConfigStore has not been configured"))
+    assert config.get_public_base_url(reader) == settings.public_base_url.rstrip("/")
+
+
+def test_injected_readers_never_touch_the_config_store_singleton(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(cls: type[ConfigStore]) -> ConfigStore:
+        raise AssertionError("the singleton must not be used when a reader is injected")
+
+    monkeypatch.setattr(ConfigStore, "instance", classmethod(_boom))
+    assert config.get_public_base_url(_Reader({"public_base_url": "https://x"})) == "https://x"
+    assert catalog_store._catalog_revision_keep(_Reader({"catalog_revision_retention": 3})) == 3
+
+
+def test_public_base_url_without_reader_prefers_the_loaded_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Store:
+        loaded = True
+
+        def get(self, key: str, default: Any = None) -> Any:
+            return "https://store.example/"
+
+    monkeypatch.setattr(ConfigStore, "instance", classmethod(lambda cls: _Store()))
+    assert config.get_public_base_url() == "https://store.example"
+
+
+def test_public_base_url_without_reader_ignores_an_unloaded_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Store:
+        loaded = False
+
+        def get(self, key: str, default: Any = None) -> Any:
+            raise AssertionError("an unloaded store must not be read")
+
+    monkeypatch.setattr(ConfigStore, "instance", classmethod(lambda cls: _Store()))
+    assert config.get_public_base_url() == settings.public_base_url.rstrip("/")
+
+
+def test_catalog_revision_keep_without_reader_uses_get_effective(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Store:
+        def get_effective(self, key: str, default: Any = None) -> Any:
+            return 11
+
+    monkeypatch.setattr(ConfigStore, "instance", classmethod(lambda cls: _Store()))
+    assert catalog_store._catalog_revision_keep() == 11
