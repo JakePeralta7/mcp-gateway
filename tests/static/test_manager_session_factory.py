@@ -16,6 +16,7 @@ import pytest
 
 from mcp_gateway.db.models import Mcp, Workspace
 from mcp_gateway.mcps.diagnostics import McpDiagnostic
+from mcp_gateway.mcps.lifecycle import McpLifecycle
 from mcp_gateway.mcps.manager import McpManager
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -90,11 +91,11 @@ def test_tick_opens_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> Non
         recorded.append(used)
         return set()
 
-    async def _reconcile(self: McpManager, mcps: Any, **kwargs: Any) -> None:
+    async def _reconcile(self: McpLifecycle, mcps: Any, **kwargs: Any) -> None:
         return None
 
     monkeypatch.setattr("mcp_gateway.mcps.manager.leases.acquire_many", _acquire_many)
-    monkeypatch.setattr(McpManager, "reconcile", _reconcile)
+    monkeypatch.setattr(McpLifecycle, "reconcile", _reconcile)
 
     asyncio.run(manager.tick())
 

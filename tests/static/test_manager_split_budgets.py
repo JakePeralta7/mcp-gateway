@@ -18,9 +18,13 @@ from pathlib import Path
 
 MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mcps" / "manager.py"
 
-MAX_MODULE_LINES = 1505  # measured after McpConnectionRunner capture extraction (OOP-13 F1)
-MAX_MANAGER_METHODS = 63  # capture/finalisation moved to McpConnectionRunner (OOP-13 F1)
-MAX_INIT_STATE_ATTRS = 19  # 18 + 1: McpConnectionRunner collaborator (OOP-13 F1)
+MAX_MODULE_LINES = (
+    1318  # measured after the reconcile/start/stop loop moved to McpLifecycle (OOP-13 F1)
+)
+MAX_MANAGER_METHODS = 61  # 63 - 7 moved to McpLifecycle + 5 one-statement delegates (OOP-13 F1)
+MAX_INIT_STATE_ATTRS = (
+    17  # 19 - tick_interval/_tick_task/_started + McpLifecycle collaborator (OOP-13 F1)
+)
 # OOP-13's acceptance target ("no public status assignment outside the
 # handle") is met: every manager write goes through an McpHandle transition.
 MAX_HANDLE_STATUS_WRITES = 0
