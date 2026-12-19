@@ -172,6 +172,58 @@ describe("SetupPage admin step", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Setup token"));
   });
 
+  it("maps a canonical 422 password-policy error onto the password field", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        message: "Unprocessable Entity",
+        errors: [
+          {
+            field: "body.password",
+            code: "value_error",
+            detail:
+              "Value error, Password must be at least 15 characters and must not be a common or blocklisted password.",
+          },
+        ],
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    const link = await screen.findByRole("link", {
+      name: /Password must be at least 15 characters/,
+    });
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+  });
+
+  it("does not map a non-password 422 onto the password field", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        message: "Unprocessable Entity",
+        errors: [{ field: "body.username", code: "value_error", detail: "Username is invalid." }],
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    expect(
+      await screen.findByText(
+        "The request could not be completed. Check your input and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Password must be at least 15 characters/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("submits via form submit (Enter) with the setup token in the bootstrap payload", async () => {
     renderSetupPage();
     fillAdminStep({ token: "  minted-token  " });
