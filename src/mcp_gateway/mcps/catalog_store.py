@@ -29,6 +29,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mcp_gateway.config_reader import ConfigReader
 from mcp_gateway.db.models import CatalogRevision, CatalogState, Mcp, PolicyPermission
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.revisioned import (
@@ -94,23 +95,32 @@ def _catalog_conflict(expected: int, actual: int) -> Exception:
     return CatalogRevisionConflict(expected, actual)
 
 
-def _catalog_revision_keep() -> int:
+def _catalog_revision_keep(reader: ConfigReader | None = None) -> int:
     """Effective ``catalog_revision_retention`` window (DP8).
 
     The knob is hot-reloadable (`restart_required=False`): read the effective
     DB value when the config store is available (the app_factory retention
     sweep pattern), falling back to the startup `Settings` snapshot.
+
+    ``reader`` is an optional injected runtime-config source; production callers
+    keep the process-wide ``ConfigStore`` default.
     """
     from mcp_gateway.config import settings
 
     fallback = int(settings.catalog_revision_retention)
-    try:
-        from mcp_gateway.config_store import ConfigStore
+    if reader is not None:
+        try:
+            value = reader.get("catalog_revision_retention", fallback)
+        except RuntimeError:
+            return fallback
+    else:
+        try:
+            from mcp_gateway.config_store import ConfigStore
 
-        store = ConfigStore.instance()
-    except RuntimeError:
-        return fallback
-    value = store.get_effective("catalog_revision_retention", fallback)
+            store = ConfigStore.instance()
+        except RuntimeError:
+            return fallback
+        value = store.get_effective("catalog_revision_retention", fallback)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return fallback
     return int(value)
