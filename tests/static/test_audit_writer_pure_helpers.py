@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.audit.clickhouse import (
+from mcp_gateway.audit.clickhouse import _parse_url, _url_without_credentials
+from mcp_gateway.audit.clickhouse_schema import (
     _COLUMN_DDL,
     _TABLE,
     _column_type,
     _normalize_type,
-    _parse_url,
     _ttl_ddl,
-    _url_without_credentials,
     column_metadata,
 )
 

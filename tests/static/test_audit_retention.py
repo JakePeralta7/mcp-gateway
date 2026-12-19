@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter, _ttl_ddl
+from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
+from mcp_gateway.audit.clickhouse_schema import _ttl_ddl
 from mcp_gateway.audit.schema import normalize_event
 from mcp_gateway.audit.spool import SpoolRelay
 from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
@@ -79,7 +80,7 @@ class _FakeClient:
             return _FakeResult([(f"CREATE TABLE audit_logs (...)\n{tail}",)])
         # Pretend every column exists with its expected type so
         # _ensure_columns issues no ALTERs and reports no drift.
-        from mcp_gateway.audit.clickhouse import _COLUMN_DDL, _column_type
+        from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
 
         return _FakeResult([(name, _column_type(ddl)) for name, ddl in _COLUMN_DDL.items()])
 

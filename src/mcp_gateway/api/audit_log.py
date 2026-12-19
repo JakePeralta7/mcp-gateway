@@ -21,7 +21,8 @@ from mcp_gateway.api.schemas.audit_log import (
     SpoolPendingMeta,
     SpoolPendingMetaOut,
 )
-from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, column_metadata, get_writer
+from mcp_gateway.audit.clickhouse import AuditStoreUnavailable, get_writer
+from mcp_gateway.audit.clickhouse_schema import column_metadata
 from mcp_gateway.audit.schema import parse_details, summarize_audit_row
 from mcp_gateway.auth.dependencies import require_admin
 

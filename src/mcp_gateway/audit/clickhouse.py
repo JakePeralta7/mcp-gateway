@@ -19,7 +19,8 @@ Fail-open design:
   allowed through. Worst-case request-path latency during an outage is thus
   one ``_OP_TIMEOUT_SECONDS`` stall per breaker window, not one per row.
 * Schema ensure compares ``system.columns`` names/types against
-  ``_COLUMN_DDL`` (drift detection). Missing columns are auto-added;
+  the expected column DDL (drift detection, see ``clickhouse_schema``).
+  Missing columns are auto-added;
   type mismatches are a loud error state (``clickhouse_audit_schema_drift``
   log + ``gateway_audit_schema_drift_issues`` gauge): reads keep working,
   writes spool without attempting an insert that ClickHouse would reject,
@@ -29,7 +30,8 @@ Fail-open design:
 * Request-path inserts coalesce: ``insert()`` enqueues its row and awaits
   its own batch's outcome (shielded from caller cancellation, so a
   cancelled caller never strands the row). A background flusher groups
-  queued rows (``_BATCH_MAX_ROWS`` / ``_BATCH_WINDOW_SECONDS``) into one
+  queued rows (``_BATCH_MAX_ROWS`` / ``_BATCH_WINDOW_SECONDS`` in
+  ``audit/flusher.py``) into one
   multi-row ClickHouse insert, spooling per-row on failure. Durability
   before return is preserved exactly: when ``insert()`` returns, the row
   is in ClickHouse or in the spool. Latency bound: a sequential insert
@@ -53,7 +55,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -65,21 +66,18 @@ import clickhouse_connect
 from clickhouse_connect.driver.asyncclient import AsyncClient
 
 from mcp_gateway.audit.breaker import AuditCircuitBreaker
+from mcp_gateway.audit.clickhouse_schema import _COLUMNS, _TABLE, ClickHouseSchema
+from mcp_gateway.audit.flusher import AuditFlusher
 from mcp_gateway.audit.schema import cap_details, normalize_event
 from mcp_gateway.audit.spool import SpoolRelay, canonical_uuid
 from mcp_gateway.config_registry import resolve_clickhouse_credentials
-from mcp_gateway.metrics import (
-    record_audit_breaker_spooled,
-    record_audit_write,
-    set_audit_schema_drift_issues,
-)
+from mcp_gateway.metrics import record_audit_breaker_spooled, record_audit_write
 
 logger = logging.getLogger(__name__)
 
 # How often each replica attempts to replay its own spool
 _RELAY_TICK_SECONDS = 30
 
-_TABLE = "audit_logs"
 
 # aiohttp-level timeouts (TCP connect / socket read). DNS resolution is NOT
 # covered by these (see module docstring) — the wait_for bound below is the
@@ -96,139 +94,11 @@ _OP_TIMEOUT_SECONDS = 5
 # socket is abandoned and garbage-collected rather than awaited.
 _CLOSE_TIMEOUT_SECONDS = 2
 
-# Coalescing-insert batching: the flusher waits at most this long for more
-# rows after the first queued row, and never sends more than this many rows
-# per ClickHouse insert. 50ms keeps the added request-path latency
-# negligible while collapsing concurrent audit bursts (the common case:
-# many handlers finishing at once) into single-digit inserts.
-_BATCH_WINDOW_SECONDS = 0.05
-_BATCH_MAX_ROWS = 250
-
 # Overall bound for draining the coalescing queue during writer close:
 # queued batches flush normally until this deadline, then any remainder
 # (queued or in-flight) is spooled so shutdown stays bounded and no row or
 # awaiting caller is stranded.
 _FLUSH_TIMEOUT_SECONDS = 5
-
-# Column name -> DDL fragment. The same mapping drives CREATE (fresh installs)
-# and ALTER ... ADD COLUMN (upgrades), so the two can never drift.
-_COLUMN_DDL: dict[str, str] = {
-    "id": "UUID DEFAULT generateUUIDv4()",
-    "ts": "DateTime64(3, 'UTC') DEFAULT now64(3)",
-    "workspace_id": "Nullable(Int64)",
-    "actor_type": "LowCardinality(String)",
-    "actor_id": "Nullable(String)",
-    "actor_name": "Nullable(String)",
-    "trace_id": "Nullable(String)",
-    "mcp_session_id": "Nullable(String)",
-    "operation": "LowCardinality(String)",
-    "dataset": "LowCardinality(String) DEFAULT ''",
-    "category": "LowCardinality(String) DEFAULT ''",
-    "action": "LowCardinality(String) DEFAULT ''",
-    "status": "LowCardinality(String) DEFAULT 'ok'",
-    "severity": "LowCardinality(String) DEFAULT 'info'",
-    "reason": "Nullable(String)",
-    "details": "String DEFAULT '{}'",
-    "mcp_id": "Nullable(Int64)",
-    "mcp_name": "Nullable(String)",
-    "tool": "Nullable(String)",
-    "object_type": "LowCardinality(String) DEFAULT ''",
-    "object_id": "Nullable(String)",
-    "object_name": "Nullable(String)",
-    "duration_ms": "Nullable(Int32)",
-    "ip": "Nullable(String)",
-    "user_agent": "Nullable(String)",
-}
-
-_COLUMNS = list(_COLUMN_DDL)
-
-# One coalescing-queue entry: (built row, operation, insert() entry time,
-# future resolved once the row is in ClickHouse or spooled).
-_QueueItem = tuple[dict, str, float, "asyncio.Future[None]"]
-
-# Human-readable description per column, surfaced by the audit query editor.
-_COLUMN_DESCRIPTIONS: dict[str, str] = {
-    "id": "Unique event id (UUID).",
-    "ts": "Event timestamp (UTC).",
-    "workspace_id": "Workspace the event belongs to.",
-    "actor_type": "Who acted: agent, admin, system or approver.",
-    "actor_id": "Stable identifier of the actor.",
-    "actor_name": "Display name of the actor at event time.",
-    "trace_id": "Request trace id for correlating spans and logs.",
-    "mcp_session_id": "MCP transport session id, when applicable.",
-    "operation": "Raw operation name (e.g. tool_call).",
-    "dataset": "Logical dataset the event belongs to.",
-    "category": "Envelope category (tool, iam, configuration, …).",
-    "action": "Envelope action (call, create, update, deny, …).",
-    "status": "Outcome: ok, error, denied or unavailable.",
-    "severity": "Severity: info, warning or error.",
-    "reason": "Short machine-readable reason for denials/errors.",
-    "details": "Dataset-specific JSON payload.",
-    "mcp_id": "MCP definition id, for MCP/tool events.",
-    "mcp_name": "MCP name at event time.",
-    "tool": "Tool name, for tool events.",
-    "object_type": "Type of the affected object.",
-    "object_id": "Stable id of the affected object.",
-    "object_name": "Display name of the affected object.",
-    "duration_ms": "Operation duration in milliseconds.",
-    "ip": "Client IP address.",
-    "user_agent": "Client user agent.",
-}
-
-
-def _ttl_ddl(retention_days: int) -> str | None:
-    """ALTER-TABLE statement for audit retention, or None when retention is off.
-
-    ``retention_days <= 0`` means "retain forever" (the deliberate
-    operator opt-out; the default is 90 days): no TTL is applied.
-    Re-applying the same TTL is idempotent in ClickHouse,
-    so schema-ensure can run this on every startup/recovery. Returning the
-    knob to 0 deliberately does NOT remove an existing TTL — see
-    ``_ensure_schema``.
-    """
-    days = int(retention_days)
-    if days <= 0:
-        return None
-    return f"ALTER TABLE {_TABLE} MODIFY TTL ts + INTERVAL {days} DAY"
-
-
-def _column_type(ddl: str) -> str:
-    """Strip a DDL default expression, leaving the ClickHouse type."""
-    return re.sub(r"\s+DEFAULT\s+.*$", "", ddl, flags=re.IGNORECASE)
-
-
-def _normalize_type(type_name: str) -> str:
-    """Canonical type string for drift comparison.
-
-    Whitespace-insensitive (ClickHouse renders ``DateTime64(3, 'UTC')`` with
-    a space after the comma), and the DateTime64 timezone parameter is
-    dropped: ``DateTime64(3)`` and ``DateTime64(3, 'UTC')`` store identically,
-    so a rendering difference there must not read as drift.
-    """
-    text = re.sub(r"\s+", "", str(type_name))
-    return re.sub(r",'(?:UTC|utc)'", "", text)
-
-
-def column_metadata() -> list[dict[str, str]]:
-    """Column name/type/description list for the audit query editor."""
-    return [
-        {
-            "name": name,
-            "type": _column_type(ddl),
-            "description": _COLUMN_DESCRIPTIONS.get(name, ""),
-        }
-        for name, ddl in _COLUMN_DDL.items()
-    ]
-
-
-_DDL = (
-    "CREATE TABLE IF NOT EXISTS audit_logs\n(\n    "
-    + ",\n    ".join(f"{name:<12} {ddl}" for name, ddl in _COLUMN_DDL.items())
-    + "\n) ENGINE = MergeTree\n"
-    "PARTITION BY toYYYYMM(ts)\n"
-    "ORDER BY (ts, actor_type, operation)\n"
-    "SETTINGS index_granularity = 8192\n"
-)
 
 
 def _parse_url(url: str, user: str = "", password: str = "") -> dict[str, Any]:
@@ -322,27 +192,15 @@ class ClickHouseAuditWriter:
         self._reader_client: AsyncClient | None = None
         self._schema_ready = False
         self._relay_task: asyncio.Task[None] | None = None
-        # Schema drift detected at the last ensure (issue strings, see
-        # ``_ensure_columns``). ``_drift_blocking`` is True only for type
-        # mismatches, which gate writes to the spool; missing columns are
-        # auto-added and extra columns are harmless to explicit-column
-        # inserts, so neither blocks.
-        self.schema_drift: list[str] = []
-        self._drift_blocking = False
         # Circuit breaker: the fast-fail window, the single half-open probe
         # and the readiness stamp all live in AuditCircuitBreaker, whose
         # clock/window are injectable for tests.
         self._breaker = AuditCircuitBreaker()
         self._close_timeout = float(_CLOSE_TIMEOUT_SECONDS)
-        # Coalescing-insert queue (created lazily by ``_start_flusher`` in
-        # async context so the queue/event bind to the running loop).
-        # Items are (row, operation, started_at, future); ``started_at`` is
-        # the insert() entry timestamp for per-row outcome metrics.
-        self._queue: asyncio.Queue[tuple[dict, str, float, asyncio.Future[None]]] | None = None
-        self._flusher_task: asyncio.Task[None] | None = None
-        self._idle_event: asyncio.Event | None = None
-        self._pending = 0
-        self._current_batch: list[tuple[dict, str, float, asyncio.Future[None]]] = []
+        # The schema DDL/drift unit and the coalescing flusher are extracted
+        # collaborators; the writer keeps clients, spool, insert and query.
+        self._schema = ClickHouseSchema(op_timeout=_OP_TIMEOUT_SECONDS, logger=logger)
+        self._flusher = AuditFlusher(self)
         self._closed = False
         self._flush_timeout = float(_FLUSH_TIMEOUT_SECONDS)
 
@@ -358,7 +216,7 @@ class ClickHouseAuditWriter:
             logger.exception("clickhouse_audit_degraded")
         # The flusher must run even when degraded (it spools batches while
         # the relay works on recovery); also started lazily on first insert.
-        self._start_flusher()
+        self._flusher.start()
 
     async def _ensure_ready(self) -> None:
         """(Re)create the client and ensure the table exists. Raises on failure."""
@@ -467,6 +325,16 @@ class ClickHouseAuditWriter:
             return "unavailable"
         return "ok"
 
+    @property
+    def _drift_blocking(self) -> bool:
+        """True when type drift gates writes to the spool (schema-owned)."""
+        return self._schema.blocking
+
+    @property
+    def schema_drift(self) -> list[str]:
+        """Drift issues from the last schema ensure (schema-owned)."""
+        return self._schema.drift
+
     def spool_pending_meta(self) -> dict[str, Any] | None:
         """Spool-pending metadata for audit API responses, or None when clean.
 
@@ -492,66 +360,25 @@ class ClickHouseAuditWriter:
             return None
 
     async def _ensure_schema(self) -> list[str]:
-        """Create the audit_logs table; flips ``_schema_ready`` on success.
+        """Ensure the audit_logs table and reconcile its columns.
 
-        Returns the schema drift issues detected (also stored on
-        ``self.schema_drift``): empty on a fresh or perfectly matching
-        table. Type mismatches do not raise — the table exists and reads
-        keep working — but they set ``_drift_blocking`` so writes spool
-        until an operator fixes the column type.
+        Thin composition around :class:`ClickHouseSchema`, which owns the
+        table DDL, column drift detection and TTL reconciliation. The writer
+        keeps the state contract: ``_schema_ready`` flips on success, a
+        missing database invalidates the clients for recreation, and a
+        failure leaves the writer degraded for the relay to retry.
         """
         if self._schema_ready:
             return list(self.schema_drift)
         client = self._schema_client()
         if client is None:
             raise RuntimeError("ClickHouse client not initialised")
-        self.schema_drift = []
-        self._drift_blocking = False
         try:
-            await asyncio.wait_for(client.command(_DDL), timeout=_OP_TIMEOUT_SECONDS)
-            issues = await asyncio.wait_for(self._ensure_columns(), timeout=_OP_TIMEOUT_SECONDS)
-            self.schema_drift = issues
-            self._drift_blocking = any(issue.startswith("type_mismatch:") for issue in issues)
-            set_audit_schema_drift_issues(len(issues))
-            if issues:
-                log = logger.error if self._drift_blocking else logger.warning
-                log(
-                    "clickhouse_audit_schema_drift",
-                    extra={
-                        "issues": issues,
-                        "hint": (
-                            "audit_logs differs from the expected schema; type "
-                            "mismatches spool writes (no auto-MODIFY — narrowing "
-                            "could destroy data) until fixed with ALTER TABLE "
-                            "audit_logs MODIFY COLUMN and the gateway is restarted "
-                            "(drift is rechecked only at schema ensure)"
-                        ),
-                    },
-                )
-            ttl_ddl = _ttl_ddl(self._retention_days)
-            if ttl_ddl is not None:
-                await asyncio.wait_for(client.command(ttl_ddl), timeout=_OP_TIMEOUT_SECONDS)
-                logger.info(
-                    "clickhouse_audit_ttl_applied",
-                    extra={"retention_days": self._retention_days},
-                )
-            elif await self._table_has_ttl():
-                # Retention off but a TTL is already on the table (an operator
-                # previously enabled retention, then returned the knob to 0):
-                # never remove it implicitly — ClickHouse keeps expiring rows
-                # until a human runs ALTER TABLE audit_logs REMOVE TTL. Warn
-                # loudly instead of silently diverging from the configured
-                # knob, but only when a TTL actually exists.
-                logger.warning(
-                    "clickhouse_audit_ttl_not_applied",
-                    extra={
-                        "hint": (
-                            "audit_retention_days=0 leaves the existing table TTL "
-                            "in place; run ALTER TABLE audit_logs REMOVE TTL "
-                            "manually to retain rows forever"
-                        )
-                    },
-                )
+            issues = await self._schema.ensure(
+                client,
+                database=self._database,
+                retention_days=self._retention_days,
+            )
         except Exception as exc:
             self._schema_ready = False
             if self._is_missing_database(exc):
@@ -566,22 +393,6 @@ class ClickHouseAuditWriter:
             "clickhouse_audit_table_ready", extra={"url": _url_without_credentials(self._url)}
         )
         return issues
-
-    async def _table_has_ttl(self) -> bool:
-        """Best-effort: True when SHOW CREATE TABLE contains a TTL clause."""
-        client = self._schema_client()
-        if client is None:
-            return False
-        try:
-            result = await asyncio.wait_for(
-                client.query(f"SHOW CREATE TABLE {_TABLE}"),
-                timeout=_OP_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            logger.debug("clickhouse_audit_ttl_check_failed", exc_info=True)
-            return False
-        statement = " ".join(str(row[0]) for row in result.result_rows if row)
-        return "TTL " in statement
 
     @staticmethod
     def _is_missing_database(exc: Exception) -> bool:
@@ -630,44 +441,6 @@ class ClickHouseAuditWriter:
             return_exceptions=True,
         )
 
-    async def _ensure_columns(self) -> list[str]:
-        """Reconcile audit_logs columns against ``_COLUMN_DDL``; return drift.
-
-        Compares ``system.columns`` names *and types* (never TTL — retention
-        is applied separately). Missing columns are auto-added (the historic
-        upgrade path) and reported as ``missing_column:<name>``; type
-        mismatches are reported as ``type_mismatch:<name> expected=...
-        actual=...`` and never auto-modified; columns present in the table
-        but not in the expected schema are ``extra_column:<name>`` (harmless:
-        inserts name their columns explicitly).
-        """
-        client = self._schema_client()
-        if client is None:
-            raise RuntimeError("ClickHouse client not initialised")
-        result = await client.query(
-            "SELECT name, type FROM system.columns "
-            "WHERE database = {db:String} AND table = 'audit_logs'",
-            parameters={"db": self._database},
-        )
-        existing = {row[0]: row[1] for row in result.result_rows if row}
-        issues: list[str] = []
-        for name, ddl in _COLUMN_DDL.items():
-            if name not in existing:
-                await client.command(
-                    f"ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS {name} {ddl}"
-                )
-                logger.info("clickhouse_audit_column_added", extra={"column": name})
-                issues.append(f"missing_column:{name}")
-                continue
-            expected = _normalize_type(_column_type(ddl))
-            actual = _normalize_type(existing[name])
-            if actual != expected:
-                issues.append(f"type_mismatch:{name} expected={expected} actual={actual}")
-        for name in existing:
-            if name not in _COLUMN_DDL:
-                issues.append(f"extra_column:{name}")
-        return issues
-
     # -- Spool relay --------------------------------------------------------
 
     async def _relay_loop(self) -> None:
@@ -685,7 +458,7 @@ class ClickHouseAuditWriter:
         """Start the background per-replica spool replay task."""
         if self._relay_task is None or self._relay_task.done():
             self._relay_task = asyncio.create_task(self._relay_loop())
-        self._start_flusher()
+        self._flusher.start()
 
     async def stop_relay_task(self) -> None:
         """Stop the background spool replay task."""
@@ -704,7 +477,7 @@ class ClickHouseAuditWriter:
         # spool any remainder before the client goes away.
         self._closed = True
         self._schema_ready = False
-        await self._flush_pending()
+        await self._flusher.drain()
         clients = [
             client
             for client in (self._client, self._bootstrap_client, self._reader_client)
@@ -960,212 +733,6 @@ class ClickHouseAuditWriter:
     # attempt); concurrent inserts see ``AuditCircuitBreaker.is_open()`` and
     # spool via the fast path, exactly as before.
 
-    def _start_flusher(self) -> None:
-        """Start the coalescing flusher task if not already running."""
-        if self._closed:
-            return
-        if self._flusher_task is not None and not self._flusher_task.done():
-            return
-        if self._queue is None:
-            self._queue = asyncio.Queue()
-            self._idle_event = asyncio.Event()
-            self._idle_event.set()
-        elif self._current_batch:
-            # Belt-and-suspenders (the loop survives row/batch errors): a
-            # previous flusher died owning these rows. Requeue them now —
-            # before whatever the caller is about to enqueue — so they are
-            # processed ahead of newer rows. Pending counts are unchanged.
-            orphans, self._current_batch = self._current_batch, []
-            for item in orphans:
-                if not item[3].done():
-                    self._queue.put_nowait(item)
-        self._flusher_task = asyncio.create_task(self._flusher_loop())
-
-    def _resolve_item(self, item: _QueueItem) -> None:
-        """Resolve one queued row's future and release its pending slot."""
-        future = item[3]
-        if future.done():
-            return
-        future.set_result(None)
-        self._pending -= 1
-        if self._pending <= 0:
-            self._pending = 0
-            if self._idle_event is not None:
-                self._idle_event.set()
-
-    def _spool_and_resolve(self, item: _QueueItem, handled: set[int], idx: int) -> None:
-        """Spool one batch item exactly once, then resolve its future.
-
-        ``handled`` gains ``idx`` in a ``finally`` — even if spooling itself
-        raises unexpectedly (counted ``failed``, mirroring ``_spool_row``'s
-        own spool-write-failure accounting) — so the flusher loop's
-        error handler never re-spools an item this already attempted.
-        """
-        try:
-            self._spool_row(item[0], item[1], item[2])
-        except Exception:
-            logger.exception("clickhouse_audit_flusher_spool_failed")
-            record_audit_write("failed", time.perf_counter() - item[2])
-        finally:
-            handled.add(idx)
-            self._resolve_item(item)
-
-    async def _collect_batch(self) -> list[_QueueItem]:
-        """Take the first queued row, then gather more within the window."""
-        if self._queue is None:
-            raise RuntimeError("audit queue is not initialized")
-        batch: list[_QueueItem] = [await self._queue.get()]
-        # Publish immediately: if close() cancels the flusher mid-collect,
-        # its leftover pass must see (and spool) the already-taken rows.
-        self._current_batch = batch
-        if self._drift_blocking or self._breaker.is_open():
-            # Fast paths spool at process time; don't hold rows for the window.
-            while len(batch) < _BATCH_MAX_ROWS:
-                try:
-                    batch.append(self._queue.get_nowait())
-                except asyncio.QueueEmpty:
-                    break
-            return batch
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + _BATCH_WINDOW_SECONDS
-        while len(batch) < _BATCH_MAX_ROWS:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                break
-            try:
-                batch.append(await asyncio.wait_for(self._queue.get(), timeout=remaining))
-            except TimeoutError:
-                break
-        return batch
-
-    async def _process_batch(self, batch: list[_QueueItem], handled: set[int]) -> None:
-        """Insert one collected batch, or spool it; always resolves futures.
-
-        ``handled`` collects batch indices already spooled/resolved here,
-        so the flusher loop's unexpected-error handler spools only the
-        remainder — never double-spooling an item processed before a raise.
-        """
-        # Re-check fast-path gates at attempt time: state may have changed
-        # while the batch was being collected.
-        if self._drift_blocking:
-            for idx, item in enumerate(batch):
-                self._spool_and_resolve(item, handled, idx)
-            return
-        if self._breaker.is_open():
-            for idx, item in enumerate(batch):
-                record_audit_breaker_spooled()
-                self._spool_and_resolve(item, handled, idx)
-            return
-        # Half-open: this batch is the single probe (the flusher is the only
-        # task that can be here, and the flag is set with no intervening
-        # await, so concurrent inserts keep fast-failing to the spool).
-        probing = self._breaker.begin_probe()
-        try:
-            await self._do_insert_batch([row for row, _op, _started, _f in batch])
-        except asyncio.CancelledError:
-            # Shutdown cancels the flusher mid-batch; close() spools
-            # ``_current_batch`` leftovers, so futures stay unresolved here.
-            raise
-        except Exception as exc:
-            logger.warning(
-                "clickhouse_audit_insert_failed",
-                extra={"rows": len(batch)},
-                exc_info=True,
-            )
-            if self._is_missing_database(exc):
-                await self._invalidate_client()
-            for idx, item in enumerate(batch):
-                self._spool_and_resolve(item, handled, idx)
-        else:
-            for idx, item in enumerate(batch):
-                record_audit_write("ok", time.perf_counter() - item[2])
-                handled.add(idx)
-                self._resolve_item(item)
-        finally:
-            if probing:
-                self._breaker.end_probe()
-
-    async def _flusher_loop(self) -> None:
-        """Collect and process batches forever (until cancelled by close()).
-
-        Unkillable by row/batch errors: any ``Exception`` from collecting
-        or processing spools exactly the still-unresolved items of the
-        current batch (``_current_batch`` — published by ``_collect_batch``
-        the moment it takes its first row, so a collect failure after that
-        point is covered too), resolves their futures, and the loop
-        continues with the next collect. ``CancelledError`` still
-        propagates: shutdown owns the unresolved remainder via close()'s
-        leftover pass.
-        """
-        while True:
-            handled: set[int] = set()
-            try:
-                batch = await self._collect_batch()
-                await self._process_batch(batch, handled)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("clickhouse_audit_flusher_batch_failed")
-                for idx, item in enumerate(list(self._current_batch)):
-                    if idx in handled or item[3].done():
-                        continue
-                    self._spool_and_resolve(item, handled, idx)
-            finally:
-                # Retain an unresolved batch when cancelled mid-process:
-                # close()'s leftover pass owns spooling those rows.
-                if self._current_batch and all(item[3].done() for item in self._current_batch):
-                    self._current_batch = []
-
-    async def _flush_pending(self) -> None:
-        """Bounded shutdown drain of the coalescing queue.
-
-        Lets the flusher finish queued batches within ``_flush_timeout``
-        overall; on timeout the flusher is cancelled and every leftover
-        (queued rows plus the in-flight batch) is spooled here, resolving
-        their futures so no ``insert()`` caller hangs and no row is lost.
-        """
-        if self._queue is None or self._idle_event is None:
-            return
-        try:
-            await asyncio.wait_for(self._idle_event.wait(), timeout=self._flush_timeout)
-        except TimeoutError:
-            logger.warning(
-                "clickhouse_audit_shutdown_flush_timeout",
-                extra={"pending": self._pending},
-            )
-        if self._flusher_task is not None:
-            # Let a just-created flusher task run its first step (it was
-            # queued via call_soon before this sleep(0) wake-up) so the
-            # cancel lands at a suspension point, not on an unstarted task.
-            await asyncio.sleep(0)
-            self._flusher_task.cancel()
-            try:
-                await self._flusher_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                # A flusher that died with a stored exception must not take
-                # close() down with it: the leftover pass below (and the
-                # client close after it) always runs.
-                logger.exception("clickhouse_audit_flusher_task_failed")
-            self._flusher_task = None
-        leftovers = list(self._current_batch)
-        self._current_batch = []
-        while True:
-            try:
-                leftovers.append(self._queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
-        for item in leftovers:
-            if item[3].done():
-                continue
-            try:
-                self._spool_row(item[0], item[1], item[2])
-            except Exception:
-                logger.exception("clickhouse_audit_shutdown_spool_failed")
-                record_audit_write("failed", time.perf_counter() - item[2])
-            self._resolve_item(item)
-
     async def insert(
         self,
         *,
@@ -1245,16 +812,8 @@ class ClickHouseAuditWriter:
             return
         # Coalesce: enqueue and await this row's batch outcome. No await
         # between the checks above and the enqueue, so close() cannot
-        # interleave a flush between the gate checks and put_nowait.
-        self._start_flusher()
-        if self._queue is None:
-            raise RuntimeError("audit queue is not initialized")
-        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self._pending += 1
-        if self._idle_event is not None:
-            self._idle_event.clear()
-        self._queue.put_nowait((row, operation, started, future))
-        await asyncio.shield(future)
+        # interleave a flush between the gate checks and the enqueue.
+        await self._flusher.enqueue(row, operation, started)
 
     async def drain_spool(self) -> None:
         """Relay tick: recover the writer if degraded, then drain the spool.

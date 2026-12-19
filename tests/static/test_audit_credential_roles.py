@@ -23,11 +23,8 @@ from pathlib import Path
 import clickhouse_connect
 import pytest
 
-from mcp_gateway.audit.clickhouse import (
-    _COLUMN_DDL,
-    ClickHouseAuditWriter,
-    _column_type,
-)
+from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
+from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
 from mcp_gateway.config_registry import (
     SECRET_KEYS,
     STATIC_DEFAULTS,
@@ -435,7 +432,7 @@ def test_audit_readiness_degraded_states(tmp_path: Path) -> None:
     assert writer.audit_readiness() == "unavailable"
 
     writer = _ready_writer(tmp_path)
-    writer._drift_blocking = True
+    writer._schema.blocking = True
     assert writer.audit_readiness() == "unavailable"
 
     writer = _ready_writer(tmp_path)

@@ -16,14 +16,15 @@ WRITER_PATH = (
     Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "audit" / "clickhouse.py"
 )
 
-# 1359 lines today; the OOP-14 s1 breaker branch is measured at 1336.
-MAX_MODULE_LINES = 1360
-# 39 methods today; the s1 breaker branch is measured at 36.
-MAX_WRITER_METHODS = 40
-# 14 today (excluding self); the split must reduce it.
+# 894 lines after the schema + flusher extraction (was 1336 on the s1
+# breaker branch); the writer is composition only now.
+MAX_MODULE_LINES = 900
+# 29 methods after the schema + flusher extraction (was 36 on the s1 branch).
+MAX_WRITER_METHODS = 30
+# 14 (excluding self): the split moved behaviour, not constructor wiring.
 MAX_CTOR_PARAMS = 14
-# 73 lines today (281-353).
-MAX_INIT_LINES = 75
+# 59 lines after the split (was 73).
+MAX_INIT_LINES = 60
 
 EXPECTED_PUBLIC_METHODS = frozenset(
     {
@@ -36,15 +37,14 @@ EXPECTED_PUBLIC_METHODS = frozenset(
         "spool_pending_meta",
         "start_relay_task",
         "stop_relay_task",
+        # Data attribute exposed as a property over the schema unit.
+        "schema_drift",
     }
 )
 
 EXPECTED_MODULE_FUNCTIONS = frozenset(
     {
-        "_ttl_ddl",
-        "_column_type",
-        "_normalize_type",
-        "column_metadata",
+        # Schema helpers moved to mcp_gateway.audit.clickhouse_schema.
         "_parse_url",
         "_url_without_credentials",
         "get_writer",
