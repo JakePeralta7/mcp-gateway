@@ -317,7 +317,8 @@ The ecosystem baseline is recorded in the hub's `docs/toolchain-baseline.md`
 (XAPP-09/EAB-8). This repo's pin ledger is `docs/toolchain.md`, enforced by
 `tests/static/test_version_trains.py`; dependency updates use the Renovate
 groups in `.github/renovate.json` (`python`, `node`, `pnpm`, `postgres`,
-`uv`, `setup-node`, `github-actions`, `docker`).
+`uv`, `setup-node`, `github-actions`, `docker`, plus the repo-specific
+`fastmcp + mcp` and `opentelemetry` groups).
 
 Exceptions from the ecosystem baseline:
 

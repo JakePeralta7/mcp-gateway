@@ -4,7 +4,17 @@
   "labels": ["dependencies"],
   "packageRules": [
     {
-      "description": "All Python deps grouped in one PR (specific groups below win over this rule)",
+      "description": "Catch-all first: specific groups below override this groupName",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "Catch-all first: specific image groups below override this groupName",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "groupName": "docker"
+    },
+    {
+      "description": "Python dependencies grouped in one PR (specific groups below win over this rule)",
       "matchManagers": ["pip_requirements", "pip_setup", "pep621", "pipenv", "poetry"],
       "groupName": "python"
     },
@@ -60,16 +70,6 @@
       "description": "OpenTelemetry api/sdk/instrumentation/exporters are versioned and released in lockstep",
       "matchPackageNames": ["/^opentelemetry-/"],
       "groupName": "opentelemetry"
-    },
-    {
-      "description": "All remaining GitHub Actions",
-      "matchManagers": ["github-actions"],
-      "groupName": "github-actions"
-    },
-    {
-      "description": "All remaining Dockerfile/Compose images",
-      "matchManagers": ["dockerfile", "docker-compose"],
-      "groupName": "docker"
     },
     {
       "description": "SHA-pin GitHub Actions (pinDigests keeps the version comment in sync)",
