@@ -1,3 +1,4 @@
+import { TimeoutError } from "@jakeperalta7/ui-components/lib/http";
 import { cn } from "@ui/lib/cn";
 import { type FormattedApiError, formatApiError as formatSharedApiError } from "@ui/ui/ErrorState";
 import { ApiError } from "../api/client";
@@ -38,6 +39,9 @@ export function absoluteUrl(value: string | null | undefined): string {
 }
 
 export function errorDetail(err: unknown): string {
+  // Shared ApiError's message is the readable envelope detail (legacy detail,
+  // title, message or text), so it replaces the old app-local detail field.
+  if (err instanceof ApiError) return err.message;
   if (err instanceof Error && "detail" in err) {
     const detail = (err as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
@@ -56,7 +60,8 @@ export function formatApiError(err: unknown): FormattedApiError {
     // Gateway-specific network fallback: the shared formatter keeps the raw
     // message for generic errors, which is not actionable on these screens.
     const raw = errorDetail(err);
-    const timedOut = err instanceof ApiError && err.detail === "timeout_error";
+    const timedOut =
+      err instanceof TimeoutError || (err instanceof ApiError && err.code === "timeout_error");
     const message = timedOut
       ? "Request timed out. Try again."
       : "Network unavailable. Check your connection and try again.";

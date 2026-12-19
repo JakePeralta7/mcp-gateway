@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectNoSeriousAxeViolations } from "@jakeperalta7/ui-components/test/axe";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { expectNoSeriousAxeViolations } from "../../test/axe";
 import { AddMemberForm } from "./add-member-form";
 
 type WorkspaceRole = "owner" | "admin" | "member";

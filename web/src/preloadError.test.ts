@@ -1,9 +1,13 @@
+import { installVitePreloadErrorHandler } from "@jakeperalta7/ui-components/lib/preloadError";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { installVitePreloadErrorHandler } from "./preloadError";
+
+// The gateway's guard key; the shared helper is parameterized per app.
+const STORAGE_KEY = "mcp-gateway:vite-preload-error-reload-at";
 
 describe("vite:preloadError handler", () => {
   const reload = vi.fn(() => undefined);
   const originalLocation = window.location;
+  let uninstall: (() => void) | undefined;
 
   beforeAll(() => {
     // jsdom's Location.reload cannot be redefined or spied on, so shadow
@@ -16,9 +20,9 @@ describe("vite:preloadError handler", () => {
       value: fakeLocation,
       writable: true,
     });
-    installVitePreloadErrorHandler();
-    // Installing again must be a no-op (registered once at app entry).
-    installVitePreloadErrorHandler();
+    uninstall = installVitePreloadErrorHandler({ storageKey: STORAGE_KEY });
+    // Installing again must be a no-op (registered once per storage key).
+    installVitePreloadErrorHandler({ storageKey: STORAGE_KEY });
   });
 
   beforeEach(() => {
@@ -27,6 +31,7 @@ describe("vite:preloadError handler", () => {
   });
 
   afterAll(() => {
+    uninstall?.();
     Object.defineProperty(window, "location", {
       configurable: true,
       value: originalLocation,

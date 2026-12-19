@@ -14,7 +14,15 @@
     "types": ["vite/client"],
     "paths": {
       "@ui": ["./node_modules/@jakeperalta7/ui-components/src/index.ts"],
-      "@ui/*": ["./node_modules/@jakeperalta7/ui-components/src/*"]
+      "@ui/*": ["./node_modules/@jakeperalta7/ui-components/src/*"],
+      // The package exports ./lib/* and ./test/* as extensionless source
+      // paths; TypeScript does not probe extensions for exports targets, so
+      // map them to the installed sources explicitly (Vite resolves the
+      // documented specifiers through package.json exports at runtime).
+      "@jakeperalta7/ui-components/lib/*": ["./node_modules/@jakeperalta7/ui-components/src/lib/*"],
+      "@jakeperalta7/ui-components/test/*": [
+        "./node_modules/@jakeperalta7/ui-components/src/test/*"
+      ]
     }
   },
   "include": [

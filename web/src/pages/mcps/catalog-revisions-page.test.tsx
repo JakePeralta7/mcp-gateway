@@ -265,7 +265,10 @@ describe("CatalogRevisionsPage", () => {
 
   it("surfaces a 409 conflict as an error and refreshes loaded state", async () => {
     mocks.promoteMutate.mockRejectedValue(
-      new ApiError(409, "catalog changed concurrently (expected 7, current 8)"),
+      new ApiError({
+        status: 409,
+        message: "catalog changed concurrently (expected 7, current 8)",
+      }),
     );
     renderAt("/mcps/revisions");
     fireEvent.click(await screen.findByText("#2"));

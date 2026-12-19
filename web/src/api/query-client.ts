@@ -1,22 +1,9 @@
-import { QueryClient } from "@tanstack/react-query";
-import { shouldRetryQuery } from "./client";
-
 /**
- * App-wide TanStack Query defaults (harmonized with Dispatch): queries retry
- * transient failures at most twice and never retry 4xx client errors (see
- * `shouldRetryQuery`); mutations never retry. Per-hook overrides where set
- * (e.g. `retry: false`, `staleTime: Infinity`) still win.
+ * Import home for the app's TanStack Query client. The fleet defaults and the
+ * retry predicate live in `@jakeperalta7/ui-components/lib/query-client`;
+ * the gateway has no override (no gcTime or special global query options).
  */
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchOnWindowFocus: false,
-        retry: shouldRetryQuery,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
-}
+export {
+  createQueryClient,
+  shouldRetryQuery,
+} from "@jakeperalta7/ui-components/lib/query-client";

@@ -159,7 +159,9 @@ describe("SetupPage admin step", () => {
   });
 
   it("maps a 403 invalid_setup_token response onto the setup token field", async () => {
-    mocks.bootstrapMutate.mockRejectedValue(new ApiError(403, "invalid_setup_token"));
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({ status: 403, message: "invalid_setup_token" }),
+    );
     renderSetupPage();
     fillAdminStep();
 
@@ -216,7 +218,9 @@ describe("SetupPage step flow", () => {
   });
 
   it("returns to configuration with the fresh revision when completion conflicts", async () => {
-    mocks.completeMutate.mockRejectedValue(new ApiError(409, "revision_conflict"));
+    mocks.completeMutate.mockRejectedValue(
+      new ApiError({ status: 409, message: "revision_conflict" }),
+    );
     mocks.configRefetch.mockResolvedValue({ data: { ...CONFIG_DATA, revision: 9 } });
     renderSetupPage();
     fillAdminStep();

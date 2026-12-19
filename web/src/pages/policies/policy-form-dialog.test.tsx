@@ -216,7 +216,11 @@ describe("PolicyFormDialog (RHF pilot)", () => {
 
   it("maps a FastAPI 422 field error onto the field with focus, then clears on successful retry", async () => {
     mocks.createMutate.mockRejectedValueOnce(
-      new ApiError(422, "detail-json", [{ loc: ["body", "name"], msg: "Name already taken." }]),
+      new ApiError({
+        status: 422,
+        message: "detail-json",
+        body: [{ loc: ["body", "name"], msg: "Name already taken." }],
+      }),
     );
     const { onOpenChange } = renderDialog();
     const name = await findRealNameInput();
@@ -237,7 +241,9 @@ describe("PolicyFormDialog (RHF pilot)", () => {
   });
 
   it("keeps the old top banner for server errors without a mappable field", async () => {
-    mocks.createMutate.mockRejectedValueOnce(new ApiError(503, "policy_service_unavailable"));
+    mocks.createMutate.mockRejectedValueOnce(
+      new ApiError({ status: 503, message: "policy_service_unavailable" }),
+    );
     renderDialog();
     const name = await findRealNameInput();
     fireEvent.change(name, { target: { value: "Named" } });
@@ -408,12 +414,16 @@ describe("buildPolicySchema (rule parity with validateDraft)", () => {
 
 describe("serverFieldErrorsFromApiError", () => {
   it("translates FastAPI loc paths (dropping body, mapping snake_case)", () => {
-    const err = new ApiError(422, "x", [
-      { loc: ["body", "name"], msg: "Required" },
-      { loc: ["body", "permissions", 0, "mcp_id"], msg: "Bad mcp" },
-      { loc: ["body", "allowed_ips", 1, "cidr"], msg: "Bad cidr" },
-      { loc: ["body", "hitl_webhook_url"], msg: "Bad url" },
-    ]);
+    const err = new ApiError({
+      status: 422,
+      message: "x",
+      body: [
+        { loc: ["body", "name"], msg: "Required" },
+        { loc: ["body", "permissions", 0, "mcp_id"], msg: "Bad mcp" },
+        { loc: ["body", "allowed_ips", 1, "cidr"], msg: "Bad cidr" },
+        { loc: ["body", "hitl_webhook_url"], msg: "Bad url" },
+      ],
+    });
     expect(serverFieldErrorsFromApiError(err)).toEqual({
       name: ["Required"],
       "perms.0.mcpId": ["Bad mcp"],
@@ -423,7 +433,9 @@ describe("serverFieldErrorsFromApiError", () => {
   });
 
   it("prefers canonical envelope errors (dropping the transport prefix)", () => {
-    const err = new ApiError(422, "x", undefined, undefined, {
+    const err = new ApiError({
+      status: 422,
+      message: "x",
       code: "validation_error",
       errors: [
         { field: "body.name", code: "missing", detail: "Required" },
@@ -440,9 +452,13 @@ describe("serverFieldErrorsFromApiError", () => {
 
   it("accepts a fields record and returns null without usable fields", () => {
     expect(
-      serverFieldErrorsFromApiError(new ApiError(422, "x", { fields: { name: ["Taken"] } })),
+      serverFieldErrorsFromApiError(
+        new ApiError({ status: 422, message: "x", body: { fields: { name: ["Taken"] } } }),
+      ),
     ).toEqual({ name: ["Taken"] });
-    expect(serverFieldErrorsFromApiError(new ApiError(503, "down"))).toBeNull();
+    expect(
+      serverFieldErrorsFromApiError(new ApiError({ status: 503, message: "down" })),
+    ).toBeNull();
     expect(serverFieldErrorsFromApiError(new Error("boom"))).toBeNull();
     expect(serverFieldErrorsFromApiError(null)).toBeNull();
   });
