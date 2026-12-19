@@ -35,7 +35,6 @@ from mcp.types import (
 )
 
 from mcp_gateway.config import settings
-from mcp_gateway.db import session as db_session
 from mcp_gateway.db.models import Mcp, McpConnectionEvent
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.mcps import launch, leases
@@ -162,13 +161,17 @@ def diagnostic_for_exception(
 
 
 class McpManager:
-    def __init__(self, runtime: ContainerRuntime | None = None) -> None:
+    def __init__(
+        self, runtime: ContainerRuntime | None = None, session_factory: Any = None
+    ) -> None:
         # Boot validation: fail fast (instead of at first launch) when a
         # registered transport adapter cannot be resolved.
         validate_transport_registry()
         self._handles: dict[int, McpHandle] = {}
         self._lock = asyncio.Lock()
         self.runtime: ContainerRuntime = runtime or get_runtime()
+        # Injected by create_app; None means unconfigured (service-free tests).
+        self._session_factory = session_factory
         self.reconnect_delay = 5.0
         self.tick_interval = 5.0
         self._tick_task: asyncio.Task[Any] | None = None
@@ -456,11 +459,10 @@ class McpManager:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
 
-        from mcp_gateway.db.session import session_factory
-
-        if session_factory is None:
+        factory = self._session_factory
+        if factory is None:
             raise RuntimeError("session_factory is not configured")
-        async with session_factory() as db:
+        async with factory() as db:
             result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
             mcps = list(result.scalars().all())
 
@@ -472,7 +474,7 @@ class McpManager:
         row_ids = {m.id for m in mcps}
         lease_ids = {m.id for m in mcps if m.enabled} | (set(self._handles) & row_ids)
         try:
-            owned_ids = await leases.acquire_many(session_factory, lease_ids, REPLICA_ID)
+            owned_ids = await leases.acquire_many(factory, lease_ids, REPLICA_ID)
         except Exception:  # noqa: BLE001 - fail closed for every MCP this tick
             logger.warning("Could not renew runtime leases (batch)", exc_info=True)
         self._owned_ids = set(owned_ids)
@@ -499,13 +501,12 @@ class McpManager:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
 
-        from mcp_gateway.db.session import session_factory
-
-        if session_factory is None:
+        factory = self._session_factory
+        if factory is None:
             return
         try:
-            active = await leases.active_mcp_ids(session_factory)
-            async with session_factory() as db:
+            active = await leases.active_mcp_ids(factory)
+            async with factory() as db:
                 result = await db.execute(select(Mcp).options(selectinload(Mcp.workspace)))
                 rows = list(result.scalars().all())
             names = {h.container_name for h in self._handles.values() if h.container_name}
@@ -546,14 +547,14 @@ class McpManager:
                 await self._tick_task
             except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutdown must not fail here
                 pass
-        from mcp_gateway.db.session import session_factory
+        factory = self._session_factory
 
         # Fail closed: if leases cannot be read, leave runtimes alone rather
         # than risk tearing down a container another replica now owns.
         owned: set[int] = set()
-        if session_factory is not None:
+        if factory is not None:
             try:
-                owned = await leases.owned_now(session_factory, list(self._handles), REPLICA_ID)
+                owned = await leases.owned_now(factory, list(self._handles), REPLICA_ID)
             except Exception:  # noqa: BLE001 - shutdown lease release is best-effort
                 logger.warning("Could not confirm MCP runtime leases on shutdown", exc_info=True)
 
@@ -562,9 +563,9 @@ class McpManager:
                 if mid in owned:
                     await self._disconnect(handle, status="stopped")
 
-        if session_factory is not None:
+        if factory is not None:
             try:
-                await leases.release_all(session_factory, REPLICA_ID)
+                await leases.release_all(factory, REPLICA_ID)
             except Exception:  # noqa: BLE001 - shutdown must stay best-effort
                 logger.warning("Could not release MCP runtime leases", exc_info=True)
         set_owned_leases(REPLICA_ID, 0)
@@ -619,11 +620,9 @@ class McpManager:
         and immediately starts a fresh connection attempt. Unlike ``reconcile``
         this also works for handles parked in ``stopped``.
         """
-        from mcp_gateway.db.session import session_factory
+        factory = self._session_factory
 
-        if session_factory is not None and not await leases.try_acquire(
-            session_factory, mcp.id, REPLICA_ID
-        ):
+        if factory is not None and not await leases.try_acquire(factory, mcp.id, REPLICA_ID):
             raise RuntimeError("MCP is owned by another gateway replica; retry shortly")
 
         async with self._lock:
@@ -658,7 +657,7 @@ class McpManager:
         disappear. If the owner still has the container running, its reconcile
         of the missing row drops the volume after stopping that container.
         """
-        factory = db_session.session_factory
+        factory = self._session_factory
         if factory is not None and not await leases.try_acquire(factory, mcp.id, REPLICA_ID):
             logger.warning(
                 "delete_runtime: MCP %s owned by another replica; dropping volume anyway",
@@ -1405,7 +1404,7 @@ class McpManager:
         tool_count: int | None = None,
         retry_at: float | None = None,
     ) -> None:
-        if db_session.session_factory is None:
+        if self._session_factory is None:
             return
         duration_ms = None
         if started_at is not None and finished_at is not None:
@@ -1428,7 +1427,7 @@ class McpManager:
             await db.commit()
 
         await run_with_fresh_session(
-            db_session.session_factory,
+            self._session_factory,
             _write_event,
             operation_name="record MCP connection event",
         )
