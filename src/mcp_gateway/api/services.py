@@ -23,6 +23,7 @@ from mcp_gateway.api.schemas.policies import (
     PolicyPermissionOut,
 )
 from mcp_gateway.api.schemas.workspaces import WorkspaceIn, WorkspaceMemberOut
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.key_reminders import rotation_reminder
 from mcp_gateway.config import get_public_base_url
 from mcp_gateway.db.models import Agent, Group, Mcp, Policy, User, Workspace, WorkspaceMember
@@ -32,7 +33,6 @@ from mcp_gateway.mcps.env_secrets import encrypted_env_names
 from mcp_gateway.mcps.handle import mcp_slug
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.runtime import ContainerConfig, ContainerStartFailed
-from mcp_gateway.proxy.audit import details, record_audit
 
 
 def get_manager(request: Request) -> McpManager:

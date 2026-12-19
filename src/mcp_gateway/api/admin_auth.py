@@ -20,6 +20,7 @@ from mcp_gateway.api.schemas.auth import (
     UserUpdateIn,
     UserWorkspaceMembership,
 )
+from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.bootstrap import (
     AlreadyBootstrappedError,
     InvalidSetupTokenError,
@@ -38,7 +39,6 @@ from mcp_gateway.config import settings
 from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
-from mcp_gateway.proxy.audit import details, record_audit
 from mcp_gateway.security.client_ip import client_ip_from_request
 
 router = APIRouter(prefix="/api", tags=["admin-auth"])
