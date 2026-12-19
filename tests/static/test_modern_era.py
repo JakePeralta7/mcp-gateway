@@ -403,8 +403,8 @@ async def _wait_connected(handle: McpHandle) -> None:
 async def _connect_until_connected(manager: McpManager, handle: McpHandle) -> asyncio.Task[None]:
     """Start one production-shaped connect attempt and wait until it is live.
 
-    Goes through ``manager._connect`` rather than driving ``manager._run``
-    directly: ``_connect`` installs a fresh ``_stop`` event (and resets the
+    Goes through ``manager._connect`` rather than driving
+    ``manager._lifecycle.run_connection`` directly: ``_connect`` installs a fresh ``_stop`` event (and resets the
     connecting state) for every attempt, which is the invariant a reused
     handle needs. Without it a second ``_run`` on the same handle sees the
     previous cycle's already-set ``_stop`` and stops right after connecting.
@@ -531,12 +531,12 @@ async def test_watchdog_modern_uses_discover_not_ping(
     handle = _watch_handle(manager, "modern")
 
     failing = _ProbeSession(fail=True)
-    await asyncio.wait_for(manager._watch_connection(handle, failing), timeout=5)  # type: ignore[arg-type]
+    await asyncio.wait_for(manager._lifecycle.watch_connection(handle, failing), timeout=5)  # type: ignore[arg-type]
     assert failing.discover_calls == [MODERN]
     assert failing.requests == []
 
     healthy = _ProbeSession(fail=False)
-    task = asyncio.create_task(manager._watch_connection(handle, healthy))  # type: ignore[arg-type]
+    task = asyncio.create_task(manager._lifecycle.watch_connection(handle, healthy))  # type: ignore[arg-type]
     await asyncio.sleep(0.1)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -552,7 +552,7 @@ async def test_watchdog_legacy_still_pings(monkeypatch: pytest.MonkeyPatch) -> N
     manager = McpManager(runtime=_FakeRuntime([]))  # type: ignore[arg-type]
     handle = _watch_handle(manager, "legacy")
     session = _ProbeSession(fail=True)
-    await asyncio.wait_for(manager._watch_connection(handle, session), timeout=5)  # type: ignore[arg-type]
+    await asyncio.wait_for(manager._lifecycle.watch_connection(handle, session), timeout=5)  # type: ignore[arg-type]
     assert session.discover_calls == []
     assert len(session.requests) == 1
     assert isinstance(session.requests[0], PingRequest)

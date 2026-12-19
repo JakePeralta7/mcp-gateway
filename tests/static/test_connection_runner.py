@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,13 +40,23 @@ def _handle() -> McpHandle:
     )
 
 
-def _runner() -> tuple[McpConnectionRunner, _Hooks, _Events]:
+def _runner(
+    *,
+    catalog: dict[str, dict[str, bool]] | None = None,
+    capture: Any = None,
+) -> tuple[McpConnectionRunner, _Hooks, _Events]:
     hooks, events = _Hooks(), _Events()
+    entry = SimpleNamespace(tool_annotations=catalog or {})
+    kwargs: dict[str, Any] = {}
+    if capture is not None:
+        kwargs["capture"] = capture
     return (
         McpConnectionRunner(
             fire_tools_changed=hooks.tools_changed,
             fire_primitives_changed=hooks.primitives_changed,
             record_security_event=events,
+            catalog_entry=lambda mcp: entry,
+            **kwargs,
         ),
         hooks,
         events,
@@ -127,3 +138,72 @@ def test_finalize_primitives_fires_even_for_an_empty_capture() -> None:
     runner, hooks, _ = _runner()
     runner.finalize_primitives(_handle(), PrimitivesCapture(server_capabilities=None))
     assert hooks.calls == ["primitives"]
+
+
+class _ListSession:
+    """Fake downstream session slice for the refresh paths."""
+
+    def __init__(self, tools: list[types.Tool]) -> None:
+        self.tools = tools
+        self.calls = 0
+
+    async def list_tools(self) -> SimpleNamespace:
+        self.calls += 1
+        return SimpleNamespace(tools=self.tools, ttl_ms=7, cache_scope="private")
+
+
+async def test_refresh_tools_relists_and_rides_the_finalize_path() -> None:
+    runner, hooks, _ = _runner(catalog={"fetch": {"readOnlyHint": True}})
+    handle = _handle()
+    handle.era = "modern"
+    session = _ListSession([_tool("fetch"), _tool("bad name")])
+    handle.mark_connected(session)  # type: ignore[arg-type]
+
+    assert await runner.refresh_tools(handle) is True
+
+    assert session.calls == 1
+    assert [t.name for t in handle.tools] == ["fetch"]
+    assert handle.tools[0].annotations is not None
+    assert handle.tools[0].annotations.read_only_hint is True
+    assert (handle.list_ttl_ms, handle.list_cache_scope) == (7, "private")
+    assert hooks.calls == ["tools"]
+
+
+async def test_refresh_tools_skips_a_non_connected_handle() -> None:
+    runner, hooks, _ = _runner()
+    handle = _handle()
+    assert await runner.refresh_tools(handle) is False
+    assert hooks.calls == []
+
+
+async def test_refresh_primitives_recaptures_and_finalizes() -> None:
+    captured: list[Any] = []
+
+    async def _capture(session: Any) -> PrimitivesCapture:
+        captured.append(session)
+        return PrimitivesCapture(server_capabilities=_caps(), resources=[_resource("file:///a")])
+
+    runner, hooks, _ = _runner(capture=_capture)
+    handle = _handle()
+    session = object()
+    handle.mark_connected(session)  # type: ignore[arg-type]
+
+    assert await runner.refresh_primitives(handle) is True
+
+    assert captured == [session]
+    assert [r.uri for r in handle.resources] == ["file:///a"]
+    assert hooks.calls == ["primitives"]
+
+
+async def test_refresh_schedulers_launch_background_tasks() -> None:
+    runner, hooks, _ = _runner()
+    handle = _handle()
+    session = _ListSession([_tool("fetch")])
+    handle.mark_connected(session)  # type: ignore[arg-type]
+    handle.era = "modern"
+
+    runner.schedule_tools_refresh(handle)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert session.calls == 1
+    assert hooks.calls == ["tools"]

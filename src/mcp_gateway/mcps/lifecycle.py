@@ -1,9 +1,11 @@
 """Reconcile/ownership loop extracted from ``McpManager`` (OOP-13 F1).
 
-``McpLifecycle`` owns the desired-state diff, lease acquisition and the
-start/stop loop that used to live on the manager. ``McpManager`` keeps the
-connection attempt (``_connect``/``_disconnect``/``_run``/watchdog) and exposes
-the public lifecycle names as one-statement delegates, so it stays the facade.
+``McpLifecycle`` owns the desired-state diff, lease acquisition, the
+start/stop loop, and the per-handle connection attempt
+(``run_connection`` + ``watch_connection``) that used to live on the manager.
+``McpManager`` keeps ``_connect``/``_disconnect`` (task installation and
+teardown seams) and exposes the public lifecycle names as one-statement
+delegates, so it stays the facade.
 """
 
 from __future__ import annotations
@@ -11,13 +13,31 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from typing import Any, Protocol
 
+from mcp import ClientSession
+from mcp.types import EmptyResult, PingRequest
+
+from mcp_gateway.config import settings
 from mcp_gateway.db.models import Mcp
 from mcp_gateway.mcps import leases
+from mcp_gateway.mcps.attempt_diagnostics import PHASE_FAILURE_CODES, diagnostic_for_exception
+from mcp_gateway.mcps.catalog import McpCatalogEntry
+from mcp_gateway.mcps.connection import McpConnection, McpConnectionFailed
+from mcp_gateway.mcps.connection_runner import McpConnectionRunner
+from mcp_gateway.mcps.diagnostics import McpDiagnostic, preflight_container
 from mcp_gateway.mcps.handle import McpHandle, McpStatus
-from mcp_gateway.mcps.runtime import ContainerRuntime
-from mcp_gateway.metrics import set_owned_leases
+from mcp_gateway.mcps.runtime import (
+    ContainerConfig,
+    ContainerRuntime,
+    ContainerStartFailed,
+    ImageNotAvailable,
+    ImagePullFailed,
+    McpEndpointNotReady,
+)
+from mcp_gateway.mcps.subscriptions import DownstreamSubscriptions
+from mcp_gateway.metrics import record_mcp_connection_event, set_mcp_status, set_owned_leases
 from mcp_gateway.runtime_identity import REPLICA_ID
 
 logger = logging.getLogger(__name__)
@@ -31,6 +51,8 @@ class McpLifecycleHost(Protocol):
     _session_factory: Any
     _owned_ids: set[int] | None
     runtime: ContainerRuntime
+    _subscriptions: DownstreamSubscriptions
+    _connection_runner: McpConnectionRunner
 
     def _names(self, mcp: Mcp) -> tuple[str, str, str, str]: ...
 
@@ -46,6 +68,46 @@ class McpLifecycleHost(Protocol):
     ) -> None: ...
 
     def _fire_tools_changed(self) -> None: ...
+
+    def _fire_resource_updated(self, handle: McpHandle, original_uri: str) -> None: ...
+
+    def _launch_config(
+        self,
+        mcp: Mcp,
+        ws_slug: str = "",
+        volume_name: str | None = None,
+        *,
+        include_persistent: bool = True,
+    ) -> ContainerConfig: ...
+
+    def _validate_transport(self, mcp: Mcp, cfg: ContainerConfig) -> None: ...
+
+    def _create_connection(
+        self,
+        mcp: Mcp,
+        cfg: ContainerConfig,
+        name: str,
+        ws_slug: str = "",
+        *,
+        tools_list_changed_handler: Callable[[], None] | None = None,
+        resources_list_changed_handler: Callable[[], None] | None = None,
+        prompts_list_changed_handler: Callable[[], None] | None = None,
+        resource_updated_handler: Callable[[str], None] | None = None,
+    ) -> McpConnection: ...
+
+    def _catalog_entry(self, mcp: Mcp) -> McpCatalogEntry | None: ...
+
+    async def _record_event(
+        self,
+        *,
+        mcp_id: int,
+        operation: str,
+        diagnostic: McpDiagnostic,
+        started_at: float | None,
+        finished_at: float | None,
+        tool_count: int | None = None,
+        retry_at: float | None = None,
+    ) -> None: ...
 
 
 class McpLifecycle:
@@ -270,3 +332,247 @@ class McpLifecycle:
             except Exception:  # noqa: BLE001 - shutdown must stay best-effort
                 logger.warning("Could not release MCP runtime leases", exc_info=True)
         set_owned_leases(REPLICA_ID, 0)
+
+    # -- connection attempt ------------------------------------------------
+
+    async def run_connection(self, handle: McpHandle) -> None:
+        """Run one connection attempt for ``handle`` (moved from the manager)."""
+        m = handle.mcp
+        cfg: ContainerConfig | None = None
+        handle.attempt_id = str(time.time_ns())
+        handle.started_at = time.time()
+        handle.finished_at = None
+        handle.container_status = None
+        try:
+            cfg = self._host._launch_config(m, handle.ws_slug, handle.volume_name)
+        except Exception as exc:  # noqa: BLE001 - launch-config failure recorded on the handle
+            await self._fail_attempt(
+                handle,
+                McpDiagnostic(
+                    code="invalid_container_config",
+                    message=f"Invalid container config: {exc}",
+                    phase="preflight",
+                ),
+                "connect",
+                handle.started_at,
+            )
+            return
+
+        handle.phase = "preflight"
+        runtime_diag = await self._host.runtime.preflight(cfg)
+        if runtime_diag is not None:
+            await self._fail_attempt(handle, runtime_diag, "connect", handle.started_at)
+            return
+
+        preflight = preflight_container(cfg)
+        if not preflight.ok:
+            await self._fail_attempt(handle, preflight.diagnostic, "connect", preflight.started_at)
+            return
+
+        # The MCP's own env vars are injected into the container via its launch
+        # spec; the docker child itself is isolated from the gateway's
+        # environment by scrub_gateway_env() inside the connection template.
+        try:
+            handle.phase = "image_pull"
+            self._host._validate_transport(m, cfg)
+            handle.phase = "run"
+
+            conn = self._host._create_connection(
+                m,
+                cfg,
+                handle.container_name,
+                handle.ws_slug,
+                tools_list_changed_handler=(
+                    lambda: self._host._connection_runner.schedule_tools_refresh(handle)
+                ),
+                resources_list_changed_handler=(
+                    lambda: self._host._connection_runner.schedule_primitives_refresh(handle)
+                ),
+                prompts_list_changed_handler=(
+                    lambda: self._host._connection_runner.schedule_primitives_refresh(handle)
+                ),
+                resource_updated_handler=lambda uri: self._host._fire_resource_updated(handle, uri),
+            )
+            async with conn.connect() as result:
+                handle.session = result.session
+                handle.era = result.era
+                handle.protocol_version = result.protocol_version
+                handle.list_ttl_ms = result.list_ttl_ms
+                handle.list_cache_scope = result.list_cache_scope
+
+                entry = self._host._catalog_entry(m)
+                await self._host._connection_runner.finalize_tools(
+                    handle,
+                    result.tools,
+                    entry.tool_annotations if entry else {},
+                )
+                self._host._connection_runner.finalize_primitives(handle, result.primitives)
+
+                handle.mark_connected(result.session)
+                handle.phase = "connected"
+                handle.error = None
+                set_mcp_status(handle.ws_slug, handle.slug, 1)
+                record_mcp_connection_event(handle.ws_slug, handle.slug, "connect", "ok")
+                handle.diagnostic_code = result.diagnostic.code
+                handle.diagnostic_message = result.diagnostic.message
+                handle.container_status = "running"
+                handle.finished_at = time.time()
+                handle.last_seen = time.time()
+                handle.attempts = 0
+
+                # Agent-edge resource subscriptions (T30b): replay the
+                # desired downstream set onto this fresh session (legacy
+                # subscribe calls / modern listen filter) before serving.
+                await self._host._subscriptions.start_session(handle)
+
+                await self._host._record_event(
+                    mcp_id=m.id,
+                    operation="connect",
+                    diagnostic=result.diagnostic,
+                    started_at=handle.started_at,
+                    finished_at=handle.finished_at,
+                    tool_count=len(handle.tools),
+                )
+                logger.info("mcp %s connected (%d tools)", m.name, len(handle.tools))
+
+                # Race a deliberate disconnect (_stop) against the transport
+                # watchdog: the SDK's stdio_client does not signal when the
+                # downstream process dies, so without this a crashed MCP would
+                # hang in "connected" forever.
+                stop_task = asyncio.create_task(handle._stop.wait())
+                watch_task = asyncio.create_task(self.watch_connection(handle, handle.session))
+                try:
+                    await asyncio.wait(
+                        {stop_task, watch_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for task in (stop_task, watch_task):
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(stop_task, watch_task, return_exceptions=True)
+                    # The session is ending: stop consuming its listen
+                    # stream. The desired-subscription set survives for
+                    # the reconnect restore (see DownstreamSubscriptions).
+                    self._host._subscriptions.stop_session(handle)
+        except asyncio.CancelledError:
+            raise
+        except (McpConnectionFailed, ImageNotAvailable, ImagePullFailed) as exc:
+            diag = diagnostic_for_exception(exc, cfg, handle.phase)
+            await self._fail_attempt(handle, diag, "connect", handle.started_at)
+        except (ContainerStartFailed, McpEndpointNotReady) as exc:
+            diag = diagnostic_for_exception(exc, cfg, handle.phase)
+            await self._fail_attempt(handle, diag, "connect", handle.started_at)
+        except Exception as exc:  # noqa: BLE001 - run failure recorded as a connect diagnostic
+            if not handle._stop.is_set():
+                code = PHASE_FAILURE_CODES.get(handle.phase, "run_failed")
+                await self._fail_attempt(
+                    handle,
+                    diagnostic_for_exception(exc, cfg, handle.phase, code),
+                    "connect",
+                    handle.started_at,
+                )
+                logger.warning("mcp %s failed: %s", m.name, exc)
+        finally:
+            # Stop + join the listen driver on EVERY exit path (fix round
+            # 1): pre-connect-wait exceptions and cancellation never reach
+            # the inner wait-finally stop. The desired-subscription set
+            # survives for the reconnect restore.
+            await self._host._subscriptions.end_session(handle)
+            if handle.status not in ("failed", "stopped"):
+                if handle._stop.is_set():
+                    handle.mark_stopped()
+                else:
+                    # Unexpected exit: not a deliberate disconnect (nothing set
+                    # _stop), so treat it as a failure, schedule a backoff
+                    # retry, and record a connection event instead of parking
+                    # the MCP in "stopped" forever.
+                    diagnostic = McpDiagnostic(
+                        code="disconnected",
+                        message="MCP disconnected unexpectedly.",
+                        phase="disconnected",
+                        status="error",
+                        executable=cfg.image_ref() if cfg is not None else None,
+                        container=({"image": cfg.image_ref()} if cfg is not None else None),
+                    )
+                    handle.record_failure(diagnostic)
+                    await self._host._record_event(
+                        mcp_id=handle.mcp.id,
+                        operation="connect",
+                        diagnostic=diagnostic,
+                        started_at=handle.started_at,
+                        finished_at=handle.finished_at,
+                        retry_at=handle.reconnect_at,
+                    )
+                    logger.warning("mcp %s exited unexpectedly; will retry", m.name)
+            set_mcp_status(
+                handle.ws_slug,
+                handle.slug,
+                1 if handle.status == "connected" else (0 if handle.status == "stopped" else -1),
+            )
+            # The session is gone, so this handle contributes no visible
+            # tools any more (the _disconnect path already fired for
+            # deliberate stops; coalescing absorbs the duplicate here).
+            self._host._fire_tools_changed()
+
+    async def watch_connection(self, handle: McpHandle, session: ClientSession) -> None:
+        """Return when the downstream connection is lost.
+
+        Periodically probes the MCP: a legacy-era ping (the spec-2026-07-28
+        modern era removed ``ping``, so a modern handle is re-probed with
+        ``server/discover`` at its negotiated version instead -- bounded by
+        the SDK's discover timeout, not the heartbeat timeout). Over stdio
+        the SDK offers no process-exit signal at all, so this probe is the
+        only way the manager notices a crashed MCP; over http it also
+        covers a server that stops answering without closing the stream.
+        Disabled when the interval is 0.
+        """
+        interval = settings.mcp_heartbeat_interval_seconds
+        if interval <= 0:
+            await handle._stop.wait()
+            return
+        timeout = settings.mcp_heartbeat_timeout_seconds
+        while True:
+            await asyncio.sleep(interval)
+            if handle.container_name:
+                try:
+                    status = await self._host.runtime.inspect(handle.container_name)
+                    if status is not None and status.healthy is False:
+                        logger.warning("mcp %s container is unhealthy", handle.mcp.name)
+                        return
+                except Exception:  # noqa: BLE001 - ping remains the liveness signal
+                    logger.debug("container health check skipped", exc_info=True)
+            try:
+                if handle.era == "modern":
+                    version = session.protocol_version
+                    if version is None:
+                        return
+                    await session.send_discover(version)
+                else:
+                    await session.send_request(
+                        PingRequest(),
+                        EmptyResult,
+                        request_read_timeout_seconds=timeout,
+                    )
+                handle.last_seen = time.time()
+            except Exception:  # noqa: BLE001  connection lost
+                return
+
+    async def _fail_attempt(
+        self,
+        handle: McpHandle,
+        diagnostic: McpDiagnostic,
+        operation: str,
+        started_at: float | None,
+    ) -> None:
+        handle.record_failure(diagnostic)
+        set_mcp_status(handle.ws_slug, handle.slug, -1)
+        record_mcp_connection_event(handle.ws_slug, handle.slug, operation, "error")
+        await self._host._record_event(
+            mcp_id=handle.mcp.id,
+            operation=operation,
+            diagnostic=diagnostic,
+            started_at=started_at,
+            finished_at=handle.finished_at,
+            retry_at=handle.reconnect_at,
+        )

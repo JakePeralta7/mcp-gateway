@@ -1,9 +1,9 @@
 """Connect-time capture and finalisation for downstream MCP sessions.
 
-Stage 1 of the OOP-13 ``McpConnectionRunner`` split: owning the post-connect
-tool/primitive finalisation and the rug-pull tripwires so ``McpManager`` stays
-a facade. Connection establishment and ``_run`` orchestration remain in the
-manager for later slices.
+OOP-13 ``McpConnectionRunner`` split: owning the post-connect
+tool/primitive finalisation, the downstream list_changed refresh paths and
+the rug-pull tripwires so ``McpManager`` stays a facade. The connection
+attempt itself lives in ``McpLifecycle``.
 
 Everything downstream-declared passes through here exactly once per connect,
 before the tools become visible: names that cannot be namespaced safely are
@@ -20,14 +20,17 @@ connect/test) because the architecture audit checks treat every
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from mcp.types import Tool
 
+from mcp_gateway.db.models import Mcp
+from mcp_gateway.mcps.catalog import McpCatalogEntry
 from mcp_gateway.mcps.filtering import (
     apply_catalog_annotations,
     filter_invalid_tool_names,
@@ -36,7 +39,7 @@ from mcp_gateway.mcps.filtering import (
     filter_prompts,
 )
 from mcp_gateway.mcps.handle import McpHandle
-from mcp_gateway.mcps.primitives import PrimitivesCapture
+from mcp_gateway.mcps.primitives import PrimitivesCapture, capture_primitives
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +87,20 @@ class McpConnectionRunner:
         fire_tools_changed: Callable[[], None],
         fire_primitives_changed: Callable[[], None],
         record_security_event: SecurityEventRecorder,
+        catalog_entry: Callable[[Mcp], McpCatalogEntry | None],
+        capture: Callable[[Any], Awaitable[PrimitivesCapture]] = capture_primitives,
     ) -> None:
         self._fire_tools_changed = fire_tools_changed
         self._fire_primitives_changed = fire_primitives_changed
         self._record_security_event = record_security_event
+        self._catalog_entry = catalog_entry
+        self._capture_primitives = capture
+        # Per-MCP serialisation for downstream list_changed refreshes: a
+        # burst of notifications collapses into sequential re-lists against
+        # the same session. Tools and primitives keep separate locks so the
+        # two refresh paths never wait on each other.
+        self._tools_refresh_locks: dict[int, asyncio.Lock] = {}
+        self._primitives_refresh_locks: dict[int, asyncio.Lock] = {}
 
     async def finalize_tools(
         self,
@@ -152,6 +165,94 @@ class McpConnectionRunner:
         # The handle visible resource/prompt sets just settled (initial
         # connect or downstream refresh): let per-session diffing see them.
         self._fire_primitives_changed()
+
+    def schedule_tools_refresh(self, handle: McpHandle) -> None:
+        """Queue a downstream tools refresh without blocking the read loop."""
+
+        def _log_failure(task: asyncio.Task[bool]) -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning(
+                    "downstream tools refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=task.exception(),
+                )
+
+        asyncio.create_task(self.refresh_tools(handle)).add_done_callback(_log_failure)
+
+    async def refresh_tools(self, handle: McpHandle) -> bool:
+        """Re-list a connected downstream's tools after its list_changed.
+
+        Rides the exact connect-time finalisation path (invalid-name
+        filtering, catalog annotations, definition tripwire) so a refresh
+        is indistinguishable from a reconnect that kept the session. A
+        dead session simply fails the refresh -- the watchdog/reconnect
+        machinery owns recovery. Serialised per MCP so a burst of
+        downstream notifications collapses into sequential re-lists
+        against the same session.
+        """
+        session = handle.session
+        if session is None or handle.status != "connected":
+            return False
+        lock = self._tools_refresh_locks.setdefault(handle.mcp.id, asyncio.Lock())
+        async with lock:
+            if handle.session is not session or handle.status != "connected":
+                # Reconnected (or dropped) while waiting: the new connect's
+                # finalisation carries the fresh list.
+                return False
+            try:
+                listed = await session.list_tools()
+            except Exception:  # noqa: BLE001 - refresh failure must not kill the loop
+                logger.warning(
+                    "downstream tools refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=True,
+                )
+                return False
+            if handle.era == "modern":
+                handle.list_ttl_ms = getattr(listed, "ttl_ms", None)
+                handle.list_cache_scope = getattr(listed, "cache_scope", None)
+            entry = self._catalog_entry(handle.mcp)
+            await self.finalize_tools(
+                handle,
+                list(listed.tools),
+                entry.tool_annotations if entry else {},
+            )
+            return True
+
+    def schedule_primitives_refresh(self, handle: McpHandle) -> None:
+        """Queue a downstream primitives recapture without blocking the read loop."""
+
+        def _log_failure(task: asyncio.Task[bool]) -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning(
+                    "downstream primitives refresh failed for mcp %s",
+                    handle.mcp.name,
+                    exc_info=task.exception(),
+                )
+
+        asyncio.create_task(self.refresh_primitives(handle)).add_done_callback(_log_failure)
+
+    async def refresh_primitives(self, handle: McpHandle) -> bool:
+        """Recapture resources/templates/prompts after downstream list_changed.
+
+        Rides the capture + finalize path used at connect, so a refresh
+        is indistinguishable from a reconnect that kept the session.
+        Capture failures degrade per primitive inside the finalize (the
+        handle keeps a recorded reason); only a dead/absent session
+        fails the refresh itself, exactly like the tools refresh -- the
+        watchdog/reconnect machinery owns recovery. Serialised per MCP
+        under its own lock.
+        """
+        session = handle.session
+        if session is None or handle.status != "connected":
+            return False
+        lock = self._primitives_refresh_locks.setdefault(handle.mcp.id, asyncio.Lock())
+        async with lock:
+            if handle.session is not session or handle.status != "connected":
+                return False
+            capture = await self._capture_primitives(session)
+            self.finalize_primitives(handle, capture)
+            return True
 
     async def _record_annotation_flips(
         self, handle: McpHandle, flips: list[tuple[str, str]]

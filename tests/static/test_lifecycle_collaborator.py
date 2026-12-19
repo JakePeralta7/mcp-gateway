@@ -27,6 +27,10 @@ MANAGER_PATH = ROOT / "src" / "mcp_gateway" / "mcps" / "manager.py"
 
 PRIVATE_MOVED = {"_sweep_orphans", "_tick_loop"}
 PUBLIC_DELEGATES = {"reconcile", "tick", "start", "sweep_containers", "shutdown"}
+# The connection attempt moved wholesale: the manager keeps only _connect /
+# _disconnect as task-installation and teardown seams.
+ATTEMPT_MOVED = {"_run", "_watch_connection", "_fail_attempt"}
+ATTEMPT_OWNED = {"run_connection", "watch_connection"}
 
 
 def _methods(path: Path, class_name: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -53,9 +57,15 @@ def test_lifecycle_owns_the_reconcile_and_start_stop_loop() -> None:
     assert PRIVATE_MOVED | PUBLIC_DELEGATES <= methods
 
 
+def test_lifecycle_owns_the_connection_attempt() -> None:
+    methods = set(_methods(LIFECYCLE_PATH, "McpLifecycle"))
+    assert ATTEMPT_OWNED <= methods
+
+
 def test_manager_keeps_only_thin_delegates() -> None:
     methods = _methods(MANAGER_PATH, "McpManager")
     assert PRIVATE_MOVED.isdisjoint(methods)
+    assert ATTEMPT_MOVED.isdisjoint(methods)
     for name in PUBLIC_DELEGATES:
         fn = methods[name]
         body = [

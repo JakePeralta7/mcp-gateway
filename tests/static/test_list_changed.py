@@ -507,7 +507,7 @@ async def test_finalize_connected_tools_fires_hook() -> None:
     manager.set_tools_changed_hook(lambda: calls.append(1))
     handle = _mcp_handle(manager, [])
 
-    await manager._finalize_connected_tools(handle, [_tool("one")], {})
+    await manager._connection_runner.finalize_tools(handle, [_tool("one")], {})
     assert calls == [1]
     assert [t.name for t in handle.tools] == ["one"]
 
@@ -571,7 +571,7 @@ async def test_raising_hook_never_breaks_manager() -> None:
 
     manager.set_tools_changed_hook(_boom)
     handle = _mcp_handle(manager, [])
-    await manager._finalize_connected_tools(handle, [_tool("one")], {})  # no raise
+    await manager._connection_runner.finalize_tools(handle, [_tool("one")], {})  # no raise
     assert [t.name for t in handle.tools] == ["one"]
 
 
@@ -594,7 +594,7 @@ async def test_downstream_refresh_relists_and_fires_hook() -> None:
     handle.era = "modern"
     handle.session = _DownstreamSession([_tool("new_a"), _tool("new_b")])
 
-    assert await manager._refresh_handle_tools(handle) is True
+    assert await manager._connection_runner.refresh_tools(handle) is True
     assert [t.name for t in handle.tools] == ["new_a", "new_b"]
     assert handle.list_ttl_ms == 0
     assert handle.list_cache_scope == "private"
@@ -606,7 +606,7 @@ async def test_downstream_refresh_skips_disconnected_handle() -> None:
     handle = _mcp_handle(manager, [_tool("old")])
     handle.status = "failed"
     handle.session = _DownstreamSession([_tool("new")])
-    assert await manager._refresh_handle_tools(handle) is False
+    assert await manager._connection_runner.refresh_tools(handle) is False
     assert [t.name for t in handle.tools] == ["old"]
 
 

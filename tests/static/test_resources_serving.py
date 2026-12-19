@@ -991,7 +991,6 @@ async def test_listen_restart_awaits_old_task_exit() -> None:
 async def test_run_exception_after_driver_start_joins_driver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mcp_gateway.mcps import manager as manager_module
     from mcp_gateway.mcps.handle import McpHandle
     from mcp_gateway.mcps.primitives import PrimitivesCapture
 
@@ -1062,12 +1061,15 @@ async def test_run_exception_after_driver_start_joins_driver(
     )
     manager._create_connection = lambda *a, **k: _FakeConn()  # type: ignore[method-assign]
     manager._catalog_entry = lambda m: None  # type: ignore[method-assign]
-    manager._finalize_connected_tools = _finalize_tools  # type: ignore[method-assign]
-    manager._fail_attempt = _fail_attempt  # type: ignore[method-assign]
+    manager._connection_runner.finalize_tools = _finalize_tools  # type: ignore[method-assign]
+    manager._lifecycle._fail_attempt = _fail_attempt  # type: ignore[method-assign]
     manager._record_event = _record_event  # type: ignore[method-assign]
-    monkeypatch.setattr(manager_module, "preflight_container", lambda cfg: SimpleNamespace(ok=True))
+    monkeypatch.setattr(
+        "mcp_gateway.mcps.lifecycle.preflight_container",
+        lambda cfg: SimpleNamespace(ok=True),
+    )
 
-    await manager._run(handle)
+    await manager._lifecycle.run_connection(handle)
     assert holder["task"].done()
     assert manager._subscriptions.listen_task(1) is None
     assert manager._subscriptions.listen_generation(1) > holder["generation"]

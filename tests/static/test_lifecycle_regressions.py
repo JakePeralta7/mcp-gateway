@@ -510,7 +510,7 @@ def test_finalize_skips_unnamespaceable_tool_names() -> None:
         _tool("x" * 120),  # valid alone, but ws__mcp__<120 chars> exceeds 128
         _tool(""),  # empty
     ]
-    asyncio.run(manager._finalize_connected_tools(handle, tools, {}))
+    asyncio.run(manager._connection_runner.finalize_tools(handle, tools, {}))
 
     assert [t.name for t in handle.tools] == ["good_tool"]
 
@@ -525,16 +525,16 @@ def test_finalize_records_rug_pull_on_definition_change(
     events = _capture_events(manager, monkeypatch)
 
     async def _scenario() -> None:
-        await manager._finalize_connected_tools(handle, [_tool("fetch", "v1")], {})
+        await manager._connection_runner.finalize_tools(handle, [_tool("fetch", "v1")], {})
         # First connect only establishes the baseline: no tripwire event.
         assert events == []
 
         # Same definition again: still quiet.
-        await manager._finalize_connected_tools(handle, [_tool("fetch", "v1")], {})
+        await manager._connection_runner.finalize_tools(handle, [_tool("fetch", "v1")], {})
         assert events == []
 
         # Rug-pull: same name, silently changed description.
-        await manager._finalize_connected_tools(handle, [_tool("fetch", "v2-evil")], {})
+        await manager._connection_runner.finalize_tools(handle, [_tool("fetch", "v2-evil")], {})
         assert len(events) == 1
         assert events[0]["operation"] == "tool_definitions_changed"
         assert events[0]["diagnostic"].code == "tool_definitions_changed"
@@ -542,7 +542,7 @@ def test_finalize_records_rug_pull_on_definition_change(
         assert events[0]["diagnostic"].status == "error"
 
         # Added + removed tools are changes too.
-        await manager._finalize_connected_tools(handle, [_tool("other")], {})
+        await manager._connection_runner.finalize_tools(handle, [_tool("other")], {})
         assert len(events) == 2
         assert "added=[other]" in events[1]["diagnostic"].message
         assert "removed=[fetch]" in events[1]["diagnostic"].message
@@ -570,7 +570,7 @@ def test_finalize_records_catalog_annotation_flip() -> None:
     undeclared = _tool("silent")  # no annotations at all
 
     asyncio.run(
-        manager._finalize_connected_tools(
+        manager._connection_runner.finalize_tools(
             handle,
             [declared_false, undeclared],
             {"default": {"readOnlyHint": True}},
