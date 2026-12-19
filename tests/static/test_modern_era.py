@@ -400,9 +400,23 @@ async def _wait_connected(handle: McpHandle) -> None:
     raise AssertionError(f"handle never connected (status={handle.status}, error={handle.error})")
 
 
-async def _run_until_stopped(manager: McpManager, handle: McpHandle) -> None:
-    task = asyncio.create_task(manager._run(handle))
+async def _connect_until_connected(manager: McpManager, handle: McpHandle) -> asyncio.Task[None]:
+    """Start one production-shaped connect attempt and wait until it is live.
+
+    Goes through ``manager._connect`` rather than driving ``manager._run``
+    directly: ``_connect`` installs a fresh ``_stop`` event (and resets the
+    connecting state) for every attempt, which is the invariant a reused
+    handle needs. Without it a second ``_run`` on the same handle sees the
+    previous cycle's already-set ``_stop`` and stops right after connecting.
+    """
+    await manager._connect(handle)
     await _wait_connected(handle)
+    assert handle._task is not None
+    return handle._task
+
+
+async def _run_until_stopped(manager: McpManager, handle: McpHandle) -> None:
+    task = await _connect_until_connected(manager, handle)
     handle._stop.set()
     await asyncio.wait_for(task, timeout=10)
 
@@ -430,8 +444,7 @@ async def test_manager_stores_era_and_reprobes_on_reconnect(tmp_path: Path) -> N
     assert handle.protocol_version == "2025-06-18"
 
     runtime.argv = _fake_argv(tmp_path, "modern")
-    task = asyncio.create_task(manager._run(handle))
-    await _wait_connected(handle)
+    task = await _connect_until_connected(manager, handle)
     assert handle.era == "modern"
     assert handle.protocol_version == MODERN
     call = await manager.call_tool(handle, "echo", {"text": "via-manager"})
@@ -464,8 +477,7 @@ async def test_manager_stores_downstream_list_cache_hints(tmp_path: Path) -> Non
     assert handle.list_cache_scope is None
 
     runtime.argv = _fake_argv(tmp_path, "modern")
-    task = asyncio.create_task(manager._run(handle))
-    await _wait_connected(handle)
+    task = await _connect_until_connected(manager, handle)
     assert handle.era == "modern"
     # The modern fake answers tools/list with ttlMs 0 / cacheScope private.
     assert handle.list_ttl_ms == 0
