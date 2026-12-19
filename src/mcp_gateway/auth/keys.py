@@ -6,8 +6,9 @@ operator exactly once (agents) or issued as a cookie (admins).
 """
 
 import base64
-import hashlib
 import secrets
+
+from quoin_auth import hash_session_token
 
 from mcp_gateway.config import settings
 
@@ -21,7 +22,8 @@ def generate_agent_api_key() -> str:
 
 
 def hash_token(raw: str) -> str:
-    return hashlib.sha256(raw.encode()).hexdigest()
+    """The SHA-256 hex digest stored in place of a raw token."""
+    return hash_session_token(raw)
 
 
 def key_prefix(raw: str) -> str:

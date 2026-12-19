@@ -8,9 +8,10 @@ semantics exist exactly once:
   and claiming (:func:`create_first_admin`) run under the same
   transaction-scoped Postgres advisory lock, so mint and claim can never
   interleave across replicas;
-* the token is a ``secrets.token_urlsafe(32)`` CSPRNG value, stored only as
-  its SHA-256 hash in the ``setup_state`` singleton (fast hash is acceptable
-  for a high-entropy secret) and verified in constant time;
+* the token is a high-entropy CSPRNG value from the shared ``quoin-auth``
+  package (EAB-1), stored only as its SHA-256 hash in the ``setup_state``
+  singleton (fast hash is acceptable for a high-entropy secret) and verified
+  in constant time;
 * failed presentations increment ``setup_state.attempts`` to a global budget
   of :data:`SETUP_TOKEN_MAX_ATTEMPTS`; reaching the budget clears the hash.
   Every startup also rotates the token while bootstrap is pending (see
@@ -27,14 +28,14 @@ dependency session and fresh lifespan/CLI sessions qualify).
 
 from __future__ import annotations
 
-import hmac
 import logging
-import secrets
+from typing import cast
 
+from quoin_auth import MAX_SETUP_ATTEMPTS, SetupTokenPolicy, SetupTokenState
+from quoin_auth import hash_setup_token as _hash_setup_token
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.auth.keys import hash_token
 from mcp_gateway.auth.passwords import hash_password, validate_new_admin_password
 from mcp_gateway.db.models import AdminUser, SetupState
 
@@ -47,8 +48,12 @@ logger = logging.getLogger(__name__)
 # rotates on every boot — see ensure_setup_token_minted.)
 BOOTSTRAP_LOCK_KEY = 0x4D43505F424F4F54  # "MCP_BOOT" (fits in int64)
 
-SETUP_TOKEN_MAX_ATTEMPTS = 10
+SETUP_TOKEN_MAX_ATTEMPTS = MAX_SETUP_ATTEMPTS
 SETUP_STATE_ID = 1
+
+# Host policy object: the shared state machine, but the DB adapter below owns
+# persistence, the advisory lock, rotation and the committed attempt increment.
+_SETUP_POLICY = SetupTokenPolicy(SETUP_TOKEN_MAX_ATTEMPTS)
 
 
 class AlreadyBootstrappedError(RuntimeError):
@@ -64,18 +69,20 @@ class InvalidSetupTokenError(RuntimeError):
         self.exhausted = exhausted
 
 
-def generate_setup_token() -> str:
-    return secrets.token_urlsafe(32)
-
-
 def hash_setup_token(raw_token: str) -> str:
-    return hash_token(raw_token)
+    """SHA-256 digest for a setup token (shared implementation)."""
+    return _hash_setup_token(raw_token)
 
 
-def _token_matches(stored_hash: str | None, raw_token: str | None) -> bool:
-    if not stored_hash or not raw_token:
+def _setup_state_view(state: SetupState) -> SetupTokenState:
+    """The policy's view of a row; it only reads token_hash and attempts."""
+    return cast(SetupTokenState, state)
+
+
+def _token_matches(state: SetupState | None, raw_token: str | None) -> bool:
+    if state is None or not raw_token:
         return False
-    return hmac.compare_digest(hash_setup_token(raw_token), stored_hash)
+    return _SETUP_POLICY.verify(_setup_state_view(state), raw_token)
 
 
 async def _acquire_bootstrap_lock(db: AsyncSession) -> None:
@@ -107,18 +114,11 @@ async def ensure_setup_token_minted(db: AsyncSession) -> str | None:
         # Single-instance is the supported topology for first-admin
         # setup; operators must read the token from the newest boot.
         state = await db.get(SetupState, SETUP_STATE_ID)
-        minted = generate_setup_token()
         if state is None:
-            db.add(
-                SetupState(
-                    id=SETUP_STATE_ID,
-                    token_hash=hash_setup_token(minted),
-                    attempts=0,
-                )
-            )
-        else:
-            state.token_hash = hash_setup_token(minted)
-            state.attempts = 0
+            state = SetupState(id=SETUP_STATE_ID, token_hash=None, attempts=0)
+            db.add(state)
+        if _SETUP_POLICY.should_mint(_setup_state_view(state), rotate=True):
+            minted = _SETUP_POLICY.mint(_setup_state_view(state))
     # Log only after the mint transaction commits, and only here: the
     # plaintext token appears in logs exactly once (plus this return value
     # for direct in-process callers/tests).
@@ -167,22 +167,24 @@ async def create_first_admin(
             raise AlreadyBootstrappedError("an admin user already exists")
 
         state = await db.get(SetupState, SETUP_STATE_ID)
-        stored_hash = state.token_hash if state is not None else None
-        if not via_cli and not _token_matches(stored_hash, setup_token):
+        if not via_cli and not _token_matches(state, setup_token):
             # Spend one attempt and COMMIT it by exiting the transaction
             # normally; raising here would roll the increment back and the
             # budget would never deplete (the rollback trap). The caller
             # fails the request after this block.
             if state is None:
-                state = SetupState(id=SETUP_STATE_ID, token_hash=None, attempts=1)
+                state = SetupState(id=SETUP_STATE_ID, token_hash=None, attempts=0)
                 db.add(state)
-                attempts = 1
-            else:
+            if state.attempts >= _SETUP_POLICY.max_attempts:
+                # The gateway's persisted counter keeps incrementing past the
+                # budget (an existing e2e contract); the shared policy by
+                # design stops at the budget, so only that boundary stays here.
                 state.attempts += 1
-                attempts = state.attempts
-                if attempts >= SETUP_TOKEN_MAX_ATTEMPTS:
-                    state.token_hash = None
-            exhausted = attempts >= SETUP_TOKEN_MAX_ATTEMPTS
+                state.token_hash = None
+            else:
+                _SETUP_POLICY.record_failure(_setup_state_view(state))
+            attempts = state.attempts
+            exhausted = attempts >= _SETUP_POLICY.max_attempts
             logger.warning(
                 "setup token rejected (attempt %d/%d, exhausted=%s)",
                 attempts,
