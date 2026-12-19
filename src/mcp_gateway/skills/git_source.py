@@ -528,6 +528,14 @@ class _GuardedPoolManager:
         self._manager = manager
         self._guard = guard
 
+    def __getattr__(self, name: str) -> Any:
+        # Delegate everything dulwich touches on the pool manager (headers,
+        # connection_pool_kw, proxy config, ...). Internal names never
+        # delegate so copy/pickle probes cannot recurse through _manager.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(object.__getattribute__(self, "_manager"), name)
+
     def request(self, method: str, url: str, **kwargs: Any) -> _BoundedResponse:
         kwargs["redirect"] = False
         current = url
@@ -543,7 +551,17 @@ class _GuardedPoolManager:
             if not location:
                 return _BoundedResponse(response, self._guard)
             target = urljoin(current, location)
-            self._guard.check_url(target)
+            try:
+                self._guard.check_url(target)
+            except SkillSourceError:
+                # Never leave the rejected hop's connection checked out.
+                release = getattr(response, "release_conn", None)
+                if release is not None:
+                    release()
+                close = getattr(response, "close", None)
+                if close is not None:
+                    close()
+                raise
             release = getattr(response, "release_conn", None)
             if release is not None:
                 release()

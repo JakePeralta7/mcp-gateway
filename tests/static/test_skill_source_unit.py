@@ -410,6 +410,8 @@ def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
             self.responses = list(responses)
             self.requested = []
             self.kwargs = []
+            self.headers = {"User-Agent": "test"}
+            self.connection_pool_kw = {"num_pools": 1}
 
         def request(self, method, url, **kwargs):
             self.requested.append(url)
@@ -418,6 +420,12 @@ def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
 
     guard = FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",))
     bounded = _GuardedPoolManager(_Manager([_Response([b"abc", b"def"])]), guard)
+    # dulwich reads pool_manager.headers (and other manager attributes): the
+    # proxy must delegate, not shadow them.
+    assert bounded.headers == {"User-Agent": "test"}
+    assert bounded.connection_pool_kw == {"num_pools": 1}
+    with pytest.raises(AttributeError):
+        _ = bounded._missing_internal
     response = bounded.request("GET", "https://github.com/o/r")
     assert response.read() == b"abc"
     with pytest.raises(SkillSourceError, match="maximum size"):
@@ -444,7 +452,8 @@ def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
 
     # Cross-host and downgrade redirects are rejected before the next request.
     for location in ("https://evil.example/steal", "http://github.com/downgrade"):
-        blocked_manager = _Manager([_Response(status=302, headers={"Location": location})])
+        rejected = _Response(status=302, headers={"Location": location})
+        blocked_manager = _Manager([rejected])
         blocked = _GuardedPoolManager(
             blocked_manager,
             FetchGuard(max_bytes=50, timeout_seconds=60, allowed_hosts=("github.com",)),
@@ -452,6 +461,8 @@ def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
         with pytest.raises(SkillSourceError, match="not allowed"):
             blocked.request("GET", "https://github.com/o/r")
         assert blocked_manager.requested == ["https://github.com/o/r"]
+        # The rejected hop's connection is released, never leaked.
+        assert rejected.released and rejected.closed
 
     blocked = _GuardedPoolManager(
         _Manager([_Response()]),
