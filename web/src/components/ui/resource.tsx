@@ -33,6 +33,58 @@ export function useAsyncAction<A extends unknown[], R>(
   return { run, pending };
 }
 
+export interface KeyedActionNotice {
+  message: string;
+  description?: string;
+  variant?: "success" | "error";
+}
+
+/**
+ * Per-key variant of useAsyncAction: several rows can run at once, each key
+ * tracked independently. `notice` decides the toast (null = silent); errors
+ * are toasted unless `rethrow` is set.
+ */
+export function useKeyedAsyncAction<K, A extends unknown[], R>(
+  action: (key: K, ...args: A) => Promise<R>,
+  notice: (result: R, key: K, ...args: A) => KeyedActionNotice | null,
+  failure: string | ((error: unknown, key: K, ...args: A) => string) = "Action failed",
+  options: { rethrow?: boolean } = {},
+) {
+  const rethrow = options.rethrow ?? false;
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<K>>(() => new Set());
+  const run = useCallback(
+    async (key: K, ...args: A): Promise<R | undefined> => {
+      setBusyKeys((prev) => new Set(prev).add(key));
+      try {
+        const result = await action(key, ...args);
+        const outcome = notice(result, key, ...args);
+        if (outcome) {
+          const toastFn = outcome.variant === "error" ? toast.error : toast.success;
+          toastFn(
+            outcome.message,
+            outcome.description ? { description: outcome.description } : undefined,
+          );
+        }
+        return result;
+      } catch (err) {
+        if (rethrow) throw err;
+        const message = typeof failure === "function" ? failure(err, key, ...args) : failure;
+        toast.error(message, { description: errorDetail(err) });
+        return undefined;
+      } finally {
+        setBusyKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [action, failure, notice, rethrow],
+  );
+  const isBusy = useCallback((key: K) => busyKeys.has(key), [busyKeys]);
+  return { run, isBusy };
+}
+
 /** Shared delete confirmation: mutation, toast and dialog state in one place. */
 export function DeleteDialog<T extends { id: number }>({
   target,
