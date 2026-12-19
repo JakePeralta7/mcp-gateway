@@ -61,7 +61,7 @@ def test_auth_rate_limiter_shared_across_instances(fresh_db) -> None:
     assert statuses == [200, 200, 200, 200, 200, 429], statuses
     assert last is not None
     assert last.headers.get("Retry-After") is not None
-    assert last.json()["error"] == "rate_limit_exceeded"
+    assert last.json()["code"] == "rate_limit_exceeded"
 
 
 def _audit_operations_for_reason(reason: str) -> list[str]:

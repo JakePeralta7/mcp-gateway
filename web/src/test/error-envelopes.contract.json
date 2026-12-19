@@ -1,0 +1,63 @@
+{
+  "400": {
+    "type": "about:blank",
+    "title": "Bad Request",
+    "status": 400,
+    "detail": "invalid request payload",
+    "instance": "/api/admin/mcp-catalog",
+    "code": "bad_request",
+    "request_id": "corr-400"
+  },
+  "401": {
+    "type": "about:blank",
+    "title": "Unauthorized",
+    "status": 401,
+    "detail": "unauthenticated",
+    "instance": "/api/admin/agents",
+    "code": "unauthorized",
+    "request_id": "corr-401"
+  },
+  "403": {
+    "type": "about:blank",
+    "title": "Forbidden",
+    "status": 403,
+    "detail": "csrf_invalid",
+    "instance": "/api/admin/policies",
+    "code": "csrf_invalid",
+    "request_id": "corr-403"
+  },
+  "404": {
+    "type": "about:blank",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "Not Found",
+    "instance": "/api/admin/agents/999",
+    "code": "not_found",
+    "request_id": "corr-404"
+  },
+  "409": {
+    "type": "about:blank",
+    "title": "Conflict",
+    "status": 409,
+    "detail": "catalog entry is in use and cannot be deleted",
+    "instance": "/api/admin/mcp-catalog/everything",
+    "code": "catalog_in_use",
+    "request_id": "corr-409"
+  },
+  "422": {
+    "type": "about:blank",
+    "title": "Unprocessable Entity",
+    "status": 422,
+    "detail": "Request validation failed",
+    "instance": "/api/admin/policies",
+    "code": "validation_error",
+    "request_id": "corr-422",
+    "errors": [
+      {
+        "field": "body.name",
+        "code": "missing",
+        "detail": "Field required"
+      }
+    ]
+  }
+}

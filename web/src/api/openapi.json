@@ -2227,9 +2227,23 @@
         "type": "object"
       },
       "ErrorEnvelope": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "Canonical error body shared by every gateway HTTP error response.",
         "properties": {
+          "blockers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blockers"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -2238,17 +2252,6 @@
             "anyOf": [
               {
                 "type": "string"
-              },
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": true,
-                "type": "object"
               },
               {
                 "type": "null"
@@ -4766,7 +4769,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Skill Catalog Index",
@@ -4825,7 +4828,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Skill Catalog File",
@@ -4872,7 +4875,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Agents",
@@ -4911,7 +4914,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Agent",
@@ -4946,7 +4949,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Agent",
@@ -4986,7 +4989,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Agent",
@@ -5036,7 +5039,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Agent",
@@ -5078,7 +5081,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Rotate Key",
@@ -5124,7 +5127,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Agent Tools Preview",
@@ -5394,7 +5397,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Audit",
@@ -5426,7 +5429,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Audit Columns",
@@ -5468,7 +5471,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Run Audit Query",
@@ -5509,7 +5512,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Bootstrap",
@@ -5540,7 +5543,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Bootstrap Status",
@@ -5585,7 +5588,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Flush Cache",
@@ -5628,7 +5631,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Cache Stats",
@@ -5660,7 +5663,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Config",
@@ -5700,7 +5703,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Config",
@@ -5732,7 +5735,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Reload Config",
@@ -5768,7 +5771,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Secrets",
@@ -5820,7 +5823,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Clear Secret",
@@ -5871,7 +5874,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Set Secret",
@@ -5906,7 +5909,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Groups",
@@ -5945,7 +5948,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Group",
@@ -5980,7 +5983,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Group",
@@ -6020,7 +6023,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Group",
@@ -6070,7 +6073,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Group",
@@ -6116,7 +6119,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Group Members",
@@ -6166,7 +6169,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Add Group Member",
@@ -6210,7 +6213,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Remove Group Member",
@@ -6269,7 +6272,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Group Member",
@@ -6300,7 +6303,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Catalog Entries",
@@ -6350,7 +6353,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Catalog Entry",
@@ -6381,7 +6384,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Reload Catalog",
@@ -6412,7 +6415,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Catalog Revisions",
@@ -6470,7 +6473,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Rollback Catalog Revision",
@@ -6512,7 +6515,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Catalog Revision",
@@ -6579,7 +6582,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Promote Catalog Revision",
@@ -6623,7 +6626,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Catalog Entry",
@@ -6682,7 +6685,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Catalog Entry",
@@ -6729,7 +6732,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Mcps",
@@ -6768,7 +6771,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Mcp",
@@ -6803,7 +6806,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Catalog Entries",
@@ -6845,7 +6848,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Catalog Entry",
@@ -6880,7 +6883,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Mcp",
@@ -6920,7 +6923,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Mcp",
@@ -6970,7 +6973,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Mcp",
@@ -7024,7 +7027,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Mcp Container Logs",
@@ -7080,7 +7083,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Mcp Events",
@@ -7122,7 +7125,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Preflight Mcp",
@@ -7166,7 +7169,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Pull Mcp Image",
@@ -7210,7 +7213,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Reconnect Mcp",
@@ -7252,7 +7255,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Test Mcp",
@@ -7299,7 +7302,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Policies",
@@ -7338,7 +7341,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Policy",
@@ -7373,7 +7376,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Policy",
@@ -7413,7 +7416,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Policy",
@@ -7463,7 +7466,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Policy",
@@ -7519,7 +7522,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Permissions",
@@ -7555,7 +7558,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Settings",
@@ -7590,7 +7593,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Trusted Cas",
@@ -7629,7 +7632,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Trusted Ca",
@@ -7664,7 +7667,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Trusted Ca",
@@ -7704,7 +7707,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Trusted Ca",
@@ -7747,7 +7750,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Setting",
@@ -7798,7 +7801,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Setting",
@@ -7829,7 +7832,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Skill Catalogs",
@@ -7879,7 +7882,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Skill Catalog",
@@ -7910,7 +7913,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Reload Skill Catalog",
@@ -7954,7 +7957,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Skill Catalog",
@@ -7994,7 +7997,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Skill Catalog",
@@ -8053,7 +8056,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Skill Catalog",
@@ -8104,7 +8107,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Rotate Skill Catalog Token",
@@ -8157,7 +8160,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Users",
@@ -8192,7 +8195,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete User",
@@ -8232,7 +8235,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get User",
@@ -8282,7 +8285,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update User",
@@ -8328,7 +8331,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List User Workspaces",
@@ -8363,7 +8366,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspaces",
@@ -8402,7 +8405,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create Workspace",
@@ -8437,7 +8440,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete Workspace",
@@ -8477,7 +8480,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get Workspace",
@@ -8527,7 +8530,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Workspace",
@@ -8573,7 +8576,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Members",
@@ -8623,7 +8626,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Add Workspace Member",
@@ -8667,7 +8670,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Remove Workspace Member",
@@ -8726,7 +8729,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Workspace Member",
@@ -8792,7 +8795,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Approve Tool Call",
@@ -8858,7 +8861,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Reject Tool Call",
@@ -8892,7 +8895,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Login",
@@ -8916,7 +8919,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Logout",
@@ -8946,7 +8949,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Oidc Authorize",
@@ -9026,7 +9029,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Oidc Callback",
@@ -9058,7 +9061,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Oidc Config",
@@ -9091,7 +9094,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Health",
@@ -9122,7 +9125,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Me",
@@ -9164,7 +9167,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Complete Setup",
@@ -9195,7 +9198,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Setup Status",
@@ -9242,7 +9245,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List My Agents",
@@ -9281,7 +9284,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create My Agent",
@@ -9316,7 +9319,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Delete My Agent",
@@ -9356,7 +9359,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get My Agent",
@@ -9406,7 +9409,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update My Agent",
@@ -9448,7 +9451,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Rotate My Agent Key",
@@ -9483,7 +9486,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List My Workspaces",
@@ -9523,7 +9526,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Create My Workspace",
@@ -9565,7 +9568,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Get My Workspace",
@@ -9612,7 +9615,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Agents",
@@ -9838,7 +9841,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Audit",
@@ -9883,7 +9886,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Workspace Cache Stats",
@@ -9929,7 +9932,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Groups",
@@ -9979,7 +9982,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Share Workspace Group",
@@ -10023,7 +10026,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Unshare Workspace Group",
@@ -10070,7 +10073,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Invitable Groups",
@@ -10117,7 +10120,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Invitable Users",
@@ -10164,7 +10167,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Mcp Catalog",
@@ -10211,7 +10214,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Mcps",
@@ -10257,7 +10260,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Members",
@@ -10307,7 +10310,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Add Workspace Member",
@@ -10351,7 +10354,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Remove Workspace Member",
@@ -10410,7 +10413,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Update Workspace Member",
@@ -10457,7 +10460,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "List Workspace Policies",
@@ -10502,7 +10505,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Transfer Ownership",
@@ -10535,7 +10538,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Debug Ping",
@@ -10568,7 +10571,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Healthz",
@@ -10598,7 +10601,7 @@
                 }
               }
             },
-            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration."
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
         "summary": "Readyz",

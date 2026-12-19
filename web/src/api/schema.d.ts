@@ -2467,14 +2467,12 @@ export interface components {
          * @description Canonical error body shared by every gateway HTTP error response.
          */
         ErrorEnvelope: {
+            /** Blockers */
+            blockers?: string[] | null;
             /** Code */
             code: string;
             /** Detail */
-            detail: string | {
-                [key: string]: unknown;
-            }[] | {
-                [key: string]: unknown;
-            } | null;
+            detail: string | null;
             /** Errors */
             errors?: components["schemas"]["FieldError"][] | null;
             /** Instance */
@@ -2487,8 +2485,6 @@ export interface components {
             title: string;
             /** Type */
             type: string;
-        } & {
-            [key: string]: unknown;
         };
         /**
          * FieldError
@@ -3421,7 +3417,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3454,7 +3450,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3485,7 +3481,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3518,7 +3514,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCreateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3549,7 +3545,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3584,7 +3580,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3613,7 +3609,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3644,7 +3640,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCreateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3675,7 +3671,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentPermissionPreview"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3720,7 +3716,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditListResultOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3749,7 +3745,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditColumnsOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3782,7 +3778,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditQueryResultOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3815,7 +3811,7 @@ export interface operations {
                     "application/json": components["schemas"]["AdminUserOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3844,7 +3840,7 @@ export interface operations {
                     "application/json": components["schemas"]["BootstrapStatusOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3877,7 +3873,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3910,7 +3906,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3939,7 +3935,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigListOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3972,7 +3968,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigUpdateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4001,7 +3997,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReloadOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4030,7 +4026,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigEntryOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4065,7 +4061,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigUpdateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4098,7 +4094,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigUpdateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4127,7 +4123,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4160,7 +4156,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4191,7 +4187,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4226,7 +4222,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4255,7 +4251,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4286,7 +4282,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupMemberOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4321,7 +4317,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4351,7 +4347,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4387,7 +4383,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4416,7 +4412,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogListOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4451,7 +4447,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogMutationOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4480,7 +4476,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogReloadOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4509,7 +4505,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogRevisionListOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4541,7 +4537,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogPromoteOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4572,7 +4568,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogRevisionDetailOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4606,7 +4602,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogPromoteOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4643,7 +4639,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogMutationOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4674,7 +4670,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4705,7 +4701,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4738,7 +4734,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4767,7 +4763,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpCatalogEntryOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4798,7 +4794,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpCatalogEntryOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4829,7 +4825,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4864,7 +4860,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4893,7 +4889,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4928,7 +4924,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4961,7 +4957,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpConnectionEventOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -4992,7 +4988,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpPreflightOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5025,7 +5021,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5058,7 +5054,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5089,7 +5085,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpTestOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5120,7 +5116,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5153,7 +5149,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5184,7 +5180,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5219,7 +5215,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5248,7 +5244,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5283,7 +5279,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5312,7 +5308,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5341,7 +5337,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrustedCAOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5374,7 +5370,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrustedCAOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5405,7 +5401,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrustedCADetailOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5434,7 +5430,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5465,7 +5461,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5500,7 +5496,7 @@ export interface operations {
                     "application/json": components["schemas"]["SettingOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5529,7 +5525,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogListOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5564,7 +5560,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogMutationOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5593,7 +5589,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogReloadOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5624,7 +5620,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogEntryOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5661,7 +5657,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogMutationOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5692,7 +5688,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5725,7 +5721,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillCatalogMutationOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5756,7 +5752,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5787,7 +5783,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserDetailOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5816,7 +5812,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5851,7 +5847,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserDetailOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5882,7 +5878,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserWorkspaceMembership"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5911,7 +5907,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5944,7 +5940,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -5975,7 +5971,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6010,7 +6006,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6039,7 +6035,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6070,7 +6066,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6105,7 +6101,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6135,7 +6131,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6171,7 +6167,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6210,7 +6206,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6249,7 +6245,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6280,7 +6276,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6307,7 +6303,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6336,7 +6332,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6369,7 +6365,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6398,7 +6394,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCConfigOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6429,7 +6425,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6458,7 +6454,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionUserOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6491,7 +6487,7 @@ export interface operations {
                     "application/json": components["schemas"]["CompleteSetupOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6520,7 +6516,7 @@ export interface operations {
                     "application/json": components["schemas"]["SetupStatusOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6551,7 +6547,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6584,7 +6580,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCreateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6615,7 +6611,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6650,7 +6646,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6679,7 +6675,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6710,7 +6706,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCreateOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6739,7 +6735,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6772,7 +6768,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6803,7 +6799,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6834,7 +6830,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6878,7 +6874,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditListResultOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6911,7 +6907,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6942,7 +6938,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -6977,7 +6973,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7007,7 +7003,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7038,7 +7034,7 @@ export interface operations {
                     "application/json": components["schemas"]["GroupOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7069,7 +7065,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitableUserOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7100,7 +7096,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpCatalogEntryOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7131,7 +7127,7 @@ export interface operations {
                     "application/json": components["schemas"]["McpOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7162,7 +7158,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7197,7 +7193,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7227,7 +7223,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7263,7 +7259,7 @@ export interface operations {
                     "application/json": components["schemas"]["WorkspaceMemberOut"];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7294,7 +7290,7 @@ export interface operations {
                     "application/json": components["schemas"]["PolicyOut"][];
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7327,7 +7323,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7358,7 +7354,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7389,7 +7385,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -7418,7 +7414,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. The historical `detail` payload is kept as an additive legacy alias during migration. */
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
             default: {
                 headers: {
                     [name: string]: unknown;

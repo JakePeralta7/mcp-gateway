@@ -214,12 +214,13 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     );
   });
 
-  it("maps a FastAPI 422 field error onto the field with focus, then clears on successful retry", async () => {
+  it("maps a canonical 422 field error onto the field with focus, then clears on successful retry", async () => {
     mocks.createMutate.mockRejectedValueOnce(
       new ApiError({
         status: 422,
-        message: "detail-json",
-        body: [{ loc: ["body", "name"], msg: "Name already taken." }],
+        title: "Unprocessable Entity",
+        detail: "Request validation failed",
+        errors: [{ field: "body.name", code: "value_error", detail: "Name already taken." }],
       }),
     );
     const { onOpenChange } = renderDialog();
@@ -413,23 +414,16 @@ describe("buildPolicySchema (rule parity with validateDraft)", () => {
 });
 
 describe("serverFieldErrorsFromApiError", () => {
-  it("translates FastAPI loc paths (dropping body, mapping snake_case)", () => {
+  it("ignores legacy loc-list bodies (only canonical errors/fields are read)", () => {
     const err = new ApiError({
       status: 422,
       message: "x",
       body: [
         { loc: ["body", "name"], msg: "Required" },
         { loc: ["body", "permissions", 0, "mcp_id"], msg: "Bad mcp" },
-        { loc: ["body", "allowed_ips", 1, "cidr"], msg: "Bad cidr" },
-        { loc: ["body", "hitl_webhook_url"], msg: "Bad url" },
       ],
     });
-    expect(serverFieldErrorsFromApiError(err)).toEqual({
-      name: ["Required"],
-      "perms.0.mcpId": ["Bad mcp"],
-      "allowedIps.1.cidr": ["Bad cidr"],
-      hitlWebhookUrl: ["Bad url"],
-    });
+    expect(serverFieldErrorsFromApiError(err)).toBeNull();
   });
 
   it("prefers canonical envelope errors (dropping the transport prefix)", () => {
@@ -450,12 +444,12 @@ describe("serverFieldErrorsFromApiError", () => {
     });
   });
 
-  it("accepts a fields record and returns null without usable fields", () => {
+  it("ignores a legacy body fields map and returns null without usable fields", () => {
     expect(
       serverFieldErrorsFromApiError(
         new ApiError({ status: 422, message: "x", body: { fields: { name: ["Taken"] } } }),
       ),
-    ).toEqual({ name: ["Taken"] });
+    ).toBeNull();
     expect(
       serverFieldErrorsFromApiError(new ApiError({ status: 503, message: "down" })),
     ).toBeNull();

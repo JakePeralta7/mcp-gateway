@@ -206,9 +206,10 @@ def test_catalog_delete_blocked_while_mcp_uses_it(client: TestClient) -> None:
         params={"expected_revision": listed["revision"]},
     )
     assert resp.status_code == 409, resp.text
-    detail = resp.json()["detail"]
-    assert detail["code"] == "catalog_in_use"
-    assert detail["blockers"] == ["uses-catalog"]
+    body = resp.json()
+    assert body["code"] == "catalog_in_use"
+    assert body["blockers"] == ["uses-catalog"]
+    assert isinstance(body["detail"], str) and body["detail"]
 
 
 def test_catalog_validates_secret_defaults_and_duplicate_env(client: TestClient) -> None:

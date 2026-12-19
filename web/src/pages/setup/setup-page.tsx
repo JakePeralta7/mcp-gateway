@@ -48,9 +48,9 @@ const MIN_PASSWORD_LENGTH = 15;
 
 /**
  * True when a 422 reports a password-policy failure. The canonical envelope
- * names the field in `errors`/`fields` (`body.password`); legacy FastAPI
- * bodies carry it in the loc list or a fields map. Message text is the last
- * resort, matching the old detail-string behavior.
+ * names the field in `errors` (the shared `fields` view is derived from it),
+ * and `detail`/`title` are strings. Message text is the last resort, matching
+ * the old detail-string behavior.
  */
 function isPasswordPolicyError(err: unknown): boolean {
   if (!(err instanceof ApiError) || err.status !== 422) return false;
@@ -61,28 +61,7 @@ function isPasswordPolicyError(err: unknown): boolean {
     return true;
   }
   if (Object.keys(err.fields).some(mentionsPassword)) return true;
-
-  const body = err.body;
-  if (typeof body === "string") return mentionsPassword(body);
-  if (typeof body !== "object" || body === null) return false;
-  const record = body as Record<string, unknown>;
-  if (mentionsPassword(record.message) || mentionsPassword(record.title)) return true;
-  const detail = record.detail;
-  if (Array.isArray(detail)) {
-    return detail.some((item) => {
-      if (typeof item !== "object" || item === null) return mentionsPassword(item);
-      const entry = item as { loc?: unknown; msg?: unknown };
-      return (
-        (Array.isArray(entry.loc) && entry.loc.some(mentionsPassword)) ||
-        mentionsPassword(entry.msg)
-      );
-    });
-  }
-  if (mentionsPassword(detail)) return true;
-  const fields = record.fields;
-  return typeof fields === "object" && fields !== null
-    ? Object.keys(fields).some(mentionsPassword)
-    : false;
+  return mentionsPassword(err.detail) || mentionsPassword(err.title);
 }
 
 /** Wizard fields come from backend metadata; no key lists live in the UI. */
