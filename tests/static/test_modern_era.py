@@ -404,8 +404,9 @@ async def _connect_until_connected(manager: McpManager, handle: McpHandle) -> as
     """Start one production-shaped connect attempt and wait until it is live.
 
     Goes through ``manager._connect`` rather than driving
-    ``manager._lifecycle.run_connection`` directly: ``_connect`` installs a fresh ``_stop`` event (and resets the
-    connecting state) for every attempt, which is the invariant a reused
+    ``manager._lifecycle.run_connection`` directly: ``_connect`` installs a
+    fresh ``_stop`` event (and resets the connecting state) for every
+    attempt, which is the invariant a reused
     handle needs. Without it a second ``_run`` on the same handle sees the
     previous cycle's already-set ``_stop`` and stops right after connecting.
     """
