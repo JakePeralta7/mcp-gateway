@@ -2,8 +2,8 @@
 
 The OOP-15 split moves `call_tool` into a policy pipeline; these helpers keep
 their contract across that move, so these tests pin their current behavior.
-They deliberately do not duplicate the `_parse_tool_name` malformed table
-(tests/static/test_security_unit.py) or the `_cacheable` truth table
+They deliberately do not duplicate the `parse_namespaced_tool_name` malformed
+table (tests/static/test_security_unit.py) or the `_cacheable` truth table
 (tests/static/test_tool_search.py).
 """
 
@@ -14,12 +14,11 @@ import dataclasses
 import pytest
 from mcp.types import CallToolResult, TextContent
 
+from mcp_gateway.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
 from mcp_gateway.proxy.gatekeeper import (
     ToolCallContext,
     ToolCallOutcome,
     _error_result,
-    _gateway_tool_name,
-    _parse_tool_name,
 )
 
 
@@ -53,7 +52,9 @@ def test_error_result_is_one_error_text(message: str) -> None:
     [("ws", "mcp", "echo"), ("a1", "b-2", "a__b"), ("ws", "mcp", "tool__with__seps")],
 )
 def test_tool_name_round_trip(ws: str, mcp: str, tool: str) -> None:
-    assert _parse_tool_name(_gateway_tool_name(ws, mcp, tool)) == (ws, mcp, tool)
+    parsed = parse_namespaced_tool_name(namespace_tool_name(ws, mcp, tool))
+    assert parsed is not None
+    assert (parsed.ws_slug, parsed.mcp_slug, parsed.original_name) == (ws, mcp, tool)
 
 
 def test_outcome_defaults() -> None:

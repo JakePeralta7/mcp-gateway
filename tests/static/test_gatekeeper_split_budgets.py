@@ -42,7 +42,7 @@ EXPECTED_PUBLIC_METHODS = frozenset(
     }
 )
 
-EXPECTED_MODULE_FUNCTIONS = frozenset({"_error_result", "_gateway_tool_name", "_parse_tool_name"})
+EXPECTED_MODULE_FUNCTIONS = frozenset({"_error_result"})
 
 EXPECTED_CLASSES = frozenset({"ToolCallOutcome", "ToolCallContext", "Gatekeeper"})
 

@@ -10,7 +10,6 @@ read-only), so stateful tools are never cached.
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,7 +28,9 @@ from mcp_gateway.mcps.primitives import (
     is_namespaceable_uri,
     namespace_prompt_name,
     namespace_resource_uri,
+    namespace_tool_name,
     parse_namespaced_prompt_name,
+    parse_namespaced_tool_name,
     parse_namespaced_uri,
 )
 from mcp_gateway.mcps.tool_annotations import annotation_value, classify_tool_class
@@ -66,9 +67,6 @@ from mcp_gateway.security.rate_limit import (
 logger = logging.getLogger(__name__)
 
 HITL_TIMEOUT_SECONDS = 300.0  # 5 minutes default
-
-# Slug pattern: lowercase alphanumeric and hyphens only
-SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 
 
 def _error_result(message: str) -> CallToolResult:
@@ -195,23 +193,6 @@ class ToolCallContext:
         return self.outcome(result, "ok", cached=cached)
 
 
-def _gateway_tool_name(ws_slug: str, mcp_slug: str, tool_name: str) -> str:
-    return f"{ws_slug}__{mcp_slug}__{tool_name}"
-
-
-def _parse_tool_name(name: str) -> tuple[str, str, str] | None:
-    # Workspace and MCP slugs are always [a-z0-9-] (no "__"), so the FIRST two
-    # separators bound them and the tool name is allowed to contain "__"
-    # itself (M2: rsplit would misparse "ws__mcp__a__b").
-    parts = name.split("__", 2)
-    if len(parts) != 3:
-        return None
-    ws_slug, mcp_slug, tool_name = parts
-    if not SLUG_PATTERN.match(ws_slug) or not SLUG_PATTERN.match(mcp_slug):
-        return None
-    return ws_slug, mcp_slug, tool_name
-
-
 @dataclass(frozen=True, slots=True)
 class HitlWait:
     """A pending approval that must be awaited after the policy DB session."""
@@ -298,12 +279,12 @@ class ToolCallPolicy:
     ) -> _CallTarget | ToolCallOutcome:
         """Parse the namespaced name and resolve a workspace-local native tool."""
         args_hash = hash_args(arguments)
-        parsed = _parse_tool_name(name)
+        parsed = parse_namespaced_tool_name(name)
         if parsed is None:
             return ToolCallContext(None, name, args_hash).denied(
                 f"tool not found: {name}", reason="unknown_tool"
             )
-        ws_slug, mcp_slug, tool_name = parsed
+        ws_slug, mcp_slug, tool_name = parsed.ws_slug, parsed.mcp_slug, parsed.original_name
         handle = self._gatekeeper.manager.handle_by_namespace(ws_slug, mcp_slug)
         if handle is None or handle.mcp.workspace_id != principal.workspace_id:
             return ToolCallContext(None, name, args_hash).denied(
@@ -499,7 +480,7 @@ class Gatekeeper:
             name.strip() for name in cfg.tool_search_always_visible.split(",") if name.strip()
         }
         for name in sorted(self.tool_search_pinned):
-            if _parse_tool_name(name) is None:
+            if parse_namespaced_tool_name(name) is None:
                 logger.warning(
                     "tool_search_always_visible_invalid",
                     extra={"name": name},
@@ -571,7 +552,7 @@ class Gatekeeper:
         a handle that declared none leaves the tool exactly as downstream
         sent it -- no fabricated defaults.
         """
-        namespaced = tool.model_copy(update={"name": _gateway_tool_name(ws_slug, slug, tool.name)})
+        namespaced = tool.model_copy(update={"name": namespace_tool_name(ws_slug, slug, tool.name)})
         if cache_ttl_ms is None:
             return namespaced
         return with_cache_hints(

@@ -15,6 +15,7 @@ from typing import Any
 import mcp.types as types
 import pytest
 
+from mcp_gateway.mcps.primitives import parse_namespaced_tool_name
 from mcp_gateway.proxy import gatekeeper as gatekeeper_module
 from mcp_gateway.proxy.gatekeeper import (
     Gatekeeper,
@@ -22,7 +23,6 @@ from mcp_gateway.proxy.gatekeeper import (
     ToolCallPlan,
     ToolCallPolicy,
     _CallTarget,
-    _parse_tool_name,
 )
 from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
 from mcp_gateway.proxy.rbac import AgentPrincipal
@@ -157,7 +157,9 @@ async def test_resolve_target_returns_namespaced_identity(
     assert target.handle.mcp.id == 7
     assert target.native.name == "echo"
     assert target.name == _TOOL_NAME
-    assert _parse_tool_name(target.name) == ("ws", "github", "echo")
+    parsed = parse_namespaced_tool_name(target.name)
+    assert parsed is not None
+    assert (parsed.ws_slug, parsed.mcp_slug, parsed.original_name) == ("ws", "github", "echo")
     assert target.args_hash
 
 
