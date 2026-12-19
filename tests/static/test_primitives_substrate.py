@@ -460,12 +460,12 @@ async def test_refresh_recaptures_on_advice_and_skips_disconnected() -> None:
         resources=[_resource("file:///new")],
         prompts=[_prompt("new-prompt")],
     )
-    assert await manager._refresh_handle_primitives(handle) is True
+    assert await manager._connection_runner.refresh_primitives(handle) is True
     assert [r.uri for r in handle.resources] == ["file:///new"]
     assert [p.name for p in handle.prompts] == ["new-prompt"]
 
     handle.status = "failed"
-    assert await manager._refresh_handle_primitives(handle) is False
+    assert await manager._connection_runner.refresh_primitives(handle) is False
     assert [r.uri for r in handle.resources] == ["file:///new"]
 
 

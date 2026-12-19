@@ -463,3 +463,34 @@ async def _sticky_listen(
     queue: asyncio.Queue[Any],
 ):
     yield _StickySubscription(queue)
+
+
+async def test_start_session_legacy_restores_without_listening() -> None:
+    session = _Session()
+    subs = _subs()
+    handle = _handle(session=session, era="legacy")
+    await subs.subscribe(handle, "file:///a.txt")
+    session.subscribes.clear()
+
+    await subs.start_session(handle)
+
+    assert session.subscribes == ["file:///a.txt"]
+    assert subs.listen_task(1) is None
+
+
+async def test_start_session_modern_starts_listen_and_end_session_joins() -> None:
+    filters: list[tuple[bool, bool, tuple[str, ...]]] = []
+    subs = _subs(listen_factory=_recording_listen(filters, asyncio.Queue()))
+    handle = _handle(session=object(), era="modern", caps=_caps())
+
+    await subs.start_session(handle)
+    await _settle()
+
+    task = subs.listen_task(1)
+    assert task is not None
+    assert filters == [(True, True, ())]
+
+    await subs.end_session(handle)
+
+    assert task.done()
+    assert subs.listen_task(1) is None

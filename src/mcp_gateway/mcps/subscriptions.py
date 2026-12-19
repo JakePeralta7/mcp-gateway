@@ -179,6 +179,24 @@ class DownstreamSubscriptions:
                     exc_info=True,
                 )
 
+    async def start_session(self, handle: McpHandle) -> None:
+        """Apply subscription intent to a freshly connected session.
+
+        One seam for the connect path: legacy handles replay the desired set
+        with subscribe calls, modern handles start the listen driver. The
+        desired set is never cleared here -- it survives reconnects.
+        """
+        await self.restore(handle)
+        await self.start_listen(handle)
+
+    def stop_session(self, handle: McpHandle) -> asyncio.Task[None] | None:
+        """Stop the listen driver for a session that is ending (sync half)."""
+        return self.stop_listen(handle)
+
+    async def end_session(self, handle: McpHandle) -> None:
+        """Stop and join the listen driver on every connection exit path."""
+        await self.stop_and_join_listen(handle)
+
     async def start_listen(self, handle: McpHandle) -> None:
         """(Re)start the modern downstream listen driver for one handle.
 
