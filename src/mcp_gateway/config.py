@@ -276,6 +276,9 @@ class Settings(BaseSettings):
     skills_sync_min_interval: int = 300
     skills_sync_max_repo_bytes: int = 33_554_432
     skills_sync_max_skills: int = 256
+    # Per-attempt wall clock for ref resolution plus pack download; the HTTP
+    # socket timeout and the in-transfer byte guard share this budget.
+    skills_sync_fetch_timeout_seconds: int = 300
     skills_sync_allowed_hosts: list[str] = Field(default_factory=list)
     skills_sync_revision_retention: int = 20
     skills_sync_auto_apply_default: bool = False

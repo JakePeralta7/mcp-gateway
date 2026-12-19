@@ -157,6 +157,7 @@ Global defaults for git-backed skill sources (see [Git sources](../skills/source
 | `skills_sync_min_interval` | `300` | Minimum per-source interval (5 minutes) |
 | `skills_sync_max_repo_bytes` | `33554432` | Bytes read from one repository per sync |
 | `skills_sync_max_skills` | `256` | Maximum `SKILL.md` bundles per source sync |
+| `skills_sync_fetch_timeout_seconds` | `300` | Wall-clock budget for one source fetch; bounds a hung server |
 | `skills_sync_allowed_hosts` | `[]` | HTTPS hosts allowed as sources (exact or `*.suffix`); empty blocks every source |
 | `skills_sync_revision_retention` | `20` | Sync revisions kept per source (0 = keep all) |
 | `skills_sync_auto_apply_default` | `false` | Default auto-apply for new sources (review-first when false) |

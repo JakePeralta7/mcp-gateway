@@ -24,6 +24,7 @@ from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.skills.catalog import SkillCatalogError
 from mcp_gateway.skills.catalog_store import (
     HostedSkill,
+    SkillCatalogManagedError,
     SkillCatalogNotFoundError,
     SkillCatalogRevisionConflict,
     skill_catalog_store,
@@ -172,6 +173,8 @@ async def update_skill_catalog(
     except SkillCatalogNotFoundError as exc:
         logger.warning("skill catalog update rejected", exc_info=True)
         raise HTTPException(status_code=404, detail="skill catalog not found") from exc
+    except SkillCatalogManagedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (SkillCatalogError, ValueError) as exc:
         logger.warning("skill catalog update rejected", exc_info=True)
         raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc
@@ -205,6 +208,8 @@ async def delete_skill_catalog(
     except SkillCatalogNotFoundError as exc:
         logger.warning("skill catalog delete rejected", exc_info=True)
         raise HTTPException(status_code=404, detail="skill catalog not found") from exc
+    except SkillCatalogManagedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SkillCatalogError as exc:
         logger.warning("skill catalog delete rejected", exc_info=True)
         raise HTTPException(status_code=400, detail="invalid skill catalog entry") from exc

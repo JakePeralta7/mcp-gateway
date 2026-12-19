@@ -45,7 +45,7 @@ def upgrade() -> None:
         ),
         sa.Column("subdir", sa.String(length=500), server_default=sa.text("''"), nullable=False),
         sa.Column("credential_ct", sa.Text(), nullable=True),
-        sa.Column("credential_hint", sa.String(length=16), nullable=True),
+        sa.Column("credential_hint", sa.String(length=64), nullable=True),
         sa.Column("schedule_seconds", sa.Integer(), nullable=False),
         sa.Column("auto_apply", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),

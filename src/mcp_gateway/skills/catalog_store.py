@@ -56,6 +56,10 @@ def _skill_catalog_conflict(expected: int, actual: int) -> Exception:
     return SkillCatalogRevisionConflict(expected, actual)
 
 
+class SkillCatalogManagedError(SkillCatalogError):
+    """A git-source-owned entry cannot be edited or deleted by hand."""
+
+
 class SkillCatalogNotFoundError(RuntimeError):
     pass
 
@@ -364,6 +368,11 @@ class SkillCatalogStore:
                 row = await _row_by_id(db, entry_id)
                 if row is None or row.deleted:
                     raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
+                if row.source_id is not None:
+                    raise SkillCatalogManagedError(
+                        f"skill {row.name!r} is managed by git source {row.source_id}; "
+                        "edit the repository or detach the source"
+                    )
                 if (
                     row.workspace_id != validated.workspace_id
                     or row.is_global != validated.is_global
@@ -432,6 +441,11 @@ class SkillCatalogStore:
                 row = await _row_by_id(db, entry_id)
                 if row is None or row.deleted:
                     raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
+                if row.source_id is not None:
+                    raise SkillCatalogManagedError(
+                        f"skill {row.name!r} is managed by git source {row.source_id}; "
+                        "edit the repository or detach the source"
+                    )
                 row.deleted = True
                 row.revision = current + 1
                 row.updated_by = actor

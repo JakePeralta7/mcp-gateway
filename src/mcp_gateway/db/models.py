@@ -475,7 +475,9 @@ class SkillSource(TimestampMixin, Base):
         String(500), default="", server_default=text("''"), nullable=False
     )
     credential_ct: Mapped[str | None] = mapped_column(Text)
-    credential_hint: Mapped[str | None] = mapped_column(String(16))
+    # Same width as AppSecret.hint: secrets.hint_for() returns one masked
+    # character per token character (capped at 64).
+    credential_hint: Mapped[str | None] = mapped_column(String(64))
     schedule_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
     auto_apply: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False

@@ -11,6 +11,7 @@ secret and only a masked hint is ever exposed.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,6 +24,13 @@ from mcp_gateway.db.models import SkillCatalogEntry, SkillSource, SkillSourceRev
 
 VALID_SOURCE_MODES = frozenset({"track", "pin"})
 VALID_REVISION_STATES = frozenset({"staged", "applied", "failed", "superseded"})
+_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def validate_source_mode(ref: str, source_mode: str) -> None:
+    """``pin`` means an immutable commit, so its ref must be a full SHA."""
+    if source_mode == "pin" and not _SHA40.fullmatch(ref):
+        raise ValueError("source_mode=pin requires a 40-character commit SHA ref")
 
 
 class SkillSourceNotFoundError(RuntimeError):
@@ -116,6 +124,9 @@ async def create_source(
     label = str(payload["label"]).strip()
     await _check_workspace(db, workspace_id)
     await _check_label(db, label, workspace_id, is_global=is_global)
+    validate_source_mode(
+        str(payload.get("ref") or "main"), str(payload.get("source_mode") or "track")
+    )
     credential = payload.get("credential")
     ciphertext: str | None = None
     hint: str | None = None
@@ -194,6 +205,7 @@ async def update_source(
                 raise ValueError("master key is not configured")
             row.credential_ct, row.credential_hint = encrypt_credential(credential, master_key)
             resync = True
+    validate_source_mode(row.ref, row.source_mode)
     if resync:
         row.next_sync_at = datetime.now(UTC)
     row.updated_by = actor
@@ -278,6 +290,19 @@ async def supersede_pending_revisions(db: AsyncSession, source_id: int) -> None:
     )
     for row in rows:
         row.state = "superseded"
+
+
+async def get_revision(
+    db: AsyncSession, source_id: int, revision_id: int
+) -> SkillSourceRevision | None:
+    return (
+        await db.execute(
+            select(SkillSourceRevision).where(
+                SkillSourceRevision.id == revision_id,
+                SkillSourceRevision.source_id == source_id,
+            )
+        )
+    ).scalar_one_or_none()
 
 
 async def list_revisions(

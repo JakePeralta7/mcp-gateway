@@ -17,12 +17,14 @@ import ipaddress
 import logging
 import re
 import tempfile
+import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from dulwich.client import get_transport_and_path
+from dulwich.config import ConfigDict
 from dulwich.objects import Blob, Commit, Tag, Tree
 from dulwich.repo import ObjectID, Ref, Repo
 
@@ -56,6 +58,7 @@ ERROR_CATEGORIES = frozenset(
         "tls",
         "too_large",
         "invalid_skill",
+        "conflict",
         "unsupported",
         "fetch_failed",
     }
@@ -444,12 +447,129 @@ def discover_skills(
     return tuple(sorted(discovered, key=lambda item: item.validated.name))
 
 
-def resolve_remote_ref(repo_url: str, ref: str, *, token: str | None = None) -> str:
+@dataclass
+class FetchGuard:
+    """Wall-clock, byte and host policy for one outbound fetch.
+
+    The HTTP layer checks this guard before every request and after every
+    response chunk, so a hung/redirecting/oversized server aborts inside the
+    worker thread instead of holding the source advisory lock forever.
+    """
+
+    max_bytes: int
+    timeout_seconds: int
+    allowed_hosts: tuple[str, ...] | None = None
+    started: float = field(default_factory=time.monotonic)
+    consumed: int = 0
+
+    def check_deadline(self) -> None:
+        if time.monotonic() - self.started > self.timeout_seconds:
+            raise SkillSourceError("timeout", "repository fetch timed out")
+
+    def check_url(self, url: str) -> None:
+        self.check_deadline()
+        if self.allowed_hosts is None:
+            return
+        try:
+            parts = urlsplit(url)
+        except ValueError as exc:
+            raise SkillSourceError("invalid_url", "redirect target is not a valid URL") from exc
+        host = parts.hostname
+        if (
+            parts.scheme.lower() != "https"
+            or not host
+            or _blocked_host(host)
+            or not _host_allowed(host, self.allowed_hosts)
+        ):
+            raise SkillSourceError("host_not_allowed", "redirect target is not allowed")
+
+    def consume(self, size: int) -> None:
+        self.check_deadline()
+        self.consumed += size
+        if self.consumed > self.max_bytes:
+            raise SkillSourceError("too_large", "repository download exceeds the maximum size")
+
+
+class _BoundedResponse:
+    """urllib3 response proxy that enforces a FetchGuard on every read."""
+
+    def __init__(self, response: Any, guard: FetchGuard) -> None:
+        object.__setattr__(self, "_response", response)
+        object.__setattr__(self, "_guard", guard)
+
+    def read(self, amt: int | None = None) -> bytes:
+        data = self._response.read(amt)
+        self._guard.consume(len(data))
+        return data
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._response, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._response, name, value)
+
+
+class _GuardedPoolManager:
+    """urllib3 pool-manager proxy: host policy on request/redirect + byte cap."""
+
+    def __init__(self, manager: Any, guard: FetchGuard) -> None:
+        self._manager = manager
+        self._guard = guard
+
+    def request(self, method: str, url: str, **kwargs: Any) -> _BoundedResponse:
+        self._guard.check_url(url)
+        response = self._manager.request(method, url, **kwargs)
+        final_url = response.geturl() if hasattr(response, "geturl") else None
+        if isinstance(final_url, str) and final_url != url:
+            # urllib3 follows some redirects internally; validate the final
+            # target before dulwich reads a single byte of it.
+            self._guard.check_url(final_url)
+        return _BoundedResponse(response, self._guard)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._manager, name)
+
+
+def _git_config(timeout_seconds: int) -> ConfigDict:
+    config = ConfigDict()
+    config.set((b"http",), b"timeout", str(timeout_seconds).encode())
+    return config
+
+
+def _install_guard(client: Any, guard: FetchGuard) -> None:
+    manager = getattr(client, "pool_manager", None)
+    if manager is not None:
+        client.pool_manager = _GuardedPoolManager(manager, guard)
+
+
+def resolve_remote_ref(
+    repo_url: str,
+    ref: str,
+    *,
+    token: str | None = None,
+    timeout_seconds: int = 300,
+    max_bytes: int = 32 * 1024 * 1024,
+    allowed_hosts: list[str] | None = None,
+) -> str:
     """Resolve a branch/tag/SHA to the object id the server advertises."""
     clean_ref = validate_ref(ref)
     username = "x-access-token" if token else None
+    guard = FetchGuard(
+        max_bytes=max_bytes,
+        timeout_seconds=timeout_seconds,
+        allowed_hosts=tuple(allowed_hosts) if allowed_hosts is not None else None,
+    )
     try:
-        client, path = get_transport_and_path(repo_url, username=username, password=token)
+        client, path = get_transport_and_path(
+            repo_url,
+            config=_git_config(timeout_seconds),
+            username=username,
+            password=token,
+        )
+        _install_guard(client, guard)
         remote_refs = client.get_refs(path.encode() if isinstance(path, str) else path)
         return _resolve_remote_ref(remote_refs.refs, clean_ref).decode("ascii")
     except SkillSourceError:
@@ -468,6 +588,8 @@ def fetch_snapshot(
     is_global: bool,
     limits: SourceLimits | None = None,
     commit: str | None = None,
+    timeout_seconds: int = 300,
+    allowed_hosts: list[str] | None = None,
 ) -> FetchedSnapshot:
     """Shallow-fetch one ref into a temporary bare repo and discover skills.
 
@@ -481,11 +603,22 @@ def fetch_snapshot(
         raise SkillSourceError("invalid_ref", "pinned commit must be a 40-character SHA")
     clean_subdir = validate_subdir(subdir)
     username = "x-access-token" if token else None
+    guard = FetchGuard(
+        max_bytes=limits.max_repo_bytes,
+        timeout_seconds=timeout_seconds,
+        allowed_hosts=tuple(allowed_hosts) if allowed_hosts is not None else None,
+    )
     with tempfile.TemporaryDirectory(prefix="mcp-gw-skill-source-") as tmp:
         repo = Repo.init_bare(tmp)
         try:
             try:
-                client, path = get_transport_and_path(repo_url, username=username, password=token)
+                client, path = get_transport_and_path(
+                    repo_url,
+                    config=_git_config(timeout_seconds),
+                    username=username,
+                    password=token,
+                )
+                _install_guard(client, guard)
                 if commit is not None:
                     target = commit.encode("ascii")
                 else:

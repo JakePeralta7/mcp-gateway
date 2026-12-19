@@ -29,6 +29,7 @@ from mcp_gateway.config import settings
 from mcp_gateway.db import session as db_session
 from mcp_gateway.db.models import SkillSource
 from mcp_gateway.skills.catalog_store import (
+    SkillCatalogError,
     SkillCatalogRevisionConflict,
     skill_catalog_store,
 )
@@ -45,7 +46,7 @@ from mcp_gateway.skills.git_source import (
 from mcp_gateway.skills.source_store import (
     SkillSourceNotFoundError,
     decrypt_credential,
-    list_revisions,
+    get_revision,
     next_sync_at,
     record_revision,
     supersede_pending_revisions,
@@ -136,6 +137,7 @@ class _SourceSnapshotRow:
     auto_apply: bool
     last_commit: str | None
     last_good_commit: str | None
+    last_status: str
     failure_count: int
 
 
@@ -154,6 +156,7 @@ def _snapshot_row(row: SkillSource) -> _SourceSnapshotRow:
         auto_apply=row.auto_apply,
         last_commit=row.last_commit,
         last_good_commit=row.last_good_commit,
+        last_status=row.last_status,
         failure_count=row.failure_count,
     )
 
@@ -345,16 +348,29 @@ async def sync_source(
     async with factory() as lock_db:
         if not await _try_lock(lock_db, source_id):
             return SyncOutcome(source_id=source_id, status="locked")
+        # Session advisory locks survive COMMIT; end the transaction the lock
+        # SELECT opened so the connection is not idle-in-transaction for the
+        # whole fetch.
+        await lock_db.commit()
         resolved: str | None = None
         try:
             try:
                 resolved = commit or await asyncio.to_thread(
-                    resolve_remote_ref, repo_url, ref, token=token
+                    resolve_remote_ref,
+                    repo_url,
+                    ref,
+                    token=token,
+                    timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
+                    max_bytes=settings.skills_sync_max_repo_bytes,
+                    allowed_hosts=settings.skills_sync_allowed_hosts,
                 )
-                if (
-                    commit is None
-                    and source.source_mode == "track"
-                    and resolved == source.last_good_commit
+                # Skip when the served snapshot is already this commit
+                # (track or pin mode), or when an identical revision is
+                # already staged awaiting review - review-first must not
+                # append the same revision every interval.
+                if commit is None and (
+                    resolved == source.last_good_commit
+                    or (resolved == source.last_commit and source.last_status == "staged")
                 ):
                     delay = sync_delay(source.schedule_seconds, jitter_fraction=_jitter())
                     async with factory() as db:
@@ -378,6 +394,8 @@ async def sync_source(
                     is_global=source.is_global,
                     limits=_limits(),
                     commit=commit,
+                    timeout_seconds=settings.skills_sync_fetch_timeout_seconds,
+                    allowed_hosts=settings.skills_sync_allowed_hosts,
                 )
                 incoming = {item.validated.name: item.validated.version for item in snapshot.skills}
                 existing = {
@@ -401,6 +419,11 @@ async def sync_source(
                     )
                     diff = {key: list(value) for key, value in result.diff.items()}
                     catalog_revision = result.revision
+                # Two transactions by design: the catalog apply above is the
+                # authoritative atomic write, then status/revision history is
+                # recorded. A crash between them leaves the catalog applied
+                # and the source stale; the next run re-applies idempotently
+                # (same names/versions) and repairs the history.
                 revision_id = await _mark_success(
                     factory,
                     source,
@@ -411,6 +434,19 @@ async def sync_source(
                 )
             except SkillCatalogRevisionConflict:
                 raise
+            except SkillCatalogError:
+                # Name collision with a hand-authored or other-source entry:
+                # the snapshot aborted as a whole and the catalog is intact.
+                error = SkillSourceError(
+                    "conflict", "a skill name conflicts with an existing catalog entry"
+                )
+                await _mark_failure(factory, source, error, commit=commit or resolved, actor=actor)
+                return SyncOutcome(
+                    source_id=source_id,
+                    status="failed",
+                    error_category=error.category,
+                    error=error.message,
+                )
             except SkillSourceError as exc:
                 await _mark_failure(factory, source, exc, commit=commit or resolved, actor=actor)
                 return SyncOutcome(
@@ -448,6 +484,7 @@ async def sync_source(
             )
         finally:
             await _unlock(lock_db, source_id)
+            await lock_db.commit()
 
 
 async def apply_revision(
@@ -458,22 +495,26 @@ async def apply_revision(
     expected_revision: int | None = None,
     factory: async_sessionmaker[AsyncSession] | None = None,
     master_key: bytes,
+    allowed_states: tuple[str, ...] = ("staged",),
 ) -> SyncOutcome:
-    """Apply one staged revision by re-fetching its pinned commit."""
+    """Apply one recorded revision by re-fetching its pinned commit.
+
+    Callers choose which revision states are acceptable: the apply route only
+    takes a ``staged`` revision, while rollback may target any previously
+    ``applied`` one.
+    """
     factory = factory or db_session.session_factory
     if factory is None:
         raise RuntimeError("session factory is not configured")
     async with factory() as db:
-        target = next(
-            (
-                row
-                for row in await list_revisions(db, source_id, limit=200)
-                if row.id == revision_id
-            ),
-            None,
-        )
+        target = await get_revision(db, source_id, revision_id)
         if target is None:
             raise SkillSourceNotFoundError(f"skill source revision {revision_id} not found")
+        if target.state not in allowed_states:
+            raise ValueError(
+                f"revision {revision_id} is {target.state!r}; expected one of "
+                + ", ".join(allowed_states)
+            )
         commit = target.commit_sha
     if not commit:
         raise SkillSourceError("not_found", "revision has no commit to apply")

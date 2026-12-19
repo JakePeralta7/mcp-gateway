@@ -130,6 +130,7 @@ STATIC_DEFAULTS: dict[str, Any] = {
     "skills_sync_min_interval": 300,
     "skills_sync_max_repo_bytes": 33554432,
     "skills_sync_max_skills": 256,
+    "skills_sync_fetch_timeout_seconds": 300,
     "skills_sync_allowed_hosts": [],
     "skills_sync_revision_retention": 20,
     "skills_sync_auto_apply_default": False,
@@ -1054,6 +1055,17 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "Maximum number of SKILL.md bundles accepted from one source sync.",
         minimum=1,
         maximum=10000,
+        restart_required=False,
+    ),
+    "skills_sync_fetch_timeout_seconds": _spec(
+        "skills_sync_fetch_timeout_seconds",
+        "int",
+        "skills-sync",
+        "Wall-clock budget in seconds for one source fetch (ref resolution plus "
+        "pack download); the HTTP socket timeout and in-transfer byte guard "
+        "share this budget.",
+        minimum=30,
+        maximum=3600,
         restart_required=False,
     ),
     "skills_sync_allowed_hosts": _spec(

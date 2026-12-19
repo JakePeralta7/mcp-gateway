@@ -333,3 +333,104 @@ def test_fetch_never_runs_repository_hooks(tmp_path):
 
     fetch_snapshot(str(work), branch, workspace_id=1, is_global=False)
     assert not sentinel.exists()
+
+
+def test_credential_hint_fits_model_and_migration_column():
+    """A 40-char PAT hint (hint_for max is 64) must fit the varchar column."""
+    import re
+    from pathlib import Path
+
+    from mcp_gateway.db.models import SkillSource
+    from mcp_gateway.skills.source_store import encrypt_credential
+
+    column_length = SkillSource.__table__.c.credential_hint.type.length
+    assert column_length is not None and column_length >= 64
+    for token in ("ghp_" + "a" * 36, "x" * 100):
+        _ciphertext, hint = encrypt_credential(token, b"k" * 32)
+        assert len(hint) <= column_length
+        assert token not in hint
+
+    migration = (
+        Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0008_skill_sources.py"
+    ).read_text(encoding="utf-8")
+    match = re.search(r'sa\.Column\(\s*"credential_hint",\s*sa\.String\(length=(\d+)\)', migration)
+    assert match is not None
+    assert int(match.group(1)) == column_length
+
+
+def test_fetch_guard_bounds_bytes_hosts_and_deadline():
+    import time
+
+    from mcp_gateway.skills.git_source import FetchGuard, _git_config
+
+    guard = FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",))
+    guard.check_url("https://github.com/o/r")
+    with pytest.raises(SkillSourceError, match="not allowed"):
+        guard.check_url("https://evil.example/o/r")
+    with pytest.raises(SkillSourceError, match="not allowed"):
+        guard.check_url("http://github.com/o/r")
+    guard.consume(5)
+    with pytest.raises(SkillSourceError, match="maximum size"):
+        guard.consume(1)
+
+    expired = FetchGuard(max_bytes=5, timeout_seconds=60, started=time.monotonic() - 61)
+    with pytest.raises(SkillSourceError, match="timed out"):
+        expired.check_deadline()
+
+    config = _git_config(123)
+    assert config.get((b"http",), b"timeout") == b"123"
+
+
+def test_guarded_pool_manager_aborts_oversize_and_cross_host_redirect():
+    from mcp_gateway.skills.git_source import FetchGuard, _GuardedPoolManager
+
+    class _Response:
+        def __init__(self, chunks, final_url):
+            self._chunks = list(chunks)
+            self._final_url = final_url
+
+        def read(self, amt=None):
+            return self._chunks.pop(0) if self._chunks else b""
+
+        def geturl(self):
+            return self._final_url
+
+    class _Manager:
+        def __init__(self, response):
+            self.response = response
+            self.requested = []
+
+        def request(self, method, url, **kwargs):
+            self.requested.append(url)
+            return self.response
+
+    guard = FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",))
+    manager = _Manager(_Response([b"abc", b"def"], "https://github.com/o/r"))
+    bounded = _GuardedPoolManager(manager, guard)
+    response = bounded.request("GET", "https://github.com/o/r")
+    assert response.read() == b"abc"
+    with pytest.raises(SkillSourceError, match="maximum size"):
+        response.read()
+
+    redirecting = _GuardedPoolManager(
+        _Manager(_Response([], "https://evil.example/steal")),
+        FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",)),
+    )
+    with pytest.raises(SkillSourceError, match="not allowed"):
+        redirecting.request("GET", "https://github.com/o/r")
+
+    blocked = _GuardedPoolManager(
+        _Manager(_Response([], "https://github.com/o/r")),
+        FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",)),
+    )
+    with pytest.raises(SkillSourceError, match="not allowed"):
+        blocked.request("GET", "https://evil.example/o/r")
+
+
+def test_pin_mode_requires_a_commit_sha():
+    from mcp_gateway.skills.source_store import validate_source_mode
+
+    validate_source_mode("a" * 40, "pin")
+    validate_source_mode("main", "track")
+    with pytest.raises(ValueError, match="40-character"):
+        validate_source_mode("main", "pin")

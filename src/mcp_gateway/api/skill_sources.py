@@ -230,6 +230,7 @@ async def delete_skill_source(
 @router.post("/{source_id}/sync", response_model=SkillSourceSyncOut)
 async def sync_skill_source(
     source_id: int,
+    request: Request,
     apply: bool | None = None,
     expected_revision: int | None = None,
     db: AsyncSession = Depends(get_session),
@@ -240,6 +241,7 @@ async def sync_skill_source(
         outcome = await sync_source(
             source_id,
             apply=apply,
+            actor=_actor(request),
             expected_revision=expected_revision,
             master_key=store.master_key,
         )
@@ -249,6 +251,8 @@ async def sync_skill_source(
         raise _conflict() from exc
     if outcome.status == "locked":
         raise HTTPException(status_code=409, detail="a sync is already running for this source")
+    if outcome.error_category == "conflict":
+        raise HTTPException(status_code=409, detail="a skill name conflicts with the catalog")
     return _sync_out(outcome)
 
 
@@ -281,6 +285,8 @@ async def apply_skill_source_revision(
         )
     except SkillSourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail="skill source revision not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     except SkillSourceError as exc:
         raise HTTPException(status_code=400, detail=f"{exc.category}: {exc.message}") from exc
     except SkillCatalogRevisionConflict as exc:
@@ -298,6 +304,7 @@ async def rollback_skill_source(
     store: ConfigStore = Depends(get_config_store),
 ) -> SkillSourceSyncOut:
     row = await _source_or_404(db, source_id)
+    previous_commit = row.last_commit
     try:
         outcome = await apply_revision(
             source_id,
@@ -305,9 +312,12 @@ async def rollback_skill_source(
             actor=_actor(request),
             expected_revision=expected_revision,
             master_key=store.master_key,
+            allowed_states=("applied",),
         )
     except SkillSourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail="skill source revision not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     except SkillSourceError as exc:
         raise HTTPException(status_code=400, detail=f"{exc.category}: {exc.message}") from exc
     except SkillCatalogRevisionConflict as exc:
@@ -319,6 +329,7 @@ async def rollback_skill_source(
             skill_source_id=row.id,
             source_label=row.label,
             revision_id=revision_id,
+            previous_commit=previous_commit,
             commit=outcome.commit,
             status=outcome.status,
         ),

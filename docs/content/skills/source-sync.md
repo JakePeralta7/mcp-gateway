@@ -33,12 +33,14 @@ Settings → **Skills sync** owns the global limits:
   `*.suffix`). Empty means no source can be registered or synced.
 - `skills_sync_poll_seconds`, `skills_sync_default_interval`,
   `skills_sync_min_interval` (5 minutes by default).
-- `skills_sync_max_repo_bytes`, `skills_sync_max_skills`.
+- `skills_sync_max_repo_bytes`, `skills_sync_max_skills`,
+  `skills_sync_fetch_timeout_seconds` (wall-clock budget per fetch).
 - `skills_sync_revision_retention` (per-source history kept).
 - `skills_sync_auto_apply_default`.
 
 A source's own interval, auto-apply flag and token override those defaults.
-Tokens are envelope-encrypted at rest and only a masked hint is ever returned.
+`source_mode=pin` requires a 40-character commit SHA as the ref. Tokens are
+envelope-encrypted at rest and only a masked hint is ever returned.
 
 ## API
 
@@ -62,6 +64,8 @@ the per-source advisory lock).
 
 Skills are instructions for an agent, not passive data. The gateway validates
 structure and limits, never executes skill scripts, and distributes only text.
+Downloads are byte-bounded in transit, redirects are re-checked against the
+host allowlist, and every fetch has a wall-clock timeout.
 Trust comes from the host allowlist, review before apply, pinning and the
 agent's own permission model. The catalog URL token remains a bearer
 capability: treat it as a secret and rotate it on exposure.
