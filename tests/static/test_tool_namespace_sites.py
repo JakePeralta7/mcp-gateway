@@ -145,7 +145,7 @@ async def test_agent_preview_names_tools_like_the_codec(
     async def _fake_load_agent(db: Any, agent_id: int) -> Any:
         return SimpleNamespace(workspace_id=1)
 
-    async def _fake_resolve_grant(db: Any, agent: Any) -> Any:
+    async def _fake_resolve_grant(db: Any, agent: Any, reader: Any = None) -> Any:
         return grant
 
     monkeypatch.setattr(agents_module, "load_agent", _fake_load_agent)

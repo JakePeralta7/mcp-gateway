@@ -25,6 +25,7 @@ from fastapi import FastAPI
 from starlette.types import Receive, Scope, Send
 
 from mcp_gateway import __version__
+from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.app_factory import (
     build_lifespan,
     build_mcp_starlette_app,
@@ -112,7 +113,14 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     if session_factory is None:
         raise RuntimeError("session_factory is not configured")
     gateway_server = build_gateway_server(
-        manager, session_factory, cache=tool_cache, settings=proxy_settings
+        manager,
+        session_factory,
+        cache=tool_cache,
+        settings=proxy_settings,
+        # Lazy request-time config source for hot-reloadable proxy knobs; the
+        # provider is the API-layer seam, so no module below composition
+        # reaches the process singleton directly.
+        config_reader_provider=get_config_store,
     )
 
     # Build the JWT validator if OAuth2 mode is configured.

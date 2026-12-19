@@ -133,12 +133,13 @@ async def agent_tools_preview(
     agent_id: int,
     request: Request,
     db: AsyncSession = Depends(get_session),
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> list[AgentPermissionPreview]:
     agent = await load_agent(db, agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent not found")
 
-    grant = await resolve_grant(db, agent)
+    grant = await resolve_grant(db, agent, reader=snapshot)
     manager = get_manager(request)
     preview: list[AgentPermissionPreview] = []
     for handle in manager.connected_handles():

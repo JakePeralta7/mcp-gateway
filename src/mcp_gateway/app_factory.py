@@ -252,15 +252,11 @@ async def _session_purge_loop(session_factory: Any) -> None:
             logger.exception("Periodic session purge failed")
 
 
-async def _run_retention_sweep(db: AsyncSession) -> None:
+async def _run_retention_sweep(db: AsyncSession, store: ConfigStore | None = None) -> None:
     # Retention knobs are hot-reloadable (restart_required=False): read the
     # effective DB value each sweep so a Settings change applies without a
-    # restart, falling back to the startup settings snapshot.
-    try:
-        store = ConfigStore.instance()
-    except RuntimeError:
-        store = None
-
+    # restart, falling back to the startup settings snapshot. The lifespan
+    # passes the store it already started; direct callers may pass none.
     def _days(key: str, fallback: int) -> int:
         value = store.get_effective(key, fallback) if store is not None else fallback
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -276,7 +272,7 @@ async def _run_retention_sweep(db: AsyncSession) -> None:
     )
 
 
-async def _retention_loop(session_factory: Any) -> None:
+async def _retention_loop(session_factory: Any, store: ConfigStore | None) -> None:
     # Same cadence/shape as the session purge loop. The sweeps are bulk
     # UPDATE/DELETEs, so concurrent runs on other replicas are harmless.
     while True:
@@ -285,7 +281,7 @@ async def _retention_loop(session_factory: Any) -> None:
             raise RuntimeError("session_factory is not configured")
         try:
             async with session_factory() as db:
-                await _run_retention_sweep(db)
+                await _run_retention_sweep(db, store)
         except Exception:
             logger.exception("Periodic retention purge failed")
 
@@ -474,7 +470,7 @@ def build_lifespan(
 
         async with active_factory() as db:
             await purge_expired_sessions(db)
-            await _run_retention_sweep(db)
+            await _run_retention_sweep(db, store)
             # Load trusted CAs once: they feed both the gateway's own OIDC TLS
             # context and the CA bundle mounted into MCP containers.
             cas = (await db.execute(select(TrustedCA))).scalars().all()
@@ -491,7 +487,7 @@ def build_lifespan(
 
         purge_task = asyncio.create_task(_session_purge_loop(active_factory))
         logger.info("purge_task created")
-        retention_task = asyncio.create_task(_retention_loop(active_factory))
+        retention_task = asyncio.create_task(_retention_loop(active_factory, store))
         logger.info("retention_task created")
         ch_writer.start_relay_task()
         logger.info("ch_writer.start_relay_task() completed")

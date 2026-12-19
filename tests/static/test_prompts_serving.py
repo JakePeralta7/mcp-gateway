@@ -227,7 +227,7 @@ def _gateway(
     async def _fake_agent(db: Any, agent_id: int) -> Any:
         return agents.get(agent_id)
 
-    async def _fake_grant(db: Any, agent_row: Any) -> Grant:
+    async def _fake_grant(db: Any, agent_row: Any, reader: Any = None) -> Grant:
         return grants[agent_row.id]
 
     monkeypatch.setattr(gatekeeper_module, "get_agent_with_grants", _fake_agent)

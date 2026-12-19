@@ -10,6 +10,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.api.schemas.mcps import (
     McpCatalogEntryOut,
     McpConnectionEventOut,
@@ -27,6 +28,7 @@ from mcp_gateway.api.services import (
 )
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
+from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
@@ -64,7 +66,13 @@ async def _ensure_slug_available(
             )
 
 
-def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, Any] | None:
+def _merge_env(
+    entry,
+    body: McpIn,
+    mcp: Mcp,
+    *,
+    key_provider: ConfigStore | None = None,
+) -> dict[str, Any] | None:
     """Fold a request payload into the stored env, protecting secrets.
 
     The response path never returns secret values, so a round-trip edit is
@@ -94,7 +102,7 @@ def _merge_env(entry, body: McpIn, mcp: Mcp) -> dict[str, Any] | None:
         merged.pop(name, None)
     # Seal catalog-secret values at rest (preserved wrappers pass through);
     # non-secret values stay plaintext JSON by design.
-    return encrypt_env_for_storage(merged, secret_names) or None
+    return encrypt_env_for_storage(merged, secret_names, key_provider=key_provider) or None
 
 
 def _resolve_cfg(body: McpIn):
@@ -184,6 +192,7 @@ async def create_mcp(
     body: McpIn,
     request: Request,
     db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
 ) -> McpOut:
     workspace = await db.get(Workspace, body.workspace_id)
     if workspace is None:
@@ -207,7 +216,7 @@ async def create_mcp(
         description=body.description,
         transport=entry.transport,
         container_json=_snapshot(cfg),
-        env=encrypt_env_for_storage(body.env, entry.secret_env) or None,
+        env=encrypt_env_for_storage(body.env, entry.secret_env, key_provider=store) or None,
         catalog_key=entry.key,
         workspace_id=body.workspace_id,
         persistent=entry.persistent,
@@ -278,6 +287,7 @@ async def update_mcp(
     body: McpIn,
     request: Request,
     db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
 ) -> McpOut:
     mcp = await _load_mcp(db, mcp_id)
     if mcp is None:
@@ -300,7 +310,7 @@ async def update_mcp(
 
     entry, cfg = _resolve_cfg(body)
     # Resolved before mutating anything: _merge_env rejects bad clear_secrets.
-    merged_env = _merge_env(entry, body, mcp)
+    merged_env = _merge_env(entry, body, mcp, key_provider=store)
     mcp.name = body.name
     mcp.description = body.description
     mcp.transport = entry.transport

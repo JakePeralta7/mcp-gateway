@@ -15,8 +15,58 @@ from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.config_store import ConfigStore
 
 ROOT = Path(__file__).resolve().parents[2]
-API = ROOT / "src" / "mcp_gateway" / "api"
-MIGRATED = [API / "admin_auth.py", API / "config.py", API / "settings.py", API / "setup.py"]
+SRC = ROOT / "src" / "mcp_gateway"
+API = SRC / "api"
+MIGRATED = [
+    API / "admin_auth.py",
+    API / "config.py",
+    API / "settings.py",
+    API / "setup.py",
+    SRC / "proxy" / "rbac.py",
+    SRC / "proxy" / "gatekeeper.py",
+]
+
+#: Every remaining direct ``ConfigStore.instance()`` call site, by module,
+#: with the reason it is justified. Request paths take an injected
+#: ``ConfigReader``/``RuntimeSnapshot`` instead; new entries here need a
+#: genuine composition/bootstrap/CLI/default-fallback argument.
+JUSTIFIED_INSTANCE_SITES = {
+    # The request-scoped dependency seam: routers depend on the provider so
+    # apps/tests can override it; it is the one runtime locator.
+    "api/deps.py": 1,
+    # Serving preload and lifespan startup: bootstrap before requests exist.
+    "app_factory.py": 2,
+    # Standalone CLI process (create-admin) bootstraps its own store.
+    "cli.py": 2,
+    # Default reader for non-request callers; request paths pass a snapshot.
+    "config.py": 1,
+    # Default reader for the retry policy; request paths may inject one.
+    "db/retry.py": 1,
+    # Default reader for non-request retention callers.
+    "mcps/catalog_store.py": 1,
+    # Master-key default for the runtime launch path; API paths inject a
+    # MasterKeyProvider (the request store).
+    "mcps/env_secrets.py": 1,
+}
+
+
+def _instance_sites() -> dict[str, int]:
+    sites: dict[str, int] = {}
+    for path in SRC.rglob("*.py"):
+        calls = _direct_instance_calls(path)
+        if calls:
+            sites[path.relative_to(SRC).as_posix()] = len(calls)
+    return sites
+
+
+def test_config_singleton_call_sites_are_budgeted_and_justified() -> None:
+    """No new service-locator call sites: the map above is the whole budget.
+
+    Shrinking it is always allowed; adding a module or a call needs the same
+    justification review as this list.
+    """
+    assert _instance_sites() == JUSTIFIED_INSTANCE_SITES
+
 
 # Routes that read the store today: (router, path) -> every method on that path.
 # A list, not a set: APIRouter instances are unhashable in current FastAPI.

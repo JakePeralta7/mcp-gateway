@@ -307,7 +307,7 @@ class ToolCallPolicy:
             return ToolCallContext(None, target.name).denied(
                 "unauthenticated", reason="unauthenticated"
             )
-        grant = await resolve_grant(db, agent)
+        grant = await resolve_grant(db, agent, reader=self._gatekeeper._config_reader())
         tool_class = classify_tool_class(native)
         ctx = ToolCallContext(
             handle.mcp.id,
@@ -457,6 +457,7 @@ class Gatekeeper:
         settings: ProxySettings | None = None,
         **legacy: Any,  # old keyword arguments stay supported
     ) -> None:
+        self._config_reader = legacy.pop("config_reader_provider", None) or (lambda: None)
         cfg = resolve_proxy_settings(settings, **legacy)
         self.manager = manager
         self.db_factory = db_factory
@@ -508,7 +509,7 @@ class Gatekeeper:
             agent = await get_agent_with_grants(db, principal.agent_id)
             if agent is None:
                 return None, [], []
-            grant = await resolve_grant(db, agent)
+            grant = await resolve_grant(db, agent, reader=self._config_reader())
         tools: list[types.Tool] = []
         ttl_candidates: list[int | None] = []
         for handle in self.manager.connected_handles():
@@ -562,20 +563,15 @@ class Gatekeeper:
     def _agent_tool_calls_per_minute(self) -> int:
         """Effective per-agent quota, preferring the hot-reloaded DB value.
 
-        The key is ``restart_required=False``: when the config store is loaded
-        its value wins, so a Settings change applies without a restart.
-        Otherwise (direct construction in tests, store not configured yet)
-        fall back to the ProxySettings snapshot.
+        The key is ``restart_required=False``: when an injected config reader
+        is loaded its value wins, so a Settings change applies without a
+        restart. Otherwise (direct construction in tests, store not configured
+        yet) fall back to the ProxySettings snapshot.
         """
-        try:
-            from mcp_gateway.config_store import ConfigStore
-
-            store = ConfigStore.instance()
-        except RuntimeError:
+        reader = self._config_reader()
+        if reader is None or not getattr(reader, "loaded", True):
             return self.agent_tool_calls_per_minute
-        if not store.loaded:
-            return self.agent_tool_calls_per_minute
-        value = store.get_effective("agent_tool_calls_per_minute", self.agent_tool_calls_per_minute)
+        value = reader.get("agent_tool_calls_per_minute", self.agent_tool_calls_per_minute)
         try:
             return max(0, int(value))
         except TypeError, ValueError:
@@ -671,7 +667,7 @@ class Gatekeeper:
             agent = await get_agent_with_grants(db, principal.agent_id)
             if agent is None:
                 return VisiblePrimitives(None, [], [], [], [], [])
-            grant = await resolve_grant(db, agent)
+            grant = await resolve_grant(db, agent, reader=self._config_reader())
         resources: list[types.Resource] = []
         templates: list[types.ResourceTemplate] = []
         prompts: list[types.Prompt] = []

@@ -69,18 +69,19 @@ _MAX_NOTIFY_PAYLOAD = 1000
 async def _get_grant_cache_ttl(
     db: AsyncSession | None = None, *, reader: ConfigReader | None = None
 ) -> float:
-    """Get grant cache TTL from the DB-backed config store.
+    """Get grant cache TTL from the DB-backed config snapshot.
 
     The store keeps an in-memory snapshot refreshed on every config change, so
     no per-call query is needed. ``db`` is retained for call-site compatibility.
-    ``reader`` injects the runtime config source; when omitted the process-wide
-    ``ConfigStore`` singleton is the composition default.
+    ``reader`` is the injected runtime config source (the request-scoped
+    ``RuntimeSnapshot` on API paths, the live ``ConfigStore` on the MCP proxy
+    path). Without one -- direct library use and the notifier's poll backstop --
+    the 30s registered default applies; it is also the cache's staleness
+    backstop, so entries still expire on their own TTL.
     """
+    if reader is None:
+        return _DEFAULT_GRANT_CACHE_TTL
     try:
-        if reader is None:
-            from mcp_gateway.config_store import ConfigStore
-
-            reader = ConfigStore.instance()
         return float(reader.get("rbac_cache_ttl", _DEFAULT_GRANT_CACHE_TTL))
     except RuntimeError, TypeError, ValueError:
         return _DEFAULT_GRANT_CACHE_TTL
@@ -262,7 +263,13 @@ class GrantCache:
 _default_grant_cache = GrantCache()
 
 
-async def resolve_grant(db: AsyncSession, agent: Agent, cache: GrantCache | None = None) -> Grant:
+async def resolve_grant(
+    db: AsyncSession,
+    agent: Agent,
+    cache: GrantCache | None = None,
+    *,
+    reader: ConfigReader | None = None,
+) -> Grant:
     cache = cache if cache is not None else _default_grant_cache
     # Check cache first
     cached_grant = await cache.get(agent.id)
@@ -312,7 +319,7 @@ async def resolve_grant(db: AsyncSession, agent: Agent, cache: GrantCache | None
     )
 
     # Store in cache
-    ttl = await _get_grant_cache_ttl(db)
+    ttl = await _get_grant_cache_ttl(db, reader=reader)
     await cache.put(agent.id, grant, ttl)
 
     return grant
