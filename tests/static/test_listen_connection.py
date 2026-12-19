@@ -42,6 +42,7 @@ class _FakeConnection:
         self._engine = engine
         self._raw = _FakeRawConnection(engine.driver)
         self.closed = 0
+        self.rollbacks = 0
 
     async def get_raw_connection(self) -> _FakeRawConnection:
         return self._raw
@@ -50,6 +51,9 @@ class _FakeConnection:
         if self._engine.ping_failures:
             self._engine.ping_failures -= 1
             raise RuntimeError("health ping failed")
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
 
     async def close(self) -> None:
         self.closed += 1
@@ -182,6 +186,39 @@ async def test_run_reconnects_after_health_failure_and_resets_backoff(
     assert engine.driver.listeners[-1] == ("chan", _noop_notification)
     assert reconnects == ["chan"]
     assert opened == [1, 1]
+
+
+async def test_health_check_ends_the_probe_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every SELECT 1 probe is followed by a rollback.
+
+    The long-lived LISTEN connection must not sit "idle in transaction":
+    the probe autobegins a transaction, and leaving it open pins a snapshot
+    and blocks vacuum on every replica.
+    """
+    _healthy_recorder(monkeypatch)
+    engine = _FakeEngine()
+    probes = 0
+
+    async def sleep(_delay: float) -> None:
+        nonlocal probes
+        probes += 1
+        if probes == 3:
+            listen.stopping = True
+
+    listen = ListenConnection(
+        channel="chan",
+        label="test",
+        on_notification=_noop_notification,
+        health_interval=0.01,
+        sleep=sleep,
+    )
+    listen.engine = engine
+
+    await asyncio.wait_for(listen.run(), timeout=5)
+
+    assert engine.connections[0].rollbacks == 3
 
 
 async def test_backoff_doubles_and_caps(monkeypatch: pytest.MonkeyPatch) -> None:

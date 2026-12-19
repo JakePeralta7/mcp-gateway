@@ -139,7 +139,11 @@ the connection is marked failed and reconnection is scheduled with capped
 exponential backoff and jitter (5 s → 10 s → 20 s → 40 s → 60 s max). Containers
 that define a Docker `HEALTHCHECK` also fail over when reported `unhealthy`.
 
-Disable with `mcp_heartbeat_interval_seconds=0`. Every container-runtime CLI
+Disable the probe with `mcp_heartbeat_interval_seconds=0`. A transport that
+closes is still detected without it: when the downstream read stream ends
+(for example a dead stdio child), the connection is marked failed and retried
+with the same backoff. Only a server that keeps the stream open while no
+longer answering relies on the probe. Every container-runtime CLI
 call is bounded by `docker_cli_timeout_seconds` (default 30 s), so a hung daemon
 or socket proxy cannot freeze the reconcile loop or admin endpoints.
 
