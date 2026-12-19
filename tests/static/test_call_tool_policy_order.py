@@ -22,6 +22,7 @@ from mcp.types import CallToolResult, TextContent
 
 from mcp_gateway.proxy import gatekeeper as gatekeeper_module
 from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
+from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
 from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.settings import ProxySettings
 from mcp_gateway.security.rate_limit import RateLimitDecision
@@ -141,6 +142,14 @@ class _FakeHitl:
         self._rec = rec
         self.outcome = outcome
         self.created: dict[str, Any] | None = None
+
+    def resolve_target(
+        self, agent: Any, mcp_id: int, tool_name: str, tool_class: str | None
+    ) -> Any:
+        return HitlApprovalService.resolve_target(agent, mcp_id, tool_name, tool_class)
+
+    def strip_confirm(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        return HitlApprovalService.strip_confirm(arguments)
 
     async def create_approval(self, **kwargs: Any) -> int:
         self._rec.add("create_approval")

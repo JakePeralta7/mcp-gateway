@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from mcp_gateway.db.models import ToolApproval
 from mcp_gateway.db.retry import run_with_fresh_session
 from mcp_gateway.metrics import record_hitl_approval
 from mcp_gateway.proxy.approval_notifier import notifier
+from mcp_gateway.proxy.rbac import permission_matches
 from mcp_gateway.proxy.webhook import send_approval_request
 from mcp_gateway.security.approval_tokens import sign_approval_token
 
@@ -44,6 +46,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 HITL_POLL_INTERVAL = 1.0  # 1 second
+
+
+@dataclass(frozen=True, slots=True)
+class HitlTarget:
+    """The policy/webhook covering a HITL-gated permission."""
+
+    webhook_url: str
+    policy_id: int
+    policy_name: str
 
 
 class HitlApprovalService:
@@ -68,6 +79,36 @@ class HitlApprovalService:
         self.timeout_seconds = timeout_seconds
         self.public_base_url = public_base_url
         self.poll_interval = poll_interval
+
+    @staticmethod
+    def resolve_target(
+        agent: Any, mcp_id: int, tool_name: str, tool_class: str | None
+    ) -> HitlTarget | None:
+        """The first workspace-local policy webhook covering this HITL permission.
+
+        Uses the same matcher as grant resolution (``permission_matches``), so a
+        wildcard ``(mcp_id, "*")`` permission matches any tool on that MCP.
+        ``None`` means HITL is required but unconfigured (confirm fallback).
+        """
+        for policy in agent.policies:
+            if policy.workspace_id != agent.workspace_id or not policy.hitl_webhook_url:
+                continue
+            for perm in policy.permissions:
+                if perm.requires_hitl and permission_matches(perm, mcp_id, tool_name, tool_class):
+                    return HitlTarget(policy.hitl_webhook_url, policy.id, policy.name)
+        return None
+
+    @staticmethod
+    def strip_confirm(arguments: dict[str, Any]) -> dict[str, Any] | None:
+        """Forward arguments without the top-level confirm flag, or ``None``.
+
+        ``confirm=true`` is the explicit fallback for a HITL-gated call with
+        no configured webhook; the flag is gateway-only and must never reach
+        the downstream MCP.
+        """
+        if arguments.get("confirm") is not True:
+            return None
+        return {key: value for key, value in arguments.items() if key != "confirm"}
 
     async def create_approval(
         self,

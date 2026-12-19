@@ -21,8 +21,9 @@ to an external approval system, and waits for an approve/reject response.
    edit without being silently escalated. Selecting **All tools** with approval
    enabled applies to every tool — per-tool exemptions are not supported because
    the effective HITL check is a union of the wildcard and per-tool rows.
-2. **Agent calls tool** — Gatekeeper finds a matching HITL policy, creates a
-   `ToolApproval` row (status `pending`), and sends a webhook.
+2. **Agent calls tool** — Gatekeeper asks `HitlApprovalService` for a matching
+   HITL policy; the service creates a `ToolApproval` row (status `pending`)
+   and sends a webhook.
 3. **External system decides** — The webhook payload contains approve/reject
    URLs with one-time HMAC tokens.
 4. **Gateway resumes** — On approve, the tool executes. On reject, the agent

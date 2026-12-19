@@ -40,7 +40,6 @@ from mcp_gateway.proxy.hitl_approvals import HITL_POLL_INTERVAL, HitlApprovalSer
 from mcp_gateway.proxy.rbac import (
     AgentPrincipal,
     get_agent_with_grants,
-    permission_matches,
     resolve_grant,
 )
 from mcp_gateway.proxy.settings import ProxySettings, resolve_proxy_settings
@@ -90,6 +89,42 @@ class ToolCallOutcome:
     policy_version: str | None = None
     tool_class: str | None = None
     hitl_confirm_fallback: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ResourcesWithHints:
+    """Visible resources/templates plus their aggregated result cache hints.
+
+    Replaces the former six-element positional tuple: resources and
+    templates aggregate TTL/scope over their own contributing handles
+    (minimum TTL, always private because the lists are RBAC-filtered per
+    agent). Empty/zeroed for unknown principals and search exposure mode,
+    exactly like ``list_visible_resources``.
+    """
+
+    resources: list[types.Resource]
+    templates: list[types.ResourceTemplate]
+    resources_ttl_ms: int
+    resources_cache_scope: CacheScope
+    templates_ttl_ms: int
+    templates_cache_scope: CacheScope
+
+
+@dataclass(frozen=True, slots=True)
+class VisiblePrimitives:
+    """One agent's visible primitive inventories plus per-kind TTL candidates.
+
+    Replaces the former six-element positional tuple: resources and
+    templates carry their own downstream list-result TTL candidates,
+    prompts carry none (prompt list results declare no cache hints).
+    """
+
+    agent: Any | None
+    resources: list[types.Resource]
+    templates: list[types.ResourceTemplate]
+    prompts: list[types.Prompt]
+    resources_ttl_candidates: list[int | None]
+    templates_ttl_candidates: list[int | None]
 
 
 @dataclass(frozen=True)
@@ -177,6 +212,260 @@ def _parse_tool_name(name: str) -> tuple[str, str, str] | None:
     return ws_slug, mcp_slug, tool_name
 
 
+@dataclass(frozen=True, slots=True)
+class HitlWait:
+    """A pending approval that must be awaited after the policy DB session."""
+
+    ctx: ToolCallContext
+    approval_id: int
+    handle: McpHandle
+    arguments: dict[str, Any]
+    mcp_id: int
+    tool_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallPlan:
+    """A policy-approved call ready for an approval wait or serving."""
+
+    ctx: ToolCallContext
+    handle: McpHandle
+    native: types.Tool
+    forward_arguments: dict[str, Any]
+    log_extra: dict[str, Any]
+    hitl_confirm_fallback: bool = False
+    hitl_wait: HitlWait | None = None
+
+
+#: The policy pipeline's typed decision: a terminal outcome or a serving plan.
+PolicyDecision = ToolCallOutcome | ToolCallPlan
+
+
+@dataclass(frozen=True, slots=True)
+class _CallTarget:
+    """Resolved namespaced call identity before any database access."""
+
+    handle: McpHandle
+    native: types.Tool
+    name: str
+    args_hash: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _AuthorizedCall:
+    """Target plus the loaded agent/grant and the shared outcome context."""
+
+    target: _CallTarget
+    agent: Any
+    grant: Any
+    ctx: ToolCallContext
+    log_extra: dict[str, Any]
+
+
+class ToolCallPolicy:
+    """Policy stages of one namespaced tool call, in contract order.
+
+    parse/ownership -> handle/workspace -> native tool -> agent -> grant ->
+    RBAC -> IP -> quota -> HITL scan/approval. Each stage returns either a
+    terminal ``ToolCallOutcome`` or the state the next stage needs;
+    :meth:`evaluate` returns the typed ``PolicyDecision`` union so the
+    gatekeeper's serving half never re-checks policy.
+    """
+
+    def __init__(self, gatekeeper: Gatekeeper) -> None:
+        self._gatekeeper = gatekeeper
+
+    async def evaluate(
+        self,
+        principal: AgentPrincipal,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> PolicyDecision:
+        target = await self._resolve_target(principal, name, arguments)
+        if isinstance(target, ToolCallOutcome):
+            return target
+        async with self._gatekeeper.db_factory() as db:
+            authorized = await self._authorize(db, target, principal)
+            if isinstance(authorized, ToolCallOutcome):
+                return authorized
+            return await self._resolve_hitl(db, authorized, principal, arguments)
+
+    async def _resolve_target(
+        self,
+        principal: AgentPrincipal,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> _CallTarget | ToolCallOutcome:
+        """Parse the namespaced name and resolve a workspace-local native tool."""
+        args_hash = hash_args(arguments)
+        parsed = _parse_tool_name(name)
+        if parsed is None:
+            return ToolCallContext(None, name, args_hash).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+        ws_slug, mcp_slug, tool_name = parsed
+        handle = self._gatekeeper.manager.handle_by_namespace(ws_slug, mcp_slug)
+        if handle is None or handle.mcp.workspace_id != principal.workspace_id:
+            return ToolCallContext(None, name, args_hash).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+        native = next((tool for tool in handle.tools if tool.name == tool_name), None)
+        if native is None:
+            return ToolCallContext(handle.mcp.id, name, args_hash).denied(
+                f"tool not found: {name}", reason="unknown_tool"
+            )
+        return _CallTarget(handle, native, name, args_hash)
+
+    async def _authorize(
+        self, db: Any, target: _CallTarget, principal: AgentPrincipal
+    ) -> _AuthorizedCall | ToolCallOutcome:
+        """Agent/grant load, then RBAC -> IP -> quota, in that order."""
+        handle, native = target.handle, target.native
+        agent = await get_agent_with_grants(db, principal.agent_id)
+        if agent is None:
+            return ToolCallContext(None, target.name).denied(
+                "unauthenticated", reason="unauthenticated"
+            )
+        grant = await resolve_grant(db, agent)
+        tool_class = classify_tool_class(native)
+        ctx = ToolCallContext(
+            handle.mcp.id,
+            native.name,
+            target.args_hash,
+            grant.policy_version,
+            tool_class=tool_class,
+        )
+        log_extra = self._log_extra(principal, handle, native.name)
+
+        if not grant.allows(handle.mcp.id, native.name, tool_class):
+            logger.warning("tool_call_denied", extra={**log_extra, "reason": "no_permission"})
+            return ctx.denied(f"tool not allowed: {target.name}", reason="no_permission")
+
+        client_ip = current_audit_context().ip
+        if not grant.check_ip(client_ip):
+            logger.warning(
+                "tool_call_denied",
+                extra={**log_extra, "reason": "ip_restricted", "client_ip": client_ip},
+            )
+            return ctx.denied(
+                f"tool not allowed from this IP: {target.name}", reason="ip_restricted"
+            )
+
+        quota = await self._gatekeeper._check_agent_quota(agent.id)
+        if quota is not None and not quota.allowed:
+            logger.warning(
+                "tool_call_denied",
+                extra={
+                    **log_extra,
+                    "reason": "quota_exceeded",
+                    "quota_limit_per_minute": quota.limit,
+                    "quota_count": quota.count,
+                },
+            )
+            return ctx.denied(
+                "tool call denied: agent tool-call quota exceeded "
+                f"({quota.limit} calls per minute): {target.name}",
+                reason="quota_exceeded",
+            )
+        return _AuthorizedCall(target, agent, grant, ctx, log_extra)
+
+    async def _resolve_hitl(
+        self,
+        db: Any,
+        authorized: _AuthorizedCall,
+        principal: AgentPrincipal,
+        arguments: dict[str, Any],
+    ) -> ToolCallPlan | ToolCallOutcome:
+        """HITL scan, confirm fallback, and approval creation on the open session."""
+        target = authorized.target
+        handle, native, grant, ctx = target.handle, target.native, authorized.grant, authorized.ctx
+        forward_arguments = arguments
+        hitl_confirm_fallback = False
+        hitl_wait: HitlWait | None = None
+        if grant.requires_hitl(handle.mcp.id, native.name, ctx.tool_class):
+            approvals = self._gatekeeper.hitl_approvals
+            hitl_target = approvals.resolve_target(
+                authorized.agent, handle.mcp.id, native.name, ctx.tool_class
+            )
+            if hitl_target is None:
+                stripped = approvals.strip_confirm(arguments)
+                if stripped is None:
+                    logger.warning(
+                        "tool_call_denied",
+                        extra={**authorized.log_extra, "reason": "hitl_confirm_required"},
+                    )
+                    return ctx.denied(
+                        "tool call denied: human approval required but no HITL "
+                        "webhook is configured; pass confirm=true to proceed: "
+                        f"{target.name}",
+                        reason="hitl_confirm_required",
+                    )
+                hitl_confirm_fallback = True
+                forward_arguments = stripped
+                logger.info(
+                    "hitl_confirm_fallback",
+                    extra={**authorized.log_extra, "tool_class": ctx.tool_class},
+                )
+            else:
+                logger.info(
+                    "hitl_triggered",
+                    extra={
+                        **authorized.log_extra,
+                        "policy_id": hitl_target.policy_id,
+                        "policy_name": hitl_target.policy_name or "",
+                    },
+                )
+                approval_id = await approvals.create_approval(
+                    db=db,
+                    agent_id=authorized.agent.id,
+                    workspace_id=principal.workspace_id,
+                    policy_id=hitl_target.policy_id,
+                    mcp_id=handle.mcp.id,
+                    tool_name=native.name,
+                    arguments=arguments,
+                    webhook_url=hitl_target.webhook_url,
+                    agent_name=authorized.agent.name,
+                    mcp_name=handle.mcp.name,
+                    policy_name=hitl_target.policy_name or "",
+                )
+                hitl_wait = HitlWait(
+                    # Built exactly as before: the wait context records the
+                    # original arguments and no tool class.
+                    ctx=ToolCallContext(
+                        handle.mcp.id,
+                        native.name,
+                        hash_args(arguments),
+                        grant.policy_version,
+                    ),
+                    approval_id=approval_id,
+                    handle=handle,
+                    arguments=arguments,
+                    mcp_id=handle.mcp.id,
+                    tool_name=native.name,
+                )
+        return ToolCallPlan(
+            ctx=ctx,
+            handle=handle,
+            native=native,
+            forward_arguments=forward_arguments,
+            log_extra=authorized.log_extra,
+            hitl_confirm_fallback=hitl_confirm_fallback,
+            hitl_wait=hitl_wait,
+        )
+
+    @staticmethod
+    def _log_extra(principal: AgentPrincipal, handle: McpHandle, tool_name: str) -> dict[str, Any]:
+        """The shared structured-log context for one call, built once."""
+        return {
+            "agent_id": principal.agent_id,
+            "agent_name": principal.agent_name,
+            "workspace_id": principal.workspace_id,
+            "mcp_id": handle.mcp.id,
+            "mcp_name": handle.mcp.name,
+            "tool": tool_name,
+        }
+
+
 class Gatekeeper:
     def __init__(
         self,
@@ -220,6 +509,7 @@ class Gatekeeper:
             max_results=cfg.tool_search_max_results,
             result_format=cfg.tool_search_result_format,
         )
+        self._policy = ToolCallPolicy(self)
 
     # -- tools/list --------------------------------------------------------
 
@@ -375,34 +665,7 @@ class Gatekeeper:
 
     # -- resources/prompts substrate (T30a; serving rides it in T30b/T31) --
 
-    async def _visible_primitives(
-        self, principal: AgentPrincipal
-    ) -> tuple[
-        Any | None,
-        list[types.Resource],
-        list[types.ResourceTemplate],
-        list[types.Prompt],
-    ]:
-        (
-            agent,
-            resources,
-            templates,
-            prompts,
-            _r_ttl,
-            _t_ttl,
-        ) = await self._visible_primitives_with_hints(principal)
-        return agent, resources, templates, prompts
-
-    async def _visible_primitives_with_hints(
-        self, principal: AgentPrincipal
-    ) -> tuple[
-        Any | None,
-        list[types.Resource],
-        list[types.ResourceTemplate],
-        list[types.Prompt],
-        list[int | None],
-        list[int | None],
-    ]:
+    async def _visible_primitives(self, principal: AgentPrincipal) -> VisiblePrimitives:
         """The agent's visible primitives inventories (and its agent row).
 
         Phase-1 rule (T29 section 4.1), intersection of:
@@ -426,7 +689,7 @@ class Gatekeeper:
         async with self.db_factory() as db:
             agent = await get_agent_with_grants(db, principal.agent_id)
             if agent is None:
-                return None, [], [], [], [], []
+                return VisiblePrimitives(None, [], [], [], [], [])
             grant = await resolve_grant(db, agent)
         resources: list[types.Resource] = []
         templates: list[types.ResourceTemplate] = []
@@ -492,7 +755,7 @@ class Gatekeeper:
         resources.sort(key=lambda resource: resource.uri)
         templates.sort(key=lambda template: template.uri_template)
         prompts.sort(key=lambda prompt: prompt.name)
-        return (
+        return VisiblePrimitives(
             agent,
             resources,
             templates,
@@ -515,16 +778,14 @@ class Gatekeeper:
         """
         if principal is None:
             return [], []
-        agent, resources, templates, _prompts = await self._visible_primitives(principal)
-        if agent is None or self._effective_exposure_mode(agent) == "search":
+        visible = await self._visible_primitives(principal)
+        if visible.agent is None or self._effective_exposure_mode(visible.agent) == "search":
             return [], []
-        return resources, templates
+        return visible.resources, visible.templates
 
     async def list_resources_with_hints(
         self, principal: AgentPrincipal | None
-    ) -> tuple[
-        list[types.Resource], list[types.ResourceTemplate], int, CacheScope, int, CacheScope
-    ]:
+    ) -> ResourcesWithHints:
         """Visible resources/templates plus aggregated result cache hints.
 
         Same visibility/zeroing rule as list_visible_resources. TTLs follow
@@ -535,20 +796,15 @@ class Gatekeeper:
         unknown principals return empty lists with 0/private hints.
         """
         if principal is None:
-            return [], [], 0, "private", 0, "private"
-        (
-            agent,
-            resources,
-            templates,
-            _prompts,
-            r_candidates,
-            t_candidates,
-        ) = await self._visible_primitives_with_hints(principal)
-        if agent is None or self._effective_exposure_mode(agent) == "search":
-            return [], [], 0, "private", 0, "private"
-        r_ttl, r_scope = aggregate_cache_hints(r_candidates)
-        t_ttl, t_scope = aggregate_cache_hints(t_candidates)
-        return resources, templates, r_ttl, r_scope, t_ttl, t_scope
+            return ResourcesWithHints([], [], 0, "private", 0, "private")
+        visible = await self._visible_primitives(principal)
+        if visible.agent is None or self._effective_exposure_mode(visible.agent) == "search":
+            return ResourcesWithHints([], [], 0, "private", 0, "private")
+        r_ttl, r_scope = aggregate_cache_hints(visible.resources_ttl_candidates)
+        t_ttl, t_scope = aggregate_cache_hints(visible.templates_ttl_candidates)
+        return ResourcesWithHints(
+            visible.resources, visible.templates, r_ttl, r_scope, t_ttl, t_scope
+        )
 
     async def list_visible_prompts(self, principal: AgentPrincipal | None) -> list[types.Prompt]:
         """Visible prompts for one agent; serving seam (T31).
@@ -558,10 +814,10 @@ class Gatekeeper:
         """
         if principal is None:
             return []
-        agent, _resources, _templates, prompts = await self._visible_primitives(principal)
-        if agent is None or self._effective_exposure_mode(agent) == "search":
+        visible = await self._visible_primitives(principal)
+        if visible.agent is None or self._effective_exposure_mode(visible.agent) == "search":
             return []
-        return prompts
+        return visible.prompts
 
     def resolve_resource_owner(self, principal: AgentPrincipal, uri: str) -> tuple[McpHandle, str]:
         """Resolve a namespaced resource URI to (owner handle, original URI).
@@ -681,301 +937,56 @@ class Gatekeeper:
                 principal, arguments, name, protocol_version=protocol_version
             )
 
-        parsed = _parse_tool_name(name)
-        if parsed is None:
-            return ToolCallContext(None, name, hash_args(arguments)).denied(
-                f"tool not found: {name}", reason="unknown_tool"
-            )
-        ws_slug, mcp_slug_, tool_name = parsed
-
-        handle = self.manager.handle_by_namespace(ws_slug, mcp_slug_)
-        if handle is None or handle.mcp.workspace_id != principal.workspace_id:
-            return ToolCallContext(None, name, hash_args(arguments)).denied(
-                f"tool not found: {name}", reason="unknown_tool"
-            )
-
-        native = next((t for t in handle.tools if t.name == tool_name), None)
-        if native is None:
-            return ToolCallContext(handle.mcp.id, name, hash_args(arguments)).denied(
-                f"tool not found: {name}", reason="unknown_tool"
-            )
-
-        hitl_approval_id: int | None = None
-        hitl_data: dict[str, Any] | None = None
-        tool_class = classify_tool_class(native)
-        hitl_confirm_fallback = False
-        forward_arguments = arguments
-
-        async with self.db_factory() as db:
-            agent = await get_agent_with_grants(db, principal.agent_id)
-            if agent is None:
-                return ToolCallContext(None, name).denied(
-                    "unauthenticated", reason="unauthenticated"
-                )
-            grant = await resolve_grant(db, agent)
-            ctx = ToolCallContext(
-                handle.mcp.id,
-                native.name,
-                hash_args(arguments),
-                grant.policy_version,
-                tool_class=tool_class,
-            )
-            if not grant.allows(handle.mcp.id, native.name, tool_class):
-                logger.warning(
-                    "tool_call_denied",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "agent_name": principal.agent_name,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "tool": name,
-                        "reason": "no_permission",
-                    },
-                )
-                return ctx.denied(f"tool not allowed: {name}", reason="no_permission")
-
-            # IP restriction check (IP comes from the shared request context)
-            client_ip = current_audit_context().ip
-            if not grant.check_ip(client_ip):
-                logger.warning(
-                    "tool_call_denied",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "agent_name": principal.agent_name,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "tool": name,
-                        "reason": "ip_restricted",
-                        "client_ip": client_ip,
-                    },
-                )
-                return ctx.denied(f"tool not allowed from this IP: {name}", reason="ip_restricted")
-
-            # Per-agent quota: counted in Postgres across all replicas, after
-            # RBAC/IP resolution but before HITL/cache, so every permitted call
-            # (including cache hits and HITL-gated calls) spends budget and an
-            # over-quota call never reaches approval or execution. Unauthorized
-            # attempts above do not consume quota. 0 = unlimited (no DB hit).
-            quota_decision = await self._check_agent_quota(agent.id)
-            if quota_decision is not None and not quota_decision.allowed:
-                logger.warning(
-                    "tool_call_denied",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "agent_name": principal.agent_name,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "tool": name,
-                        "reason": "quota_exceeded",
-                        "quota_limit_per_minute": quota_decision.limit,
-                        "quota_count": quota_decision.count,
-                    },
-                )
-                return ctx.denied(
-                    "tool call denied: agent tool-call quota exceeded "
-                    f"({quota_decision.limit} calls per minute): {name}",
-                    reason="quota_exceeded",
-                )
-
-            # HITL check - grant.requires_hitl() covers wildcard (whole-MCP)
-            # permissions: a (mcp_id, "*") hitl entry must match any tool on
-            # that MCP, which a plain membership test would miss (fail-open).
-            hitl_webhook_url = None
-            hitl_policy_id = None
-            hitl_policy_name = None
-            if grant.requires_hitl(handle.mcp.id, native.name, tool_class):
-                # Find the policy with the webhook URL
-                for policy in agent.policies:
-                    if policy.workspace_id != agent.workspace_id:
-                        continue
-                    if not policy.hitl_webhook_url:
-                        continue
-                    for perm in policy.permissions:
-                        if perm.requires_hitl and permission_matches(
-                            perm, handle.mcp.id, native.name, tool_class
-                        ):
-                            hitl_webhook_url = policy.hitl_webhook_url
-                            hitl_policy_id = policy.id
-                            hitl_policy_name = policy.name
-                            break
-                    if hitl_webhook_url:
-                        break
-                if not hitl_webhook_url or not hitl_policy_id:
-                    # HITL-when-configured (D5): no covering webhook, so the
-                    # call proceeds only on an explicit top-level confirm=true.
-                    # confirm is stripped before forwarding (upstream tools
-                    # must not see the unknown arg) and the fallback is
-                    # recorded on the outcome for the audit trail. Anything
-                    # else denies coded.
-                    if arguments.get("confirm") is True:
-                        hitl_confirm_fallback = True
-                        forward_arguments = {
-                            key: value for key, value in arguments.items() if key != "confirm"
-                        }
-                        logger.info(
-                            "hitl_confirm_fallback",
-                            extra={
-                                "agent_id": principal.agent_id,
-                                "agent_name": principal.agent_name,
-                                "workspace_id": principal.workspace_id,
-                                "mcp_id": handle.mcp.id,
-                                "mcp_name": handle.mcp.name,
-                                "tool": native.name,
-                                "tool_class": tool_class,
-                            },
-                        )
-                    else:
-                        logger.warning(
-                            "tool_call_denied",
-                            extra={
-                                "agent_id": principal.agent_id,
-                                "agent_name": principal.agent_name,
-                                "workspace_id": principal.workspace_id,
-                                "mcp_id": handle.mcp.id,
-                                "mcp_name": handle.mcp.name,
-                                "tool": name,
-                                "reason": "hitl_confirm_required",
-                            },
-                        )
-                        return ctx.denied(
-                            "tool call denied: human approval required but no HITL "
-                            f"webhook is configured; pass confirm=true to proceed: {name}",
-                            reason="hitl_confirm_required",
-                        )
-
-            if hitl_webhook_url and hitl_policy_id:
-                logger.info(
-                    "hitl_triggered",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "agent_name": principal.agent_name,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "mcp_name": handle.mcp.name,
-                        "tool": native.name,
-                        "policy_id": hitl_policy_id,
-                        "policy_name": hitl_policy_name or "",
-                    },
-                )
-                hitl_approval_id = await self.hitl_approvals.create_approval(
-                    db=db,
-                    agent_id=agent.id,
-                    workspace_id=principal.workspace_id,
-                    policy_id=hitl_policy_id,
-                    mcp_id=handle.mcp.id,
-                    tool_name=native.name,
-                    arguments=arguments,
-                    webhook_url=hitl_webhook_url,
-                    agent_name=agent.name,
-                    mcp_name=handle.mcp.name,
-                    policy_name=hitl_policy_name or "",
-                )
-                hitl_data = {
-                    "handle": handle,
-                    "arguments": arguments,
-                    "mcp_id": handle.mcp.id,
-                    "tool_name": native.name,
-                }
-
-        # If HITL was triggered, wait for approval outside the DB session
-        if hitl_approval_id is not None and hitl_data is not None:
-            # Built exactly as the service built it internally before the
-            # extraction (tool_class stays None on HITL outcomes).
-            wait_ctx = ToolCallContext(
-                hitl_data["mcp_id"],
-                hitl_data["tool_name"],
-                hash_args(hitl_data["arguments"]),
-                grant.policy_version,
-            )
+        decision = await self._policy.evaluate(principal, name, arguments)
+        if isinstance(decision, ToolCallOutcome):
+            return decision
+        plan = decision
+        if plan.hitl_wait is not None:
+            wait = plan.hitl_wait
             return await self.hitl_approvals.wait_for_approval(
-                wait_ctx,
-                approval_id=hitl_approval_id,
-                handle=hitl_data["handle"],
-                arguments=hitl_data["arguments"],
-                mcp_id=hitl_data["mcp_id"],
-                tool_name=hitl_data["tool_name"],
+                wait.ctx,
+                approval_id=wait.approval_id,
+                handle=wait.handle,
+                arguments=wait.arguments,
+                mcp_id=wait.mcp_id,
+                tool_name=wait.tool_name,
             )
 
+        handle, native, ctx = plan.handle, plan.native, plan.ctx
+        log_extra = plan.log_extra
         if not handle.connected:
             return ctx.unavailable(f"mcp '{handle.mcp.name}' is not connected")
 
-        args_hash = ctx.args_hash
         # Confirm-gated calls are never served from (or stored to) the cache.
         cacheable = (
-            self._cacheable(native) and self.cache_ttl_seconds > 0 and not hitl_confirm_fallback
+            self._cacheable(native)
+            and self.cache_ttl_seconds > 0
+            and not plan.hitl_confirm_fallback
         )
-        key = (principal.agent_id, handle.mcp.id, native.name, args_hash)
+        key = (principal.agent_id, handle.mcp.id, native.name, ctx.args_hash)
         if cacheable:
             cached = await self.cache.get(key, scope=principal.workspace_id)
             if cached is not None:
                 record_cache_hit(str(principal.workspace_id), handle.slug)
-                logger.debug(
-                    "cache_hit",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "tool": native.name,
-                    },
-                )
+                logger.debug("cache_hit", extra=log_extra)
                 return ctx.ok(cached, cached=True)
-            else:
-                record_cache_miss(str(principal.workspace_id), handle.slug)
-                logger.debug(
-                    "cache_miss",
-                    extra={
-                        "agent_id": principal.agent_id,
-                        "workspace_id": principal.workspace_id,
-                        "mcp_id": handle.mcp.id,
-                        "tool": native.name,
-                    },
-                )
+            record_cache_miss(str(principal.workspace_id), handle.slug)
+            logger.debug("cache_miss", extra=log_extra)
 
         try:
-            result = await self.manager.call_tool(handle, native.name, forward_arguments)
+            result = await self.manager.call_tool(handle, native.name, plan.forward_arguments)
         except Exception as exc:  # noqa: BLE001  (errors surface to the agent as tool errors)
-            logger.error(
-                "tool_call_error",
-                extra={
-                    "agent_id": principal.agent_id,
-                    "workspace_id": principal.workspace_id,
-                    "mcp_id": handle.mcp.id,
-                    "tool": native.name,
-                    "error": str(exc),
-                },
-            )
+            logger.error("tool_call_error", extra={**log_extra, "error": str(exc)})
             return ctx.error(
-                f"tool call failed: {exc}", hitl_confirm_fallback=hitl_confirm_fallback
+                f"tool call failed: {exc}", hitl_confirm_fallback=plan.hitl_confirm_fallback
             )
 
         status = "error" if isinstance(result, CallToolResult) and result.is_error else "ok"
         if cacheable and status == "ok":
             await self.cache.set(key, result, scope=principal.workspace_id)
-            logger.debug(
-                "cache_store",
-                extra={
-                    "agent_id": principal.agent_id,
-                    "workspace_id": principal.workspace_id,
-                    "mcp_id": handle.mcp.id,
-                    "tool": native.name,
-                },
-            )
-        logger.info(
-            "tool_call_completed",
-            extra={
-                "agent_id": principal.agent_id,
-                "workspace_id": principal.workspace_id,
-                "mcp_id": handle.mcp.id,
-                "mcp_name": handle.mcp.name,
-                "tool": native.name,
-                "status": status,
-                "cached": False,
-            },
-        )
-        return ctx.outcome(result, status, hitl_confirm_fallback=hitl_confirm_fallback)
+            logger.debug("cache_store", extra=log_extra)
+        logger.info("tool_call_completed", extra={**log_extra, "status": status, "cached": False})
+        return ctx.outcome(result, status, hitl_confirm_fallback=plan.hitl_confirm_fallback)
 
     @staticmethod
     def _cacheable(tool: types.Tool) -> bool:

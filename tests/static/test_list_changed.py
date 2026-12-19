@@ -317,7 +317,7 @@ async def test_call_only_session_baselines_silently_then_notifies(
     # Registration from a tools/call carries no baseline: the first
     # detected change only establishes it (nothing stale to invalidate),
     # later changes notify normally.
-    server._register_session(_ctx(session), _PRINCIPAL_A)
+    server._register_primitive_session(server._tool_serving, _ctx(session), _PRINCIPAL_A)
 
     handle.tools.append(_tool("two"))
     manager.fire_tools_changed()
