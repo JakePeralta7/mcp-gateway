@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.api.schemas.settings import SettingIn, SettingOut
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.dependencies import require_admin
@@ -39,8 +40,7 @@ RUNTIME_SETTINGS: dict[str, tuple[str, str]] = {
 }
 
 
-def _value(key: str) -> str:
-    store = ConfigStore.instance()
+def _value(key: str, store: ConfigStore) -> str:
     return str(store.get(key, RUNTIME_SETTINGS[key][1]))
 
 
@@ -49,10 +49,10 @@ async def _row(db: AsyncSession, key: str) -> AppConfig | None:
     return result.scalar_one_or_none()
 
 
-def _out(key: str, row: AppConfig | None) -> SettingOut:
+def _out(key: str, row: AppConfig | None, store: ConfigStore) -> SettingOut:
     return SettingOut(
         key=key,
-        value=_value(key),
+        value=_value(key, store),
         created_at=row.created_at.isoformat() if row else "",
         updated_at=row.updated_at.isoformat() if row else "",
     )
@@ -63,17 +63,24 @@ def _actor(request: Request) -> str:
 
 
 @router.get("", response_model=list[SettingOut])
-async def list_settings(db: AsyncSession = Depends(get_session)) -> list[SettingOut]:
+async def list_settings(
+    db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
+) -> list[SettingOut]:
     """List the legacy runtime settings with their current DB-backed values."""
-    return [_out(key, await _row(db, key)) for key in RUNTIME_SETTINGS]
+    return [_out(key, await _row(db, key), store) for key in RUNTIME_SETTINGS]
 
 
 @router.get("/{key}", response_model=SettingOut)
-async def get_setting(key: str, db: AsyncSession = Depends(get_session)) -> SettingOut:
+async def get_setting(
+    key: str,
+    db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
+) -> SettingOut:
     """Get a specific legacy runtime setting."""
     if key not in RUNTIME_SETTINGS:
         raise HTTPException(status_code=404, detail="setting not found")
-    return _out(key, await _row(db, key))
+    return _out(key, await _row(db, key), store)
 
 
 @router.put("/{key}", response_model=SettingOut)
@@ -82,6 +89,7 @@ async def update_setting(
     body: SettingIn,
     request: Request,
     db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
 ) -> SettingOut:
     """Update a legacy runtime setting in the shared DB config store."""
     if key not in RUNTIME_SETTINGS:
@@ -95,8 +103,7 @@ async def update_setting(
         logger.warning("setting update rejected", exc_info=True)
         raise HTTPException(status_code=400, detail=f"invalid value for {key}") from exc
 
-    old_value = _value(key)
-    store = ConfigStore.instance()
+    old_value = _value(key, store)
     try:
         await store.update({key: value}, expected_revision=store.revision, actor=_actor(request))
     except ConfigRevisionConflict as exc:
@@ -112,4 +119,4 @@ async def update_setting(
         operation="setting_updated",
         details=details(setting_key=key, old_value=old_value, new_value=str(value)),
     )
-    return _out(key, await _row(db, key))
+    return _out(key, await _row(db, key), store)

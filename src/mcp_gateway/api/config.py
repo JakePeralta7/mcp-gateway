@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.deps import get_config_store
 from mcp_gateway.api.schemas.config import (
     ConfigEntryOut,
     ConfigListOut,
@@ -124,9 +125,11 @@ def _update_out(revision: int, keys: list[str], store: ConfigStore) -> ConfigUpd
 
 
 @router.get("", response_model=ConfigListOut)
-async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
+async def list_config(
+    db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
+) -> ConfigListOut:
     """List all config keys with current values (secrets masked)."""
-    store = ConfigStore.instance()
     config_rows = {row.key: row for row in (await db.execute(select(AppConfig))).scalars().all()}
     secret_rows = {row.key: row for row in (await db.execute(select(AppSecret))).scalars().all()}
     entries: list[ConfigEntryOut] = []
@@ -158,9 +161,11 @@ async def list_config(db: AsyncSession = Depends(get_session)) -> ConfigListOut:
 
 
 @router.get("/secrets", response_model=list[ConfigEntryOut])
-async def list_secrets(db: AsyncSession = Depends(get_session)) -> list[ConfigEntryOut]:
+async def list_secrets(
+    db: AsyncSession = Depends(get_session),
+    store: ConfigStore = Depends(get_config_store),
+) -> list[ConfigEntryOut]:
     """List secret metadata only — no values are ever returned."""
-    store = ConfigStore.instance()
     rows = {row.key: row for row in (await db.execute(select(AppSecret))).scalars().all()}
     result: list[ConfigEntryOut] = []
     for key in SECRET_KEYS:
@@ -174,9 +179,9 @@ async def list_secrets(db: AsyncSession = Depends(get_session)) -> list[ConfigEn
 async def update_config(
     body: ConfigUpdateIn,
     request: Request,
+    store: ConfigStore = Depends(get_config_store),
 ) -> ConfigUpdateOut:
     """Validate and atomically update one or more non-secret config keys."""
-    store = ConfigStore.instance()
     for key in body.changes:
         spec = CONFIG_SPECS.get(key)
         if spec is None:
@@ -217,11 +222,11 @@ async def set_secret(
     key: str,
     body: SecretUpdateIn,
     request: Request,
+    store: ConfigStore = Depends(get_config_store),
 ) -> ConfigUpdateOut:
     """Set or rotate an encrypted secret. The value is write-only."""
     if key not in SECRET_KEYS:
         raise HTTPException(status_code=404, detail="unknown secret key")
-    store = ConfigStore.instance()
     try:
         revision = await store.update(
             {key: body.value},
@@ -252,11 +257,11 @@ async def clear_secret(
     key: str,
     request: Request,
     expected_revision: int,
+    store: ConfigStore = Depends(get_config_store),
 ) -> ConfigUpdateOut:
     """Remove a secret. Downstream consumers fall back to generated/empty values."""
     if key not in SECRET_KEYS:
         raise HTTPException(status_code=404, detail="unknown secret key")
-    store = ConfigStore.instance()
     try:
         revision = await store.delete_secret(
             key,
@@ -276,9 +281,11 @@ async def clear_secret(
 
 
 @router.post("/reload", response_model=ReloadOut)
-async def reload_config(request: Request) -> ReloadOut:
+async def reload_config(
+    request: Request,
+    store: ConfigStore = Depends(get_config_store),
+) -> ReloadOut:
     """Force this replica to reload config from the database."""
-    store = ConfigStore.instance()
     await store.reload()
     await _audit("config_reloaded", revision=store.revision)
     return ReloadOut(revision=store.revision)
