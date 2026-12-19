@@ -18,7 +18,7 @@ from pathlib import Path
 
 MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mcps" / "manager.py"
 
-MAX_MODULE_LINES = 1520  # measured after McpConnectionRunner capture extraction (OOP-13 F1)
+MAX_MODULE_LINES = 1505  # measured after McpConnectionRunner capture extraction (OOP-13 F1)
 MAX_MANAGER_METHODS = 63  # capture/finalisation moved to McpConnectionRunner (OOP-13 F1)
 MAX_INIT_STATE_ATTRS = 19  # 18 + 1: McpConnectionRunner collaborator (OOP-13 F1)
 # OOP-13's acceptance target ("no public status assignment outside the

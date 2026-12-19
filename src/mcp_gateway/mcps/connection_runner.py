@@ -175,7 +175,7 @@ class McpConnectionRunner:
         """Compare this connect's tool hashes against the previous connect's.
 
         The previous hashes live on the handle (in-memory, per-process), so
-        a definition change landing on reconnect -- the classic rug-pull --
+        a definition change landing on reconnect — the classic rug-pull —
         fires exactly one admin-visible event; the first connect after a
         restart only establishes the baseline.
         """
