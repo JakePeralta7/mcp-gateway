@@ -18,9 +18,9 @@ from pathlib import Path
 
 MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mcps" / "manager.py"
 
-MAX_MODULE_LINES = 1660  # measured after _mark_failed moved to McpHandle (OOP-13 F3)
-MAX_MANAGER_METHODS = 65  # _mark_failed moved to McpHandle (OOP-13 F3)
-MAX_INIT_STATE_ATTRS = 18  # +1: injected DB session factory (OOP-13 F1)
+MAX_MODULE_LINES = 1505  # measured after McpConnectionRunner capture extraction (OOP-13 F1)
+MAX_MANAGER_METHODS = 63  # capture/finalisation moved to McpConnectionRunner (OOP-13 F1)
+MAX_INIT_STATE_ATTRS = 19  # 18 + 1: McpConnectionRunner collaborator (OOP-13 F1)
 # OOP-13's acceptance target ("no public status assignment outside the
 # handle") is met: every manager write goes through an McpHandle transition.
 MAX_HANDLE_STATUS_WRITES = 0
@@ -59,13 +59,7 @@ EXPECTED_PUBLIC_METHODS = frozenset(
     }
 )
 
-EXPECTED_MODULE_FUNCTIONS = frozenset(
-    {
-        "_tool_definition_hash",
-        "_definition_hash",
-        "diagnostic_for_exception",
-    }
-)
+EXPECTED_MODULE_FUNCTIONS = frozenset({"diagnostic_for_exception"})
 
 EXPECTED_CLASSES = frozenset({"McpManager"})
 

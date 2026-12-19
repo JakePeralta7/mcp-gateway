@@ -12,13 +12,10 @@ import pytest
 from mcp.types import Resource, Tool, ToolAnnotations
 
 from mcp_gateway.mcps.connection import McpConnectionFailed
+from mcp_gateway.mcps.connection_runner import _definition_hash, _tool_definition_hash
 from mcp_gateway.mcps.diagnostics import McpDiagnostic
 from mcp_gateway.mcps.filtering import _invalid_tool_name_reason
-from mcp_gateway.mcps.manager import (
-    _definition_hash,
-    _tool_definition_hash,
-    diagnostic_for_exception,
-)
+from mcp_gateway.mcps.manager import diagnostic_for_exception
 from mcp_gateway.mcps.runtime import (
     ContainerConfig,
     ContainerRuntimeTimeout,

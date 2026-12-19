@@ -825,7 +825,7 @@ async def test_manager_fires_prompts_hook_from_shared_seams() -> None:
     capture = PrimitivesCapture(
         server_capabilities=_caps(), prompts=[_prompt()], resources=[_resource(_STATIC)]
     )
-    manager._finalize_connected_primitives(handle, capture)  # type: ignore[arg-type]
+    manager._connection_runner.finalize_primitives(handle, capture)  # type: ignore[arg-type]
     assert fired == ["resources", "prompts"]
     assert [p.name for p in handle.prompts] == [_NATIVE]
 
