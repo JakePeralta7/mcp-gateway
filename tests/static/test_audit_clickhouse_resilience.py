@@ -17,11 +17,8 @@ import re
 import time
 from pathlib import Path
 
-from mcp_gateway.audit.clickhouse import (
-    _COLUMN_DDL,
-    ClickHouseAuditWriter,
-    _column_type,
-)
+from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
+from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
 from mcp_gateway.metrics import registry
 
 
@@ -84,7 +81,7 @@ def _writer(
     writer._client = fake  # type: ignore[assignment]
     writer._schema_ready = True
     if clock is not None:
-        writer._clock = lambda: clock[0]  # type: ignore[method-assign]
+        writer._breaker.clock = lambda: clock[0]
     return writer
 
 
@@ -297,8 +294,8 @@ def test_cancellation_does_not_stamp_breaker(tmp_path: Path) -> None:
             await task
         # Caller cancellation is not a ClickHouse failure: no breaker stamp
         # (the fail-open spool in insert's except path still buffers the row).
-        assert writer._last_ch_failure_at is None
-        assert writer._probe_in_flight is False
+        assert writer._breaker.has_failure is False
+        assert writer._breaker.probe_in_flight is False
 
     asyncio.run(main())
 
@@ -331,10 +328,10 @@ async def _wait_until(predicate, timeout_s: float = 2.0) -> None:
 
 
 def test_concurrent_inserts_coalesce_into_one_batch(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.clickhouse as clickhouse_module
+    import mcp_gateway.audit.flusher as flusher_module
 
     # Widen the window so the proof is scheduling-independent.
-    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()
     writer = _writer(tmp_path, fake)
 
@@ -348,9 +345,9 @@ def test_concurrent_inserts_coalesce_into_one_batch(tmp_path: Path, monkeypatch)
 
 
 def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.clickhouse as clickhouse_module
+    import mcp_gateway.audit.flusher as flusher_module
 
-    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()
     writer = _writer(tmp_path, fake)
 
@@ -364,9 +361,9 @@ def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_batch_failure_spools_all_rows(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.clickhouse as clickhouse_module
+    import mcp_gateway.audit.flusher as flusher_module
 
-    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()
     fake.insert_error = TimeoutError("clickhouse hung")
     writer = _writer(tmp_path, fake)
@@ -447,7 +444,7 @@ def test_close_spools_leftovers_after_flush_timeout(tmp_path: Path) -> None:
 def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
     fake = _FakeClient()
     writer = _writer(tmp_path, fake)
-    orig_collect = writer._collect_batch
+    orig_collect = writer._flusher._collect_batch
     state = {"raised": False}
 
     async def flaky_collect() -> list:
@@ -457,7 +454,7 @@ def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
             raise RuntimeError("collect boom")
         return batch
 
-    writer._collect_batch = flaky_collect  # type: ignore[method-assign]
+    writer._flusher._collect_batch = flaky_collect  # type: ignore[method-assign]
 
     async def main() -> None:
         # Collect took the row, then blew up: the loop handler spools it
@@ -474,9 +471,9 @@ def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
 
 
 def test_partial_batch_spool_failure_never_double_spools(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.clickhouse as clickhouse_module
+    import mcp_gateway.audit.flusher as flusher_module
 
-    monkeypatch.setattr(clickhouse_module, "_BATCH_WINDOW_SECONDS", 0.5)
+    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()
     fake.insert_error = TimeoutError("clickhouse hung")
     writer = _writer(tmp_path, fake)
@@ -517,8 +514,8 @@ def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
         raise RuntimeError("flusher died")
 
     async def main() -> None:
-        writer._start_flusher()
-        assert writer._queue is not None and writer._idle_event is not None
+        writer._flusher.start()
+        assert writer._flusher._queue is not None and writer._flusher._idle_event is not None
         row = ClickHouseAuditWriter._build_row(
             actor_type="agent",
             actor_id="7",
@@ -532,12 +529,12 @@ def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
             user_agent=None,
         )
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        writer._pending += 1
-        writer._idle_event.clear()
-        writer._queue.put_nowait((row, "tool_call", time.monotonic(), future))
+        writer._flusher._pending += 1
+        writer._flusher._idle_event.clear()
+        writer._flusher._queue.put_nowait((row, "tool_call", time.monotonic(), future))
         # Replace the live flusher with a dead task carrying a stored
         # exception (the reviewer's close-cascade scenario).
-        real = writer._flusher_task
+        real = writer._flusher._flusher_task
         assert real is not None
         real.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -545,7 +542,7 @@ def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
         boom = asyncio.create_task(_boom())
         await asyncio.sleep(0.02)
         assert boom.done()
-        writer._flusher_task = boom
+        writer._flusher._flusher_task = boom
         # close() must not raise: the idle wait times out, the stored
         # exception is caught, the leftover is spooled, client closes.
         await writer.close()

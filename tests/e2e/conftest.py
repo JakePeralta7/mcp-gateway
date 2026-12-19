@@ -42,6 +42,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
+from mcp_gateway.audit.clickhouse_schema import _DDL
 from mcp_gateway.db.session import configure_engine
 from mcp_gateway.main import create_app
 from mcp_gateway.mcps.runtime import DockerContainerRuntime
@@ -93,9 +94,8 @@ async def _reset_clickhouse() -> None:
 
         client = await clickhouse_connect.get_async_client(host=host, port=port, database=database)
         # Use the production DDL so the test table can never drift from the
-        # columns the writer inserts.
-        from mcp_gateway.audit.clickhouse import _DDL
-
+        # columns the writer inserts. Imported at module level so a missing
+        # name fails collection instead of being swallowed below.
         await client.command(_DDL)
         await client.command("TRUNCATE TABLE audit_logs")
         await client.close()
