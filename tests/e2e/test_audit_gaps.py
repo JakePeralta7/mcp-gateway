@@ -155,7 +155,10 @@ def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
                 )
                 # Gatekeeper defaults (300s timeout, empty base URL), as before.
                 await HitlApprovalService(
-                    manager=None, db_factory=session_factory, timeout_seconds=300.0
+                    manager=None,
+                    db_factory=session_factory,
+                    timeout_seconds=300.0,
+                    approval_secret_provider=lambda: "unit-test-approval-secret",
                 ).create_approval(
                     db=db,
                     agent_id=agent.id,

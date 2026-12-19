@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -73,12 +74,21 @@ class HitlApprovalService:
         timeout_seconds: float = 300.0,
         public_base_url: str = "",
         poll_interval: float = HITL_POLL_INTERVAL,
+        approval_secret_provider: Callable[[], str] | None = None,
     ) -> None:
         self.manager = manager
         self.db_factory = db_factory
         self.timeout_seconds = timeout_seconds
         self.public_base_url = public_base_url
         self.poll_interval = poll_interval
+        # Explicit provider injected by the composition root (GatewayServer);
+        # no module reads the process settings singleton for the signing key.
+        self.approval_secret_provider = approval_secret_provider
+
+    def _approval_secret(self) -> str:
+        if self.approval_secret_provider is None:
+            return ""
+        return self.approval_secret_provider()
 
     @staticmethod
     def resolve_target(
@@ -172,10 +182,18 @@ class HitlApprovalService:
         # action and expiry) is the only thing authorizing a decision.
         base_url = self.public_base_url or "http://localhost:8000"
         approve_token = await sign_approval_token(
-            db, approval_id=approval.id, action="approve", expires_at=expires_at
+            db,
+            secret=self._approval_secret(),
+            approval_id=approval.id,
+            action="approve",
+            expires_at=expires_at,
         )
         reject_token = await sign_approval_token(
-            db, approval_id=approval.id, action="reject", expires_at=expires_at
+            db,
+            secret=self._approval_secret(),
+            approval_id=approval.id,
+            action="reject",
+            expires_at=expires_at,
         )
         approve_url = f"{base_url}/api/approvals/{approval.id}/approve?token={approve_token}"
         reject_url = f"{base_url}/api/approvals/{approval.id}/reject?token={reject_token}"

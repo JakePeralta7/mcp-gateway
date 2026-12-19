@@ -18,8 +18,10 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from mcp_gateway.api.deps import get_auth_runtime
 from mcp_gateway.api.schemas.approvals import ApproveRequest, RejectRequest
 from mcp_gateway.audit.record import details, record_audit
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.db.approvals import approval_status, expire_pending_approval
 from mcp_gateway.db.enums import ApprovalStatus
 from mcp_gateway.db.models import ToolApproval
@@ -30,10 +32,14 @@ from mcp_gateway.security.approval_tokens import ApprovalTokenError, verify_appr
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
 
-async def _verify_token(db: AsyncSession, *, approval_id: int, action: str, token: str) -> None:
+async def _verify_token(
+    db: AsyncSession, *, secret: str, approval_id: int, action: str, token: str
+) -> None:
     """Reject forged/mismatched/expired decision links before touching the row."""
     try:
-        await verify_approval_token(db, approval_id=approval_id, action=action, token=token)
+        await verify_approval_token(
+            db, secret=secret, approval_id=approval_id, action=action, token=token
+        )
     except ApprovalTokenError as exc:
         raise HTTPException(
             status_code=410 if exc.kind == "expired" else 403,
@@ -52,8 +58,15 @@ async def _decide(
     values: dict[str, Any],
     operation: str,
     extra_audit: dict[str, Any],
+    runtime: AuthRuntime,
 ) -> dict[str, Any]:
-    await _verify_token(db, approval_id=approval_id, action=action, token=token)
+    await _verify_token(
+        db,
+        secret=runtime.approval_secret,
+        approval_id=approval_id,
+        action=action,
+        token=token,
+    )
 
     stmt = (
         select(ToolApproval)
@@ -135,6 +148,7 @@ async def approve_tool_call(
     request: Request,
     token: str = Query(..., min_length=1, max_length=256),
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> dict:
     """Approve a pending tool call. Called by external approval system via webhook."""
     return await _decide(
@@ -151,6 +165,7 @@ async def approve_tool_call(
         },
         operation="tool_approval_approved",
         extra_audit={"approved_by": body.approved_by},
+        runtime=runtime,
     )
 
 
@@ -161,6 +176,7 @@ async def reject_tool_call(
     request: Request,
     token: str = Query(..., min_length=1, max_length=256),
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> dict:
     """Reject a pending tool call. Called by external approval system via webhook."""
     return await _decide(
@@ -181,4 +197,5 @@ async def reject_tool_call(
             "rejected_by": body.rejected_by,
             "rejection_reason": body.rejection_reason,
         },
+        runtime=runtime,
     )

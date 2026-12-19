@@ -31,13 +31,14 @@ class _FakeJWTValidator:
         return None
 
 
-def _mock_oidc(monkeypatch) -> None:
+def _mock_oidc(monkeypatch, runtime_config) -> None:
     from mcp_gateway.auth import oidc_auth
-    from mcp_gateway.config import settings
 
-    monkeypatch.setattr(settings, "oidc_issuer_url", "https://issuer.test")
-    monkeypatch.setattr(settings, "oidc_client_id", "gateway-client")
-    monkeypatch.setattr(settings, "oidc_allowed_groups", ["operators"])
+    runtime_config(
+        oidc_issuer_url="https://issuer.test",
+        oidc_client_id="gateway-client",
+        oidc_allowed_groups=["operators"],
+    )
 
     async def discovery(issuer: str, ssl_verify: bool = True) -> dict:
         return {
@@ -59,8 +60,8 @@ def _mock_oidc(monkeypatch) -> None:
     monkeypatch.setattr(oidc_auth, "JWTValidator", _FakeJWTValidator)
 
 
-def test_user_login_and_logout_are_audited(client: TestClient, monkeypatch) -> None:
-    _mock_oidc(monkeypatch)
+def test_user_login_and_logout_are_audited(client: TestClient, monkeypatch, runtime_config) -> None:
+    _mock_oidc(monkeypatch, runtime_config)
     client.cookies.set(
         "oidc_state",
         json.dumps({"verifier": "verifier", "state": "expected-state", "nonce": "expected-nonce"}),

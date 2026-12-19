@@ -10,15 +10,14 @@ import secrets
 
 from quoin_auth import hash_session_token
 
-from mcp_gateway.config import settings
-
 
 def _b64url(bytes_len: int) -> str:
     return base64.urlsafe_b64encode(secrets.token_bytes(bytes_len)).rstrip(b"=").decode()
 
 
-def generate_agent_api_key() -> str:
-    return f"{settings.agent_key_prefix}{_b64url(32)}"
+def generate_agent_api_key(prefix: str) -> str:
+    """New agent API key; ``prefix`` is the configured key prefix."""
+    return f"{prefix}{_b64url(32)}"
 
 
 def hash_token(raw: str) -> str:

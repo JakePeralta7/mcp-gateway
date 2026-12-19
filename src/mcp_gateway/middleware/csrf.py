@@ -41,6 +41,7 @@ dedicated refresh endpoint.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from http.cookies import SimpleCookie
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -53,7 +54,7 @@ from mcp_gateway.auth.csrf import (
     session_binding,
     validate_csrf_token,
 )
-from mcp_gateway.config import settings
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.error_handlers import error_response
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -108,19 +109,24 @@ def _with_set_cookie(message: Message, set_cookie: str) -> Message:
 class CsrfMiddleware:
     """Reject cookie-authenticated mutations without a valid CSRF token."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, runtime_provider: Callable[[], AuthRuntime]) -> None:
         self.app = app
+        # Resolved per request: the middleware is built before the app lifespan
+        # loads the DB-backed config for direct create_app() callers, and the
+        # signing key must never be a stale construction-time copy.
+        self.runtime_provider = runtime_provider
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        runtime = self.runtime_provider()
         method = scope.get("method", "GET")
         path = scope.get("path", "")
         headers = _headers(scope)
         cookies = _cookies(headers)
-        session_token = cookies.get(settings.session_cookie_name)
+        session_token = cookies.get(runtime.session_cookie_name)
         csrf_cookie = cookies.get(CSRF_COOKIE)
 
         if method in SAFE_METHODS:
@@ -129,9 +135,9 @@ class CsrfMiddleware:
             if (
                 session_token
                 and path.startswith("/api")
-                and not validate_csrf_token(session_binding(session_token), csrf_cookie)
+                and not validate_csrf_token(session_binding(session_token), csrf_cookie, runtime)
             ):
-                set_cookie = fresh_set_cookie_header(session_token)
+                set_cookie = fresh_set_cookie_header(session_token, runtime)
                 if set_cookie is not None:
                     await self.app(scope, receive, self._wrap_send(send, set_cookie))
                     return
@@ -143,6 +149,7 @@ class CsrfMiddleware:
             return
 
         if csrf_valid_values(
+            runtime=runtime,
             session_token=session_token,
             csrf_cookie=csrf_cookie,
             csrf_header=headers.get(CSRF_HEADER.lower()),
@@ -150,7 +157,7 @@ class CsrfMiddleware:
             await self.app(scope, receive, send)
             return
 
-        set_cookie = fresh_set_cookie_header(session_token)
+        set_cookie = fresh_set_cookie_header(session_token, runtime)
         state = scope.get("state") or {}
         response = error_response(
             403,

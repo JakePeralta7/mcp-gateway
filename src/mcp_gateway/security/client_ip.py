@@ -18,8 +18,6 @@ from typing import Any
 
 from starlette.requests import Request
 
-from mcp_gateway.config import settings
-
 logger = logging.getLogger(__name__)
 
 type _Network = IPv4Network | IPv6Network
@@ -90,17 +88,21 @@ def _header_values(request: Request, name: str) -> str:
     return ", ".join(request.headers.getlist(name))
 
 
-def client_ip_from_request(request: Request) -> str | None:
-    """Resolve the client IP for a Starlette/FastAPI request."""
+def client_ip_from_request(request: Request, trusted_proxies: str) -> str | None:
+    """Resolve the client IP for a Starlette/FastAPI request.
+
+    ``trusted_proxies`` is the configured proxy CIDR list, injected by the
+    caller (request runtime config or middleware construction).
+    """
     peer = request.client.host if request.client else None
     return resolve_client_ip(
         peer,
         _header_values(request, "x-forwarded-for") or None,
-        settings.trusted_proxies,
+        trusted_proxies,
     )
 
 
-def client_ip_from_scope(scope: Mapping[str, Any]) -> str | None:
+def client_ip_from_scope(scope: Mapping[str, Any], trusted_proxies: str) -> str | None:
     """Resolve the client IP from a raw ASGI scope (the /mcp transport path)."""
     client = scope.get("client")
     peer = client[0] if client else None
@@ -109,4 +111,4 @@ def client_ip_from_scope(scope: Mapping[str, Any]) -> str | None:
         for key, value in (scope.get("headers") or [])
         if key.lower() == b"x-forwarded-for"
     ]
-    return resolve_client_ip(peer, ", ".join(values) or None, settings.trusted_proxies)
+    return resolve_client_ip(peer, ", ".join(values) or None, trusted_proxies)

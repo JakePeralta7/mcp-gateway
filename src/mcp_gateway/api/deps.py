@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import Depends
 
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.config_store import ConfigStore
 
@@ -28,3 +29,15 @@ def get_runtime_snapshot(
     revision even if a NOTIFY reload lands while the request is in flight.
     """
     return store.runtime_snapshot()
+
+
+def get_auth_runtime(
+    snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
+) -> AuthRuntime:
+    """Return the auth/security policy values for this request's revision.
+
+    Cookie, session, CSRF and OIDC helpers take this object explicitly instead
+    of reading the process ``settings`` singleton, so a request sees one
+    consistent revision and tests override one dependency.
+    """
+    return AuthRuntime.from_reader(snapshot)

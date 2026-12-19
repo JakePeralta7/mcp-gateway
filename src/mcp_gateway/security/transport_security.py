@@ -13,7 +13,6 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mcp_gateway.config import settings
 from mcp_gateway.error_handlers import error_response
 from mcp_gateway.middleware.trace_id import get_request_id
 
@@ -27,13 +26,15 @@ class TransportSecurityMiddleware(BaseHTTPMiddleware):
         self,
         app: Callable,
         *,
-        allowed_origins: list[str] | None = None,
-        allowed_hosts: list[str] | None = None,
+        allowed_origins: list[str],
+        allowed_hosts: list[str],
         mcp_path_prefix: str = "/mcp/",
     ) -> None:
+        # Origin/Host policy is injected by the composition root (middleware
+        # registry) so this module never reads the process settings singleton.
         super().__init__(app)
-        self.allowed_origins = allowed_origins or settings.allowed_origins
-        self.allowed_hosts = allowed_hosts or settings.allowed_hosts
+        self.allowed_origins = allowed_origins
+        self.allowed_hosts = allowed_hosts
         self.mcp_path_prefix = mcp_path_prefix
 
     async def dispatch(self, request: Request, call_next: Callable) -> JSONResponse:

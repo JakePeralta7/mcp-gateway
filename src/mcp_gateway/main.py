@@ -34,6 +34,7 @@ from mcp_gateway.app_factory import (
 )
 from mcp_gateway.auth.jwt_validator import JWTValidator
 from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.composition import include_features
 from mcp_gateway.config import bootstrap, settings
 from mcp_gateway.config_store import ConfigStore
@@ -84,6 +85,20 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     init_telemetry()
 
+    # One explicit auth/security policy snapshot for the composition root:
+    # middlewares and startup-bound clients get values from it instead of
+    # reading the process settings singleton at request time.
+    auth_runtime = AuthRuntime.from_settings(settings)
+
+    def auth_runtime_provider() -> AuthRuntime:
+        """Per-request auth policy from the loaded config snapshot.
+
+        The CSRF middleware outlives app construction, and direct
+        ``create_app()` callers load the DB config only in the lifespan, so
+        the middleware resolves the same snapshot the request handlers use.
+        """
+        return AuthRuntime.from_reader(get_config_store().runtime_snapshot())
+
     if container_runtime is None:
         container_runtime = get_runtime()
     manager = McpManager(runtime=container_runtime, session_factory=session_factory)
@@ -132,12 +147,14 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             settings.oidc_issuer_url,
             cache_ttl=settings.oidc_jwks_cache_ttl,
             ssl_verify=None,  # resolved at request time from the trusted CA bundle
+            ssl_verify_default=settings.oidc_ssl_verify,
         )
         jwt_validator = JWTValidator(
             issuer_url=settings.oidc_issuer_url,
             audience=settings.oidc_audience,
             jwks_cache_ttl=settings.oidc_jwks_cache_ttl,
             ssl_verify=settings.oidc_ssl_verify,
+            ssl_verify_default=settings.oidc_ssl_verify,
             discovery=oidc_discovery,
         )
 
@@ -180,6 +197,8 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     apply_middlewares(
         app,
         max_request_size_bytes=settings.max_request_size_mb * 1024 * 1024,
+        auth_runtime=auth_runtime,
+        auth_runtime_provider=auth_runtime_provider,
         db_factory=session_factory,
     )
 
@@ -199,6 +218,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             oidc_client_id=settings.oidc_client_id,
             oidc_client_secret=settings.oidc_client_secret,
             oidc_agent_redirect_uri=settings.oidc_agent_redirect_uri,
+            oidc_ssl_verify=settings.oidc_ssl_verify,
             resource_base=resource_base,
             prm_url=prm_url,
             oidc_discovery=oidc_discovery,

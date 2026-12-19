@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.config import settings
 from mcp_gateway.security.approval_tokens import sign_approval_token
 from tests.e2e.conftest import (
     McpClient,
@@ -31,11 +30,14 @@ APPROVE_BODY = {"approved_by": "alice"}
 REJECT_BODY = {"rejection_reason": "not allowed", "rejected_by": "bob"}
 
 
+_APPROVAL_SECRET = "unit-test-approval-secret"
+
+
 @pytest.fixture(autouse=True)
-def approval_secret(monkeypatch: pytest.MonkeyPatch) -> str:
+def approval_secret(client: TestClient, runtime_config) -> str:
     """Pin the signing key so sign (test) and verify (app) never diverge."""
-    monkeypatch.setattr(settings, "approval_secret", "unit-test-approval-secret")
-    return "unit-test-approval-secret"
+    runtime_config(approval_secret=_APPROVAL_SECRET)
+    return _APPROVAL_SECRET
 
 
 def _sign(approval_id: int, action: str, *, expires_at: datetime | None = None) -> str:
@@ -47,6 +49,7 @@ def _sign(approval_id: int, action: str, *, expires_at: datetime | None = None) 
         async with session_factory() as db:
             return await sign_approval_token(
                 db,
+                secret=_APPROVAL_SECRET,
                 approval_id=approval_id,
                 action=action,
                 expires_at=expires_at or datetime.now(UTC) + timedelta(minutes=5),

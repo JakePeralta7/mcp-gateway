@@ -39,6 +39,7 @@ class HttpRouteContext:
     oidc_client_id: str
     oidc_client_secret: str
     oidc_agent_redirect_uri: str
+    oidc_ssl_verify: bool
     resource_base: str
     prm_url: str
     oidc_discovery: OidcDiscovery | None = None
@@ -87,6 +88,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
             issuer_url=context.oidc_issuer_url,
             gateway_base_url=resource_base,
             client_id=context.oidc_client_id,
+            ssl_verify_default=context.oidc_ssl_verify,
             discovery=context.oidc_discovery,
         ),
     )
@@ -105,6 +107,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
             client_id=context.oidc_client_id,
             redirect_uri=context.oidc_agent_redirect_uri,
             upstream_redirect_uri=upstream_redirect_uri,
+            ssl_verify_default=context.oidc_ssl_verify,
             discovery=context.oidc_discovery,
         ),
         methods=["GET"],
@@ -127,6 +130,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
             client_secret=context.oidc_client_secret,
             redirect_uri=context.oidc_agent_redirect_uri,
             upstream_redirect_uri=upstream_redirect_uri,
+            ssl_verify_default=context.oidc_ssl_verify,
             discovery=context.oidc_discovery,
         ),
         methods=["POST"],

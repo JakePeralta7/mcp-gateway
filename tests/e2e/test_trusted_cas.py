@@ -52,14 +52,14 @@ def test_api_create_and_delete_refresh_container_bundle(
     assert bundle_path.is_file()
     assert PEM in bundle_path.read_text(encoding="utf-8")
     assert manager.ca_bundle_path == str(bundle_path)
-    assert oidc_ssl_verify() == str(bundle_path)
+    assert oidc_ssl_verify(True) == str(bundle_path)
 
     ca_id = resp.json()["id"]
     resp = client.delete(f"/api/admin/settings/trusted-cas/{ca_id}")
     assert resp.status_code == 204
     # Last CA removed -> nothing injected into future launches or OIDC calls.
     assert manager.ca_bundle_path is None
-    assert oidc_ssl_verify() == settings.oidc_ssl_verify
+    assert oidc_ssl_verify(True) is True
 
 
 def test_api_rejects_non_pem_content(client: TestClient) -> None:

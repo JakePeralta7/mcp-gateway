@@ -18,7 +18,6 @@ from quoin_auth import new_session_token
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminSession, AdminUser, User, UserSession
 
 
@@ -56,13 +55,14 @@ async def _create_session(
     owner_id: int,
     ip: str | None,
     user_agent: str | None,
+    ttl_hours: int,
 ) -> str:
     raw = issue_session_token()
     session = spec.model(
         token_hash=hash_token(raw),
         ip=ip,
         user_agent=(user_agent or "")[:255] or None,
-        expires_at=_utcnow() + timedelta(hours=settings.session_ttl_hours),
+        expires_at=_utcnow() + timedelta(hours=ttl_hours),
         **{spec.owner_attr: owner_id},
     )
     db.add(session)
@@ -110,9 +110,11 @@ async def create_admin_session(
     admin_user: AdminUser,
     ip: str | None,
     user_agent: str | None,
+    *,
+    ttl_hours: int,
 ) -> str:
     return await _create_session(
-        db, _ADMIN_SPEC, owner_id=admin_user.id, ip=ip, user_agent=user_agent
+        db, _ADMIN_SPEC, owner_id=admin_user.id, ip=ip, user_agent=user_agent, ttl_hours=ttl_hours
     )
 
 
@@ -135,8 +137,12 @@ async def create_user_session(
     user: User,
     ip: str | None,
     user_agent: str | None,
+    *,
+    ttl_hours: int,
 ) -> str:
-    return await _create_session(db, _USER_SPEC, owner_id=user.id, ip=ip, user_agent=user_agent)
+    return await _create_session(
+        db, _USER_SPEC, owner_id=user.id, ip=ip, user_agent=user_agent, ttl_hours=ttl_hours
+    )
 
 
 async def verify_user_session(db: AsyncSession, raw_token: str) -> User | None:

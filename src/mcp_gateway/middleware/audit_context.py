@@ -18,12 +18,15 @@ class AuditContextMiddleware:
     mounted MCP transport and to FastAPI dependency/auth handlers alike.
     """
 
-    def __init__(self, app: CallableNext) -> None:
+    def __init__(self, app: CallableNext, *, trusted_proxies: str = "") -> None:
         self.app = app
+        # Injected by the middleware registry from the composition root; the
+        # safe default trusts no proxy (the direct peer wins).
+        self.trusted_proxies = trusted_proxies
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        with audit_request_context(scope):
+        with audit_request_context(scope, trusted_proxies=self.trusted_proxies):
             await self.app(scope, receive, send)

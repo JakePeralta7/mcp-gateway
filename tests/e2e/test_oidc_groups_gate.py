@@ -64,6 +64,7 @@ def _mint(extra: dict[str, Any] | None = None, omit: tuple[str, ...] = ()) -> st
 
 def _install_issuer(
     monkeypatch: pytest.MonkeyPatch,
+    runtime_config,
     *,
     id_extra: dict[str, Any] | None = None,
     id_omit: tuple[str, ...] = (),
@@ -72,14 +73,15 @@ def _install_issuer(
     claim_name: str = "groups",
 ) -> None:
     from mcp_gateway.auth import oidc_auth
-    from mcp_gateway.config import settings
 
-    monkeypatch.setattr(settings, "oidc_issuer_url", _ISSUER)
-    monkeypatch.setattr(settings, "oidc_client_id", _CLIENT_ID)
-    monkeypatch.setattr(settings, "oidc_client_secret", "test-client-secret")
-    monkeypatch.setattr(settings, "oidc_redirect_uri", "http://testserver/api/auth/oidc/callback")
-    monkeypatch.setattr(settings, "oidc_allowed_groups", list(allowed))
-    monkeypatch.setattr(settings, "oidc_role_claim", claim_name)
+    runtime_config(
+        oidc_issuer_url=_ISSUER,
+        oidc_client_id=_CLIENT_ID,
+        oidc_redirect_uri="http://testserver/api/auth/oidc/callback",
+        oidc_allowed_groups=list(allowed),
+        oidc_role_claim=claim_name,
+        secrets={"oidc_client_secret": "test-client-secret"},
+    )
 
     discovery = {
         "issuer": _ISSUER,
@@ -136,15 +138,17 @@ def _admin_usernames(client: TestClient) -> list[str]:
 
 
 def _assert_gate_rejected(resp: httpx.Response, client: TestClient) -> None:
-    from mcp_gateway.config import settings
+    from mcp_gateway.auth.runtime import AuthRuntime
 
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"] == _GENERIC_DETAIL
-    assert resp.cookies.get(settings.session_cookie_name) is None
+    assert resp.cookies.get(AuthRuntime().session_cookie_name) is None
 
 
-def test_member_is_provisioned_and_logged_in(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_OTHER, _ALLOWED]})
+def test_member_is_provisioned_and_logged_in(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_OTHER, _ALLOWED]})
     resp = _callback(client)
     assert resp.status_code == 302, resp.text
     assert resp.headers["Location"] == "/"
@@ -158,21 +162,25 @@ def test_member_is_provisioned_and_logged_in(client: TestClient, monkeypatch) ->
     [[_OTHER, _ALLOWED], f"{_OTHER} {_ALLOWED}", _ALLOWED],
     ids=["list", "space-delimited", "bare-string"],
 )
-def test_member_claim_shapes_pass(client: TestClient, monkeypatch, claim_value) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": claim_value})
+def test_member_claim_shapes_pass(
+    client: TestClient, monkeypatch, claim_value, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": claim_value})
     assert _callback(client).status_code == 302
 
 
-def test_non_member_rejected_no_user_no_session(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_OTHER]})
+def test_non_member_rejected_no_user_no_session(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_OTHER]})
     resp = _callback(client)
     _assert_gate_rejected(resp, client)
     assert client.get("/api/me").status_code == 401
     assert _USERNAME not in _admin_usernames(client)
 
 
-def test_missing_groups_claim_rejected(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch)
+def test_missing_groups_claim_rejected(client: TestClient, monkeypatch, runtime_config) -> None:
+    _install_issuer(monkeypatch, runtime_config)
     resp = _callback(client)
     _assert_gate_rejected(resp, client)
     assert _USERNAME not in _admin_usernames(client)
@@ -183,14 +191,19 @@ def test_missing_groups_claim_rejected(client: TestClient, monkeypatch) -> None:
     [123, {"name": _ALLOWED}, [_ALLOWED, 7], True],
     ids=["int", "object", "list-with-int", "bool"],
 )
-def test_malformed_groups_claim_rejected(client: TestClient, monkeypatch, claim_value) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": claim_value})
+def test_malformed_groups_claim_rejected(
+    client: TestClient, monkeypatch, claim_value, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": claim_value})
     _assert_gate_rejected(_callback(client), client)
 
 
-def test_other_claims_cannot_substitute_for_membership(client: TestClient, monkeypatch) -> None:
+def test_other_claims_cannot_substitute_for_membership(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
     _install_issuer(
         monkeypatch,
+        runtime_config,
         id_extra={
             "email": _ALLOWED,
             "name": _ALLOWED,
@@ -203,8 +216,10 @@ def test_other_claims_cannot_substitute_for_membership(client: TestClient, monke
     _assert_gate_rejected(_callback(client), client)
 
 
-def test_disabled_existing_user_denied_even_with_group(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_ALLOWED]})
+def test_disabled_existing_user_denied_even_with_group(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_ALLOWED]})
     assert _callback(client).status_code == 302
     user_id = client.get("/api/me").json()["id"]
     assert client.post("/api/auth/logout").status_code == 204
@@ -218,23 +233,29 @@ def test_disabled_existing_user_denied_even_with_group(client: TestClient, monke
     assert resp.json()["detail"] == "User account is disabled"
 
 
-def test_unconfigured_gate_fails_closed_on_authorize(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_ALLOWED]}, allowed=())
+def test_unconfigured_gate_fails_closed_on_authorize(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_ALLOWED]}, allowed=())
     resp = client.get("/api/auth/oidc/authorize", follow_redirects=False)
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"] == _GENERIC_DETAIL
     assert "issuer.test" not in resp.headers.get("Location", "")
 
 
-def test_unconfigured_gate_fails_closed_on_callback(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_ALLOWED]}, allowed=())
+def test_unconfigured_gate_fails_closed_on_callback(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_ALLOWED]}, allowed=())
     resp = _callback(client)
     _assert_gate_rejected(resp, client)
     assert _USERNAME not in _admin_usernames(client)
 
 
-def test_authorize_url_requests_groups_scope(client: TestClient, monkeypatch) -> None:
-    _install_issuer(monkeypatch, id_extra={"groups": [_ALLOWED]})
+def test_authorize_url_requests_groups_scope(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
+    _install_issuer(monkeypatch, runtime_config, id_extra={"groups": [_ALLOWED]})
     resp = client.get("/api/auth/oidc/authorize", follow_redirects=False)
     assert resp.status_code == 302, resp.text
     query = parse_qs(urlparse(resp.headers["Location"]).query)
@@ -243,9 +264,12 @@ def test_authorize_url_requests_groups_scope(client: TestClient, monkeypatch) ->
     assert query["code_challenge_method"] == ["S256"]
 
 
-def test_custom_claim_name_governs_the_gate(client: TestClient, monkeypatch) -> None:
+def test_custom_claim_name_governs_the_gate(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
     _install_issuer(
         monkeypatch,
+        runtime_config,
         id_extra={"department": [_ALLOWED], "groups": [_OTHER]},
         claim_name="department",
     )
@@ -253,31 +277,37 @@ def test_custom_claim_name_governs_the_gate(client: TestClient, monkeypatch) -> 
 
 
 def test_groups_claim_alone_does_not_satisfy_custom_claim_name(
-    client: TestClient, monkeypatch
+    client: TestClient, monkeypatch, runtime_config
 ) -> None:
     _install_issuer(
         monkeypatch,
+        runtime_config,
         id_extra={"department": [_OTHER], "groups": [_ALLOWED]},
         claim_name="department",
     )
     _assert_gate_rejected(_callback(client), client)
 
 
-def test_userinfo_groups_alone_do_not_satisfy_gate(client: TestClient, monkeypatch) -> None:
+def test_userinfo_groups_alone_do_not_satisfy_gate(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
     # Omission smuggling: the validated id_token omits the claim while the
     # unsigned userinfo carries the allowed group. The gate reads validated
     # id_token claims only, so this rejects with no user row and no session.
-    _install_issuer(monkeypatch, userinfo_extra={"groups": [_ALLOWED]})
+    _install_issuer(monkeypatch, runtime_config, userinfo_extra={"groups": [_ALLOWED]})
     resp = _callback(client)
     _assert_gate_rejected(resp, client)
     assert _USERNAME not in _admin_usernames(client)
 
 
-def test_id_token_groups_govern_regardless_of_userinfo(client: TestClient, monkeypatch) -> None:
+def test_id_token_groups_govern_regardless_of_userinfo(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
     # id_token groups=[other] rejects even though userinfo claims membership:
     # under id_token-only gating the userinfo half is simply not consulted.
     _install_issuer(
         monkeypatch,
+        runtime_config,
         id_extra={"groups": [_OTHER]},
         userinfo_extra={"groups": [_ALLOWED]},
     )

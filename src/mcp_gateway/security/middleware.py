@@ -169,12 +169,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         window_seconds: int = 60,
         endpoints: list[str] | None = None,
         db_factory: async_sessionmaker[AsyncSession] | None = None,
+        trusted_proxies: str = "",
     ) -> None:
         super().__init__(app)
         self.requests_per_window = requests_per_window
         self.window_seconds = window_seconds
         self.endpoints = frozenset(endpoints or ["/api/auth/login", "/api/admin/bootstrap"])
         self.db_factory = db_factory
+        # Injected by the middleware registry; empty trusts no proxy header.
+        self.trusted_proxies = trusted_proxies
 
     async def dispatch(self, request: Request, call_next: Callable) -> JSONResponse:
         if request.url.path not in self.endpoints:
@@ -183,7 +186,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if self.db_factory is None:
             return await call_next(request)
 
-        client_ip = client_ip_from_request(request) or "unknown"
+        client_ip = client_ip_from_request(request, self.trusted_proxies) or "unknown"
         endpoint = request.url.path
         try:
             decision = await increment_fixed_window(

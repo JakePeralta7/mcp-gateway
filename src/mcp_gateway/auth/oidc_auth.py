@@ -22,11 +22,12 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.deps import get_auth_runtime
 from mcp_gateway.audit.record import details, record_audit
 from mcp_gateway.auth.csrf import set_session_cookie
 from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
 from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
-from mcp_gateway.config import settings
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.db.models import User
 from mcp_gateway.db.session import get_session
 from mcp_gateway.security.client_ip import client_ip_from_request
@@ -52,9 +53,11 @@ class OIDCConfigOut(BaseModel):
 
 
 @router.get("/config", response_model=OIDCConfigOut)
-async def oidc_config() -> OIDCConfigOut:
+async def oidc_config(
+    runtime: AuthRuntime = Depends(get_auth_runtime),
+) -> OIDCConfigOut:
     """Return whether OIDC is configured (no auth required)."""
-    return OIDCConfigOut(enabled=_issuer_enabled())
+    return OIDCConfigOut(enabled=_issuer_enabled(runtime))
 
 
 def _b64url(data: bytes) -> str:
@@ -68,9 +71,9 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _verify(ssl_verify: bool | str | None) -> bool | str:
-    """Resolve deferred TLS verification (None -> trusted-CA bundle/settings)."""
-    return oidc_ssl_verify() if ssl_verify is None else ssl_verify
+def _verify(ssl_verify: bool | str | None, runtime: AuthRuntime) -> bool | str:
+    """Resolve deferred TLS verification (None -> trusted-CA bundle/configured)."""
+    return oidc_ssl_verify(runtime.oidc_ssl_verify) if ssl_verify is None else ssl_verify
 
 
 async def _fetch_discovery(issuer: str, ssl_verify: bool | str | None = None) -> dict:
@@ -96,10 +99,11 @@ async def _exchange_code(
     client_id: str,
     client_secret: str,
     redirect_uri: str,
-    ssl_verify: bool | str | None = None,
+    ssl_verify: bool | str | None,
+    runtime: AuthRuntime,
 ) -> dict:
     token_url = discovery["token_endpoint"]
-    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
+    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify, runtime)) as client:
         resp = await client.post(
             token_url,
             data={
@@ -119,9 +123,10 @@ async def _fetch_userinfo(
     userinfo_endpoint: str,
     access_token: str,
     *,
-    ssl_verify: bool | str | None = None,
+    ssl_verify: bool | str | None,
+    runtime: AuthRuntime,
 ) -> dict:
-    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify)) as client:
+    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify, runtime)) as client:
         resp = await client.get(
             userinfo_endpoint,
             headers={"Authorization": f"Bearer {access_token}"},
@@ -130,22 +135,13 @@ async def _fetch_userinfo(
         return resp.json()
 
 
-def _issuer_enabled() -> bool:
-    return bool(settings.oidc_issuer_url and settings.oidc_client_id)
+def _issuer_enabled(runtime: AuthRuntime) -> bool:
+    return runtime.oidc_enabled
 
 
-def _configured_allowed_groups() -> frozenset[str]:
+def _configured_allowed_groups(runtime: AuthRuntime) -> frozenset[str]:
     """Operator-configured OIDC login gate groups (empty = fail closed)."""
-    raw: object = settings.oidc_allowed_groups
-    values: set[str] = set()
-    if isinstance(raw, str):
-        values.update(part.strip() for part in raw.split(","))
-    elif isinstance(raw, (list, tuple, set, frozenset)):
-        for item in raw:
-            if isinstance(item, str):
-                values.add(item.strip())
-    values.discard("")
-    return frozenset(values)
+    return runtime.allowed_group_values()
 
 
 def _claim_group_values(value: object) -> frozenset[str] | None:
@@ -164,42 +160,47 @@ def _claim_group_values(value: object) -> frozenset[str] | None:
     return None
 
 
-def _oidc_groups_gate_reject_reason(claims: Mapping[str, Any]) -> str | None:
+def _oidc_groups_gate_reject_reason(claims: Mapping[str, Any], runtime: AuthRuntime) -> str | None:
     """Log-only gate outcome: None when the gate passes, else a reason token.
 
     Only the claim named by ``oidc_role_claim`` counts — no other claim
     (email, name, role-like fields) can substitute for membership. Values
     match exactly (case-sensitive).
     """
-    raw_claim_name: object = settings.oidc_role_claim
+    raw_claim_name: object = runtime.oidc_role_claim
     claim_name = raw_claim_name.strip() if isinstance(raw_claim_name, str) else ""
     if not claim_name:
         return "claim_name_unconfigured"
-    if not _configured_allowed_groups():
+    if not _configured_allowed_groups(runtime):
         return "allowed_groups_unconfigured"
     if claim_name not in claims:
         return "claim_missing"
     values = _claim_group_values(claims[claim_name])
     if values is None:
         return "claim_malformed"
-    if not values & _configured_allowed_groups():
+    if not values & _configured_allowed_groups(runtime):
         return "not_a_member"
     return None
 
 
 @router.get("/authorize")
-async def oidc_authorize() -> Response:
+async def oidc_authorize(
+    runtime: AuthRuntime = Depends(get_auth_runtime),
+) -> Response:
     """Redirect the browser to the OIDC provider's authorization endpoint."""
-    if not _issuer_enabled():
+    if not _issuer_enabled(runtime):
         raise HTTPException(status_code=404, detail="OIDC not configured")
-    if not _configured_allowed_groups():
+    if not _configured_allowed_groups(runtime):
         # Fail closed before any issuer round-trip: an enabled issuer with
         # no gate configured would provision any authenticated user.
         logger.warning("OIDC authorize rejected: allowed groups not configured")
         raise HTTPException(status_code=403, detail=_OIDC_LOGIN_FAILED_DETAIL)
 
     try:
-        discovery = await _fetch_discovery(settings.oidc_issuer_url, ssl_verify=None)
+        discovery = await _fetch_discovery(
+            runtime.oidc_issuer_url,
+            ssl_verify=oidc_ssl_verify(runtime.oidc_ssl_verify),
+        )
     except DiscoveryError as exc:
         logger.error("OIDC discovery failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
@@ -207,9 +208,9 @@ async def oidc_authorize() -> Response:
     nonce = secrets.token_urlsafe(16)
 
     params = {
-        "client_id": settings.oidc_client_id,
+        "client_id": runtime.oidc_client_id,
         "response_type": "code",
-        "redirect_uri": settings.oidc_redirect_uri,
+        "redirect_uri": runtime.oidc_redirect_uri,
         "scope": " ".join([*_OIDC_BASE_SCOPES, _OIDC_GATE_SCOPE]),
         "state": secrets.token_urlsafe(16),
         "nonce": nonce,
@@ -232,7 +233,7 @@ async def oidc_authorize() -> Response:
         state_data,
         max_age=300,  # 5 minutes
         httponly=True,
-        secure=settings.session_cookie_secure_effective,
+        secure=runtime.session_cookie_secure_effective,
         samesite="lax",
         path="/",
     )
@@ -247,6 +248,7 @@ async def oidc_callback(
     state: str | None = None,
     error: str | None = None,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> Response:
     """Handle the OIDC callback: validate code, find-or-create user, set session."""
     from mcp_gateway.auth.sessions import create_user_session
@@ -281,13 +283,15 @@ async def oidc_callback(
     # Fail closed when the gate is unconfigured. Only when OIDC is enabled:
     # with no issuer/client configured the disabled posture above/below is
     # unchanged (the discovery fetch fails as it did before).
-    if _issuer_enabled() and not _configured_allowed_groups():
+    if _issuer_enabled(runtime) and not _configured_allowed_groups(runtime):
         logger.warning("OIDC callback rejected: allowed groups not configured")
         raise HTTPException(status_code=403, detail=_OIDC_LOGIN_FAILED_DETAIL)
 
+    verify = oidc_ssl_verify(runtime.oidc_ssl_verify)
+
     # Load provider endpoints (issuer-validated) before exchanging the code.
     try:
-        discovery = await _fetch_discovery(settings.oidc_issuer_url, ssl_verify=None)
+        discovery = await _fetch_discovery(runtime.oidc_issuer_url, ssl_verify=verify)
     except DiscoveryError as exc:
         logger.error("OIDC discovery failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC discovery failed") from exc
@@ -298,10 +302,11 @@ async def oidc_callback(
             code,
             verifier,
             discovery,
-            client_id=settings.oidc_client_id,
-            client_secret=settings.oidc_client_secret,
-            redirect_uri=settings.oidc_redirect_uri,
-            ssl_verify=None,
+            client_id=runtime.oidc_client_id,
+            client_secret=runtime.oidc_client_secret,
+            redirect_uri=runtime.oidc_redirect_uri,
+            ssl_verify=verify,
+            runtime=runtime,
         )
     except Exception as exc:
         logger.error("OIDC token exchange failed: %s", exc)
@@ -319,10 +324,10 @@ async def oidc_callback(
         raise HTTPException(status_code=502, detail="No id_token in OIDC response")
 
     validator = JWTValidator(
-        issuer_url=settings.oidc_issuer_url,
-        audience=settings.oidc_client_id,
-        jwks_cache_ttl=settings.oidc_jwks_cache_ttl,
-        ssl_verify=oidc_ssl_verify(),
+        issuer_url=runtime.oidc_issuer_url,
+        audience=runtime.oidc_client_id,
+        jwks_cache_ttl=runtime.oidc_jwks_cache_ttl,
+        ssl_verify=verify,
         jwks_uri=discovery.get("jwks_uri"),
     )
     try:
@@ -347,7 +352,9 @@ async def oidc_callback(
         raise HTTPException(status_code=502, detail="OIDC provider has no userinfo endpoint")
 
     try:
-        userinfo = await _fetch_userinfo(userinfo_endpoint, access_token, ssl_verify=None)
+        userinfo = await _fetch_userinfo(
+            userinfo_endpoint, access_token, ssl_verify=verify, runtime=runtime
+        )
     except Exception as exc:
         logger.error("OIDC userinfo fetch failed: %s", exc)
         raise HTTPException(status_code=502, detail="OIDC userinfo fetch failed") from exc
@@ -376,7 +383,7 @@ async def oidc_callback(
     # satisfy the gate — not even when the token omits the claim. (The
     # identity fields above keep their pre-existing userinfo fallback; the
     # gate deliberately does not.)
-    reject_reason = _oidc_groups_gate_reject_reason(id_token_claims)
+    reject_reason = _oidc_groups_gate_reject_reason(id_token_claims, runtime)
     if reject_reason is not None:
         logger.warning("OIDC login rejected by groups gate (%s)", reject_reason)
         await record_audit(
@@ -431,8 +438,9 @@ async def oidc_callback(
     raw_token = await create_user_session(
         db,
         user,
-        ip=client_ip_from_request(request),
+        ip=client_ip_from_request(request, runtime.trusted_proxies),
         user_agent=request.headers.get("user-agent"),
+        ttl_hours=runtime.session_ttl_hours,
     )
 
     await record_audit(
@@ -446,7 +454,7 @@ async def oidc_callback(
     # Set session cookie and redirect to the app
     response = Response(status_code=302)
     response.headers["Location"] = "/"
-    set_session_cookie(response, raw_token)
+    set_session_cookie(response, raw_token, runtime)
     # Consume the one-shot state cookie (previously dropped with the old
     # injected Response, so the values lingered until max_age).
     response.delete_cookie("oidc_state", path="/")

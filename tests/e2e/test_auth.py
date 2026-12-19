@@ -99,14 +99,16 @@ def test_admin_routes_require_session(client: TestClient) -> None:
         assert resp.status_code == 401, f"{path} should require auth"
 
 
-def test_oidc_rejects_discovery_with_mismatched_issuer(client: TestClient, monkeypatch) -> None:
-    from mcp_gateway.config import settings
-
-    monkeypatch.setattr(settings, "oidc_issuer_url", "https://issuer.test")
-    monkeypatch.setattr(settings, "oidc_client_id", "gateway-client")
+def test_oidc_rejects_discovery_with_mismatched_issuer(
+    client: TestClient, monkeypatch, runtime_config
+) -> None:
     # T71: authorize refuses to start with an unconfigured groups gate, so
     # configure one to reach the discovery check this test exercises.
-    monkeypatch.setattr(settings, "oidc_allowed_groups", ["operators"])
+    runtime_config(
+        oidc_issuer_url="https://issuer.test",
+        oidc_client_id="gateway-client",
+        oidc_allowed_groups=["operators"],
+    )
 
     async def _mismatched_discovery(self, url: str, *args, **kwargs) -> httpx.Response:
         assert url == "https://issuer.test/.well-known/openid-configuration"

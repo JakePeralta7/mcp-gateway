@@ -13,9 +13,10 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mcp_gateway.api.deps import get_auth_runtime
 from mcp_gateway.audit.record import bind_audit_identity
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.auth.sessions import verify_admin_session, verify_user_session
-from mcp_gateway.config import settings
 from mcp_gateway.db.models import AdminUser, User, WorkspaceMember
 from mcp_gateway.db.session import get_session
 
@@ -64,8 +65,9 @@ class AuthenticatedUser:
 async def current_admin(
     request: Request,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> AdminUser | None:
-    raw = request.cookies.get(settings.session_cookie_name)
+    raw = request.cookies.get(runtime.session_cookie_name)
     if not raw:
         return None
     return await verify_admin_session(db, raw)
@@ -74,9 +76,10 @@ async def current_admin(
 async def current_user_or_admin(
     request: Request,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> AuthenticatedUser:
     """Check for admin session first, then OIDC user session."""
-    raw = request.cookies.get(settings.session_cookie_name)
+    raw = request.cookies.get(runtime.session_cookie_name)
     if not raw:
         raise HTTPException(status_code=401, detail="unauthenticated")
 

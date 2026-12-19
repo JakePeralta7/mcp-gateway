@@ -47,12 +47,16 @@ class OidcDiscovery:
         *,
         cache_ttl: int = DEFAULT_DISCOVERY_CACHE_TTL,
         ssl_verify: bool | str | None = None,
+        ssl_verify_default: bool = True,
     ) -> None:
         self.issuer_url = issuer_url.rstrip("/")
         self.cache_ttl = cache_ttl
         # None means "resolve at request time" so trusted CAs loaded during
         # startup are honoured without rebuilding the validator/facade.
+        # ``ssl_verify_default`` is the configured fallback injected by the
+        # composition root; it never reads the process settings singleton.
         self.ssl_verify = ssl_verify
+        self.ssl_verify_default = ssl_verify_default
         self._doc: OidcDiscoveryDoc | None = None
         self._fetched_at = 0.0
         self._http: httpx.AsyncClient | None = None
@@ -66,7 +70,11 @@ class OidcDiscovery:
 
     async def _get_http(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
-            verify = oidc_ssl_verify() if self.ssl_verify is None else self.ssl_verify
+            verify = (
+                oidc_ssl_verify(self.ssl_verify_default)
+                if self.ssl_verify is None
+                else self.ssl_verify
+            )
             self._http = httpx.AsyncClient(timeout=10.0, verify=verify)
         return self._http
 

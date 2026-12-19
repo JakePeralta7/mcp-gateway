@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcp_gateway.api.deps import get_runtime_snapshot
+from mcp_gateway.api.deps import get_auth_runtime, get_runtime_snapshot
 from mcp_gateway.api.schemas.auth import (
     AdminUserOut,
     BootstrapIn,
@@ -29,13 +29,13 @@ from mcp_gateway.auth.bootstrap import (
 from mcp_gateway.auth.csrf import clear_session_cookie, set_session_cookie
 from mcp_gateway.auth.dependencies import AuthenticatedUser, current_user_or_admin, require_admin
 from mcp_gateway.auth.passwords import verify_password
+from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.auth.sessions import (
     create_admin_session,
     revoke_admin_session,
     revoke_all_user_sessions,
     revoke_user_session,
 )
-from mcp_gateway.config import settings
 from mcp_gateway.config_reader import RuntimeSnapshot
 from mcp_gateway.db.models import AdminUser, User, Workspace, WorkspaceMember
 from mcp_gateway.db.session import get_session
@@ -75,6 +75,7 @@ async def bootstrap(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> AdminUserOut:
     # The service owns the advisory-lock claim, the setup-token check and
     # attempt budget; this handler only maps outcomes to HTTP and audits.
@@ -113,10 +114,11 @@ async def bootstrap(
     raw = await create_admin_session(
         db,
         user,
-        ip=client_ip_from_request(request),
+        ip=client_ip_from_request(request, runtime.trusted_proxies),
         user_agent=request.headers.get("user-agent"),
+        ttl_hours=runtime.session_ttl_hours,
     )
-    set_session_cookie(response, raw)
+    set_session_cookie(response, raw, runtime)
 
     await record_audit(
         actor_type="system",
@@ -133,6 +135,7 @@ async def login(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> Response:
     user = (
         await db.execute(select(AdminUser).where(AdminUser.username == body.login))
@@ -151,10 +154,11 @@ async def login(
     raw = await create_admin_session(
         db,
         user,
-        ip=client_ip_from_request(request),
+        ip=client_ip_from_request(request, runtime.trusted_proxies),
         user_agent=request.headers.get("user-agent"),
+        ttl_hours=runtime.session_ttl_hours,
     )
-    set_session_cookie(response, raw)
+    set_session_cookie(response, raw, runtime)
     response.status_code = 204
 
     await record_audit(
@@ -172,8 +176,9 @@ async def logout(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_session),
+    runtime: AuthRuntime = Depends(get_auth_runtime),
 ) -> Response:
-    raw = request.cookies.get(settings.session_cookie_name)
+    raw = request.cookies.get(runtime.session_cookie_name)
     admin_user_id: int | None = None
     user_id: int | None = None
     actor_name: str | None = None
@@ -187,7 +192,7 @@ async def logout(
             if user_id is not None:
                 user = await db.get(User, user_id)
                 actor_name = user.username if user is not None else None
-    clear_session_cookie(response)
+    clear_session_cookie(response, runtime)
 
     if user_id is not None:
         actor_type = "user"
