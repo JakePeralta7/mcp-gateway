@@ -23,11 +23,11 @@ GATEKEEPER_PATH = (
     Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "proxy" / "gatekeeper.py"
 )
 
-MAX_MODULE_LINES = 1010  # 987 on main; 1004 on task/oop-15-primitive-serving
-MAX_CALL_TOOL_LINES = 320  # 315 today; OOP-15 F5 must shrink it
-MAX_GATEKEEPER_METHODS = 20  # exact today; the split must reduce it
+MAX_MODULE_LINES = 1000  # 996 after the ToolCallPolicy extraction
+MAX_CALL_TOOL_LINES = 80  # 70 after the ToolCallPolicy extraction (was 315)
+MAX_GATEKEEPER_METHODS = 19  # the primitives 6-tuple collapsed into one method
 MAX_CTOR_PARAMS = 4  # manager, db_factory, cache, settings
-MAX_INIT_LINES = 46  # 42 today
+MAX_INIT_LINES = 44  # 43 today (policy collaborator wiring)
 
 EXPECTED_PUBLIC_METHODS = frozenset(
     {
