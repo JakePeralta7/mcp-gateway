@@ -51,6 +51,9 @@ dependencies = [
     "opentelemetry-instrumentation-logging>=0.66b2,<1",
     "opentelemetry-exporter-otlp>=1.45.2,<2",
     "opentelemetry-exporter-prometheus>=0.66b2,<1",
+    # Pure-Python git client for git-backed skill sources: the runtime image
+    # has no git binary and objects are read without a working-tree checkout.
+    "dulwich>=0.24,<1",
 ]
 
 [dependency-groups]

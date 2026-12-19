@@ -266,6 +266,23 @@ class Settings(BaseSettings):
     # re-check are always kept. 0 disables trimming (keep all revisions).
     catalog_revision_retention: int = 5
 
+    # --- Git-backed skill sources (EAB-54) -------------------------------
+    # The sync loop ticks every poll interval and syncs sources whose
+    # next_sync_at is due. Per-source intervals override the default and are
+    # clamped to the minimum. An empty host allowlist means no source can be
+    # registered or synced: outbound git is opt-in, HTTPS-only.
+    skills_sync_poll_seconds: int = 60
+    skills_sync_default_interval: int = 3600
+    skills_sync_min_interval: int = 300
+    skills_sync_max_repo_bytes: int = 33_554_432
+    skills_sync_max_skills: int = 256
+    # Per-attempt wall clock for ref resolution plus pack download; the HTTP
+    # socket timeout and the in-transfer byte guard share this budget.
+    skills_sync_fetch_timeout_seconds: int = 300
+    skills_sync_allowed_hosts: list[str] = Field(default_factory=list)
+    skills_sync_revision_retention: int = 20
+    skills_sync_auto_apply_default: bool = False
+
     session_cookie_name: str = "mcp_admin_session"
     # M6: Session cookie secure flag. Should be True in production (behind HTTPS).
     # Defaults to False for local development; set to true when deployed.

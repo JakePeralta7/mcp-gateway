@@ -848,6 +848,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/skills/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Skill Sources */
+        get: operations["list_skill_sources_api_admin_skills_sources_get"];
+        put?: never;
+        /** Create Skill Source */
+        post: operations["create_skill_source_api_admin_skills_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Skill Source */
+        get: operations["get_skill_source_api_admin_skills_sources__source_id__get"];
+        /** Update Skill Source */
+        put: operations["update_skill_source_api_admin_skills_sources__source_id__put"];
+        post?: never;
+        /** Delete Skill Source */
+        delete: operations["delete_skill_source_api_admin_skills_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Skill Source Revisions */
+        get: operations["list_skill_source_revisions_api_admin_skills_sources__source_id__revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}/revisions/{revision_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Skill Source Revision */
+        post: operations["apply_skill_source_revision_api_admin_skills_sources__source_id__revisions__revision_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback Skill Source */
+        post: operations["rollback_skill_source_api_admin_skills_sources__source_id__rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}/rotate-credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Skill Source Credential */
+        post: operations["rotate_skill_source_credential_api_admin_skills_sources__source_id__rotate_credential_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/sources/{source_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Skill Source */
+        post: operations["sync_skill_source_api_admin_skills_sources__source_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/skills/{entry_id}": {
         parameters: {
             query?: never;
@@ -3143,6 +3265,188 @@ export interface components {
             path: string;
             /** Size */
             size: number;
+        };
+        /** SkillSourceCredentialIn */
+        SkillSourceCredentialIn: {
+            /** Credential */
+            credential: string;
+        };
+        /**
+         * SkillSourceIn
+         * @description Create payload. ``credential`` is write-only and never returned.
+         */
+        SkillSourceIn: {
+            /** Auto Apply */
+            auto_apply?: boolean | null;
+            /** Credential */
+            credential?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Is Global
+             * @default false
+             */
+            is_global: boolean;
+            /** Label */
+            label: string;
+            /**
+             * Ref
+             * @default main
+             */
+            ref: string;
+            /** Repo Url */
+            repo_url: string;
+            /** Schedule Seconds */
+            schedule_seconds?: number | null;
+            /**
+             * Source Mode
+             * @default track
+             * @enum {string}
+             */
+            source_mode: "track" | "pin";
+            /**
+             * Subdir
+             * @default
+             */
+            subdir: string;
+            /** Workspace Id */
+            workspace_id: number;
+        };
+        /** SkillSourceListOut */
+        SkillSourceListOut: {
+            /** Sources */
+            sources: components["schemas"]["SkillSourceOut"][];
+        };
+        /** SkillSourceOut */
+        SkillSourceOut: {
+            /** Auto Apply */
+            auto_apply: boolean;
+            /** Credential Hint */
+            credential_hint?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Failure Count */
+            failure_count: number;
+            /** Id */
+            id: number;
+            /** Is Global */
+            is_global: boolean;
+            /** Label */
+            label: string;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Commit */
+            last_commit?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Good Commit */
+            last_good_commit?: string | null;
+            /** Last Status */
+            last_status: string;
+            /** Last Synced At */
+            last_synced_at?: string | null;
+            /** Next Sync At */
+            next_sync_at?: string | null;
+            /** Ref */
+            ref: string;
+            /** Repo Url */
+            repo_url: string;
+            /** Schedule Seconds */
+            schedule_seconds: number;
+            /** Source Mode */
+            source_mode: string;
+            /** Subdir */
+            subdir: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+            /** Workspace Id */
+            workspace_id: number;
+        };
+        /** SkillSourceRevisionOut */
+        SkillSourceRevisionOut: {
+            /** Applied At */
+            applied_at?: string | null;
+            /** Commit Sha */
+            commit_sha?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Diff */
+            diff?: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: number;
+            /** Manifest */
+            manifest?: {
+                [key: string]: unknown;
+            }[];
+            /** Source Id */
+            source_id: number;
+            /** State */
+            state: string;
+        };
+        /** SkillSourceRevisionsOut */
+        SkillSourceRevisionsOut: {
+            /** Revisions */
+            revisions: components["schemas"]["SkillSourceRevisionOut"][];
+        };
+        /** SkillSourceSyncOut */
+        SkillSourceSyncOut: {
+            /** Catalog Revision */
+            catalog_revision?: number | null;
+            /** Commit */
+            commit?: string | null;
+            /** Diff */
+            diff?: {
+                [key: string]: string[];
+            } | null;
+            /** Error */
+            error?: string | null;
+            /** Error Category */
+            error_category?: string | null;
+            /** Revision Id */
+            revision_id?: number | null;
+            /** Source Id */
+            source_id: number;
+            /** Status */
+            status: string;
+        };
+        /**
+         * SkillSourceUpdate
+         * @description Editable fields; scope changes are rejected by the store.
+         */
+        SkillSourceUpdate: {
+            /** Auto Apply */
+            auto_apply?: boolean | null;
+            /** Credential */
+            credential?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Is Global */
+            is_global?: boolean | null;
+            /** Label */
+            label?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Schedule Seconds */
+            schedule_seconds?: number | null;
+            /** Source Mode */
+            source_mode?: ("track" | "pin") | null;
+            /** Subdir */
+            subdir?: string | null;
+            /** Workspace Id */
+            workspace_id?: number | null;
         };
         /**
          * SpoolPendingMetaOut
@@ -5587,6 +5891,331 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkillCatalogReloadOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_skill_sources_api_admin_skills_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceListOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_skill_source_api_admin_skills_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_skill_source_api_admin_skills_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_skill_source_api_admin_skills_sources__source_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSourceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_skill_source_api_admin_skills_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_skill_source_revisions_api_admin_skills_sources__source_id__revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceRevisionsOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    apply_skill_source_revision_api_admin_skills_sources__source_id__revisions__revision_id__apply_post: {
+        parameters: {
+            query?: {
+                expected_revision?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceSyncOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rollback_skill_source_api_admin_skills_sources__source_id__rollback_post: {
+        parameters: {
+            query: {
+                revision_id: number;
+                expected_revision?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceSyncOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rotate_skill_source_credential_api_admin_skills_sources__source_id__rotate_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSourceCredentialIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sync_skill_source_api_admin_skills_sources__source_id__sync_post: {
+        parameters: {
+            query?: {
+                apply?: boolean | null;
+                expected_revision?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSourceSyncOut"];
                 };
             };
             /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */

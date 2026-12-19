@@ -489,6 +489,14 @@ def build_lifespan(
         logger.info("purge_task created")
         retention_task = asyncio.create_task(_retention_loop(active_factory, store))
         logger.info("retention_task created")
+        # Git-backed skill sources: one poll loop; each source sync takes a
+        # Postgres advisory lock so replicas never sync the same source twice.
+        from mcp_gateway.skills.source_sync import skill_source_sync_loop
+
+        skill_sync_task = asyncio.create_task(
+            skill_source_sync_loop(active_factory, store.master_key)
+        )
+        logger.info("skill_sync_task created")
         ch_writer.start_relay_task()
         logger.info("ch_writer.start_relay_task() completed")
         app.state.mcp_starlette_app = mcp_starlette_app
@@ -502,11 +510,14 @@ def build_lifespan(
         finally:
             purge_task.cancel()
             retention_task.cancel()
+            skill_sync_task.cancel()
             await ch_writer.stop_relay_task()
             with contextlib.suppress(asyncio.CancelledError):
                 await purge_task
             with contextlib.suppress(asyncio.CancelledError):
                 await retention_task
+            with contextlib.suppress(asyncio.CancelledError):
+                await skill_sync_task
             if jwt_validator is not None:
                 await jwt_validator.close()
             if oidc_discovery is not None:

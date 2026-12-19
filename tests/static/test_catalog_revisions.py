@@ -304,7 +304,7 @@ def test_catalog_revision_migration_chain_and_shape() -> None:
     cfg = Config()
     cfg.set_main_option("script_location", str(_REPO_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0007"]
+    assert script.get_heads() == ["0008"]
     revision = script.get_revision("0006")
     assert revision.down_revision == "0005"
     assert script.get_revision("0007").down_revision == "0006"

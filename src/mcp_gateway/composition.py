@@ -42,6 +42,9 @@ BASE_FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("mcps", "mcp_gateway.api.mcps", 150),
     FeatureSpec("agents", "mcp_gateway.api.agents", 160),
     FeatureSpec("policies", "mcp_gateway.api.policies", 170),
+    # Shares the /api/admin/skills prefix with the hosted catalog router and
+    # must be included first: /{entry_id} would otherwise swallow /sources.
+    FeatureSpec("skill_sources", "mcp_gateway.api.skill_sources", 139),
     FeatureSpec("trusted_cas", "mcp_gateway.api.trusted_cas", 180),
     FeatureSpec("settings", "mcp_gateway.api.settings", 190),
     FeatureSpec("config", "mcp_gateway.api.config", 200),

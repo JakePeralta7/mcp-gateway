@@ -247,7 +247,8 @@ def test_recheck_migration_chain_and_shape() -> None:
     cfg = Config()
     cfg.set_main_option("script_location", str(_REPO_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0007"]
+    assert script.get_heads() == ["0008"]
+    assert script.get_revision("0008").down_revision == "0007"
     assert script.get_revision("0007").down_revision == "0006"
     assert script.get_revision("0006").down_revision == "0005"
 

@@ -408,6 +408,13 @@ class SkillCatalogEntry(TimestampMixin, Base):
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(100))
+    # Git-source ownership: when set, the source sync owns this entry's
+    # content and the admin API refuses manual edits until it is detached.
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("skill_sources.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source_path: Mapped[str | None] = mapped_column(String(500))
+    source_commit: Mapped[str | None] = mapped_column(String(40))
 
     files: Mapped[list[SkillCatalogFile]] = relationship(
         back_populates="entry", cascade="all, delete-orphan"
@@ -431,6 +438,100 @@ class SkillCatalogFile(Base):
     size: Mapped[int] = mapped_column(Integer, nullable=False)
 
     entry: Mapped[SkillCatalogEntry] = relationship(back_populates="files")
+
+
+class SkillSource(TimestampMixin, Base):
+    """A git repository registered as a source of hosted skills.
+
+    The row owns the fetch coordinates (repo URL, ref, subdir), the optional
+    envelope-encrypted HTTPS credential, and the sync schedule/status. Catalog
+    entries it created carry source_id so the sync planner can tell its own
+    entries from hand-authored ones. repo_url never contains credentials
+    (userinfo is rejected at the API boundary) and credential_ct is never
+    returned by an API.
+    """
+
+    __tablename__ = "skill_sources"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "is_global", "label", name="uq_skill_source_scope_label"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    is_global: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    repo_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    ref: Mapped[str] = mapped_column(
+        String(200), default="main", server_default=text("'main'"), nullable=False
+    )
+    source_mode: Mapped[str] = mapped_column(
+        String(16), default="track", server_default=text("'track'"), nullable=False
+    )
+    subdir: Mapped[str] = mapped_column(
+        String(500), default="", server_default=text("''"), nullable=False
+    )
+    credential_ct: Mapped[str | None] = mapped_column(Text)
+    # Same width as AppSecret.hint: secrets.hint_for() returns one masked
+    # character per token character (capped at 64).
+    credential_hint: Mapped[str | None] = mapped_column(String(64))
+    schedule_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
+    auto_apply: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    next_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_commit: Mapped[str | None] = mapped_column(String(40))
+    last_good_commit: Mapped[str | None] = mapped_column(String(40))
+    last_status: Mapped[str] = mapped_column(
+        String(16), default="never", server_default=text("'never'"), nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text)
+    failure_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(100))
+
+    revisions: Mapped[list[SkillSourceRevision]] = relationship(
+        back_populates="source", cascade="all, delete-orphan"
+    )
+
+
+class SkillSourceRevision(TimestampMixin, Base):
+    """One sync attempt's immutable record: commit, manifest, diff and state.
+
+    state is staged (review pending), applied (catalog written), failed
+    (fetch/validation error) or superseded (a newer revision was applied).
+    manifest/diff never contain file contents, only names, versions, digests,
+    sizes and the added/updated/removed name lists.
+    """
+
+    __tablename__ = "skill_source_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("skill_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    commit_sha: Mapped[str | None] = mapped_column(String(40))
+    state: Mapped[str] = mapped_column(
+        String(16), default="staged", server_default=text("'staged'"), nullable=False
+    )
+    manifest: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=lambda: [], nullable=False
+    )
+    diff: Mapped[dict[str, Any]] = mapped_column(JSONB, default=lambda: {}, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = mapped_column(String(100))
+
+    source: Mapped[SkillSource] = relationship(back_populates="revisions")
 
 
 class Mcp(TimestampMixin, Base):

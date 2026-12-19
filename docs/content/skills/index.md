@@ -87,3 +87,5 @@ leaves the catalog URL working for the remaining skills.
   frontmatter rules, and caching.
 - [Operations](operations.md) — API, revisions, audit events, rotation, and
   troubleshooting.
+- [Git sources](source-sync.md) — register a repository and sync its
+  `SKILL.md` bundles on a schedule, with review, history and rollback.
