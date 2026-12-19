@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { toast } from "sonner";
 import {
   useDeleteMcp,
   usePreflightMcp,
@@ -9,7 +8,7 @@ import {
   useUpdateMcp,
 } from "../../api/hooks";
 import type { McpOut } from "../../api/types";
-import { errorDetail } from "../../lib/utils";
+import { useKeyedAsyncAction } from "../../components/ui/resource";
 import type { ActionKey, LastOp } from "./configured-types";
 import { isConnected, isRetrying } from "./mcp-health";
 
@@ -36,32 +35,16 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
   const pullMcpImage = usePullMcpImage(workspaceId);
 
   const [disableTarget, setDisableTarget] = useState<McpOut | null>(null);
-
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [lastOps, setLastOps] = useState<Record<number, LastOp>>({});
-
-  const setBusyFlag = (id: number, action: ActionKey, value: boolean) => {
-    const key = `${id}:${action}`;
-    setBusy((prev) => {
-      if (value) return { ...prev, [key]: true };
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  };
-  const isBusy = (id: number, action: ActionKey) => Boolean(busy[`${id}:${action}`]);
-  const isRowBusy = (id: number) => Object.keys(busy).some((k) => k.startsWith(`${id}:`));
 
   const noteLastOp = (id: number, op: LastOp) => {
     setLastOps((prev) => ({ ...prev, [id]: op }));
   };
 
-  const applyEnabled = async (mcp: McpOut, enabled: boolean) => {
-    if (!canManage) return;
-    setBusyFlag(mcp.id, "toggle", true);
-    try {
-      await updateMcp.mutateAsync({
-        id: mcp.id,
+  const toggleAction = useKeyedAsyncAction(
+    (id: number, mcp: McpOut, enabled: boolean) =>
+      updateMcp.mutateAsync({
+        id,
         body: {
           name: mcp.name,
           description: mcp.description,
@@ -69,13 +52,127 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
           workspace_id: workspaceId,
           enabled,
         },
+      }),
+    (_result, _id, mcp, enabled) => ({
+      message: `${mcp.name} ${enabled ? "enabled" : "disabled"}`,
+    }),
+    "Failed to update MCP",
+  );
+
+  const preflightAction = useKeyedAsyncAction(
+    async (id: number, _mcp: McpOut) => {
+      const res = await preflightMcp.mutateAsync(id);
+      noteLastOp(id, {
+        kind: "preflight",
+        ok: res.ok,
+        at: Date.now(),
+        summary: res.ok
+          ? "Preflight passed"
+          : `Preflight failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
+        detail: res.diagnostic?.message,
       });
-      toast.success(`${mcp.name} ${enabled ? "enabled" : "disabled"}`);
-    } catch (err) {
-      toast.error("Failed to update MCP", { description: errorDetail(err) });
-    } finally {
-      setBusyFlag(mcp.id, "toggle", false);
-    }
+      return res;
+    },
+    (res, _id, mcp) =>
+      res.ok
+        ? {
+            message: `${mcp.name}: preflight OK`,
+            description: res.diagnostic?.message,
+          }
+        : {
+            message: `${mcp.name}: preflight failed`,
+            description: res.diagnostic?.message,
+            variant: "error" as const,
+          },
+    "Preflight failed",
+  );
+
+  const testAction = useKeyedAsyncAction(
+    async (id: number, _mcp: McpOut) => {
+      const res = await testMcp.mutateAsync(id);
+      noteLastOp(id, {
+        kind: "test",
+        ok: res.ok,
+        at: Date.now(),
+        summary: res.ok
+          ? `Test passed (${res.tools.length} tool${res.tools.length === 1 ? "" : "s"})`
+          : `Test failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
+        detail: res.diagnostic?.message,
+      });
+      return res;
+    },
+    (res, _id, mcp) =>
+      res.ok
+        ? {
+            message: `${mcp.name}: connection OK`,
+            description: `${res.tools.length} tools available`,
+          }
+        : {
+            message: `${mcp.name}: test failed`,
+            description: res.diagnostic?.message,
+            variant: "error" as const,
+          },
+    "Test failed",
+  );
+
+  const pullAction = useKeyedAsyncAction(
+    async (id: number, _mcp: McpOut) => {
+      const res = await pullMcpImage.mutateAsync(id);
+      noteLastOp(id, {
+        kind: "pull",
+        ok: true,
+        at: Date.now(),
+        summary: `Image pulled: ${res.image}`,
+      });
+      return res;
+    },
+    (res, _id, mcp) => ({
+      message: `${mcp.name}: image pulled`,
+      description: res.image,
+    }),
+    "Pull failed",
+  );
+
+  const reconnectAction = useKeyedAsyncAction(
+    async (id: number, _mcp: McpOut) => {
+      const res = await reconnectMcp.mutateAsync(id);
+      noteLastOp(id, {
+        kind: "reconnect",
+        ok: res.status === "connected" || res.status === "connecting",
+        at: Date.now(),
+        summary: `Reconnect requested (status: ${res.status})`,
+      });
+      return res;
+    },
+    (res, _id, mcp) => ({
+      message: `${mcp.name}: reconnect requested`,
+      description: `Status: ${res.status}`,
+    }),
+    "Reconnect failed",
+  );
+
+  const deleteAction = useKeyedAsyncAction(
+    (id: number) => deleteMcp.mutateAsync(id),
+    () => null,
+    "Delete failed",
+    { rethrow: true },
+  );
+
+  const byAction: Record<ActionKey, { isBusy: (id: number) => boolean }> = {
+    toggle: toggleAction,
+    preflight: preflightAction,
+    test: testAction,
+    pull: pullAction,
+    reconnect: reconnectAction,
+    delete: deleteAction,
+  };
+  const isBusy = (id: number, action: ActionKey) => byAction[action].isBusy(id);
+  const isRowBusy = (id: number) =>
+    (Object.keys(byAction) as ActionKey[]).some((action) => byAction[action].isBusy(id));
+
+  const applyEnabled = async (mcp: McpOut, enabled: boolean) => {
+    if (!canManage) return;
+    await toggleAction.run(mcp.id, mcp, enabled);
   };
 
   const onToggleEnabled = (mcp: McpOut, enabled: boolean) => {
@@ -92,103 +189,22 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
   };
 
   const runPreflight = async (mcp: McpOut) => {
-    setBusyFlag(mcp.id, "preflight", true);
-    try {
-      const res = await preflightMcp.mutateAsync(mcp.id);
-      const detail = res.diagnostic?.message;
-      noteLastOp(mcp.id, {
-        kind: "preflight",
-        ok: res.ok,
-        at: Date.now(),
-        summary: res.ok
-          ? "Preflight passed"
-          : `Preflight failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
-        detail,
-      });
-      if (res.ok) {
-        toast.success(`${mcp.name}: preflight OK`, { description: detail });
-      } else {
-        toast.error(`${mcp.name}: preflight failed`, { description: detail });
-      }
-    } catch (err) {
-      toast.error("Preflight failed", { description: errorDetail(err) });
-    } finally {
-      setBusyFlag(mcp.id, "preflight", false);
-    }
+    await preflightAction.run(mcp.id, mcp);
   };
 
   const runTest = async (mcp: McpOut) => {
-    setBusyFlag(mcp.id, "test", true);
-    try {
-      const res = await testMcp.mutateAsync(mcp.id);
-      const detail = res.diagnostic?.message;
-      noteLastOp(mcp.id, {
-        kind: "test",
-        ok: res.ok,
-        at: Date.now(),
-        summary: res.ok
-          ? `Test passed (${res.tools.length} tool${res.tools.length === 1 ? "" : "s"})`
-          : `Test failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
-        detail,
-      });
-      if (res.ok) {
-        toast.success(`${mcp.name}: connection OK`, {
-          description: `${res.tools.length} tools available`,
-        });
-      } else {
-        toast.error(`${mcp.name}: test failed`, { description: detail });
-      }
-    } catch (err) {
-      toast.error("Test failed", { description: errorDetail(err) });
-    } finally {
-      setBusyFlag(mcp.id, "test", false);
-    }
+    await testAction.run(mcp.id, mcp);
   };
 
   const runPull = async (mcp: McpOut) => {
-    setBusyFlag(mcp.id, "pull", true);
-    try {
-      const res = await pullMcpImage.mutateAsync(mcp.id);
-      noteLastOp(mcp.id, {
-        kind: "pull",
-        ok: true,
-        at: Date.now(),
-        summary: `Image pulled: ${res.image}`,
-      });
-      toast.success(`${mcp.name}: image pulled`, { description: res.image });
-    } catch (err) {
-      toast.error("Pull failed", { description: errorDetail(err) });
-    } finally {
-      setBusyFlag(mcp.id, "pull", false);
-    }
+    await pullAction.run(mcp.id, mcp);
   };
 
   const runReconnect = async (mcp: McpOut) => {
-    setBusyFlag(mcp.id, "reconnect", true);
-    try {
-      const res = await reconnectMcp.mutateAsync(mcp.id);
-      noteLastOp(mcp.id, {
-        kind: "reconnect",
-        ok: res.status === "connected" || res.status === "connecting",
-        at: Date.now(),
-        summary: `Reconnect requested (status: ${res.status})`,
-      });
-      toast.success(`${mcp.name}: reconnect requested`, { description: `Status: ${res.status}` });
-    } catch (err) {
-      toast.error("Reconnect failed", { description: errorDetail(err) });
-    } finally {
-      setBusyFlag(mcp.id, "reconnect", false);
-    }
+    await reconnectAction.run(mcp.id, mcp);
   };
 
-  const runDelete = async (id: number) => {
-    setBusyFlag(id, "delete", true);
-    try {
-      return await deleteMcp.mutateAsync(id);
-    } finally {
-      setBusyFlag(id, "delete", false);
-    }
-  };
+  const runDelete = (id: number): Promise<unknown> => deleteAction.run(id);
 
   return {
     disableTarget,
