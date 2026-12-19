@@ -231,9 +231,7 @@ def test_engine_kwargs_helper_owns_the_pool_shape(monkeypatch: pytest.MonkeyPatc
     assert (main["pool_recycle"], main["pool_timeout"]) == (111, 9)
     assert main["connect_args"] == {"server_settings": {"statement_timeout": "2222"}}
 
-    listen = db_session_module.engine_kwargs(
-        UNUSED_URL, poolclass=NullPool, statement_timeout_ms=0
-    )
+    listen = db_session_module.engine_kwargs(UNUSED_URL, poolclass=NullPool, statement_timeout_ms=0)
     assert listen["poolclass"] is NullPool
     assert "pool_size" not in listen
     assert listen["connect_args"] == {"server_settings": {"statement_timeout": "0"}}
