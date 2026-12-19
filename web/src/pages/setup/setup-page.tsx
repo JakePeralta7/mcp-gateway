@@ -46,6 +46,45 @@ const PASSWORD_POLICY_MESSAGE =
   "Password must be at least 15 characters and must not be a common or blocklisted password.";
 const MIN_PASSWORD_LENGTH = 15;
 
+/**
+ * True when a 422 reports a password-policy failure. The canonical envelope
+ * names the field in `errors`/`fields` (`body.password`); legacy FastAPI
+ * bodies carry it in the loc list or a fields map. Message text is the last
+ * resort, matching the old detail-string behavior.
+ */
+function isPasswordPolicyError(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 422) return false;
+  const mentionsPassword = (value: unknown): boolean =>
+    typeof value === "string" && value.toLowerCase().includes("password");
+
+  if (err.errors.some((item) => mentionsPassword(item.field) || mentionsPassword(item.detail))) {
+    return true;
+  }
+  if (Object.keys(err.fields).some(mentionsPassword)) return true;
+
+  const body = err.body;
+  if (typeof body === "string") return mentionsPassword(body);
+  if (typeof body !== "object" || body === null) return false;
+  const record = body as Record<string, unknown>;
+  if (mentionsPassword(record.message) || mentionsPassword(record.title)) return true;
+  const detail = record.detail;
+  if (Array.isArray(detail)) {
+    return detail.some((item) => {
+      if (typeof item !== "object" || item === null) return mentionsPassword(item);
+      const entry = item as { loc?: unknown; msg?: unknown };
+      return (
+        (Array.isArray(entry.loc) && entry.loc.some(mentionsPassword)) ||
+        mentionsPassword(entry.msg)
+      );
+    });
+  }
+  if (mentionsPassword(detail)) return true;
+  const fields = record.fields;
+  return typeof fields === "object" && fields !== null
+    ? Object.keys(fields).some(mentionsPassword)
+    : false;
+}
+
 /** Wizard fields come from backend metadata; no key lists live in the UI. */
 function wizardEntries(
   data: ConfigListOut | undefined,
@@ -269,11 +308,7 @@ export function SetupPage() {
             ? [{ fieldId: "setup-token", message: TOKEN_INVALID_MESSAGE }]
             : [{ message: TOKEN_INVALID_MESSAGE }],
         );
-      } else if (
-        err instanceof ApiError &&
-        err.status === 422 &&
-        errorDetail(err).includes("password")
-      ) {
+      } else if (isPasswordPolicyError(err)) {
         setAdminErrors([{ fieldId: "setup-password", message: PASSWORD_POLICY_MESSAGE }]);
       } else {
         setAdminErrors([{ message: formatApiError(err).message }]);

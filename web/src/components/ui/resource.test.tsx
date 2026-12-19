@@ -1,7 +1,7 @@
+import { expectNoSeriousAxeViolations } from "@jakeperalta7/ui-components/test/axe";
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { expectNoSeriousAxeViolations } from "../../test/axe";
 import { ResourceCard, useKeyedAsyncAction } from "./resource";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));

@@ -159,7 +159,9 @@ describe("SetupPage admin step", () => {
   });
 
   it("maps a 403 invalid_setup_token response onto the setup token field", async () => {
-    mocks.bootstrapMutate.mockRejectedValue(new ApiError(403, "invalid_setup_token"));
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({ status: 403, message: "invalid_setup_token" }),
+    );
     renderSetupPage();
     fillAdminStep();
 
@@ -168,6 +170,58 @@ describe("SetupPage admin step", () => {
     const link = await screen.findByRole("link", { name: /setup token isn't valid/i });
     fireEvent.click(link);
     expect(document.activeElement).toBe(screen.getByLabelText("Setup token"));
+  });
+
+  it("maps a canonical 422 password-policy error onto the password field", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        message: "Unprocessable Entity",
+        errors: [
+          {
+            field: "body.password",
+            code: "value_error",
+            detail:
+              "Value error, Password must be at least 15 characters and must not be a common or blocklisted password.",
+          },
+        ],
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    const link = await screen.findByRole("link", {
+      name: /Password must be at least 15 characters/,
+    });
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+  });
+
+  it("does not map a non-password 422 onto the password field", async () => {
+    mocks.bootstrapMutate.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        title: "Unprocessable Entity",
+        message: "Unprocessable Entity",
+        errors: [{ field: "body.username", code: "value_error", detail: "Username is invalid." }],
+      }),
+    );
+    renderSetupPage();
+    fillAdminStep();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    expect(
+      await screen.findByText(
+        "The request could not be completed. Check your input and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Password must be at least 15 characters/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("submits via form submit (Enter) with the setup token in the bootstrap payload", async () => {
@@ -216,7 +270,9 @@ describe("SetupPage step flow", () => {
   });
 
   it("returns to configuration with the fresh revision when completion conflicts", async () => {
-    mocks.completeMutate.mockRejectedValue(new ApiError(409, "revision_conflict"));
+    mocks.completeMutate.mockRejectedValue(
+      new ApiError({ status: 409, message: "revision_conflict" }),
+    );
     mocks.configRefetch.mockResolvedValue({ data: { ...CONFIG_DATA, revision: 9 } });
     renderSetupPage();
     fillAdminStep();

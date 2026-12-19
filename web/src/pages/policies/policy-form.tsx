@@ -143,6 +143,19 @@ function normalizeFieldRecord(value: unknown): Record<string, string[]> | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** Historical error payloads accepted during migration (detail, message,
+ * a bare fields map, or plain text), matching the old client's `data`. */
+function legacyErrorData(body: unknown): unknown {
+  if (typeof body === "string") return body;
+  if (Array.isArray(body)) return body;
+  if (typeof body !== "object" || body === null) return undefined;
+  const record = body as Record<string, unknown>;
+  if ("detail" in record) return record.detail;
+  if ("message" in record) return record.message;
+  if ("fields" in record) return { fields: record.fields };
+  return undefined;
+}
+
 /**
  * Extracts per-field server errors from a Gateway `ApiError`. Canonical
  * envelopes carry `errors = [{ field, code, detail }]` (the authoritative
@@ -154,7 +167,7 @@ function normalizeFieldRecord(value: unknown): Record<string, string[]> | null {
  */
 export function serverFieldErrorsFromApiError(err: unknown): Record<string, string[]> | null {
   if (!(err instanceof ApiError)) return null;
-  if (err.errors?.length) {
+  if (err.errors.length) {
     const out: Record<string, string[]> = {};
     for (const item of err.errors) {
       const segments = item.field.split(".");
@@ -165,7 +178,10 @@ export function serverFieldErrorsFromApiError(err: unknown): Record<string, stri
     }
     if (Object.keys(out).length > 0) return out;
   }
-  const data: unknown = err.data;
+  // Shared ApiError carries the raw parsed body; the legacy display payload
+  // is still derived from it here for the FastAPI loc-list and fields-map
+  // fallbacks below.
+  const data: unknown = legacyErrorData(err.body);
   if (Array.isArray(data)) {
     const out: Record<string, string[]> = {};
     for (const item of data) {
@@ -184,8 +200,7 @@ export function serverFieldErrorsFromApiError(err: unknown): Record<string, stri
     const record = normalizeFieldRecord((data as { fields: unknown }).fields);
     if (record) return record;
   }
-  const fields = (err as { fields?: unknown }).fields;
-  return fields !== undefined ? normalizeFieldRecord(fields) : null;
+  return normalizeFieldRecord(err.fields);
 }
 
 /** Fields with a visible error slot/control in this form (mapper focus targets). */
