@@ -194,7 +194,7 @@ def _setup(
         rec.add("agent")
         return agent
 
-    async def _resolve_grant(db: Any, agent_row: Any) -> Any:
+    async def _resolve_grant(db: Any, agent_row: Any, reader: Any = None) -> Any:
         rec.add("grant")
         return grant
 

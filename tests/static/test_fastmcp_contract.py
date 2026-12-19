@@ -331,7 +331,7 @@ def test_gateway_capabilities_declare_tools_list_changed() -> None:
     async def _fake_agent(db: Any, agent_id: int) -> Any:
         return SimpleNamespace(id=agent_id, policies=[], tool_exposure_mode=None)
 
-    async def _fake_grant(db: Any, agent_row: Any) -> Grant:
+    async def _fake_grant(db: Any, agent_row: Any, reader: Any = None) -> Grant:
         return Grant(agent_id=agent_row.id, agent_name="a", allowed=frozenset())
 
     monkeypatch = pytest.MonkeyPatch()

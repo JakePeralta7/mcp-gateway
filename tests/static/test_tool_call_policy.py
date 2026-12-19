@@ -125,7 +125,7 @@ def _policy(
     async def _get_agent(db: Any, agent_id: int) -> Any:
         return agent
 
-    async def _resolve_grant(db: Any, agent_row: Any) -> Any:
+    async def _resolve_grant(db: Any, agent_row: Any, reader: Any = None) -> Any:
         return grant
 
     monkeypatch.setattr(gatekeeper_module, "get_agent_with_grants", _get_agent)

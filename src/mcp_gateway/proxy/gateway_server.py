@@ -33,6 +33,7 @@ from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.config import settings as app_settings
+from mcp_gateway.config_reader import ConfigReader
 from mcp_gateway.mcps.manager import McpManager
 from mcp_gateway.mcps.primitives import (
     InvalidPromptNameError,
@@ -185,6 +186,7 @@ class GatewayServer:
         cache: TTLCache | None = None,
         *,
         settings: ProxySettings | None = None,
+        config_reader_provider: Callable[[], ConfigReader] | None = None,
         cursor_key: bytes | None = None,
         tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
         resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
@@ -231,6 +233,7 @@ class GatewayServer:
             db_factory,
             cache,
             settings=resolve_proxy_settings(settings, **legacy),
+            config_reader_provider=config_reader_provider,
         )
         # Per-session tools/list_changed emission (T27b). The notifier
         # diffs each registered session's RBAC-filtered visible set
@@ -1442,6 +1445,7 @@ def build_gateway_server(
     cache: TTLCache | None = None,
     *,
     settings: ProxySettings | None = None,
+    config_reader_provider: Callable[[], ConfigReader] | None = None,
     cursor_key: bytes | None = None,
     tools_list_page_size: int = TOOLS_LIST_PAGE_SIZE,
     resources_list_page_size: int = RESOURCES_LIST_PAGE_SIZE,
@@ -1454,6 +1458,7 @@ def build_gateway_server(
         db_factory,
         cache,
         settings=settings,
+        config_reader_provider=config_reader_provider,
         cursor_key=cursor_key,
         tools_list_page_size=tools_list_page_size,
         resources_list_page_size=resources_list_page_size,
