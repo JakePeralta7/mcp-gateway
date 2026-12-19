@@ -285,6 +285,24 @@ async def test_run_connection_reconnects_when_read_stream_closes(
     assert host._subscriptions.ended == [handle]
 
 
+async def test_cancel_connection_propagates_non_noise_exception_group() -> None:
+    """Only cancellation/transport groups are swallowed during teardown."""
+    host = _Host(session=_Session())
+    handle = _handle(_model())
+    lifecycle = McpLifecycle(host)  # type: ignore[arg-type]
+
+    async def fatal() -> None:
+        raise BaseExceptionGroup("fatal teardown", [SystemExit(1)])
+
+    handle._task = asyncio.create_task(fatal())
+    await asyncio.wait({handle._task})
+
+    with pytest.raises(BaseExceptionGroup):
+        await lifecycle.cancel_connection(handle)
+
+    assert handle._task is None
+
+
 async def test_run_connection_records_launch_config_failure() -> None:
     host = _Host(launch_error=RuntimeError("bad spec"))
     handle = _handle(_model())

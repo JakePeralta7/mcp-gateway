@@ -261,6 +261,15 @@ class _ClosingReadStream:
     async def aclose(self) -> None:
         await self._stream.aclose()
 
+    @property
+    def last_context(self) -> Any:
+        """Sender contextvars snapshot, when the wrapped stream carries one.
+
+        The dispatcher reads this attribute off the read stream to run
+        inbound handlers in the sender's context; the proxy must not hide it.
+        """
+        return getattr(self._stream, "last_context", None)
+
 
 @dataclass
 class ConnectionResult:
