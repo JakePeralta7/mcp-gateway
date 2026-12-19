@@ -147,6 +147,7 @@ class _Host:
                 diagnostic=McpDiagnostic(
                     code="connect_ok", message="connected", phase="connect", status="ok"
                 ),
+                closed=asyncio.Event(),
             )
         )
         self.launch_error = launch_error
@@ -251,6 +252,35 @@ async def test_run_connection_records_an_unexpected_exit(
     assert handle.reconnect_at is not None
     assert handle.diagnostic_code == "disconnected"
     assert [e["operation"] for e in host.events] == ["connect", "connect"]
+    assert host.events[-1]["retry_at"] == handle.reconnect_at
+    assert host._subscriptions.ended == [handle]
+
+
+async def test_run_connection_reconnects_when_read_stream_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dead downstream is detected from stream closure, not the watchdog.
+
+    With the heartbeat watchdog disabled (interval 0), the SDK dispatcher
+    just stops on EOF: the manager must treat the transport read-stream
+    closure as a lost connection, clear the session and schedule a retry.
+    """
+    monkeypatch.setattr(settings, "mcp_heartbeat_interval_seconds", 0)
+    host = _Host(session=_Session())
+    handle = _handle(_model())
+    lifecycle = McpLifecycle(host)  # type: ignore[arg-type]
+
+    task = asyncio.create_task(lifecycle.run_connection(handle))
+    await asyncio.wait_for(host._subscriptions.started_gate.wait(), timeout=5)
+    assert handle.status == McpStatus.CONNECTED
+
+    host.connection.result.closed.set()
+    await asyncio.wait_for(task, timeout=5)
+
+    assert handle.status == McpStatus.FAILED
+    assert handle.session is None
+    assert handle.reconnect_at is not None
+    assert handle.diagnostic_code == "disconnected"
     assert host.events[-1]["retry_at"] == handle.reconnect_at
     assert host._subscriptions.ended == [handle]
 

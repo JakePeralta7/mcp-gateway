@@ -218,6 +218,50 @@ class _ScreenedRedirectTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+class _ClosingReadStream:
+    """Read-stream proxy that signals when the downstream stream ends.
+
+    The MCP dispatcher consumes the transport read stream until EOF and then
+    simply stops: nothing in the SDK closes the surrounding ClientSession
+    context, so without this signal a dead stdio child (or a closed HTTP
+    stream) is only noticed by the heartbeat probe -- and not at all when the
+    crash watchdog is disabled. The proxy forwards every item unchanged and
+    sets closed when iteration ends or fails, which the manager races
+    against a deliberate stop.
+    """
+
+    def __init__(self, stream: Any, closed: asyncio.Event) -> None:
+        self._stream = stream
+        self._closed = closed
+
+    async def __aenter__(self) -> _ClosingReadStream:
+        await self._stream.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc_info: Any) -> Any:
+        return await self._stream.__aexit__(*exc_info)
+
+    def __aiter__(self) -> Any:
+        return self
+
+    async def __anext__(self) -> Any:
+        try:
+            return await self._stream.__anext__()
+        except BaseException:
+            self._closed.set()
+            raise
+
+    async def receive(self) -> Any:
+        try:
+            return await self._stream.receive()
+        except BaseException:
+            self._closed.set()
+            raise
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
 @dataclass
 class ConnectionResult:
     """Result of a successful MCP connection."""
@@ -227,6 +271,9 @@ class ConnectionResult:
     session: ClientSession
     read_stream: Any
     write_stream: Any
+    # Set when the transport read stream ends (or fails): the session can no
+    # longer serve requests. None for callers that do not track closure.
+    closed: asyncio.Event | None = None
     # Negotiated downstream era: ERA_MODERN (server/discover) or ERA_LEGACY
     # (initialize handshake), plus the negotiated protocol version string.
     era: str = ERA_LEGACY
@@ -304,6 +351,10 @@ class McpConnection(ABC):
         await self._ensure_image()
         self._validate_transport()
         async with self._open_transport() as (read, write):
+            # Watch the transport read stream so the manager learns about a
+            # dead downstream even when the heartbeat watchdog is disabled.
+            closed = asyncio.Event()
+            watched_read = _ClosingReadStream(read, closed)
             # message_handler is only installed when a refresh callback
             # exists, so handler-less connections keep the SDK default
             # (notifications observed and dropped by the session layer).
@@ -315,7 +366,7 @@ class McpConnection(ABC):
                 or self.resource_updated_handler is not None
             ):
                 session_kwargs["message_handler"] = self._downstream_message_handler
-            async with ClientSession(read, write, **session_kwargs) as session:
+            async with ClientSession(watched_read, write, **session_kwargs) as session:
                 # Phase: initialize (era negotiation: discover -> initialize)
                 with self._timed_phase("initialize"):
                     era = await self._negotiate_era(session)
@@ -342,6 +393,7 @@ class McpConnection(ABC):
                     session=session,
                     read_stream=read,
                     write_stream=write,
+                    closed=closed,
                     era=era,
                     protocol_version=session.protocol_version,
                     list_ttl_ms=list_ttl_ms,

@@ -27,7 +27,11 @@ class _Runtime:
     def __init__(self, *, ensure_error: Exception | None = None) -> None:
         self.ensure_calls: list[ContainerConfig] = []
         self.log_calls: list[tuple[str, int]] = []
+        self.removed: list[str] = []
         self._ensure_error = ensure_error
+
+    async def remove(self, name: str) -> None:
+        self.removed.append(name)
 
     async def ensure_image(self, cfg: ContainerConfig) -> None:
         self.ensure_calls.append(cfg)
@@ -96,6 +100,27 @@ def test_pull_image_translates_image_pull_failed() -> None:
         asyncio.run(manager.pull_image(_row()))
 
     assert isinstance(info.value.__cause__, ImagePullFailed)
+
+
+def test_disconnect_tolerates_task_group_teardown_noise() -> None:
+    """anyio wraps cancellation in a BaseExceptionGroup; teardown ignores it."""
+    manager, runtime = _manager()
+
+    async def scenario() -> McpHandle:
+        handle = _handle(manager, _row())
+
+        async def boom() -> None:
+            raise BaseExceptionGroup("teardown", [asyncio.CancelledError()])
+
+        handle._task = asyncio.create_task(boom())
+        await asyncio.wait({handle._task})  # let it finish with the exception group
+        await manager._disconnect(handle)
+        return handle
+
+    handle = asyncio.run(scenario())
+
+    assert handle.status == "stopped"
+    assert runtime.removed == ["mcp-gw-ws-memory"]
 
 
 def test_container_logs_without_handle_returns_empty_and_skips_runtime() -> None:

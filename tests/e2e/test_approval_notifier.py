@@ -44,6 +44,45 @@ async def test_pg_notify_wakes_waiter_across_connections(fresh_db) -> None:
 
 
 @pytest.mark.asyncio
+async def test_health_probe_ends_its_transaction(fresh_db) -> None:
+    """The LISTEN connection must never stay idle-in-transaction.
+
+    The periodic SELECT 1 probe autobegins a transaction; without an explicit
+    rollback the backend sits "idle in transaction" forever, pinning a
+    snapshot and blocking vacuum on every replica.
+    """
+    assert db_session.engine is not None
+    assert db_session.session_factory is not None
+
+    notifier = ApprovalNotifier(health_interval=0.1)
+    await notifier.start(db_session.engine)
+    try:
+        driver = notifier._listen.raw_driver
+        assert driver is not None
+        pid = driver.get_server_pid()
+        # Let at least one health probe run before checking.
+        await asyncio.sleep(0.4)
+
+        async def _wait_no_open_transaction() -> None:
+            while True:  # noqa: ASYNC110 - polling the backend transaction state
+                async with db_session.session_factory() as db:
+                    row = (
+                        await db.execute(
+                            text("SELECT state, xact_start FROM pg_stat_activity WHERE pid = :pid"),
+                            {"pid": pid},
+                        )
+                    ).one()
+                if row.xact_start is None:
+                    assert row.state == "idle"
+                    return
+                await asyncio.sleep(0.05)
+
+        await asyncio.wait_for(_wait_no_open_transaction(), timeout=5)
+    finally:
+        await notifier.stop()
+
+
+@pytest.mark.asyncio
 async def test_listener_reconnects_after_connection_drop(fresh_db) -> None:
     # The reconnect loop (mirroring ResourceNotifier) must re-establish a
     # dropped LISTEN connection instead of silently degrading to polling.

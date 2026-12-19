@@ -43,6 +43,20 @@ from mcp_gateway.runtime_identity import REPLICA_ID
 logger = logging.getLogger(__name__)
 
 
+def _is_teardown_noise(exc: BaseException) -> bool:
+    """True when a cancelled connection task's outcome is expected noise.
+
+    anyio task-group teardown can wrap the cancellation (and transport
+    errors) in a BaseExceptionGroup, which the plain
+    'except CancelledError, Exception' tuple does not catch. Only groups
+    whose leaves are all cancellations/exceptions qualify; anything else
+    (e.g. a SystemExit leaf) still propagates.
+    """
+    if isinstance(exc, BaseExceptionGroup):
+        return all(_is_teardown_noise(child) for child in exc.exceptions)
+    return isinstance(exc, (asyncio.CancelledError, Exception))
+
+
 class McpLifecycleHost(Protocol):
     """Narrow host surface ``McpLifecycle`` drives on the manager (OOP-13 F1)."""
 
@@ -335,6 +349,28 @@ class McpLifecycle:
 
     # -- connection attempt ------------------------------------------------
 
+    async def cancel_connection(self, handle: McpHandle) -> None:
+        """Cancel and join a handle's connection task.
+
+        anyio wraps task-group teardown (including our own cancellation) in
+        a BaseExceptionGroup, which a plain except tuple does not catch.
+        Groups whose leaves are all cancellations/transport errors are
+        ignored; anything else still propagates.
+        """
+        task = handle._task
+        handle._task = None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutdown must not fail here
+            pass
+        except BaseExceptionGroup as exc:
+            if not _is_teardown_noise(exc):
+                raise
+            logger.debug("connection teardown raised; ignoring", exc_info=True)
+
     async def run_connection(self, handle: McpHandle) -> None:
         """Run one connection attempt for ``handle`` (moved from the manager)."""
         m = handle.mcp
@@ -436,21 +472,28 @@ class McpLifecycle:
                 logger.info("mcp %s connected (%d tools)", m.name, len(handle.tools))
 
                 # Race a deliberate disconnect (_stop) against the transport
-                # watchdog: the SDK's stdio_client does not signal when the
-                # downstream process dies, so without this a crashed MCP would
-                # hang in "connected" forever.
+                # watchdog AND the transport read-stream closure: the SDK's
+                # stdio_client does not signal when the downstream process
+                # dies, and its dispatcher simply stops on EOF without
+                # unwinding the session context, so without the closure
+                # signal a crashed MCP would hang in "connected" forever
+                # whenever the heartbeat watchdog is disabled (interval 0).
                 stop_task = asyncio.create_task(handle._stop.wait())
                 watch_task = asyncio.create_task(self.watch_connection(handle, handle.session))
+                waiters = [stop_task, watch_task]
+                closed = getattr(result, "closed", None)
+                if closed is not None:
+                    waiters.append(asyncio.create_task(closed.wait()))
                 try:
                     await asyncio.wait(
-                        {stop_task, watch_task},
+                        waiters,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                 finally:
-                    for task in (stop_task, watch_task):
+                    for task in waiters:
                         if not task.done():
                             task.cancel()
-                    await asyncio.gather(stop_task, watch_task, return_exceptions=True)
+                    await asyncio.gather(*waiters, return_exceptions=True)
                     # The session is ending: stop consuming its listen
                     # stream. The desired-subscription set survives for
                     # the reconnect restore (see DownstreamSubscriptions).

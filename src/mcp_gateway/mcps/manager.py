@@ -328,13 +328,7 @@ class McpManager:
         self, handle: McpHandle, status: McpStatus = McpStatus.STOPPED, drop_volume: bool = False
     ) -> None:
         handle._stop.set()
-        if handle._task:
-            handle._task.cancel()
-            try:
-                await handle._task
-            except asyncio.CancelledError, Exception:  # noqa: BLE001 - shutdown must not fail here
-                pass
-            handle._task = None
+        await self._lifecycle.cancel_connection(handle)
 
         handle.transition(status)
         if handle.container_name:

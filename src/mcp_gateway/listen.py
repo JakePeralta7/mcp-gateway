@@ -178,6 +178,11 @@ class ListenConnection:
                     if self.connection is None:
                         raise RuntimeError("health-check connection is not established")
                     await self.connection.execute(text("SELECT 1"))
+                    # The probe autobegins a transaction; end it so the
+                    # long-lived LISTEN connection stays idle instead of
+                    # "idle in transaction" (which pins a snapshot and
+                    # blocks vacuum on every replica, forever).
+                    await self.connection.rollback()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - fail open and try again
