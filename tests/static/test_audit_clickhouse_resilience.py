@@ -84,7 +84,7 @@ def _writer(
     writer._client = fake  # type: ignore[assignment]
     writer._schema_ready = True
     if clock is not None:
-        writer._clock = lambda: clock[0]  # type: ignore[method-assign]
+        writer._breaker.clock = lambda: clock[0]
     return writer
 
 
@@ -297,8 +297,8 @@ def test_cancellation_does_not_stamp_breaker(tmp_path: Path) -> None:
             await task
         # Caller cancellation is not a ClickHouse failure: no breaker stamp
         # (the fail-open spool in insert's except path still buffers the row).
-        assert writer._last_ch_failure_at is None
-        assert writer._probe_in_flight is False
+        assert writer._breaker.has_failure is False
+        assert writer._breaker.probe_in_flight is False
 
     asyncio.run(main())
 
