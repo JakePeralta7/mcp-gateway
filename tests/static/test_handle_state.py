@@ -1,8 +1,10 @@
-"""McpHandle connection-state vocabulary and invariant (OOP-13 F3).
+"""McpHandle connection-state vocabulary, failure bookkeeping and invariant (OOP-13 F3).
 
-Service-free: no DB, Docker or network. The last test is a ratchet over
-every handle.status literal in src/ so a new state cannot appear as a
-bare string in a claimed file.
+Service-free: no DB, Docker or network. Covers the status vocabulary, the
+"session only while connected" transition invariant, the shared
+diagnostic/backoff bookkeeping (``record_failure``) and a ratchet over every
+handle.status literal in src/ so a new state cannot appear as a bare string in
+a claimed file.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from mcp_gateway.mcps.diagnostics import McpDiagnostic
 from mcp_gateway.mcps.handle import McpHandle, McpStatus
 
 _SRC = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
@@ -31,6 +34,10 @@ def _handle() -> McpHandle:
 
 def _session() -> Any:
     return object()
+
+
+def _diagnostic() -> McpDiagnostic:
+    return McpDiagnostic(code="run_failed", message="boom", phase="run")
 
 
 def test_enum_is_the_connection_vocabulary() -> None:
@@ -134,3 +141,44 @@ def test_every_handle_status_literal_is_a_member() -> None:
     assert literals, "no handle.status literals found - update the ratchet"
     unknown = literals - {state.value for state in McpStatus}
     assert not unknown, f"handle.status literals outside McpStatus: {sorted(unknown)}"
+
+
+def test_record_failure_marks_failed_and_records_the_diagnostic() -> None:
+    handle = _handle()
+    handle.mark_connected(_session())
+    handle.record_failure(_diagnostic(), now=1000.0, jitter=0.5)
+    assert handle.status_state is McpStatus.FAILED
+    assert handle.connected is False
+    assert handle.session is None
+    assert (handle.phase, handle.error, handle.diagnostic_code, handle.diagnostic_message) == (
+        "run",
+        "boom",
+        "run_failed",
+        "boom",
+    )
+    assert handle.finished_at == 1000.0
+    assert handle.attempts == 1
+    assert handle.reconnect_at == pytest.approx(1005.5)
+
+
+def test_record_failure_backoff_doubles_then_caps() -> None:
+    handle = _handle()
+    delays = []
+    for _ in range(7):
+        handle.record_failure(_diagnostic(), now=1000.0, jitter=0.0)
+        delays.append(handle.reconnect_at - 1000.0)
+    assert delays == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0]
+
+
+def test_record_failure_jitters_by_default() -> None:
+    handle = _handle()
+    handle.record_failure(_diagnostic(), now=1000.0)
+    assert 1005.0 <= handle.reconnect_at < 1006.0
+
+
+def test_mark_failed_alone_keeps_the_backoff_bookkeeping_untouched() -> None:
+    handle = _handle()
+    handle.mark_failed()
+    assert handle.attempts == 0
+    assert handle.reconnect_at is None
+    assert handle.finished_at is None
