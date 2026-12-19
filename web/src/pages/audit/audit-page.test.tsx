@@ -13,10 +13,11 @@ import {
 } from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuditEntry } from "../../api/types";
 import { AUDIT_DEFAULT_RANGE, validateAuditSearch } from "../../lib/route-search";
 import { AuditPage } from "./audit-page";
 
-const ROW = {
+const ROW: AuditEntry = {
   id: "row-1",
   ts: 1_800_000_000,
   actor_type: "agent",
@@ -52,7 +53,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../api/hooks", () => ({
   useAuditQuery: () => ({
     isPending: false,
-    mutate: (text: string, opts?: { onSuccess?: (r: { rows: unknown[] }) => void }) => {
+    mutate: (text: string, opts?: { onSuccess?: (r: { rows: AuditEntry[] }) => void }) => {
       mocks.auditCalls.push(text);
       opts?.onSuccess?.({ rows: [ROW] });
     },

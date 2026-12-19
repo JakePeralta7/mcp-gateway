@@ -1,8 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   applyTimeBounds,
   buildBaseQuery,
-  normalizeQueryRows,
   parseTimeBounds,
   rangeBounds,
   stripLimitOffset,
@@ -97,50 +97,19 @@ describe("stripLimitOffset", () => {
   });
 });
 
-describe("normalizeQueryRows", () => {
-  it("normalises a full row: ms timestamps to seconds, JSON-string details parsed", () => {
-    const [row] = normalizeQueryRows([
-      {
-        id: "abc",
-        ts: 1_800_000_000_123,
-        actor_type: "agent",
-        actor_id: 9,
-        operation: "tool_call",
-        status: "error",
-        severity: "high",
-        details: '{"tool":"search"}',
-        mcp_id: "4",
-        workspace_id: 2,
-        duration_ms: "12.5",
-      },
-    ]);
-    expect(row?.id).toBe("abc");
-    expect(row?.ts).toBe(1_800_000_000);
-    expect(row?.actor_id).toBe("9");
-    expect(row?.details).toEqual({ tool: "search" });
-    expect(row?.mcp_id).toBe(4);
-    expect(row?.workspace_id).toBe(2);
-    expect(row?.duration_ms).toBe(12.5);
+const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+describe("generated audit query types", () => {
+  it("query rows are not re-normalized on the client", () => {
+    expect(read("./audit-range.ts")).not.toMatch(/normalizeQueryRows|toEpochSeconds/);
+    expect(read("./audit-page.tsx")).not.toMatch(/normalizeQueryRows/);
   });
 
-  it("fills defaults for a sparse row and synthesises id/summary", () => {
-    const [row] = normalizeQueryRows([{ ts: "2026-01-01T00:00:00Z", details: "{not json" }]);
-    expect(row?.id).toBe("row-0");
-    expect(row?.ts).toBe(Date.parse("2026-01-01T00:00:00Z") / 1000);
-    expect(row?.actor_type).toBe("unknown");
-    expect(row?.operation).toBe("unknown");
-    expect(row?.status).toBe("ok");
-    expect(row?.severity).toBe("info");
-    expect(row?.details).toBeNull();
-    expect(row?.workspace_id).toBeNull();
-    expect(row?.summary).toBe("unknown: unknown");
-  });
-
-  it("accepts seconds and numeric-string timestamps, and object details as-is", () => {
-    const [row] = normalizeQueryRows([{ ts: "1700000000", details: { a: 1 }, summary: "given" }]);
-    expect(row?.ts).toBe(1_700_000_000);
-    expect(row?.details).toEqual({ a: 1 });
-    expect(row?.summary).toBe("given");
+  it("audit query types are generated from the OpenAPI schema", () => {
+    const types = read("../../api/types.ts");
+    expect(types).toMatch(/export type AuditQueryResponse = Schemas\["AuditQueryResultOut"\]/);
+    expect(types).toMatch(/export type AuditColumnsResponse = Schemas\["AuditColumnsOut"\]/);
+    expect(types).not.toMatch(/export interface AuditQueryResponse/);
   });
 });
 
