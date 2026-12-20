@@ -77,6 +77,10 @@ refresh their cached copy. Public responses use `Cache-Control: no-store`.
 5. Use **Rotate token** on a catalog card if its URL may have leaked. Every
    skill in that catalog moves to the new token at once. Use **Reload** to
    refresh the replica handling the request.
+6. Open **Skills → Git sources** to register an HTTPS repository and sync its
+   `SKILL.md` bundles on a schedule. Review staged revisions in the history
+   dialog before applying them, and roll back there if needed. See
+   [Git sources](source-sync.md).
 
 Deleting the last skill in a scope removes its catalog. Deleting any other skill
 leaves the catalog URL working for the remaining skills.

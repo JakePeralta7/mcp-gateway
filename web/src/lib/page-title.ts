@@ -7,6 +7,7 @@ const FIXED_TITLES: Record<string, string> = {
   "/mcps/catalog": "MCPs · Catalog",
   "/agents": "Agents",
   "/skills": "Skills",
+  "/skills/sources": "Skills · Git sources",
   "/workspaces": "Access · Workspaces",
   "/users": "Access · Users",
   "/groups": "Access · Groups",

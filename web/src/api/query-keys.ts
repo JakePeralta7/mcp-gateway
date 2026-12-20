@@ -58,4 +58,9 @@ export const QUERY_KEYS = {
   settings: ["settings"] as const,
   config: ["config"] as const,
   skillCatalog: ["skills", "catalog"] as const,
+  skillSources: ["skills", "sources"] as const,
+  skillSource: (id: number) => ["skills", "sources", id] as const,
+  skillSourceNone: ["skills", "sources", "none"] as const,
+  skillSourceRevisions: (id: number) => ["skills", "sources", id, "revisions"] as const,
+  skillSourceRevisionsNone: ["skills", "sources", "none", "revisions"] as const,
 } as const;

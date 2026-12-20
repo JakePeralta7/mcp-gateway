@@ -199,6 +199,17 @@ export type SkillCatalogListOut = Omit<Schemas["SkillCatalogListOut"], "catalogs
 export type SkillCatalogMutationOut = Schemas["SkillCatalogMutationOut"];
 export type SkillCatalogReloadOut = Schemas["SkillCatalogReloadOut"];
 
+// --- Git-backed skill sources (credential is write-only; only the hint is returned) ---
+
+export type SkillSourceOut = Schemas["SkillSourceOut"];
+export type SkillSourceIn = Schemas["SkillSourceIn"];
+export type SkillSourceUpdate = Schemas["SkillSourceUpdate"];
+export type SkillSourceListOut = Schemas["SkillSourceListOut"];
+export type SkillSourceRevisionOut = Schemas["SkillSourceRevisionOut"];
+export type SkillSourceRevisionsOut = Schemas["SkillSourceRevisionsOut"];
+export type SkillSourceSyncOut = Schemas["SkillSourceSyncOut"];
+export type SkillSourceCredentialIn = Schemas["SkillSourceCredentialIn"];
+
 // --- Carved exceptions: dict-returning operations with no component ---
 // Keep in step with the backend handlers named on each type.
 

@@ -23,16 +23,6 @@
     "reject_tool_call_api_approvals__approval_id__reject_post": "External HITL approver calls this with a decision token; the admin UI does not post approvals.",
     "skill_catalog_file__well_known_skills__token___name___file_path__get": "Agents fetch skill files from the public /.well-known catalog with their token, not the admin client.",
     "skill_catalog_index__well_known_skills__token__index_json_get": "Agents discover skills from the public /.well-known catalog with their token, not the admin client.",
-    "list_skill_sources_api_admin_skills_sources_get": "Skill sources are administered through the API and the background sync scheduler; the SPA screen is the EAB-54 S5 residual.",
-    "create_skill_source_api_admin_skills_sources_post": "Skill sources are administered through the API and the background sync scheduler; the SPA screen is the EAB-54 S5 residual.",
-    "get_skill_source_api_admin_skills_sources__source_id__get": "Skill sources are administered through the API and the background sync scheduler; the SPA screen is the EAB-54 S5 residual.",
-    "update_skill_source_api_admin_skills_sources__source_id__put": "Skill sources are administered through the API and the background sync scheduler; the SPA screen is the EAB-54 S5 residual.",
-    "delete_skill_source_api_admin_skills_sources__source_id__delete": "Skill sources are administered through the API and the background sync scheduler; the SPA screen is the EAB-54 S5 residual.",
-    "list_skill_source_revisions_api_admin_skills_sources__source_id__revisions_get": "Revision history is read by operators through the API; the SPA screen is the EAB-54 S5 residual.",
-    "apply_skill_source_revision_api_admin_skills_sources__source_id__revisions__revision_id__apply_post": "Review-first apply is an operator API action; the SPA screen is the EAB-54 S5 residual.",
-    "rollback_skill_source_api_admin_skills_sources__source_id__rollback_post": "Rollback is an operator API action; the SPA screen is the EAB-54 S5 residual.",
-    "rotate_skill_source_credential_api_admin_skills_sources__source_id__rotate_credential_post": "Credential rotation is an operator API action; the SPA screen is the EAB-54 S5 residual.",
-    "sync_skill_source_api_admin_skills_sources__source_id__sync_post": "Manual sync is an operator API action (the scheduler runs the same path); the SPA screen is the EAB-54 S5 residual.",
     "update_permissions_api_admin_policies__policy_id__permissions_put": "Policy permissions are saved through the full policy update; the granular route serves external tooling.",
     "oidc_authorize_api_auth_oidc_authorize_get": "Browser redirect for OIDC login; the SPA does not fetch it through apiFetch."
   }
