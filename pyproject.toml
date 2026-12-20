@@ -40,6 +40,10 @@ dependencies = [
     # core (trusted proxies, client IP, Host/Origin matching) adopted under
     # ADR 0019; only the reviewed release may enter the lock.
     "quoin-net==0.1.0",
+    # Exact pin: quoin-backup owns the generic pg_dump producer helpers
+    # (discovery, DSN facts, argv/env, staging, manifest envelope) adopted
+    # under ADR 0020; the gateway keeps its manifest extras and restore docs.
+    "quoin-backup==0.1.0",
     "joserfc>=1.8.0,<2",
     "clickhouse-connect>=1.13.0,<2",
     "aiohttp>=3.14.5,<4",

@@ -1486,6 +1486,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "quoin-auth" },
+    { name = "quoin-backup" },
     { name = "quoin-net" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
@@ -1527,6 +1528,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16.3,<3" },
     { name = "pyyaml", specifier = ">=6.0.4,<7" },
     { name = "quoin-auth", specifier = "==0.1.0" },
+    { name = "quoin-backup", specifier = "==0.1.0" },
     { name = "quoin-net", specifier = "==0.1.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0,<1" },
@@ -2422,6 +2424,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/3a/0a/a2b0b94a05f35b1245a94c5c176da96fcad5ed5d8acb7539a9282beb9931/quoin_auth-0.1.0.tar.gz", hash = "sha256:f4f432fa3eefcc4a5d7a4cefae4cb5742720b172e7f2a1d6bde1abecb9d9735d", size = 8918, upload-time = "2026-12-19T16:28:47.621Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/80/4c/c055e7845718f294147bafd042da85c0fa9e4889cc55c79d39a708e5cd8f/quoin_auth-0.1.0-py3-none-any.whl", hash = "sha256:a5df64b8cab2f962b027955147bd5ac65a1d2a15fce0de829700ec4c139018b2", size = 10947, upload-time = "2026-12-19T16:28:46.391Z" },
+]
+
+[[package]]
+name = "quoin-backup"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/7a/440cfda5bef524f112c37e4afcf37f26fddf3a9c16b0cda74e889ca8eb13/quoin_backup-0.1.0.tar.gz", hash = "sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84", size = 12469, upload-time = "2026-12-20T07:43:34.325Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d3/db/c48e87ed2ade35647711ad5736f4b0e3963b34ebb751a46caf794a878434/quoin_backup-0.1.0-py3-none-any.whl", hash = "sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081", size = 16488, upload-time = "2026-12-20T07:43:33.335Z" },
 ]
 
 [[package]]
