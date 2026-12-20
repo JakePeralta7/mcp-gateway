@@ -120,9 +120,9 @@ async def test_read_scope_blocks_unsafe_operation(monkeypatch) -> None:
     monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         method="POST",
-        path="/api/admin/mcps",
+        path="/api/admin/policies",
         headers={"authorization": "Bearer x"},
-        route_template="/api/admin/mcps",
+        route_template="/api/admin/policies",
     )
     with pytest.raises(HTTPException) as excinfo:
         await _resolve_bearer(request, db=None)  # type: ignore[arg-type]
@@ -166,8 +166,12 @@ def _csrf_client(runtime: AuthRuntime) -> TestClient:
     app = FastAPI()
     app.add_middleware(CsrfMiddleware, runtime_provider=lambda: runtime)
 
-    @app.post("/api/admin/mcps")
-    async def create_mcp() -> dict[str, bool]:
+    @app.post("/api/admin/policies")
+    async def create_policy() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.post("/api/admin/agents")
+    async def create_agent() -> dict[str, bool]:
         return {"ok": True}
 
     @app.post("/api/auth/tokens")
@@ -193,7 +197,7 @@ def test_valid_bearer_waives_csrf(monkeypatch, runtime) -> None:
     monkeypatch.setattr(CsrfMiddleware, "_bearer_validates", valid)
     client = _csrf_client(runtime)
     client.cookies.set(runtime.session_cookie_name, _SESSION)
-    response = client.post("/api/admin/mcps", headers={"authorization": "Bearer x"})
+    response = client.post("/api/admin/policies", headers={"authorization": "Bearer x"})
     assert response.status_code == 200
 
 
@@ -206,7 +210,7 @@ def test_invalid_bearer_does_not_waive_csrf(monkeypatch, runtime) -> None:
     client.cookies.set(runtime.session_cookie_name, _SESSION)
     client.cookies.set(CSRF_COOKIE, mint_for_session(_SESSION, runtime))
     response = client.post(
-        "/api/admin/mcps",
+        "/api/admin/policies",
         headers={"authorization": "Bearer x", "x-csrf-token": "wrong"},
     )
     assert response.status_code == 403
@@ -238,10 +242,23 @@ def test_valid_bearer_on_oidc_lifecycle_is_403(monkeypatch, runtime) -> None:
     assert response.json()["code"] == "scope_forbidden"
 
 
+def test_valid_bearer_on_credential_minting_is_403(monkeypatch, runtime) -> None:
+    async def valid(self, plaintext):
+        return True
+
+    monkeypatch.setattr(CsrfMiddleware, "_bearer_validates", valid)
+    client = _csrf_client(runtime)
+    response = client.post("/api/admin/agents", headers={"authorization": "Bearer x"})
+    assert response.status_code == 403
+    assert response.json()["code"] == "scope_forbidden"
+
+
 def test_no_session_cookie_passes_through(monkeypatch, runtime) -> None:
     async def invalid(self, plaintext):
         return False
 
     monkeypatch.setattr(CsrfMiddleware, "_bearer_validates", invalid)
     client = _csrf_client(runtime)
-    assert client.post("/api/admin/mcps", headers={"authorization": "Bearer x"}).status_code == 200
+    assert (
+        client.post("/api/admin/policies", headers={"authorization": "Bearer x"}).status_code == 200
+    )

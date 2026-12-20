@@ -175,6 +175,13 @@ const workspacesRoute = createRoute({
   component: WorkspacesPage,
 });
 
+// Personal token management: available to admin and user sessions alike.
+const apiAccessRoute = createRoute({
+  getParentRoute: () => protectedLayoutRoute,
+  path: "/api-access",
+  component: ApiAccessPage,
+});
+
 // Superadmin-only pages share a pathless guard under the protected layout.
 const adminLayoutRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
@@ -231,12 +238,6 @@ const settingsCARoute = createRoute({
   component: TrustedCAsPage,
 });
 
-const settingsApiAccessRoute = createRoute({
-  getParentRoute: () => settingsLayoutRoute,
-  path: "api-access",
-  component: ApiAccessPage,
-});
-
 const settingsSectionRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "$section",
@@ -278,18 +279,14 @@ const routeTree = rootRoute.addChildren([
     auditRoute,
     cacheRoute,
     workspacesRoute,
+    apiAccessRoute,
     adminLayoutRoute.addChildren([
       skillsRoute,
       skillSourcesRoute,
       catalogRevisionsRoute,
       usersRoute,
       groupsRoute,
-      settingsLayoutRoute.addChildren([
-        settingsIndexRoute,
-        settingsCARoute,
-        settingsApiAccessRoute,
-        settingsSectionRoute,
-      ]),
+      settingsLayoutRoute.addChildren([settingsIndexRoute, settingsCARoute, settingsSectionRoute]),
     ]),
   ]),
 ]);

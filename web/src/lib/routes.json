@@ -39,6 +39,7 @@
       "workspaceScoped": true
     },
     { "name": "workspacesRoute", "parent": "protectedLayoutRoute", "path": "/workspaces" },
+    { "name": "apiAccessRoute", "parent": "protectedLayoutRoute", "path": "/api-access" },
     { "name": "adminLayoutRoute", "parent": "protectedLayoutRoute", "id": "admin" },
     {
       "name": "skillsRoute",
@@ -62,7 +63,6 @@
     { "name": "settingsLayoutRoute", "parent": "adminLayoutRoute", "path": "/settings" },
     { "name": "settingsIndexRoute", "parent": "settingsLayoutRoute", "path": "/" },
     { "name": "settingsCARoute", "parent": "settingsLayoutRoute", "path": "trusted-cas" },
-    { "name": "settingsApiAccessRoute", "parent": "settingsLayoutRoute", "path": "api-access" },
     { "name": "settingsSectionRoute", "parent": "settingsLayoutRoute", "path": "$section" },
     { "name": "docsLayoutRoute", "parent": "rootRoute", "path": "/docs" },
     { "name": "docsIndexRoute", "parent": "docsLayoutRoute", "path": "/" },
@@ -100,6 +100,12 @@
       "label": "Agents",
       "icon": "agent",
       "route": "agentsRoute"
+    },
+    {
+      "path": "/api-access",
+      "label": "API access",
+      "icon": "lock",
+      "route": "apiAccessRoute"
     },
     {
       "path": "/skills",
@@ -158,11 +164,6 @@
           "path": "/settings/trusted-cas",
           "label": "Trusted CAs",
           "route": "settingsCARoute"
-        },
-        {
-          "path": "/settings/api-access",
-          "label": "API access",
-          "route": "settingsApiAccessRoute"
         }
       ]
     }

@@ -14,7 +14,7 @@ from mcp_gateway.api.public_contract import (
     derive_operation_id,
     public_path,
 )
-from mcp_gateway.auth.api_tokens import is_token_forbidden_path
+from mcp_gateway.auth.api_tokens import is_token_forbidden
 from scripts import export_public_api
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,10 +30,29 @@ def test_public_contract_and_ratchet_are_current() -> None:
 
 def test_allowlist_has_no_forbidden_family() -> None:
     for method, path in PUBLIC_OPERATIONS:
-        assert not is_token_forbidden_path(path), f"{method} {path}"
+        assert not is_token_forbidden(method, path), f"{method} {path}"
         assert "/users" not in path
         assert "/approvals" not in path
         assert not path.endswith(("/rotate-key", "/rotate-token", "/rotate-credential"))
+
+
+def test_allowlist_omits_admin_credential_and_catalog_surfaces() -> None:
+    keys = {f"{method} {path}" for method, path in PUBLIC_OPERATIONS}
+    for forbidden in (
+        "POST /api/admin/agents",
+        "POST /api/user/agents",
+        "POST /api/admin/skills",
+        "POST /api/admin/skills/sources",
+        "PUT /api/admin/skills/sources/{source_id}",
+        "POST /api/admin/mcps",
+        "PUT /api/admin/mcps/{mcp_id}",
+        "GET /api/admin/mcp-catalog",
+        "GET /api/admin/mcps/catalog",
+        "DELETE /api/admin/groups/{group_id}",
+        "DELETE /api/admin/groups/{group_id}/members/{user_id}",
+        "GET /api/health",
+    ):
+        assert forbidden not in keys, forbidden
 
 
 def test_contract_is_bearer_only_and_versioned() -> None:

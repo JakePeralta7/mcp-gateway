@@ -80,28 +80,36 @@ authenticate only `/mcp/{agent_guid}`.
   prefix. It never appears in logs, audit rows, error details or reads.
 - **Ownership.** A token belongs to exactly one admin user or OIDC user.
   User-owned tokens cannot call `/api/admin/*`; admin-owned tokens can use
-  the admin API except the always-forbidden families below.
+  the admin API except the forbidden families below.
 - **Scopes.** `read`/`write` only (write implies read; default read). Safe
   methods need read, unsafe methods need write, except explicitly pinned
-  read-only POSTs (audit query, MCP preflight/test). The server-side
-  dependency is the authorization boundary.
-- **Never allowed for tokens.** Token management, login/logout/OIDC,
-  bootstrap/setup, config/settings/secrets, user administration, HITL
-  approvals, ad-hoc audit SQL, and agent/skill credential rotation. A valid
-  token on these returns `403 scope_forbidden`.
+  read-only POSTs (MCP preflight/test). The server-side dependency is the
+  authorization boundary.
+- **Never allowed for tokens.** Whatever the method: token management,
+  login/logout/OIDC, bootstrap/setup, config/settings/secrets, user
+  administration, HITL approvals, ad-hoc audit SQL, MCP catalog
+  administration (its read models repeat header/default values that may be
+  literal credentials), and agent/skill credential creation or rotation.
+  Unsafe methods are also refused on MCP configuration (env secrets,
+  reconnect, pull-image), skill catalog and skill-source mutations, group
+  identity mutations, and agent updates/deletes; container log tails are
+  refused too (unredacted downstream output). The pinned read-only POSTs
+  (MCP preflight/test) remain available. A valid token on a forbidden
+  operation returns `403 scope_forbidden`.
 - **Precedence.** A bearer header is exclusive: invalid, expired, revoked
   or disabled-owner tokens are one uniform `401` and never fall back to the
   cookie. CSRF is waived only after the bearer token validates in the
   database -- and never on login/logout/OIDC/token-management/setup/bootstrap
-  paths.
+  paths. Token-authenticated responses carry `Cache-Control: no-store`.
 - **Lifetime.** Expiry is required (90-day default, 365-day maximum), there
   is no never-expires option, revocation is immediate and rotation is
   atomic. `last_used_at` is updated at most once per minute and a failed
   update never fails the request.
 - **Management.** Session-only `/api/auth/tokens` (list/create/revoke/
-  rotate) and Settings -> API access in the UI. Create/rotate are limited to
-  10 per minute per principal with at most 20 active tokens; audit events
-  record id, name, prefix and scopes only.
+  rotate) and the API access page in the UI (available to admin and user
+  sessions). Create/rotate are limited to 10 per minute per principal with
+  at most 20 active tokens; audit events record id, name, prefix and scopes
+  only.
 - **Versioning.** Programmatic clients use the `/api/v1` prefix (additive
   alias of `/api`); the committed public contract is `api/openapi-v1.json`.
 ## LAN-direct deployment (decision D1)

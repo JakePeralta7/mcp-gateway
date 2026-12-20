@@ -59,7 +59,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcp_gateway.auth.api_tokens import (
     bearer_plaintext,
     is_csrf_never_exempt_path,
-    is_token_forbidden_path,
+    is_token_forbidden,
     normalize_api_path,
     validate_api_token,
 )
@@ -161,8 +161,12 @@ class CsrfMiddleware:
         # mcpk_ keys and must not cost an extra token lookup here.
         bearer = bearer_plaintext(headers) if path.startswith("/api") else None
         bearer_valid = bearer is not None and await self._bearer_validates(bearer)
+        if bearer_valid:
+            # Validated bearer: mark the request for Cache-Control: no-store,
+            # including the policy 403 below (no authorization is granted).
+            scope.setdefault("state", {})["auth_method"] = "token"
 
-        if bearer_valid and is_token_forbidden_path(path):
+        if bearer_valid and is_token_forbidden(method, path):
             response = error_response(
                 403,
                 "scope_forbidden",

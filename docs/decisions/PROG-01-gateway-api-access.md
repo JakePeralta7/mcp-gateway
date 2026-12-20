@@ -32,19 +32,27 @@ with no rename ratchet.
 3. **Scopes.** `read`/`write` only; write implies read; default read.
    Operation-level classification is pinned in
    `src/mcp_gateway/auth/token_scope_registry.json` with explicit
-   read-only overrides for `POST /api/admin/audit/query`,
-   `POST /api/admin/mcps/{mcp_id}/preflight` and
-   `POST /api/admin/mcps/{mcp_id}/test`. No `admin` scope in v1: the owner
-   role is the admin boundary.
-4. **Forbidden families.** Token auth can never call `/api/auth*`
-   (login/logout/OIDC/token management), `/api/setup*`,
-   `/api/admin/bootstrap*`, `/api/admin/config*`, `/api/admin/settings*`,
-   `/api/admin/users*`, `/api/approvals*`, `POST /api/admin/audit/query`,
-   or any path ending in `/rotate-key`, `/rotate-token`,
-   `/rotate-credential`. User-owned tokens additionally cannot call
-   `/api/admin/*`. Enforcement exists in the CSRF middleware (forbidden
-   prefixes), the auth dependency (forbidden + principal split + scope)
-   and is re-checked in the token-management router.
+   read-only overrides for `POST /api/admin/mcps/{mcp_id}/preflight` and
+   `POST /api/admin/mcps/{mcp_id}/test`. `POST /api/admin/audit/query` is
+   always token-forbidden, so it has no override. No `admin` scope in v1:
+   the owner role is the admin boundary.
+4. **Forbidden families.** Token auth can never call, whatever the
+   method: `/api/auth*` (login/logout/OIDC/token management),
+   `/api/setup*`, `/api/admin/bootstrap*`, `/api/admin/config*`,
+   `/api/admin/settings*`, `/api/admin/users*`, `/api/approvals*`,
+   `POST /api/admin/audit/query`, the MCP catalog administration surface
+   (`/api/admin/mcp-catalog*`, `/api/admin/mcps/catalog*`: read models
+   repeat header/default values that may be literal credentials), or any
+   path ending in `/rotate-key`, `/rotate-token`, `/rotate-credential`.
+   Unsafe methods are additionally refused on `/api/admin/agents*`,
+   `/api/user/agents*`, `/api/admin/skills*` (catalog and sources),
+   `/api/admin/mcps*` (env secrets, reconnect, pull-image; the
+   `/container-logs` tail is always refused), and
+   `/api/admin/groups*` (identity mutations); the pinned read-only MCP
+   preflight/test POSTs remain. User-owned tokens additionally cannot call
+   `/api/admin/*`. Enforcement exists in the CSRF middleware (method-aware
+   forbidden matrix), the auth dependency (forbidden + principal split +
+   scope) and is re-checked in the token-management router.
 5. **Auth precedence and CSRF.** An `Authorization: Bearer` header takes
    the token path exclusively; unknown/expired/revoked/disabled-owner
    tokens are one uniform 401 and never fall back to the cookie. CSRF is
@@ -59,8 +67,9 @@ with no rename ratchet.
    the Postgres fixed-window counters, and 20 active tokens per principal.
 7. **Management.** Session-only `POST/GET/DELETE /api/auth/tokens` plus
    `POST /api/auth/tokens/{id}/rotate`, scoped to the owning session
-   principal (cross-owner is 404). Web UI: Settings -> API access, with
-   one-time reveal, revoke, expiry/status and rotation. Audit events
+   principal (cross-owner is 404). Web UI: the API access page (available
+   to admin and user sessions), with one-time reveal, revoke,
+   expiry/status and rotation. Audit events
    `api_token_created`, `api_token_revoked`, `api_token_rotated` carry
    id/name/prefix/scopes only.
 8. **Versioned contract.** `/api/v1` is the public programmatic prefix,

@@ -88,7 +88,7 @@
     "PATCH /api/workspaces/{workspace_id}/members/{user_id}": "write",
     "POST /api/admin/agents": "write",
     "POST /api/admin/agents/{agent_id}/rotate-key": "write",
-    "POST /api/admin/audit/query": "read",
+    "POST /api/admin/audit/query": "write",
     "POST /api/admin/bootstrap": "write",
     "POST /api/admin/config/reload": "write",
     "POST /api/admin/groups": "write",

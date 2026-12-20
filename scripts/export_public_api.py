@@ -94,7 +94,7 @@ def build_public_contract(
         derive_operation_id,
         public_path,
     )
-    from mcp_gateway.auth.api_tokens import is_token_forbidden_path
+    from mcp_gateway.auth.api_tokens import is_token_forbidden
 
     internal_operations = _internal_operations(internal)
     ids: dict[str, str] = {}
@@ -107,7 +107,7 @@ def build_public_contract(
         source = internal_operations.get(key)
         if source is None:
             raise ValueError(f"public allowlist names a missing operation: {key}")
-        if is_token_forbidden_path(path):
+        if is_token_forbidden(method, path):
             raise ValueError(f"public allowlist names a token-forbidden operation: {key}")
         operation_id = (pinned_ids or {}).get(key) or derive_operation_id(method, path)
         ids[key] = operation_id
@@ -140,7 +140,9 @@ def build_public_contract(
                 "Authorization: Bearer mcpapi_... . Session cookies are not part "
                 "of this contract. Tokens can never call token management, the "
                 "auth lifecycle, settings/config/secrets, user administration, "
-                "approvals, ad-hoc audit SQL or credential rotation."
+                "approvals, ad-hoc audit SQL, credential creation or rotation, "
+                "MCP catalog administration, MCP configuration writes, "
+                "skill-source credential writes or group identity mutations."
             ),
         },
         "paths": dict(sorted(paths.items())),

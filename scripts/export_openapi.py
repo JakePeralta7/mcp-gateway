@@ -78,24 +78,37 @@ _PUBLIC_PATHS = frozenset(
 #: HITL approval decisions authenticate by a one-time HMAC query token.
 _APPROVAL_PREFIX = "/api/approvals/"
 
-_SECURITY_SCHEMES: dict[str, dict[str, object]] = {
-    "bearerAuth": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "mcpapi_ API token",
-        "description": (
-            "API token for the versioned public API (/api/v1). Tokens are "
-            "issued in the mcp-gateway UI and are never accepted in a query "
-            "string or cookie."
-        ),
-    },
-    "sessionCookie": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "mcp_admin_session",
-        "description": "Admin UI session cookie (CSRF-protected, same-origin only).",
-    },
-}
+
+def _security_schemes() -> dict[str, dict[str, object]]:
+    """Auth schemes for the UI snapshot.
+
+    The session cookie name is configurable at runtime; the contract documents
+    the Settings default rather than a second hardcoded copy of the literal.
+    """
+    from mcp_gateway.config import Settings
+
+    cookie_name = Settings.model_fields["session_cookie_name"].default
+    return {
+        "bearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "mcpapi_ API token",
+            "description": (
+                "API token for the versioned public API (/api/v1). Tokens are "
+                "issued in the mcp-gateway UI and are never accepted in a query "
+                "string or cookie."
+            ),
+        },
+        "sessionCookie": {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": cookie_name,
+            "description": (
+                "Admin UI session cookie (CSRF-protected, same-origin only); "
+                "the cookie name is configurable and this documents the default."
+            ),
+        },
+    }
 
 
 def apply_security(schema: dict[str, object]) -> dict[str, object]:
@@ -106,7 +119,7 @@ def apply_security(schema: dict[str, object]) -> dict[str, object]:
     is listed only where API tokens are accepted at all; the always-forbidden
     families advertise the session cookie alone.
     """
-    from mcp_gateway.auth.api_tokens import is_token_forbidden_path
+    from mcp_gateway.auth.api_tokens import is_token_forbidden
 
     paths = schema.get("paths")
     if not isinstance(paths, dict):
@@ -114,7 +127,7 @@ def apply_security(schema: dict[str, object]) -> dict[str, object]:
     components = schema.setdefault("components", {})
     if not isinstance(components, dict):
         raise ValueError("OpenAPI components is not an object")
-    components["securitySchemes"] = _SECURITY_SCHEMES
+    components["securitySchemes"] = _security_schemes()
     for path, item in paths.items():
         if not isinstance(item, dict):
             continue
@@ -125,7 +138,7 @@ def apply_security(schema: dict[str, object]) -> dict[str, object]:
             if path in _PUBLIC_PATHS or path.startswith(_APPROVAL_PREFIX):
                 continue
             security: list[dict[str, list[str]]] = []
-            if not is_token_forbidden_path(path):
+            if not is_token_forbidden(method.upper(), path):
                 security.append({"bearerAuth": []})
             security.append({"sessionCookie": []})
             operation["security"] = security

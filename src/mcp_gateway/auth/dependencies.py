@@ -25,7 +25,7 @@ from mcp_gateway.auth.api_tokens import (
     TokenPrincipal,
     authenticate_api_token,
     bearer_plaintext,
-    is_token_forbidden_path,
+    is_token_forbidden,
     is_user_forbidden_path,
 )
 from mcp_gateway.auth.runtime import AuthRuntime
@@ -109,6 +109,11 @@ async def _resolve_bearer(request: Request, db: AsyncSession) -> AuthenticatedUs
     (never a cookie fallback). A validated token is cached on request.state so
     the CSRF middleware, ``require_admin`` and ``current_user_or_admin`` all
     agree on one DB answer.
+
+    The CSRF middleware may already have validated the same bearer in its own
+    short-lived session. There is no cache shared across those ASGI layers, so
+    a bearer request costs at most two indexed hash lookups; that bounded cost
+    is accepted rather than caching a detached ORM row across sessions.
     """
     raw = bearer_plaintext(request.headers)
     if raw is None:
@@ -121,8 +126,13 @@ async def _resolve_bearer(request: Request, db: AsyncSession) -> AuthenticatedUs
     principal = await authenticate_api_token(db, raw)
     if principal is None:
         raise _unauthorized()
+    # Marked before the policy checks: a refused token request is still
+    # token-authenticated and must stay uncacheable (hub ADR 0022).
+    request.state.auth_method = "token"
     path = request.url.path
-    if is_token_forbidden_path(path) or (not principal.is_admin and is_user_forbidden_path(path)):
+    if is_token_forbidden(request.method, path) or (
+        not principal.is_admin and is_user_forbidden_path(path)
+    ):
         raise HTTPException(status_code=403, detail="scope_forbidden")
     route = request.scope.get("route")
     path_template = getattr(route, "path_format", None) or path
@@ -130,7 +140,6 @@ async def _resolve_bearer(request: Request, db: AsyncSession) -> AuthenticatedUs
     if not principal.allows(needed):
         raise HTTPException(status_code=403, detail="insufficient_scope")
 
-    request.state.auth_method = "token"
     request.state.api_token_id = principal.token_id
     request.state.api_token_prefix = principal.prefix
     request.state.token_scopes = principal.scopes

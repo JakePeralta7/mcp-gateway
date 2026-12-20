@@ -46,10 +46,13 @@ SCOPE_READ = "read"
 SCOPE_WRITE = "write"
 ALLOWED_SCOPES: tuple[str, ...] = (SCOPE_READ, SCOPE_WRITE)
 
-#: Families API tokens may never call, whatever the owner or scope:
+#: Families API tokens may never call, whatever the method or owner:
 #: token management, login/logout/OIDC/bootstrap/setup, config/settings and
 #: secrets, user/account administration, HITL approval decisions (HMAC-only),
-#: and ad-hoc audit SQL. Credential suffixes (agent/skill rotation) are
+#: ad-hoc audit SQL, and the MCP catalog administration surface. The catalog is
+#: always refused -- not only for writes -- because its read models carry
+#: header/default values that may be literal credentials, and its revision
+#: snapshots repeat them. Credential suffixes (agent/skill rotation) are
 #: refused anywhere they appear.
 FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "/api/auth",
@@ -59,9 +62,31 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "/api/admin/settings",
     "/api/admin/users",
     "/api/approvals",
+    "/api/admin/mcp-catalog",
+    "/api/admin/mcps/catalog",
 )
 FORBIDDEN_EXACT_PATHS: frozenset[str] = frozenset({"/api/admin/audit/query"})
-FORBIDDEN_SUFFIXES: tuple[str, ...] = ("/rotate-key", "/rotate-token", "/rotate-credential")
+#: Credential rotation and the unredacted container log tail: a token must not
+#: be able to read whatever a downstream process printed (including env values).
+FORBIDDEN_SUFFIXES: tuple[str, ...] = (
+    "/rotate-key",
+    "/rotate-token",
+    "/rotate-credential",
+    "/container-logs",
+)
+
+#: Families whose *unsafe* methods are forbidden: credential minting (agent
+#: and skill creation returns a fresh key/token, skill sources accept a
+#: credential), secret-bearing MCP configuration (env values, reconnect/pull),
+#: and group identity mutations. Safe reads stay available; the catalog is
+#: refused entirely above.
+FORBIDDEN_WRITE_PREFIXES: tuple[str, ...] = (
+    "/api/admin/agents",
+    "/api/user/agents",
+    "/api/admin/skills",
+    "/api/admin/mcps",
+    "/api/admin/groups",
+)
 
 #: Admin paths a user-owned token may never reach (the principal split).
 USER_FORBIDDEN_PREFIXES: tuple[str, ...] = ("/api/admin",)
@@ -147,14 +172,40 @@ def normalize_api_path(path: str) -> str:
     return path
 
 
-def is_token_forbidden_path(path: str) -> bool:
-    """Whether token auth may never call *path* (owner-independent families)."""
+def _is_read_only_unsafe(method: str, normalized: str) -> bool:
+    """Pinned read-only POSTs stay usable inside a write-forbidden family.
+
+    Matches exactly ``/api/admin/mcps/{mcp_id}/(preflight|test)`` so a future
+    deeper route ending in the same word cannot inherit the exception.
+    """
+    parts = normalized.split("/")
+    return (
+        method.upper() == "POST"
+        and len(parts) == 6
+        and parts[:4] == ["", "api", "admin", "mcps"]
+        and parts[5] in {"preflight", "test"}
+    )
+
+
+def is_token_forbidden(method: str, path: str) -> bool:
+    """Whether token auth may never call *method* *path* (owner-independent).
+
+    Two layers: families that are refused for every method (auth lifecycle,
+    token management, settings/config/secrets, user administration, approvals,
+    ad-hoc audit SQL, the MCP catalog) and families whose unsafe methods are
+    refused (credential minting, secret-bearing MCP configuration, group
+    identity mutations). The versioned ``/api/v1`` prefix is the same path.
+    """
     normalized = normalize_api_path(path)
     if normalized in FORBIDDEN_EXACT_PATHS:
         return True
     if normalized.startswith(FORBIDDEN_PREFIXES):
         return True
-    return normalized.endswith(FORBIDDEN_SUFFIXES)
+    if normalized.endswith(FORBIDDEN_SUFFIXES):
+        return True
+    if method.upper() not in SAFE_METHODS and normalized.startswith(FORBIDDEN_WRITE_PREFIXES):
+        return not _is_read_only_unsafe(method, normalized)
+    return False
 
 
 def is_user_forbidden_path(path: str) -> bool:

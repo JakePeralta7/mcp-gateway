@@ -20,7 +20,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class MiddlewareSpec:
-    """One ASGI middleware and its execution priority (higher runs first).
+    """One ASGI middleware and its execution priority (lower wraps higher).
+
+    Starlette's ``add_middleware`` prepends, so a lower ``order`` is added
+    later and ends up *outermost*: requests enter in ascending order and the
+    highest order runs closest to the router.
 
     ``target`` names the ASGI app the middleware wraps: ``"app"`` for the
     gateway FastAPI app, ``"mcp"`` for the agent-facing MCP sub-app.
@@ -42,11 +46,13 @@ class RateLimitRule:
     window_seconds: int
 
 
-# Execution order: higher priority wraps lower priority. ``create_app`` adds
-# them in reverse because Starlette's ``add_middleware`` prepends.
+# Execution order: lower priority wraps higher priority (Starlette's
+# ``add_middleware`` prepends, so the registry applies specs in descending
+# order and the lowest order is outermost at request time).
 MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
-    # Outermost: one forwarded-header resolver for the whole stack (ADR 0019;
-    # uvicorn's own ProxyHeadersMiddleware is disabled in both launchers).
+    # Innermost (added first, so it runs closest to the router): resolves
+    # forwarded headers before routing. Outer middleware parse the trusted
+    # headers themselves (ADR 0019; uvicorn's proxy layer is disabled).
     MiddlewareSpec(
         "proxy_headers",
         "mcp_gateway.security.proxy_headers.ProxyHeadersMiddleware",
@@ -83,6 +89,10 @@ MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
         stream_safe=True,
     ),
     MiddlewareSpec("rate_limit", "mcp_gateway.security.middleware.RateLimitMiddleware", 100, False),
+    # Outermost: stamps token-authenticated responses once auth has run.
+    MiddlewareSpec(
+        "no_store", "mcp_gateway.middleware.no_store.NoStoreMiddleware", 90, stream_safe=True
+    ),
     # Agent auth wraps the MCP sub-app, not the gateway app; its order only
     # needs to be unique within the registry.
     MiddlewareSpec(
