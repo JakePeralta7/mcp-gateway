@@ -45,6 +45,14 @@ class RateLimitRule:
 # Execution order: higher priority wraps lower priority. ``create_app`` adds
 # them in reverse because Starlette's ``add_middleware`` prepends.
 MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
+    # Outermost: one forwarded-header resolver for the whole stack (ADR 0019;
+    # uvicorn's own ProxyHeadersMiddleware is disabled in both launchers).
+    MiddlewareSpec(
+        "proxy_headers",
+        "mcp_gateway.security.proxy_headers.ProxyHeadersMiddleware",
+        700,
+        stream_safe=True,
+    ),
     MiddlewareSpec(
         "metrics", "mcp_gateway.middleware.metrics.MetricsMiddleware", 600, stream_safe=True
     ),
@@ -155,6 +163,7 @@ def apply_middlewares(
             "allowed_hosts": list(auth_runtime.allowed_hosts),
         },
         "audit_context": {"trusted_proxies": auth_runtime.trusted_proxies},
+        "proxy_headers": {"trusted_proxies": auth_runtime.trusted_proxies},
     }
     for spec in middleware_specs():
         middleware_class = resolve_middleware_class(spec.class_path)
