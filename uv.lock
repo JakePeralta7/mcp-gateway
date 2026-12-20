@@ -1487,6 +1487,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "quoin-auth" },
     { name = "quoin-backup" },
+    { name = "quoin-metrics" },
     { name = "quoin-net" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
@@ -1529,6 +1530,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.4,<7" },
     { name = "quoin-auth", specifier = "==0.1.0" },
     { name = "quoin-backup", specifier = "==0.1.0" },
+    { name = "quoin-metrics", specifier = "==0.1.1" },
     { name = "quoin-net", specifier = "==0.1.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0,<1" },
@@ -2433,6 +2435,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/42/7a/440cfda5bef524f112c37e4afcf37f26fddf3a9c16b0cda74e889ca8eb13/quoin_backup-0.1.0.tar.gz", hash = "sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84", size = 12469, upload-time = "2026-12-20T07:43:34.325Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d3/db/c48e87ed2ade35647711ad5736f4b0e3963b34ebb751a46caf794a878434/quoin_backup-0.1.0-py3-none-any.whl", hash = "sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081", size = 16488, upload-time = "2026-12-20T07:43:33.335Z" },
+]
+
+[[package]]
+name = "quoin-metrics"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "prometheus-client" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5a/dd/96f12d93896acea0da730f125f8d7ca45ebb3875063faf512d7388f8a1e9/quoin_metrics-0.1.1.tar.gz", hash = "sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4", size = 7228, upload-time = "2026-12-20T08:44:40.252Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/82/5bd49b1cc5973cf95f844400000a84d3d298698fb194d9426e6f3cc95abd/quoin_metrics-0.1.1-py3-none-any.whl", hash = "sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e", size = 9156, upload-time = "2026-12-20T08:44:39.32Z" },
 ]
 
 [[package]]

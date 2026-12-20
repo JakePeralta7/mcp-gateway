@@ -53,6 +53,11 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 `/metrics` itself plus static assets are excluded, so scrape traffic never
 inflates the HTTP series.
 
+The HTTP RED pair is owned by `quoin-metrics` (ADR 0021); the OpenTelemetry
+Prometheus reader publishes its instrument-derived series (and
+`target_info`) into the same registry under separate names. No series name
+has two owners.
+
 Tool-call and MCP labels are bounded by configuration (workspace/MCP slugs and
 tool names), so cardinality stays proportional to the catalog rather than to
 traffic.

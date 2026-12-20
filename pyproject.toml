@@ -44,6 +44,10 @@ dependencies = [
     # (discovery, DSN facts, argv/env, staging, manifest envelope) adopted
     # under ADR 0020; the gateway keeps its manifest extras and restore docs.
     "quoin-backup==0.1.0",
+    # Exact pin: quoin-metrics owns the HTTP RED pair, its bucket contract,
+    # the fail-open raw-ASGI middleware and the text render adopted under
+    # ADR 0021; the gateway keeps its registry, domain metrics and /metrics.
+    "quoin-metrics==0.1.1",
     "joserfc>=1.8.0,<2",
     "clickhouse-connect>=1.13.0,<2",
     "aiohttp>=3.14.5,<4",
