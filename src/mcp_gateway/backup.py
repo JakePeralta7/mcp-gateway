@@ -8,6 +8,14 @@ done here: they belong to whatever external backup tooling the operator
 runs, and this module only defines the producer contract such tooling
 picks up. See docs/content/operations/database.md ("Backup").
 
+The generic producer plumbing (pg_dump discovery, DSN facts, argv/env,
+staged atomic publication, hashing and the manifest envelope) comes from the
+exact-pinned ``quoin-backup`` package (ADR 0020). This module keeps the
+gateway's own pieces: the ``MCP_GATEWAY_DATABASE_URL``/``GATEWAY_*`` names, the
+SQLAlchemy database-facts read, the gateway manifest payload
+(``database``, ``separate_custody`` notes, excluded filesystem state and the
+ClickHouse note), its summary output and its restore documentation.
+
 Consistency: pg_dump takes a single-transaction snapshot (repeatable
 read), so the dump is internally consistent at one point in time and the
 app may stay live; concurrent writes simply appear or not as a whole.
@@ -29,20 +37,26 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
-import hashlib
-import json
 import os
-import re
-import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from typing import Any
 
+from quoin_backup import (
+    BackupError,
+    DatabaseFacts,
+    ManifestContext,
+    SeparateCustodyItem,
+    check_pg_dump_major,
+    redact_secret,
+)
+from quoin_backup import (
+    create_backup as create_producer_backup,
+)
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
@@ -57,11 +71,7 @@ _MANIFEST_FORMAT_VERSION = 1
 _METHOD = "pg_dump -Fc (custom format)"
 _PG_DUMP_ENV_VAR = "GATEWAY_PG_DUMP_BIN"
 _BACKUP_DIR_ENV_VAR = "GATEWAY_BACKUP_DIR"
-_PG_DUMP_VERSION_RE = re.compile(r"pg_dump \(PostgreSQL\) (\d+)")
-
-
-class BackupError(Exception):
-    """A backup run failed; no complete backup set was produced."""
+_DUMP_NAME = "gateway.dump"
 
 
 @dataclass(frozen=True)
@@ -89,27 +99,22 @@ def resolve_pg_dump(explicit: str | None) -> str:
     --pg-dump-bin) at one. The binary major must be >= the server major
     (checked before anything is published).
     """
-    candidate = explicit or os.environ.get(_PG_DUMP_ENV_VAR) or "pg_dump"
-    resolved = shutil.which(candidate)
-    if resolved is None:
-        raise BackupError(
-            f"pg_dump binary not found: {candidate!r}. Install a postgresql-client "
-            f"matching the server major, or set {_PG_DUMP_ENV_VAR} "
-            "(or --pg-dump-bin) to a pg_dump binary."
-        )
-    return resolved
+    from quoin_backup import resolve_pg_dump as _resolve_pg_dump
+
+    return _resolve_pg_dump(explicit, env_var=_PG_DUMP_ENV_VAR)
 
 
 def resolve_output_dir(explicit: Path | None) -> Path:
     """Where backup sets are written: CLI argument, then
     GATEWAY_BACKUP_DIR, then <cwd>/data/backups (all operator
     configured; no path is baked into the application)."""
-    if explicit is not None:
-        return explicit
-    configured = os.environ.get(_BACKUP_DIR_ENV_VAR)
-    if configured:
-        return Path(configured)
-    return Path.cwd() / "data" / "backups"
+    from quoin_backup import resolve_output_dir as _resolve_output_dir
+
+    return _resolve_output_dir(
+        explicit,
+        env_var=_BACKUP_DIR_ENV_VAR,
+        default=Path.cwd() / "data" / "backups",
+    )
 
 
 def _configured_database_url() -> str:
@@ -124,24 +129,6 @@ def _configured_database_url() -> str:
         return load_database_url(os.environ.get(DATABASE_URL_ENV))
     except SecretsError as exc:
         raise BackupError(f"{exc}; or pass a database_url to the producer API") from None
-
-
-def _redact(text_value: str, *secrets: str | None) -> str:
-    """Scrub credentials out of error text before it reaches logs/stderr.
-
-    Covers the raw password and its percent-encoded form (the shape it
-    takes inside a database URL), longest first so a shorter form can
-    never partially eat a longer match.
-    """
-    forms: set[str] = set()
-    for secret in secrets:
-        if not secret:
-            continue
-        forms.add(secret)
-        forms.add(quote(secret, safe=""))
-    for form in sorted(forms, key=len, reverse=True):
-        text_value = text_value.replace(form, "***")
-    return text_value
 
 
 async def _read_database_facts_async(
@@ -164,7 +151,7 @@ async def _read_database_facts_async(
                 raise BackupError(
                     "could not read alembic_version from the database "
                     "(is this an initialized gateway database?): "
-                    f"{_redact(str(exc), password)}"
+                    f"{redact_secret(str(exc), password)}"
                 ) from exc
             if len(rows) != 1:
                 raise BackupError(
@@ -180,14 +167,14 @@ async def _read_database_facts_async(
             except SQLAlchemyError as exc:
                 raise BackupError(
                     "could not read the server version from the database: "
-                    f"{_redact(str(exc), password)}"
+                    f"{redact_secret(str(exc), password)}"
                 ) from exc
             return alembic_version, int(str(version_num))
     except BackupError:
         raise
     except SQLAlchemyError as exc:
         raise BackupError(
-            f"could not read database facts for the manifest: {_redact(str(exc), password)}"
+            f"could not read database facts for the manifest: {redact_secret(str(exc), password)}"
         ) from exc
     finally:
         await engine.dispose()
@@ -208,238 +195,88 @@ def _read_database_facts(database_url: str, *, password: str | None = None) -> t
     return asyncio.run(_read_database_facts_async(database_url, password=password))
 
 
-def _pg_dump_major(binary: str, *, password: str | None = None) -> int:
-    """Major version of the pg_dump binary, parsed from ``--version``."""
-    try:
-        # Keep gateway bootstrap credentials out of the child process env.
-        completed = subprocess.run(
-            [binary, "--version"],
-            env=scrub_gateway_env(),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as exc:
-        raise BackupError(f"could not run pg_dump ({binary}): {exc}") from exc
-    if completed.returncode != 0:
-        detail = _redact((completed.stderr or completed.stdout).strip(), password)
-        raise BackupError(
-            f"pg_dump --version failed with exit code {completed.returncode}"
-            + (f": {detail}" if detail else "")
-        )
-    match = _PG_DUMP_VERSION_RE.search(completed.stdout) or _PG_DUMP_VERSION_RE.search(
-        completed.stderr
-    )
-    if match is None:
-        shown = _redact(completed.stdout.strip(), password)
-        raise BackupError(f"could not parse pg_dump version from --version output: {shown!r}")
-    return int(match.group(1))
+def _facts_and_url(database_url: str) -> tuple[DatabaseFacts, str]:
+    """Parse connection facts once and build the async URL for the facts read.
 
-
-def _check_pg_dump_major(
-    binary: str, server_version_num: int, *, password: str | None = None
-) -> int:
-    """Fail loudly when pg_dump is older than the server major.
-
-    pg_dump refuses to dump a server newer than itself ("server version
-    mismatch"); checking up front turns that into a clear producer error
-    before anything is published, instead of a mid-run dump failure.
-    A newer pg_dump may dump an older server, so only lagging fails.
+    quoin-backup owns the DSN facts (and keeps the password out of reprs).
+    SQLAlchemy remains only because the facts read is the gateway's own DB
+    layer; a sync-only driver spelling is normalized to asyncpg there.
     """
-    server_major = server_version_num // 10000
-    dump_major = _pg_dump_major(binary, password=password)
-    if dump_major < server_major:
-        raise BackupError(
-            f"pg_dump major version {dump_major} cannot dump server major "
-            f"{server_major} (pg_dump major must be >= the server major). "
-            f"Point --pg-dump-bin (or {_PG_DUMP_ENV_VAR}) at a pg_dump "
-            f"{server_major} or newer, or run the producer where one is installed."
-        )
-    return dump_major
-
-
-def _pg_dump_argv(
-    binary: str,
-    staged_path: Path,
-    *,
-    host: str | None,
-    port: int | None,
-    username: str | None,
-    database_name: str,
-) -> list[str]:
-    """Build the pg_dump argv. Credentials ride in PGPASSWORD (the
-    environment), never in argv, so ps output and error messages that
-    echo the command cannot leak the database password."""
-    argv = [binary, "-Fc"]
-    if host:
-        argv += ["-h", host]
-    if port is not None:
-        argv += ["-p", str(port)]
-    if username:
-        argv += ["-U", username]
-    argv += ["-d", database_name, "-f", str(staged_path)]
-    return argv
-
-
-def _hash_file(path: Path) -> tuple[str, int]:
-    """SHA-256 hex digest and byte size of an already-closed file."""
-    digest = hashlib.sha256()
-    size = 0
+    facts = DatabaseFacts.from_dsn(database_url)
     try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-                size += len(chunk)
-    except OSError as exc:
-        raise BackupError(f"could not read backup file {path.name}: {exc}") from exc
-    return digest.hexdigest(), size
-
-
-def create_backup(
-    output_dir: Path,
-    *,
-    pg_dump_bin: str | None = None,
-    now: datetime | None = None,
-    database_url: str | None = None,
-) -> BackupResult:
-    """Dump the configured database into output_dir plus a manifest.
-
-    Writes <stamp>-gateway.dump and <stamp>-manifest.json (UTC stamp).
-    The dump is staged under a temporary name and renamed into place;
-    the manifest is renamed last, so a set without a manifest is
-    incomplete and must not be restored. On any failure this run's
-    staged and already-renamed files are removed and BackupError is
-    raised. Earlier sets are never overwritten. The database URL
-    defaults to MCP_GATEWAY_DATABASE_URL; tests may pass database_url
-    directly.
-    """
-    created = now if now is not None else datetime.now(UTC)
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    created = created.astimezone(UTC)
-
-    binary = resolve_pg_dump(pg_dump_bin)
-    url_text = database_url if database_url is not None else _configured_database_url()
-    try:
-        url = make_url(url_text)
+        url = make_url(database_url)
     except ArgumentError, TypeError, ValueError:
         raise BackupError(
             "could not parse the configured database_url; set "
             f"{DATABASE_URL_ENV} to a valid PostgreSQL DSN"
         ) from None
-    if url.get_dialect().name != "postgresql":
-        raise BackupError(
-            "the backup producer requires a PostgreSQL database_url "
-            f"(got driver {url.drivername!r}); refusing to back up"
-        )
-    db_name = url.database
-    if not db_name:
-        raise BackupError("the configured database_url names no database; refusing to back up")
-    db_password = url.password
-    # The facts read uses the async driver; normalize sync-only driver
-    # spellings so a deployment DSN written for another tool still works.
-    facts_url = url
-    if "+psycopg" in facts_url.drivername:
-        facts_url = facts_url.set(drivername="postgresql+asyncpg")
-    facts_text = facts_url.render_as_string(hide_password=False)
-    alembic_version, server_version_num = _read_database_facts(facts_text, password=db_password)
-    pg_dump_major = _check_pg_dump_major(binary, server_version_num, password=db_password)
+    if "+psycopg" in url.drivername:
+        url = url.set(drivername="postgresql+asyncpg")
+    return facts, url.render_as_string(hide_password=False)
 
-    try:
-        output_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise BackupError(f"could not create backup output directory {output_dir}: {exc}") from exc
-    if not output_dir.is_dir():
-        raise BackupError(f"backup output path is not a directory: {output_dir}")
 
-    stamp = created.strftime("%Y%m%dT%H%M%S-%fZ")
-    # A re-run inside the same microsecond (or a forced now) must never
-    # clobber an earlier set.
-    run_stamp = stamp
-    suffix = 0
-    while (output_dir / f"{run_stamp}-manifest.json").exists() or (
-        output_dir / f"{run_stamp}-gateway.dump"
-    ).exists():
-        suffix += 1
-        run_stamp = f"{stamp}-{suffix}"
+def _scrubbed_runner(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` that keeps gateway bootstrap secrets out of the child.
 
-    dump_path = output_dir / f"{run_stamp}-gateway.dump"
-    manifest_path = output_dir / f"{run_stamp}-manifest.json"
-    staged_dump = output_dir / f".{dump_path.name}.tmp"
-    staged_manifest = output_dir / f".{manifest_path.name}.tmp"
-    published: list[Path] = []
-    try:
-        argv = _pg_dump_argv(
-            binary,
-            staged_dump,
-            host=url.host,
-            port=url.port,
-            username=url.username,
-            database_name=db_name,
-        )
-        # Scrub gateway bootstrap secrets (master keys, raw DB DSN) from the
-        # child env; intentionally-set PG* variables and PGPASSWORD remain.
-        env = scrub_gateway_env()
-        if db_password:
-            env["PGPASSWORD"] = db_password
-        try:
-            completed = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
-        except OSError as exc:
-            raise BackupError(f"could not run pg_dump ({binary}): {exc}") from exc
-        if completed.returncode != 0:
-            detail = _redact(completed.stderr.strip(), db_password)
-            raise BackupError(
-                f"pg_dump failed with exit code {completed.returncode}"
-                + (f": {detail}" if detail else "")
-            )
-        if not staged_dump.is_file():
-            raise BackupError("pg_dump exited 0 but produced no dump file")
-        digest, size = _hash_file(staged_dump)
-        if size == 0:
-            raise BackupError("pg_dump produced an empty dump file")
-        os.replace(staged_dump, dump_path)
-        published.append(dump_path)
+    quoin-backup accepts a runner precisely so the host keeps this policy:
+    the pg_dump ``--version`` probe gets the scrubbed environment (master
+    keys and the raw DB DSN removed, intentionally-set PG* variables kept),
+    while a caller-supplied env (the dump run's scrubbed env + PGPASSWORD) is
+    used as-is.
+    """
+    kwargs.setdefault("env", scrub_gateway_env())
+    return subprocess.run(*args, **kwargs)
 
-        manifest = {
-            "format_version": _MANIFEST_FORMAT_VERSION,
-            "app_version": __version__,
-            "created_at": created.isoformat(timespec="microseconds").replace("+00:00", "Z"),
-            "method": _METHOD,
+
+def _separate_custody() -> tuple[SeparateCustodyItem, ...]:
+    """Manifest notes for items that must be backed up apart from the set."""
+    return (
+        SeparateCustodyItem(
+            name="MCP_GATEWAY_MASTER_KEY",
+            kind="environment-variable",
+            note=(
+                "Seals every encrypted secret inside the dump (the "
+                "app_secrets rows and the encrypted MCP env values). "
+                "Back up separately from the backup set; a dump "
+                "restored without this key fails closed at config "
+                "load (boot aborts) until the same key is exported "
+                "for the restored instance, because its secrets "
+                "cannot be decrypted. The producer never reads or "
+                "copies the value; it is recorded by name only."
+            ),
+        ),
+        SeparateCustodyItem(
+            name="MCP_GATEWAY_DATABASE_URL",
+            kind="environment-variable",
+            note=(
+                "Contains the database credential. The restored "
+                "instance needs its own MCP_GATEWAY_DATABASE_URL "
+                "pointing at the restored database (with the same "
+                "MCP_GATEWAY_MASTER_KEY above) before it can boot. "
+                "Contents are never written to backup output by the "
+                "producer."
+            ),
+        ),
+    )
+
+
+def _manifest_extras(
+    *,
+    database_name: str,
+    alembic_version: str,
+    server_version_num: int,
+    pg_dump_major: int,
+) -> Any:
+    """Host payload fields merged into the package manifest envelope."""
+
+    def extras(_context: ManifestContext) -> Mapping[str, Any]:
+        return {
             "database": {
-                "name": db_name,
+                "name": database_name,
                 "alembic_version": alembic_version,
                 "server_version_num": server_version_num,
                 "pg_dump_major": pg_dump_major,
             },
-            "dump": {"file": dump_path.name, "sha256": digest, "size_bytes": size},
-            "separate_custody": [
-                {
-                    "name": "MCP_GATEWAY_MASTER_KEY",
-                    "kind": "environment-variable",
-                    "note": (
-                        "Seals every encrypted secret inside the dump (the "
-                        "app_secrets rows and the encrypted MCP env values). "
-                        "Back up separately from the backup set; a dump "
-                        "restored without this key fails closed at config "
-                        "load (boot aborts) until the same key is exported "
-                        "for the restored instance, because its secrets "
-                        "cannot be decrypted. The producer never reads or "
-                        "copies the value; it is recorded by name only."
-                    ),
-                },
-                {
-                    "name": "MCP_GATEWAY_DATABASE_URL",
-                    "kind": "environment-variable",
-                    "note": (
-                        "Contains the database credential. The restored "
-                        "instance needs its own MCP_GATEWAY_DATABASE_URL "
-                        "pointing at the restored database (with the same "
-                        "MCP_GATEWAY_MASTER_KEY above) before it can boot. "
-                        "Contents are never written to backup output by the "
-                        "producer."
-                    ),
-                },
-            ],
             "excluded_filesystem_state": [
                 {
                     "name": "audit_spool_dir (Settings)",
@@ -483,30 +320,67 @@ def create_backup(
                 ),
             },
         }
-        with staged_manifest.open("w", encoding="utf-8") as handle:
-            json.dump(manifest, handle, indent=2)
-            handle.write("\n")
-        os.replace(staged_manifest, manifest_path)
-        published.append(manifest_path)
-    except BaseException as exc:
-        # Manifest-last + this cleanup: a failed run leaves nothing behind
-        # that could be mistaken for a complete backup.
-        for partial in [staged_dump, staged_manifest, *published]:
-            with contextlib.suppress(OSError):
-                partial.unlink(missing_ok=True)
-        if isinstance(exc, BackupError):
-            raise
-        if isinstance(exc, OSError):
-            raise BackupError(f"backup failed: {exc}") from exc
-        raise
 
+    return extras
+
+
+def create_backup(
+    output_dir: Path,
+    *,
+    pg_dump_bin: str | None = None,
+    now: datetime | None = None,
+    database_url: str | None = None,
+) -> BackupResult:
+    """Dump the configured database into output_dir plus a manifest.
+
+    Writes <stamp>-gateway.dump and <stamp>-manifest.json (UTC stamp).
+    The dump is staged under a temporary name and renamed into place;
+    the manifest is renamed last, so a set without a manifest is
+    incomplete and must not be restored. On any failure this run's
+    staged and already-published files are removed and BackupError is
+    raised. Earlier sets are never overwritten. The database URL
+    defaults to MCP_GATEWAY_DATABASE_URL; tests may pass database_url
+    directly.
+    """
+    binary = resolve_pg_dump(pg_dump_bin)
+    url_text = database_url if database_url is not None else _configured_database_url()
+    facts, facts_url = _facts_and_url(url_text)
+    alembic_version, server_version_num = _read_database_facts(facts_url, password=facts.password)
+    pg_dump_major = check_pg_dump_major(
+        binary,
+        server_version_num,
+        env_var=_PG_DUMP_ENV_VAR,
+        secret=facts.password,
+        runner=_scrubbed_runner,
+    )
+
+    result = create_producer_backup(
+        output_dir,
+        facts=facts,
+        app_version=__version__,
+        method=_METHOD,
+        pg_dump_bin=binary,
+        pg_dump_env_var=_PG_DUMP_ENV_VAR,
+        dump_name=_DUMP_NAME,
+        manifest_format_version=_MANIFEST_FORMAT_VERSION,
+        separate_custody=_separate_custody(),
+        manifest_extras=_manifest_extras(
+            database_name=facts.database,
+            alembic_version=alembic_version,
+            server_version_num=server_version_num,
+            pg_dump_major=pg_dump_major,
+        ),
+        now=now,
+        environ=scrub_gateway_env(),
+        runner=_scrubbed_runner,
+    )
     return BackupResult(
-        manifest_path=manifest_path,
-        created_at=created,
-        dump_file_name=dump_path.name,
-        sha256=digest,
-        size_bytes=size,
-        database_name=db_name,
+        manifest_path=result.manifest_path,
+        created_at=result.created_at,
+        dump_file_name=result.dump.path.name,
+        sha256=result.dump.sha256,
+        size_bytes=result.dump.size_bytes,
+        database_name=facts.database,
         alembic_version=alembic_version,
         pg_dump_major=pg_dump_major,
         server_version_num=server_version_num,
@@ -539,7 +413,9 @@ def run_backup(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    from quoin_backup import build_parser
+
+    return build_parser(
         prog="python -m mcp_gateway.backup",
         description=(
             "Write a consistent pg_dump -Fc dump of the configured gateway "
@@ -547,22 +423,9 @@ def _parser() -> argparse.ArgumentParser:
             "the app keeps running. Scheduling, encryption and off-host "
             "shipping of the finished set are operator tooling."
         ),
+        pg_dump_env_var=_PG_DUMP_ENV_VAR,
+        backup_dir_env_var=_BACKUP_DIR_ENV_VAR,
     )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=None,
-        help=(f"backup output directory (default: {_BACKUP_DIR_ENV_VAR}, else <cwd>/data/backups)"),
-    )
-    parser.add_argument(
-        "--pg-dump-bin",
-        default=None,
-        help=(
-            f"pg_dump binary to run (default: {_PG_DUMP_ENV_VAR}, "
-            "else pg_dump on PATH; major must be >= the server major)"
-        ),
-    )
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:

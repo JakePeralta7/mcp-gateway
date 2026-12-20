@@ -6,62 +6,25 @@ rather than the raw path, so cardinality stays bounded by the API surface
 instead of by resource ids. Scrapes of ``/metrics`` itself and static assets are
 skipped so the instrumentation cannot feed on its own traffic.
 
-Implemented as raw ASGI middleware rather than ``BaseHTTPMiddleware`` so the
-long-lived MCP ``/mcp/{guid}`` streams are untouched. Latency is measured until
-the response *starts* (time to first byte), which keeps SSE sessions from
-skewing the histogram for the whole duration of the stream.
+The RED pair, route-template resolution, skip-prefix handling, time-to-first-
+byte measurement and fail-open/500 semantics are quoin-metrics' raw-ASGI
+middleware (ADR 0021); this subclass only binds the gateway's metric pair and
+its skip prefixes (which stay owned by the middleware registry). It is raw
+ASGI rather than ``BaseHTTPMiddleware`` so the long-lived MCP ``/mcp/{guid}``
+streams are untouched.
 """
 
 from __future__ import annotations
 
-import time
+from quoin_metrics import MetricsMiddleware as QuoinMetricsMiddleware
+from starlette.types import ASGIApp
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-from mcp_gateway.metrics import record_http_request
+from mcp_gateway.metrics import http_metrics
 from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES
 
 
-class MetricsMiddleware:
+class MetricsMiddleware(QuoinMetricsMiddleware):
     """Emit request count/latency metrics with a bounded label set."""
 
     def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        started = time.perf_counter()
-        recorded = False
-
-        async def send_wrapper(message: Message) -> None:
-            nonlocal recorded
-            if message["type"] == "http.response.start" and not recorded:
-                recorded = True
-                if not scope["path"].startswith(METRICS_SKIP_PREFIXES):
-                    record_http_request(
-                        scope["method"],
-                        _endpoint(scope),
-                        message["status"],
-                        time.perf_counter() - started,
-                    )
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_wrapper)
-        except Exception:
-            if not recorded:
-                recorded = True
-                record_http_request(
-                    scope["method"], _endpoint(scope), 500, time.perf_counter() - started
-                )
-            raise
-
-
-def _endpoint(scope: Scope) -> str:
-    """Route template for the request, or ``unmatched`` for 404s."""
-    route = scope.get("route")
-    path = getattr(route, "path", None)
-    return path or "unmatched"
+        super().__init__(app, http_metrics, skip_prefixes=METRICS_SKIP_PREFIXES)

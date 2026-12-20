@@ -5,8 +5,9 @@ Provides a `/metrics` endpoint and core metrics for observability.
 
 from __future__ import annotations
 
-from prometheus_client import Counter, Gauge, Histogram, generate_latest
+from prometheus_client import Counter, Gauge, Histogram
 from prometheus_client.core import CollectorRegistry
+from quoin_metrics import HttpMetrics, render
 from starlette.responses import Response
 
 # Create a dedicated registry for this application
@@ -223,29 +224,21 @@ gateway_agent_auth_total = Counter(
     registry=registry,
 )
 
-# HTTP request metrics
-gateway_http_requests_total = Counter(
-    "gateway_http_requests_total",
-    "Total number of HTTP requests",
-    ["method", "endpoint", "status"],
-    registry=registry,
-)
-
-gateway_http_request_duration_seconds = Histogram(
-    "gateway_http_request_duration_seconds",
-    "Duration of HTTP requests",
-    ["method", "endpoint"],
-    buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
-    registry=registry,
-)
+# HTTP request metrics: the fleet RED pair from quoin-metrics (ADR 0021).
+# Prefix and label names reproduce the gateway's existing series exactly
+# (`gateway_http_requests_total` and `gateway_http_request_duration_seconds`
+# with `endpoint` as the route-template label); the fleet bucket set equals
+# the gateway's historical buckets. The aliases keep the module attributes
+# stable for existing callers.
+http_metrics = HttpMetrics("gateway", registry, route_label="endpoint")
+gateway_http_requests_total = http_metrics.requests
+gateway_http_request_duration_seconds = http_metrics.duration
 
 
 def metrics_endpoint(request=None) -> Response:  # request is injected by Starlette
     """Return Prometheus metrics in text format."""
-    return Response(
-        content=generate_latest(registry),
-        media_type="text/plain; version=0.0.4; charset=utf-8",
-    )
+    content, content_type = render(registry)
+    return Response(content=content, media_type=content_type)
 
 
 def record_tool_call(
@@ -405,6 +398,5 @@ def record_agent_auth(mode: str, status: str) -> None:
 
 
 def record_http_request(method: str, endpoint: str, status: int, duration: float) -> None:
-    """Record an HTTP request."""
-    gateway_http_requests_total.labels(method=method, endpoint=endpoint, status=str(status)).inc()
-    gateway_http_request_duration_seconds.labels(method=method, endpoint=endpoint).observe(duration)
+    """Record an HTTP request through the shared RED pair (fail-open)."""
+    http_metrics.record(method, endpoint, status, duration)

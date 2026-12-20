@@ -66,4 +66,7 @@ EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/healthz', timeout=4).read()"]
 
-CMD ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "80"]
+# --no-proxy-headers: the app's ProxyHeadersMiddleware (trusted_proxies
+# policy) is the single forwarded-header resolver; uvicorn's implicit
+# 127.0.0.1 trust would be a second layer (ADR 0019).
+CMD ["uvicorn", "mcp_gateway.main:app", "--host", "0.0.0.0", "--port", "80", "--no-proxy-headers"]

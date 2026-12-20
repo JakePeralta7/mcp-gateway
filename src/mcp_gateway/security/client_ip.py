@@ -6,6 +6,12 @@ trail IPs, and ``allowed_ips`` RBAC (H3).  ``X-Forwarded-For`` is honoured
 only when the peer itself is listed in the ``trusted_proxies`` setting; the chain
 is then walked right-to-left past trusted hops so the first *untrusted* hop
 wins and a direct client cannot spoof its address by sending its own header.
+
+The parsing, matching and chain walk live in the shared ``quoin-net``
+package (ADR 0019). This module keeps the gateway policy: lenient
+configuration (invalid entries are skipped, never widening trust, and are
+logged here because the package owns no logging), the HOP invalid-hop rule,
+and the lru-cached matcher keyed on the raw setting.
 """
 
 from __future__ import annotations
@@ -13,34 +19,33 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from functools import lru_cache
-from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from typing import Any
 
+from quoin_net import (
+    InvalidEntryPolicy,
+    InvalidHopPolicy,
+    TrustedNetworks,
+    parse_network,
+    resolve_client,
+)
 from starlette.requests import Request
 
 logger = logging.getLogger(__name__)
 
-type _Network = IPv4Network | IPv6Network
-
 
 @lru_cache(maxsize=8)
-def _trusted_networks(spec: str) -> tuple[_Network, ...]:
-    networks: list[_Network] = []
+def trusted_networks(spec: str) -> TrustedNetworks:
+    """Compile *spec* leniently, caching by the raw configuration string.
+
+    Bad config must not silently widen trust: invalid entries are skipped so
+    the remaining entries keep working, while the typo is logged. quoin-net
+    applies no logging of its own, so the host owns this diagnostic.
+    """
     for entry in spec.split(","):
         entry = entry.strip()
-        if not entry:
-            continue
-        try:
-            networks.append(ip_network(entry, strict=False))
-        except ValueError:
-            # Bad config must not silently widen trust; log-and-skip keeps the
-            # remaining entries working while ignoring the typo.
+        if entry and parse_network(entry) is None:
             logger.warning("Ignoring invalid trusted_proxies entry %r", entry)
-    return tuple(networks)
-
-
-def _is_trusted(addr: object, trusted: tuple[_Network, ...]) -> bool:
-    return any(addr in net for net in trusted)
+    return TrustedNetworks(spec, policy=InvalidEntryPolicy.SKIP)
 
 
 def resolve_client_ip(
@@ -57,31 +62,15 @@ def resolve_client_ip(
         return None
     if not trusted_proxies:
         return peer
-    trusted = _trusted_networks(trusted_proxies)
-    if not trusted:
+    trusted = trusted_networks(trusted_proxies)
+    if not trusted.entries:
         return peer
-    try:
-        peer_addr = ip_address(peer)
-    except ValueError:
-        # "unknown", a unix socket name, garbage: never trust a header from it.
-        return peer
-    if not _is_trusted(peer_addr, trusted):
-        return peer
-    if not forwarded_for:
-        return peer
-
-    last: str | None = None
-    for hop in reversed([h.strip() for h in forwarded_for.split(",") if h.strip()]):
-        try:
-            addr = ip_address(hop)
-        except ValueError:
-            # Unparseable hop marks the trust boundary; treat it as the client.
-            return hop
-        last = str(addr)
-        if not _is_trusted(addr, trusted):
-            return str(addr)
-    # Every hop is a trusted proxy: the leftmost is the original caller.
-    return last or peer
+    return resolve_client(
+        peer,
+        forwarded_for,
+        trusted,
+        invalid_hop=InvalidHopPolicy.HOP,
+    )
 
 
 def _header_values(request: Request, name: str) -> str:

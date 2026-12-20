@@ -280,6 +280,11 @@ def main() -> None:
         port=settings.port,
         log_config=uvicorn_log_config(),
         log_level=settings.log_level,
+        # ADR 0019: the gateway's ProxyHeadersMiddleware (trusted_proxies
+        # policy) is the single forwarded-header resolver; uvicorn must not
+        # layer its own implicit 127.0.0.1 trust over it. The Dockerfile CMD
+        # passes --no-proxy-headers for the shipped entrypoint.
+        proxy_headers=False,
     )
 
 

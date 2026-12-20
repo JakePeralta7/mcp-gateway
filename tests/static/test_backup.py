@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+import quoin_backup
 
 from mcp_gateway import __version__
 from mcp_gateway import backup as backup_mod
@@ -50,7 +51,7 @@ def _install_stub_pg_dump(
     dump mode writes the payload (or junk + failure) to the -f path."""
     captured: dict = {"calls": []}
 
-    def fake_run(argv, env=None, capture_output=None, text=None, check=None):  # noqa: A002
+    def fake_run(argv, env=None, capture_output=None, text=None, check=None, stdin=None):  # noqa: A002
         captured["calls"].append({"argv": list(argv), "env": dict(env or {})})
         if len(argv) > 1 and argv[1] == "--version":
             return subprocess.CompletedProcess(
@@ -69,7 +70,8 @@ def _install_stub_pg_dump(
             else "",
         )
 
-    monkeypatch.setattr(backup_mod.shutil, "which", lambda _name: "/fake/pg_dump")
+    # quoin-backup owns discovery; the host still owns the runner/env policy.
+    monkeypatch.setattr(quoin_backup.discovery.shutil, "which", lambda _name: "/fake/pg_dump")
     monkeypatch.setattr(backup_mod.subprocess, "run", fake_run)
     return captured
 
@@ -222,7 +224,7 @@ def test_major_version_mismatch_fails_before_output_creation(tmp_path, monkeypat
 
 
 def test_missing_binary_clear_error_and_cli_exit(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(backup_mod.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(quoin_backup.discovery.shutil, "which", lambda _name: None)
     out_dir = tmp_path / "out"
     with pytest.raises(BackupError, match="pg_dump binary not found"):
         create_backup(out_dir, pg_dump_bin="pg_dump", database_url=_database_url())
