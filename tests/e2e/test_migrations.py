@@ -84,10 +84,12 @@ def _native_enum_labels(enum_name: str) -> list[str]:
 async def _seed_minimal_graph() -> dict[str, Any]:
     """Seed one representative row per table across the main FK chains.
 
-    Uses the current ORM models, so it is valid while ``from_rev``'s schema
-    covers these columns (today ``0001`` == head). A future revision that adds
-    a column to a seeded table must adapt the seed (e.g. historical raw SQL)
-    or seed before adding the column at ORM level.
+    Uses the current ORM models except where a later migration added columns
+    to a seeded table: ``skill_catalog_entries`` is inserted through SQLAlchemy
+    Core over its pre-0008 columns only (0008 adds ``source_*``), so
+    ``from_rev`` only needs to cover the columns actually referenced here. A
+    future revision that adds a column to another seeded table must adapt this
+    seed the same way or pin ``from_rev`` accordingly.
     """
     assert db_session.session_factory is not None
     expires_at = datetime(2030, 1, 1, tzinfo=UTC)
@@ -128,17 +130,26 @@ async def _seed_minimal_graph() -> dict[str, Any]:
             name="preserve-policy",
             allowed_ips=[{"cidr": "127.0.0.1/32"}],
         )
-        skill_entry = models.SkillCatalogEntry(
-            workspace_id=workspace.id,
-            name="preserve-skill",
-            description="preservation skill",
-            manifest="manifest",
-            catalog_token="preserve-token",
-            version="v1",
-            revision=3,
-        )
-        db.add_all([mcp, policy, skill_entry])
+        db.add_all([mcp, policy])
         await db.flush()
+        # 0008 adds source_id/source_path/source_commit to this table; an ORM
+        # entity insert/select would reference them while seeded at 0007.
+        entry_table = models.SkillCatalogEntry.__table__
+        skill_entry_id = (
+            await db.execute(
+                entry_table.insert()
+                .values(
+                    workspace_id=workspace.id,
+                    name="preserve-skill",
+                    description="preservation skill",
+                    manifest="manifest",
+                    catalog_token="preserve-token",
+                    version="v1",
+                    revision=3,
+                )
+                .returning(entry_table.c.id)
+            )
+        ).scalar_one()
         agent = models.Agent(
             workspace_id=workspace.id,
             name="preserve-agent",
@@ -155,7 +166,7 @@ async def _seed_minimal_graph() -> dict[str, Any]:
         db.add_all(
             [
                 models.SkillCatalogFile(
-                    entry_id=skill_entry.id,
+                    entry_id=skill_entry_id,
                     path="SKILL.md",
                     content="body",
                     digest="b" * 71,
@@ -210,8 +221,8 @@ async def _seed_minimal_graph() -> dict[str, Any]:
             "agent_guid": agent.guid,
             "mcp_id": mcp.id,
             "policy_id": policy.id,
-            "skill_entry_id": skill_entry.id,
-            "skill_token": skill_entry.catalog_token,
+            "skill_entry_id": skill_entry_id,
+            "skill_token": "preserve-token",
         }
 
 
@@ -238,7 +249,20 @@ async def _read_graph_snapshot() -> dict[str, Any]:
         mcps = await all_rows(models.Mcp)
         events = await all_rows(models.McpConnectionEvent)
         approvals = await all_rows(models.ToolApproval)
-        skill_entries = await all_rows(models.SkillCatalogEntry)
+        # Project only pre-0008 columns: selecting the ORM entity at 0007
+        # would reference source_id/source_path/source_commit.
+        entry_table = models.SkillCatalogEntry.__table__
+        skill_entries = (
+            await db.execute(
+                select(
+                    entry_table.c.id,
+                    entry_table.c.name,
+                    entry_table.c.catalog_token,
+                    entry_table.c.version,
+                    entry_table.c.revision,
+                ).order_by(entry_table.c.id)
+            )
+        ).all()
         skill_files = await all_rows(models.SkillCatalogFile)
         config_states = await all_rows(models.ConfigState)
         agent_policies_result = await db.execute(
@@ -397,10 +421,13 @@ async def _read_graph_snapshot() -> dict[str, Any]:
         }
 
 
-async def _run_upgrade_preserves_data(from_rev: str) -> tuple[dict[str, Any], dict, dict]:
+async def _run_upgrade_preserves_data(
+    from_rev: str,
+) -> tuple[dict[str, Any], dict, dict, tuple[Any, ...]]:
     """Drop schema -> upgrade to ``from_rev`` -> seed -> snapshot -> upgrade
-    head -> snapshot. Reusable template: point ``from_rev`` at the revision
-    before a new migration (e.g. ``0001`` before a future ``0002``).
+    head -> snapshot -> 0008 source columns. Reusable template: point
+    ``from_rev`` at the revision before a new migration (e.g. ``0001`` before
+    a future ``0002``).
     """
     await _drop_schema()
     async with _eng().connect() as conn:
@@ -410,7 +437,15 @@ async def _run_upgrade_preserves_data(from_rev: str) -> tuple[dict[str, Any], di
     async with _eng().connect() as conn:
         await conn.run_sync(_upgrade)
     after = await _read_graph_snapshot()
-    return expected, before, after
+    async with _eng().connect() as conn:
+        entry_source = tuple(
+            (
+                await conn.execute(
+                    text("SELECT source_id, source_path, source_commit FROM skill_catalog_entries")
+                )
+            ).one()
+        )
+    return expected, before, after, entry_source
 
 
 def test_upgrade_from_empty_matches_models(fresh_db) -> None:
@@ -510,18 +545,22 @@ def test_skill_catalog_entries_cascade_on_workspace_delete(fresh_db) -> None:
     assert asyncio.run(run()) == (0, 0)
 
 
-def test_upgrade_preserves_data_0005_to_head(fresh_db) -> None:
-    """Seeded rows survive upgrading from 0005 to head (0006, T25a).
+def test_upgrade_preserves_data_0007_to_head(fresh_db) -> None:
+    """Seeded rows survive upgrading from 0007 to head (0008, EAB-54).
 
     The seed uses current ORM models, so ``from_rev`` must be a revision
-    whose schema covers every seeded column. Pinned to 0005: 0004 added
-    ``policy_permissions.tool_class``/``high_privilege`` and 0005 added
-    ``agents.key_issued_at``, both of which broke the old 0001 pin (the
-    test failed at the 3727af5 baseline for exactly that reason). Seeding
-    at 0005 and upgrading to head exercises 0006 preservation for real.
+    whose schema covers every seeded column. 0008 adds nullable
+    ``source_id``/``source_path``/``source_commit`` to ``skill_catalog_entries``,
+    which the ORM insert includes, so the pin moved from 0005 to 0007
+    (0006/0007 only changed catalog revision tables the seed does not
+    write). Seeding at 0007 and upgrading to head exercises 0008
+    preservation for real; 0008 downgrade has its own round-trip test
+    below.
     """
-    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0005"))
+    expected, before, after, entry_source = asyncio.run(_run_upgrade_preserves_data("0007"))
     assert before == after
+    # 0008 adds nullable source columns without backfilling existing entries.
+    assert entry_source == (None, None, None)
     # One seeded row in every snapshotted table.
     assert {name: len(rows) for name, rows in after.items()} == {name: 1 for name in after}
     assert after["workspaces"][0]["slug"] == expected["workspace_slug"] == "preserve-ws"
@@ -670,6 +709,110 @@ def test_recheck_migration_round_trip(fresh_db) -> None:
             ).scalar_one()
             # Backfill: promoted-before-0007 rows are unavailable, not pending.
             assert status == "unavailable"
+
+    asyncio.run(run())
+
+
+def test_skill_sources_migration_round_trip(fresh_db) -> None:
+    """0008 downgrade drops source tables/columns; re-upgrade restores shape.
+
+    Existing entries survive (the source columns are nullable and not
+    backfilled), so a hand-authored entry stays manually managed.
+    """
+
+    async def run() -> None:
+        await _drop_schema()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO workspaces (name, slug) "
+                    "VALUES ('Source upgrade', 'source-upgrade')"
+                )
+            )
+            workspace_id = (
+                await conn.execute(text("SELECT id FROM workspaces WHERE slug = 'source-upgrade'"))
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_catalog_entries "
+                    "(workspace_id, is_global, name, description, manifest, "
+                    "catalog_token, version, revision) "
+                    "VALUES (:workspace_id, false, 'source-skill', 'source skill', "
+                    "'manifest', 'source-token', 'v1', 1)"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_sources "
+                    "(workspace_id, label, repo_url, schedule_seconds) "
+                    "VALUES (:workspace_id, 'source', "
+                    "'https://example.invalid/repo.git', 3600)"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            source_id = (
+                await conn.execute(
+                    text("SELECT id FROM skill_sources WHERE workspace_id = :workspace_id"),
+                    {"workspace_id": workspace_id},
+                )
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "UPDATE skill_catalog_entries SET source_id = :source_id, "
+                    "source_path = 'skills/source', source_commit = :commit "
+                    "WHERE workspace_id = :workspace_id"
+                ),
+                {"source_id": source_id, "commit": "a" * 40, "workspace_id": workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_source_revisions "
+                    "(source_id, commit_sha, state, manifest, diff) "
+                    "VALUES (:source_id, :commit, 'staged', '[]', '{}')"
+                ),
+                {"source_id": source_id, "commit": "b" * 40},
+            )
+        async with _eng().connect() as conn:
+            await conn.run_sync(_downgrade, "0007")
+        async with _eng().connect() as conn:
+            tables = (
+                await conn.execute(
+                    text(
+                        "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename IN ('skill_sources', 'skill_source_revisions')"
+                    )
+                )
+            ).all()
+            assert tables == []
+            columns = (
+                await conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name='skill_catalog_entries' "
+                        "AND column_name LIKE 'source_%'"
+                    )
+                )
+            ).all()
+            assert columns == []
+            surviving = (
+                await conn.execute(text("SELECT count(*) FROM skill_catalog_entries"))
+            ).scalar_one()
+            assert surviving == 1
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().connect() as conn:
+            diffs = await conn.run_sync(_diffs)
+            assert diffs == [], diffs
+            entry_source = (
+                await conn.execute(text("SELECT source_id FROM skill_catalog_entries"))
+            ).scalar_one()
+            # No backfill: a pre-0008 entry stays manually managed.
+            assert entry_source is None
+            sources = (await conn.execute(text("SELECT count(*) FROM skill_sources"))).scalar_one()
+            assert sources == 0
 
     asyncio.run(run())
 
