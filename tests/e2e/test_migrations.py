@@ -84,10 +84,12 @@ def _native_enum_labels(enum_name: str) -> list[str]:
 async def _seed_minimal_graph() -> dict[str, Any]:
     """Seed one representative row per table across the main FK chains.
 
-    Uses the current ORM models, so it is valid while ``from_rev``'s schema
-    covers these columns (today ``0001`` == head). A future revision that adds
-    a column to a seeded table must adapt the seed (e.g. historical raw SQL)
-    or seed before adding the column at ORM level.
+    Uses the current ORM models except where a later migration added columns
+    to a seeded table: ``skill_catalog_entries`` is inserted through SQLAlchemy
+    Core over its pre-0008 columns only (0008 adds ``source_*``), so
+    ``from_rev`` only needs to cover the columns actually referenced here. A
+    future revision that adds a column to another seeded table must adapt this
+    seed the same way or pin ``from_rev`` accordingly.
     """
     assert db_session.session_factory is not None
     expires_at = datetime(2030, 1, 1, tzinfo=UTC)
@@ -128,17 +130,26 @@ async def _seed_minimal_graph() -> dict[str, Any]:
             name="preserve-policy",
             allowed_ips=[{"cidr": "127.0.0.1/32"}],
         )
-        skill_entry = models.SkillCatalogEntry(
-            workspace_id=workspace.id,
-            name="preserve-skill",
-            description="preservation skill",
-            manifest="manifest",
-            catalog_token="preserve-token",
-            version="v1",
-            revision=3,
-        )
-        db.add_all([mcp, policy, skill_entry])
+        db.add_all([mcp, policy])
         await db.flush()
+        # 0008 adds source_id/source_path/source_commit to this table; an ORM
+        # entity insert/select would reference them while seeded at 0007.
+        entry_table = models.SkillCatalogEntry.__table__
+        skill_entry_id = (
+            await db.execute(
+                entry_table.insert()
+                .values(
+                    workspace_id=workspace.id,
+                    name="preserve-skill",
+                    description="preservation skill",
+                    manifest="manifest",
+                    catalog_token="preserve-token",
+                    version="v1",
+                    revision=3,
+                )
+                .returning(entry_table.c.id)
+            )
+        ).scalar_one()
         agent = models.Agent(
             workspace_id=workspace.id,
             name="preserve-agent",
@@ -155,7 +166,7 @@ async def _seed_minimal_graph() -> dict[str, Any]:
         db.add_all(
             [
                 models.SkillCatalogFile(
-                    entry_id=skill_entry.id,
+                    entry_id=skill_entry_id,
                     path="SKILL.md",
                     content="body",
                     digest="b" * 71,
@@ -210,8 +221,8 @@ async def _seed_minimal_graph() -> dict[str, Any]:
             "agent_guid": agent.guid,
             "mcp_id": mcp.id,
             "policy_id": policy.id,
-            "skill_entry_id": skill_entry.id,
-            "skill_token": skill_entry.catalog_token,
+            "skill_entry_id": skill_entry_id,
+            "skill_token": "preserve-token",
         }
 
 
@@ -238,7 +249,20 @@ async def _read_graph_snapshot() -> dict[str, Any]:
         mcps = await all_rows(models.Mcp)
         events = await all_rows(models.McpConnectionEvent)
         approvals = await all_rows(models.ToolApproval)
-        skill_entries = await all_rows(models.SkillCatalogEntry)
+        # Project only pre-0008 columns: selecting the ORM entity at 0007
+        # would reference source_id/source_path/source_commit.
+        entry_table = models.SkillCatalogEntry.__table__
+        skill_entries = (
+            await db.execute(
+                select(
+                    entry_table.c.id,
+                    entry_table.c.name,
+                    entry_table.c.catalog_token,
+                    entry_table.c.version,
+                    entry_table.c.revision,
+                ).order_by(entry_table.c.id)
+            )
+        ).all()
         skill_files = await all_rows(models.SkillCatalogFile)
         config_states = await all_rows(models.ConfigState)
         agent_policies_result = await db.execute(
@@ -397,10 +421,13 @@ async def _read_graph_snapshot() -> dict[str, Any]:
         }
 
 
-async def _run_upgrade_preserves_data(from_rev: str) -> tuple[dict[str, Any], dict, dict]:
+async def _run_upgrade_preserves_data(
+    from_rev: str,
+) -> tuple[dict[str, Any], dict, dict, tuple[Any, ...]]:
     """Drop schema -> upgrade to ``from_rev`` -> seed -> snapshot -> upgrade
-    head -> snapshot. Reusable template: point ``from_rev`` at the revision
-    before a new migration (e.g. ``0001`` before a future ``0002``).
+    head -> snapshot -> 0008 source columns. Reusable template: point
+    ``from_rev`` at the revision before a new migration (e.g. ``0001`` before
+    a future ``0002``).
     """
     await _drop_schema()
     async with _eng().connect() as conn:
@@ -410,7 +437,15 @@ async def _run_upgrade_preserves_data(from_rev: str) -> tuple[dict[str, Any], di
     async with _eng().connect() as conn:
         await conn.run_sync(_upgrade)
     after = await _read_graph_snapshot()
-    return expected, before, after
+    async with _eng().connect() as conn:
+        entry_source = tuple(
+            (
+                await conn.execute(
+                    text("SELECT source_id, source_path, source_commit FROM skill_catalog_entries")
+                )
+            ).one()
+        )
+    return expected, before, after, entry_source
 
 
 def test_upgrade_from_empty_matches_models(fresh_db) -> None:
@@ -522,8 +557,10 @@ def test_upgrade_preserves_data_0007_to_head(fresh_db) -> None:
     preservation for real; 0008 downgrade has its own round-trip test
     below.
     """
-    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0007"))
+    expected, before, after, entry_source = asyncio.run(_run_upgrade_preserves_data("0007"))
     assert before == after
+    # 0008 adds nullable source columns without backfilling existing entries.
+    assert entry_source == (None, None, None)
     # One seeded row in every snapshotted table.
     assert {name: len(rows) for name, rows in after.items()} == {name: 1 for name in after}
     assert after["workspaces"][0]["slug"] == expected["workspace_slug"] == "preserve-ws"
