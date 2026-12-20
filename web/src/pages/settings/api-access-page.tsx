@@ -126,7 +126,7 @@ export function ApiAccessPage() {
                         <td className="py-3 pr-3 text-fg-muted">
                           {formatDate(token.expires_at)}
                           {token.rotation_due && status === "active" ? (
-                            <span className="ml-2 rounded-full bg-warning-100 px-2 py-0.5 text-[11px] text-warning-800">
+                            <span className="ml-2 rounded-full bg-warning-100 px-2 py-0.5 text-caption text-warning-800">
                               rotate ({(token.rotation_reasons ?? []).join(", ")})
                             </span>
                           ) : null}
@@ -138,8 +138,8 @@ export function ApiAccessPage() {
                           <span
                             className={
                               status === "active"
-                                ? "rounded-full bg-success-100 px-2 py-0.5 text-[11px] text-success-800"
-                                : "rounded-full bg-bg-muted px-2 py-0.5 text-[11px] text-fg-muted"
+                                ? "rounded-full bg-success-100 px-2 py-0.5 text-caption text-success-800"
+                                : "rounded-full bg-bg-muted px-2 py-0.5 text-caption text-fg-muted"
                             }
                           >
                             {status}
