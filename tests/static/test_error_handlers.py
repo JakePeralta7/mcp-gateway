@@ -27,6 +27,8 @@ from mcp_gateway.error_handlers import register_error_handlers
 from mcp_gateway.middleware.trace_id import TraceIDMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# Backend-only copy: the frontend contract test reads the shared
+# errorEnvelopes table from @jakeperalta7/ui-components/test/errorEnvelopes.
 CONTRACT_FIXTURE = REPO_ROOT / "web" / "src" / "test" / "error-envelopes.contract.json"
 _SECRET = "internal-db-password-hunter2"
 _PROBLEM_JSON = "application/problem+json"

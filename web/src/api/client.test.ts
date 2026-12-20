@@ -1,6 +1,11 @@
 import { ApiError, TimeoutError } from "@jakeperalta7/ui-components/lib/http";
+import {
+  describeHttpClientContract,
+  type HttpConformanceFetchMock,
+} from "@jakeperalta7/ui-components/test/http-conformance";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { API_FETCH_TIMEOUT_MS, apiFetch, CSRF_HEADER, readCsrfToken } from "./client";
+import { API_FETCH_TIMEOUT_MS, apiFetch, CSRF_COOKIE, CSRF_HEADER, readCsrfToken } from "./client";
+import type { ApiPath } from "./paths";
 
 const fetchMock = vi.fn();
 
@@ -62,12 +67,6 @@ describe("apiFetch (shared fetchJson transport)", () => {
     await expect(apiFetch<{ ok: boolean }>("/api/me")).resolves.toEqual({ ok: true });
     expect(sentInit().credentials).toBe("include");
     expect(sentHeaders().get("Content-Type")).toBe("application/json");
-  });
-
-  test("returns undefined for a 204 No Content response", async () => {
-    fetchMock.mockResolvedValue(fakeResponse(204, ""));
-
-    await expect(apiFetch("/api/admin/mcps/1", { method: "DELETE" })).resolves.toBeUndefined();
   });
 
   test("returns a non-JSON success body as raw text", async () => {
@@ -187,7 +186,7 @@ describe("apiFetch error normalization (shared ApiError)", () => {
     expect(apiError.code).toBe("http_409");
   });
 
-  test("maps a legacy message body and keeps its code", async () => {
+  test("ignores a legacy message body and falls back to status text, keeping code", async () => {
     fetchMock.mockResolvedValue(
       fakeResponse(400, JSON.stringify({ message: "bad request payload", code: "bad_request" })),
     );
@@ -195,19 +194,20 @@ describe("apiFetch error normalization (shared ApiError)", () => {
     const error = await apiFetch("/api/admin/config").catch((caught: unknown) => caught);
     const apiError = error as ApiError;
     expect(apiError.status).toBe(400);
-    expect(apiError.message).toBe("bad request payload");
+    // 2.0.0 reads canonical members only: `message` is not a fallback.
+    expect(apiError.message).toBe("Request failed with status 400");
     expect(apiError.code).toBe("bad_request");
   });
 
-  test("normalizes a bare fields map for the form fallback", async () => {
+  test("ignores a legacy fields map; fields derive from canonical errors only", async () => {
     fetchMock.mockResolvedValue(fakeResponse(422, JSON.stringify({ fields: { name: ["Taken"] } })));
 
     const error = await apiFetch("/api/admin/policies", { method: "POST" }).catch(
       (caught: unknown) => caught,
     );
     const apiError = error as ApiError;
-    expect(apiError.fields).toEqual({ name: ["Taken"] });
-    expect(apiError.errors).toEqual([{ field: "name", code: "invalid", detail: "Taken" }]);
+    expect(apiError.fields).toEqual({});
+    expect(apiError.errors).toEqual([]);
   });
 
   test("maps a non-JSON text body to the error message", async () => {
@@ -292,4 +292,22 @@ describe("apiFetch CSRF policy", () => {
     expect((error as ApiError).message).toBe("csrf_invalid");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+// Shared executable HTTP contract (P1-P8) from ui-components. The gateway has
+// no 401 signal, so that optional section is omitted; timeout and CSRF policy
+// are declared through the options. Host-specific assertions stay in the
+// describes above.
+describeHttpClientContract({
+  request: (input, init) => apiFetch(input as ApiPath, init),
+  setCsrfToken: (token) => {
+    // biome-ignore lint/suspicious/noDocumentCookie: tests need the real cookie jar
+    document.cookie =
+      token === null
+        ? `${CSRF_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+        : `${CSRF_COOKIE}=${token}; path=/`;
+  },
+  fetchMock: fetchMock as unknown as HttpConformanceFetchMock,
+  timeoutMs: API_FETCH_TIMEOUT_MS,
+  csrf: { headerName: CSRF_HEADER, retries: true },
 });
