@@ -1,0 +1,104 @@
+name: Publish mcp-gateway-admin-mcp
+
+# Tag-gated and operator-gated: a `mcp-gateway-admin-mcp-v<version>` tag builds
+# and pushes the admin MCP image, but only after the
+# `ghcr-mcp-gateway-admin-mcp` environment approves. The tag deliberately does
+# not start with "v", so it never triggers the application release workflow.
+# Nothing is published by the implementation change: this workflow is the only
+# path and it is not run.
+on:
+  push:
+    tags: ["mcp-gateway-admin-mcp-v*"]
+
+# Least privilege: the single job below adds packages: write (job permissions
+# replace, not extend, this floor). No long-lived registry token exists:
+# GHCR authenticates the workflow with GITHUB_TOKEN.
+permissions:
+  contents: read
+
+# Literal prefix, never ${{ github.workflow }}: a publish run must not
+# deadlock against a CI concurrency group. A publish is never cancelled
+# mid-flight.
+concurrency:
+  group: publish-mcp-gateway-admin-mcp-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: mcp-gateway-admin-mcp
+
+jobs:
+  publish:
+    name: Gate, build & push the admin MCP image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ghcr-mcp-gateway-admin-mcp
+      url: https://github.com/JakePeralta7/mcp-gateway/pkgs/container/mcp-gateway-admin-mcp
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: mcp/gateway-admin-mcp
+    steps:
+      # Pins are the same as the admin MCP CI job (checkout v7.0.1, setup-uv
+      # v10.4.2); Docker actions use the release.yml pins.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - run: uv lock --check
+      - run: uv sync --frozen --group dev
+      # Single version source: the tag must equal the MCP package version.
+      - name: Verify tag matches MCP version
+        run: |
+          tag="${GITHUB_REF_NAME#mcp-gateway-admin-mcp-v}"
+          version="$(uv run python -c "from gateway_admin_mcp import __version__; print(__version__)")"
+          test "$tag" = "$version"
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase owner
+        id: owner
+        working-directory: .
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=match,pattern=mcp-gateway-admin-mcp-v(.*),group=1
+
+      - name: Build & push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: mcp/gateway-admin-mcp/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          sbom: true
+          provenance: mode=max

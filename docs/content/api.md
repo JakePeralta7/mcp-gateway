@@ -50,6 +50,22 @@ user-owned tokens cannot call `/api/admin/*` at all. Token-authenticated
 responses are `Cache-Control: no-store`. See
 [Security](security/index.md#api-tokens-for-the-rest-api-eab-78) for the
 full policy.
+
+## Admin MCP server (stdio, external)
+
+`mcp/gateway-admin-mcp` (distribution `mcp-gateway-admin-mcp`) is a separate
+stdio MCP server for operator agent runtimes, built over `mcp-gateway-client`.
+It is **high privilege** and read-only by default: write tools register only
+when `MCP_GATEWAY_READ_ONLY=false` and a write-scope token is declared
+(`MCP_GATEWAY_TOKEN_WRITE_SCOPE=true`), and destructive tools require
+`confirm=true`. It wraps only the public `/api/v1` operations (56 of 57; the
+gateway-wide cache flush is excluded), never exposes token management,
+auth/bootstrap, config/settings/secrets, user administration, ad-hoc audit
+SQL or credential minting, and is never mounted at `/mcp/{agent_guid}`. No
+gateway catalog entry exists for it: cataloging an admin MCP would let an
+agent reconfigure the gateway, which is a separate high-privilege operator
+decision. See `mcp/gateway-admin-mcp/README.md`.
+
 ## Authentication and session
 
 | Method | Path | Purpose |

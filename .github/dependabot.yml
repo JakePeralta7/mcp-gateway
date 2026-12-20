@@ -20,6 +20,26 @@ updates:
         patterns:
           - "*"
 
+  # The admin MCP is another independent uv project (hub ADR 0022) with its own
+  # lockfile, plus a Dockerfile for its image.
+  - package-ecosystem: uv
+    directory: "/mcp/gateway-admin-mcp"
+    schedule:
+      interval: weekly
+    groups:
+      gateway-admin-mcp:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directory: "/mcp/gateway-admin-mcp"
+    schedule:
+      interval: weekly
+    groups:
+      gateway-admin-mcp-docker:
+        patterns:
+          - "*"
+
   - package-ecosystem: npm
     directory: "/web"
     schedule:

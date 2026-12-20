@@ -87,6 +87,15 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Client tests", "clients/python", "uv run pytest -q"),
     ("Client build", "clients/python", "uv build --no-sources"),
     ("Client wheel check", "clients/python", "uv run python scripts/check_wheel.py"),
+    # The admin MCP is a separate stdio server in its own uv project (hub ADR
+    # 0022); it depends on clients/python by path until the client is published.
+    ("Admin MCP lockfile is current", "mcp/gateway-admin-mcp", "uv lock --check"),
+    ("Admin MCP install (locked)", "mcp/gateway-admin-mcp", "uv sync --frozen --group dev"),
+    ("Admin MCP lint", "mcp/gateway-admin-mcp", "uv run ruff check ."),
+    ("Admin MCP format check", "mcp/gateway-admin-mcp", "uv run ruff format --check ."),
+    ("Admin MCP type check", "mcp/gateway-admin-mcp", "uv run mypy src"),
+    ("Admin MCP tests", "mcp/gateway-admin-mcp", "uv run pytest -q"),
+    ("Admin MCP build", "mcp/gateway-admin-mcp", "uv build"),
     ("Migration tests", "uv run pytest tests/e2e/test_migrations.py -q"),
     ("Web install (locked)", "web", "pnpm install --frozen-lockfile"),
     ("Web typecheck", "web", "pnpm typecheck"),

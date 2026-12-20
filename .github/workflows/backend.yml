@@ -87,6 +87,38 @@ jobs:
       - run: uv build --no-sources
       - run: uv run python scripts/check_wheel.py
 
+  # The admin MCP is a separate stdio server (hub ADR 0022) in its own uv
+  # project under mcp/gateway-admin-mcp; it depends on clients/python by path
+  # until the client is published. No gateway services are needed.
+  gateway-admin-mcp:
+    name: Gateway admin MCP (mcp/gateway-admin-mcp, ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    defaults:
+      run:
+        working-directory: mcp/gateway-admin-mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      - run: uv lock --check
+      - run: uv sync --frozen --group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest -q
+      - run: uv build
+
   migrations:
     name: Real-DB Alembic migration tests
     runs-on: ubuntu-latest
