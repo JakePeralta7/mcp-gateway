@@ -104,6 +104,13 @@ extend-exclude = ["clients/python", "mcp/gateway-admin-mcp"]
 select = ["E", "F", "I", "UP", "B", "BLE", "ASYNC"]
 ignore = ["B008"]
 
+[tool.ruff.lint.isort]
+# The MCP SDK is a third-party dependency, but the monorepo now contains a
+# top-level mcp/ directory (the standalone gateway-admin MCP project). Without
+# this, ruff classifies "mcp" imports as first-party in the root project and
+# re-sorts untouched modules.
+known-third-party = ["mcp"]
+
 [tool.mypy]
 python_version = "3.14"
 check_untyped_defs = true
