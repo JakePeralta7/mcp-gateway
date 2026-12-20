@@ -67,6 +67,43 @@ defense-in-depth layer.
   `public_base_url` to the HTTPS origin and `session_cookie_secure=true`
   as described under LAN-direct deployment below.
 
+## API tokens for the REST API (EAB-78)
+
+The admin REST API also accepts `Authorization: Bearer mcpapi_...` API
+tokens (hub ADR 0022; local decision record
+`docs/decisions/PROG-01-gateway-api-access.md`). They are a control-plane
+credential, completely separate from agent `mcpk_` keys, which still
+authenticate only `/mcp/{agent_guid}`.
+
+- **Storage.** 256-bit random secret, shown once at creation/rotation.
+  Only its SHA-256 hex digest is stored (unique index) plus a short display
+  prefix. It never appears in logs, audit rows, error details or reads.
+- **Ownership.** A token belongs to exactly one admin user or OIDC user.
+  User-owned tokens cannot call `/api/admin/*`; admin-owned tokens can use
+  the admin API except the always-forbidden families below.
+- **Scopes.** `read`/`write` only (write implies read; default read). Safe
+  methods need read, unsafe methods need write, except explicitly pinned
+  read-only POSTs (audit query, MCP preflight/test). The server-side
+  dependency is the authorization boundary.
+- **Never allowed for tokens.** Token management, login/logout/OIDC,
+  bootstrap/setup, config/settings/secrets, user administration, HITL
+  approvals, ad-hoc audit SQL, and agent/skill credential rotation. A valid
+  token on these returns `403 scope_forbidden`.
+- **Precedence.** A bearer header is exclusive: invalid, expired, revoked
+  or disabled-owner tokens are one uniform `401` and never fall back to the
+  cookie. CSRF is waived only after the bearer token validates in the
+  database -- and never on login/logout/OIDC/token-management/setup/bootstrap
+  paths.
+- **Lifetime.** Expiry is required (90-day default, 365-day maximum), there
+  is no never-expires option, revocation is immediate and rotation is
+  atomic. `last_used_at` is updated at most once per minute and a failed
+  update never fails the request.
+- **Management.** Session-only `/api/auth/tokens` (list/create/revoke/
+  rotate) and Settings -> API access in the UI. Create/rotate are limited to
+  10 per minute per principal with at most 20 active tokens; audit events
+  record id, name, prefix and scopes only.
+- **Versioning.** Programmatic clients use the `/api/v1` prefix (additive
+  alias of `/api`); the committed public contract is `api/openapi-v1.json`.
 ## LAN-direct deployment (decision D1)
 The shipped compose stack publishes the app port on **all host interfaces**
 (`${MCP_GATEWAY_PORT:-8001}:80`, no loopback bind) by deliberate operator decision: LAN clients

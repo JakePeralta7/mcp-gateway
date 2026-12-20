@@ -1266,6 +1266,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tokens
+         * @description The caller's tokens, newest first; never the plaintext.
+         */
+        get: operations["listApiTokens"];
+        put?: never;
+        /**
+         * Create Token
+         * @description Create a token for the session principal; plaintext returned once.
+         */
+        post: operations["createApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Token
+         * @description Revoke one of the caller's tokens (idempotent; another owner is 404).
+         */
+        delete: operations["revokeApiToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/tokens/{token_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Token
+         * @description Atomically revoke the old token and return a new plaintext once.
+         */
+        post: operations["rotateApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1939,6 +2003,124 @@ export interface components {
             enabled: boolean;
             /** Label */
             label: string;
+        };
+        /**
+         * ApiTokenCreateIn
+         * @description Create request: name, optional scopes (default read), optional expiry.
+         */
+        ApiTokenCreateIn: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes?: string[] | null;
+        };
+        /**
+         * ApiTokenCreatedOut
+         * @description Creation/rotation response: ``token`` is returned exactly once.
+         */
+        ApiTokenCreatedOut: {
+            /**
+             * Age Days
+             * @default 0
+             */
+            age_days: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Days Until Expiry */
+            days_until_expiry?: number | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: number;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Owner Type
+             * @enum {string}
+             */
+            owner_type: "admin" | "user";
+            /** Prefix */
+            prefix: string;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Rotation Due
+             * @default false
+             */
+            rotation_due: boolean;
+            /** Rotation Reasons */
+            rotation_reasons?: string[];
+            /** Scopes */
+            scopes: string[];
+            /** Token */
+            token: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ApiTokenOut
+         * @description Token metadata; the plaintext never appears on reads.
+         */
+        ApiTokenOut: {
+            /**
+             * Age Days
+             * @default 0
+             */
+            age_days: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Days Until Expiry */
+            days_until_expiry?: number | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: number;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Owner Type
+             * @enum {string}
+             */
+            owner_type: "admin" | "user";
+            /** Prefix */
+            prefix: string;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Rotation Due
+             * @default false
+             */
+            rotation_due: boolean;
+            /** Rotation Reasons */
+            rotation_reasons?: string[];
+            /** Scopes */
+            scopes: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** ApproveRequest */
         ApproveRequest: {
@@ -7021,6 +7203,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCConfigOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listApiTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenOut"][];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiTokenCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenCreatedOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revokeApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rotateApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenCreatedOut"];
                 };
             };
             /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */

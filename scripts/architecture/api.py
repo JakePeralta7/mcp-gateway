@@ -27,9 +27,12 @@ def check_api(root: Path | None = None) -> list[str]:
     repo = _repo_root(root)
     openapi_path = repo / "web" / "src" / "api" / "openapi.json"
 
+    from scripts import export_public_api
+
     with exporter._temporary_bootstrap():
         schema = exporter.build_schema()
-    violations = exporter.snapshot_drift(openapi_path, schema)
+        violations = exporter.snapshot_drift(openapi_path, schema)
+        violations.extend(export_public_api.contract_drift(repo / "api" / "openapi-v1.json"))
 
     descriptor = exporter.build_operations(schema)["operations"]
     if not isinstance(descriptor, list):

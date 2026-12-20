@@ -552,6 +552,279 @@
         "title": "AllowedIPOut",
         "type": "object"
       },
+      "ApiTokenCreateIn": {
+        "description": "Create request: name, optional scopes (default read), optional expiry.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ApiTokenCreateIn",
+        "type": "object"
+      },
+      "ApiTokenCreatedOut": {
+        "description": "Creation/rotation response: ``token`` is returned exactly once.",
+        "properties": {
+          "age_days": {
+            "default": 0,
+            "title": "Age Days",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "days_until_expiry": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Until Expiry"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_type": {
+            "enum": [
+              "admin",
+              "user"
+            ],
+            "title": "Owner Type",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "rotation_due": {
+            "default": false,
+            "title": "Rotation Due",
+            "type": "boolean"
+          },
+          "rotation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rotation Reasons",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "owner_type",
+          "scopes",
+          "created_at",
+          "updated_at",
+          "last_used_at",
+          "expires_at",
+          "revoked_at",
+          "token"
+        ],
+        "title": "ApiTokenCreatedOut",
+        "type": "object"
+      },
+      "ApiTokenOut": {
+        "description": "Token metadata; the plaintext never appears on reads.",
+        "properties": {
+          "age_days": {
+            "default": 0,
+            "title": "Age Days",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "days_until_expiry": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Until Expiry"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_type": {
+            "enum": [
+              "admin",
+              "user"
+            ],
+            "title": "Owner Type",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "rotation_due": {
+            "default": false,
+            "title": "Rotation Due",
+            "type": "boolean"
+          },
+          "rotation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rotation Reasons",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "owner_type",
+          "scopes",
+          "created_at",
+          "updated_at",
+          "last_used_at",
+          "expires_at",
+          "revoked_at"
+        ],
+        "title": "ApiTokenOut",
+        "type": "object"
+      },
       "ApproveRequest": {
         "properties": {
           "approved_by": {
@@ -5370,6 +5643,20 @@
         "title": "_EnvVarModel",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "mcpapi_ API token",
+        "description": "API token for the versioned public API (/api/v1). Tokens are issued in the mcp-gateway UI and are never accepted in a query string or cookie.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "sessionCookie": {
+        "description": "Admin UI session cookie (CSRF-protected, same-origin only).",
+        "in": "cookie",
+        "name": "mcp_admin_session",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -5413,6 +5700,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Skill Catalog Index",
         "tags": [
           "skill-catalog"
@@ -5472,6 +5767,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Skill Catalog File",
         "tags": [
           "skill-catalog"
@@ -5519,6 +5822,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Agents",
         "tags": [
           "admin-agents"
@@ -5558,6 +5869,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Agent",
         "tags": [
           "admin-agents"
@@ -5593,6 +5912,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Agent",
         "tags": [
           "admin-agents"
@@ -5633,6 +5960,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Agent",
         "tags": [
           "admin-agents"
@@ -5683,6 +6018,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Agent",
         "tags": [
           "admin-agents"
@@ -5725,6 +6068,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rotate Key",
         "tags": [
           "admin-agents"
@@ -5771,6 +6119,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Agent Tools Preview",
         "tags": [
           "admin-agents"
@@ -6041,6 +6397,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Audit",
         "tags": [
           "admin-audit"
@@ -6073,6 +6437,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Audit Columns",
         "tags": [
           "admin-audit"
@@ -6115,6 +6487,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Run Audit Query",
         "tags": [
           "admin-audit"
@@ -6187,6 +6564,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Bootstrap Status",
         "tags": [
           "admin-auth"
@@ -6232,6 +6614,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Flush Cache",
         "tags": [
           "admin-cache"
@@ -6275,6 +6665,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Cache Stats",
         "tags": [
           "admin-cache"
@@ -6307,6 +6705,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Config",
         "tags": [
           "admin-config"
@@ -6347,6 +6750,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Config",
         "tags": [
           "admin-config"
@@ -6379,6 +6787,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Reload Config",
         "tags": [
           "admin-config"
@@ -6415,6 +6828,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Secrets",
         "tags": [
           "admin-config"
@@ -6467,6 +6885,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Clear Secret",
         "tags": [
           "admin-config"
@@ -6518,6 +6941,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Set Secret",
         "tags": [
           "admin-config"
@@ -6553,6 +6981,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Groups",
         "tags": [
           "admin-groups"
@@ -6592,6 +7028,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Group",
         "tags": [
           "admin-groups"
@@ -6627,6 +7071,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Group",
         "tags": [
           "admin-groups"
@@ -6667,6 +7119,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Group",
         "tags": [
           "admin-groups"
@@ -6717,6 +7177,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Group",
         "tags": [
           "admin-groups"
@@ -6763,6 +7231,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Group Members",
         "tags": [
           "admin-groups"
@@ -6813,6 +7289,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Add Group Member",
         "tags": [
           "admin-groups"
@@ -6857,6 +7341,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Remove Group Member",
         "tags": [
           "admin-groups"
@@ -6916,6 +7408,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Group Member",
         "tags": [
           "admin-groups"
@@ -6947,6 +7447,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Catalog Entries",
         "tags": [
           "admin-catalog"
@@ -6997,6 +7505,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Catalog Entry",
         "tags": [
           "admin-catalog"
@@ -7028,6 +7544,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Reload Catalog",
         "tags": [
           "admin-catalog"
@@ -7059,6 +7583,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Catalog Revisions",
         "tags": [
           "admin-catalog"
@@ -7117,6 +7649,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rollback Catalog Revision",
         "tags": [
           "admin-catalog"
@@ -7159,6 +7699,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Catalog Revision",
         "tags": [
           "admin-catalog"
@@ -7226,6 +7774,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Promote Catalog Revision",
         "tags": [
           "admin-catalog"
@@ -7270,6 +7826,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Catalog Entry",
         "tags": [
           "admin-catalog"
@@ -7329,6 +7893,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Catalog Entry",
         "tags": [
           "admin-catalog"
@@ -7376,6 +7948,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Mcps",
         "tags": [
           "admin-mcps"
@@ -7415,6 +7995,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Mcp",
         "tags": [
           "admin-mcps"
@@ -7450,6 +8038,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Catalog Entries",
         "tags": [
           "admin-mcps"
@@ -7492,6 +8088,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Catalog Entry",
         "tags": [
           "admin-mcps"
@@ -7527,6 +8131,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Mcp",
         "tags": [
           "admin-mcps"
@@ -7567,6 +8179,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Mcp",
         "tags": [
           "admin-mcps"
@@ -7617,6 +8237,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Mcp",
         "tags": [
           "admin-mcps"
@@ -7671,6 +8299,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Mcp Container Logs",
         "tags": [
           "admin-mcps"
@@ -7727,6 +8363,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Mcp Events",
         "tags": [
           "admin-mcps"
@@ -7769,6 +8413,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Preflight Mcp",
         "tags": [
           "admin-mcps"
@@ -7813,6 +8465,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Pull Mcp Image",
         "tags": [
           "admin-mcps"
@@ -7857,6 +8517,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Reconnect Mcp",
         "tags": [
           "admin-mcps"
@@ -7899,6 +8567,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Test Mcp",
         "tags": [
           "admin-mcps"
@@ -7946,6 +8622,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Policies",
         "tags": [
           "admin-policies"
@@ -7985,6 +8669,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Policy",
         "tags": [
           "admin-policies"
@@ -8020,6 +8712,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Policy",
         "tags": [
           "admin-policies"
@@ -8060,6 +8760,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Policy",
         "tags": [
           "admin-policies"
@@ -8110,6 +8818,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Policy",
         "tags": [
           "admin-policies"
@@ -8166,6 +8882,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Permissions",
         "tags": [
           "admin-policies"
@@ -8202,6 +8926,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Settings",
         "tags": [
           "admin-settings"
@@ -8237,6 +8966,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Trusted Cas",
         "tags": [
           "admin-trusted-cas"
@@ -8276,6 +9010,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Trusted Ca",
         "tags": [
           "admin-trusted-cas"
@@ -8311,6 +9050,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Trusted Ca",
         "tags": [
           "admin-trusted-cas"
@@ -8351,6 +9095,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Trusted Ca",
         "tags": [
           "admin-trusted-cas"
@@ -8394,6 +9143,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Setting",
         "tags": [
           "admin-settings"
@@ -8445,6 +9199,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Setting",
         "tags": [
           "admin-settings"
@@ -8476,6 +9235,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Skill Catalogs",
         "tags": [
           "admin-skills"
@@ -8526,6 +9293,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Skill Catalog",
         "tags": [
           "admin-skills"
@@ -8557,6 +9332,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Reload Skill Catalog",
         "tags": [
           "admin-skills"
@@ -8588,6 +9371,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Skill Sources",
         "tags": [
           "admin-skill-sources"
@@ -8627,6 +9418,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -8662,6 +9461,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -8702,6 +9509,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -8752,6 +9567,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -8794,6 +9617,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Skill Source Revisions",
         "tags": [
           "admin-skill-sources"
@@ -8861,6 +9692,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Apply Skill Source Revision",
         "tags": [
           "admin-skill-sources"
@@ -8928,6 +9767,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rollback Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -8980,6 +9827,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rotate Skill Source Credential",
         "tags": [
           "admin-skill-sources"
@@ -9054,6 +9906,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Sync Skill Source",
         "tags": [
           "admin-skill-sources"
@@ -9098,6 +9958,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Skill Catalog",
         "tags": [
           "admin-skills"
@@ -9138,6 +10006,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Skill Catalog",
         "tags": [
           "admin-skills"
@@ -9197,6 +10073,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Skill Catalog",
         "tags": [
           "admin-skills"
@@ -9248,6 +10132,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rotate Skill Catalog Token",
         "tags": [
           "admin-skills"
@@ -9301,6 +10190,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Users",
         "tags": [
           "admin-auth"
@@ -9336,6 +10230,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete User",
         "tags": [
           "admin-auth"
@@ -9376,6 +10275,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get User",
         "tags": [
           "admin-auth"
@@ -9426,6 +10330,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update User",
         "tags": [
           "admin-auth"
@@ -9472,6 +10381,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List User Workspaces",
         "tags": [
           "admin-auth"
@@ -9507,6 +10421,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspaces",
         "tags": [
           "admin-workspaces"
@@ -9546,6 +10468,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create Workspace",
         "tags": [
           "admin-workspaces"
@@ -9581,6 +10511,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete Workspace",
         "tags": [
           "admin-workspaces"
@@ -9621,6 +10559,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get Workspace",
         "tags": [
           "admin-workspaces"
@@ -9671,6 +10617,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Workspace",
         "tags": [
           "admin-workspaces"
@@ -9717,6 +10671,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Members",
         "tags": [
           "admin-workspaces"
@@ -9767,6 +10729,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Add Workspace Member",
         "tags": [
           "admin-workspaces"
@@ -9811,6 +10781,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Remove Workspace Member",
         "tags": [
           "admin-workspaces"
@@ -9870,6 +10848,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Workspace Member",
         "tags": [
           "admin-workspaces"
@@ -10060,6 +11046,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Logout",
         "tags": [
           "admin-auth"
@@ -10208,6 +11199,181 @@
         ]
       }
     },
+    "/api/auth/tokens": {
+      "get": {
+        "description": "The caller's tokens, newest first; never the plaintext.",
+        "operationId": "listApiTokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApiTokenOut"
+                  },
+                  "title": "Response Listapitokens",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List Tokens",
+        "tags": [
+          "api-tokens"
+        ]
+      },
+      "post": {
+        "description": "Create a token for the session principal; plaintext returned once.",
+        "operationId": "createApiToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Create Token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/auth/tokens/{token_id}": {
+      "delete": {
+        "description": "Revoke one of the caller's tokens (idempotent; another owner is 404).",
+        "operationId": "revokeApiToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Revoke Token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/auth/tokens/{token_id}/rotate": {
+      "post": {
+        "description": "Atomically revoke the old token and return a new plaintext once.",
+        "operationId": "rotateApiToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Rotate Token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -10235,6 +11401,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Health",
         "tags": [
           "health"
@@ -10266,6 +11440,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Me",
         "tags": [
           "admin-auth"
@@ -10308,6 +11490,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Complete Setup",
         "tags": [
           "setup"
@@ -10339,6 +11526,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Setup Status",
         "tags": [
           "setup"
@@ -10386,6 +11578,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List My Agents",
         "tags": [
           "user-agents"
@@ -10425,6 +11625,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create My Agent",
         "tags": [
           "user-agents"
@@ -10460,6 +11668,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Delete My Agent",
         "tags": [
           "user-agents"
@@ -10500,6 +11716,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get My Agent",
         "tags": [
           "user-agents"
@@ -10550,6 +11774,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update My Agent",
         "tags": [
           "user-agents"
@@ -10592,6 +11824,11 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Rotate My Agent Key",
         "tags": [
           "user-agents"
@@ -10627,6 +11864,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List My Workspaces",
         "tags": [
           "user-workspaces"
@@ -10667,6 +11912,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Create My Workspace",
         "tags": [
           "user-workspaces"
@@ -10709,6 +11962,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Get My Workspace",
         "tags": [
           "user-workspaces"
@@ -10756,6 +12017,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Agents",
         "tags": [
           "user-resources"
@@ -10982,6 +12251,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Audit",
         "tags": [
           "user-resources"
@@ -11027,6 +12304,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Workspace Cache Stats",
         "tags": [
           "user-resources"
@@ -11073,6 +12358,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Groups",
         "tags": [
           "user-workspaces"
@@ -11123,6 +12416,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Share Workspace Group",
         "tags": [
           "user-workspaces"
@@ -11167,6 +12468,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Unshare Workspace Group",
         "tags": [
           "user-workspaces"
@@ -11214,6 +12523,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Invitable Groups",
         "tags": [
           "user-workspaces"
@@ -11261,6 +12578,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Invitable Users",
         "tags": [
           "user-workspaces"
@@ -11308,6 +12633,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Mcp Catalog",
         "tags": [
           "user-resources"
@@ -11355,6 +12688,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Mcps",
         "tags": [
           "user-resources"
@@ -11401,6 +12742,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Members",
         "tags": [
           "user-workspaces"
@@ -11451,6 +12800,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Add Workspace Member",
         "tags": [
           "user-workspaces"
@@ -11495,6 +12852,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Remove Workspace Member",
         "tags": [
           "user-workspaces"
@@ -11554,6 +12919,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Update Workspace Member",
         "tags": [
           "user-workspaces"
@@ -11601,6 +12974,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "List Workspace Policies",
         "tags": [
           "user-resources"
@@ -11646,6 +13027,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Transfer Ownership",
         "tags": [
           "user-workspaces"
@@ -11679,6 +13068,14 @@
             "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
         "summary": "Debug Ping",
         "tags": [
           "health"

@@ -979,3 +979,41 @@ export function useTransferOwnership() {
     },
   });
 }
+
+export function useApiTokens(enabled = true) {
+  return useQuery({
+    queryKey: QUERY_KEYS.apiTokens,
+    queryFn: ({ signal }) => api.listApiTokens(signal),
+    enabled,
+  });
+}
+
+export function useCreateApiToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.createApiToken,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.apiTokens });
+    },
+  });
+}
+
+export function useRevokeApiToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.revokeApiToken,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.apiTokens });
+    },
+  });
+}
+
+export function useRotateApiToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.rotateApiToken,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.apiTokens });
+    },
+  });
+}

@@ -63,6 +63,10 @@ const TrustedCAsPage = lazyRouteComponent(
   () => import("./pages/settings/trusted-cas-page"),
   "TrustedCAsPage",
 );
+const ApiAccessPage = lazyRouteComponent(
+  () => import("./pages/settings/api-access-page"),
+  "ApiAccessPage",
+);
 
 /** Router-wide fallback for route render/loader errors; `reset` retries the route. */
 function RouteErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
@@ -227,6 +231,12 @@ const settingsCARoute = createRoute({
   component: TrustedCAsPage,
 });
 
+const settingsApiAccessRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "api-access",
+  component: ApiAccessPage,
+});
+
 const settingsSectionRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "$section",
@@ -274,7 +284,12 @@ const routeTree = rootRoute.addChildren([
       catalogRevisionsRoute,
       usersRoute,
       groupsRoute,
-      settingsLayoutRoute.addChildren([settingsIndexRoute, settingsCARoute, settingsSectionRoute]),
+      settingsLayoutRoute.addChildren([
+        settingsIndexRoute,
+        settingsCARoute,
+        settingsApiAccessRoute,
+        settingsSectionRoute,
+      ]),
     ]),
   ]),
 ]);

@@ -63,6 +63,12 @@ MIDDLEWARE_SPECS: tuple[MiddlewareSpec, ...] = (
         400,
         stream_safe=True,
     ),
+    MiddlewareSpec(
+        "api_version",
+        "mcp_gateway.middleware.api_version.ApiVersionMiddleware",
+        550,
+        True,
+    ),
     MiddlewareSpec("csrf", "mcp_gateway.middleware.csrf.CsrfMiddleware", 350, True),
     MiddlewareSpec(
         "transport_security",
@@ -157,7 +163,7 @@ def apply_middlewares(
     validate_rate_limit_policy()
     kwargs_by_name: dict[str, dict[str, Any]] = {
         "request_size": {"max_size_bytes": max_request_size_bytes},
-        "csrf": {"runtime_provider": auth_runtime_provider},
+        "csrf": {"runtime_provider": auth_runtime_provider, "db_factory": db_factory},
         "transport_security": {
             "allowed_origins": list(auth_runtime.allowed_origins),
             "allowed_hosts": list(auth_runtime.allowed_hosts),

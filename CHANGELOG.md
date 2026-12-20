@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- REST API tokens (`mcpapi_`) for the admin API (EAB-78, hub ADR 0022): read/write scopes with an operation-level registry, required expiry (90-day default, 365 maximum), immediate revocation, atomic rotation, throttled last-used tracking, audit events, and a session-only management API (`/api/auth/tokens`) with a Settings -> API access UI. Admin-owned and user-owned tokens are split: user tokens cannot call `/api/admin/*`, and no token can reach token management, the auth lifecycle, config/settings/secrets, user administration, approvals, ad-hoc audit SQL or credential rotation. Agent `mcpk_` keys on `/mcp/{agent_guid}` are unchanged.
+- Versioned public API contract under `/api/v1` (an additive alias of the existing `/api` routes): a committed allowlist OpenAPI document (`api/openapi-v1.json`) with `bearerAuth` only, plus pinned public and internal operation-ID ratchets.
 - Settings UI exposes safe hot-reloadable runtime tuning: `rbac_cache_ttl` under Tools & discovery and `db_retry_max_attempts`/`db_retry_base_delay_ms`/`db_retry_max_delay_ms` in a new Database section, with preserved bounds and accurate `restart_required=false` metadata; deployment-only wiring stays hidden and documented.
 - Accessible post-save restart notice in Settings listing saved `restart_required` fields ("Restart mcp-gateway to apply: …").
 - Configuration reference documents the ADR 0009 two-class mapping (bootstrap/deployment-only vs UI-owned runtime settings, write-only secrets, restart-required behavior) and the synced deployment-only hidden-key list; `audit_spool_max_mb` is documented as the visible runtime tuning key it is.

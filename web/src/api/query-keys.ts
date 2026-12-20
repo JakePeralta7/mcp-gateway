@@ -36,6 +36,7 @@ export const QUERY_KEYS = {
   cache: (workspaceId: number) => ["cache", "stats", workspaceId] as const,
   adminCache: (workspaceId: number) => ["cache", "stats", workspaceId, "admin"] as const,
   trustedCAs: ["trusted-cas"] as const,
+  apiTokens: ["api-tokens"] as const,
   users: ["users"] as const,
   user: (id: number) => ["users", id] as const,
   userNone: ["users", "none"] as const,

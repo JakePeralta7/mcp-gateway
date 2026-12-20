@@ -8,6 +8,14 @@ pair whose HMAC validates against that session (see ``auth.csrf``).
 SameSite=strict on the session cookie is defense-in-depth only -- no
 decision below consults SameSite or Secure posture.
 
+Bearer API tokens (hub ADR 0022) add one narrow exemption: CSRF is
+waived only when the presented Bearer token actually validates in the
+database. An invalid, expired or revoked token waives nothing, and
+login/logout/OIDC/token-management/setup/bootstrap paths are never
+exempt. A validated token calling an always-forbidden family is refused
+here with 403 ``scope_forbidden`` (the auth dependency enforces the same
+policy again for direct dependency calls).
+
 Exemptions, each because the request does not authenticate by ambient
 cookie (the route handler remains the authority in every case):
 
@@ -41,11 +49,20 @@ dedicated refresh endpoint.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from http.cookies import SimpleCookie
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mcp_gateway.auth.api_tokens import (
+    bearer_plaintext,
+    is_csrf_never_exempt_path,
+    is_token_forbidden_path,
+    normalize_api_path,
+    validate_api_token,
+)
 from mcp_gateway.auth.csrf import (
     CSRF_COOKIE,
     CSRF_HEADER,
@@ -56,6 +73,8 @@ from mcp_gateway.auth.csrf import (
 )
 from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.error_handlers import error_response
+
+logger = logging.getLogger(__name__)
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -109,12 +128,21 @@ def _with_set_cookie(message: Message, set_cookie: str) -> Message:
 class CsrfMiddleware:
     """Reject cookie-authenticated mutations without a valid CSRF token."""
 
-    def __init__(self, app: ASGIApp, *, runtime_provider: Callable[[], AuthRuntime]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        runtime_provider: Callable[[], AuthRuntime],
+        db_factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> None:
         self.app = app
         # Resolved per request: the middleware is built before the app lifespan
         # loads the DB-backed config for direct create_app() callers, and the
         # signing key must never be a stale construction-time copy.
         self.runtime_provider = runtime_provider
+        # Bearer validation needs a database read; without a factory no token
+        # is ever considered valid (fail closed, CSRF stays enforced).
+        self.db_factory = db_factory
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -123,11 +151,27 @@ class CsrfMiddleware:
 
         runtime = self.runtime_provider()
         method = scope.get("method", "GET")
-        path = scope.get("path", "")
+        path = normalize_api_path(scope.get("path", ""))
         headers = _headers(scope)
         cookies = _cookies(headers)
         session_token = cookies.get(runtime.session_cookie_name)
         csrf_cookie = cookies.get(CSRF_COOKIE)
+
+        # API-token policy is an /api concern; agent /mcp requests carry
+        # mcpk_ keys and must not cost an extra token lookup here.
+        bearer = bearer_plaintext(headers) if path.startswith("/api") else None
+        bearer_valid = bearer is not None and await self._bearer_validates(bearer)
+
+        if bearer_valid and is_token_forbidden_path(path):
+            response = error_response(
+                403,
+                "scope_forbidden",
+                code="scope_forbidden",
+                request_id=(scope.get("state") or {}).get("request_id"),
+                instance=path,
+            )
+            await response(scope, receive, send)
+            return
 
         if method in SAFE_METHODS:
             # Self-heal a missing/expired CSRF cookie on safe /api reads so
@@ -144,7 +188,9 @@ class CsrfMiddleware:
             await self.app(scope, receive, send)
             return
 
-        if _is_exempt_path(path) or not session_token:
+        never_exempt = is_csrf_never_exempt_path(path)
+        csrf_exempt = bearer_valid and not never_exempt
+        if _is_exempt_path(path) or csrf_exempt or not session_token:
             await self.app(scope, receive, send)
             return
 
@@ -168,6 +214,17 @@ class CsrfMiddleware:
             headers={"set-cookie": set_cookie} if set_cookie is not None else None,
         )
         await response(scope, receive, send)
+
+    async def _bearer_validates(self, plaintext: str) -> bool:
+        """Whether a Bearer token validates in the database (fail closed)."""
+        if self.db_factory is None:
+            return False
+        try:
+            async with self.db_factory() as db:
+                return await validate_api_token(db, plaintext) is not None
+        except Exception:  # noqa: BLE001 - errors mean "not valid", never a bypass
+            logger.exception("bearer token validation failed; treating it as invalid")
+            return False
 
     @staticmethod
     def _wrap_send(send: Send, set_cookie: str) -> Send:

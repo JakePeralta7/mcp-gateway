@@ -62,6 +62,7 @@
     { "name": "settingsLayoutRoute", "parent": "adminLayoutRoute", "path": "/settings" },
     { "name": "settingsIndexRoute", "parent": "settingsLayoutRoute", "path": "/" },
     { "name": "settingsCARoute", "parent": "settingsLayoutRoute", "path": "trusted-cas" },
+    { "name": "settingsApiAccessRoute", "parent": "settingsLayoutRoute", "path": "api-access" },
     { "name": "settingsSectionRoute", "parent": "settingsLayoutRoute", "path": "$section" },
     { "name": "docsLayoutRoute", "parent": "rootRoute", "path": "/docs" },
     { "name": "docsIndexRoute", "parent": "docsLayoutRoute", "path": "/" },
@@ -157,6 +158,11 @@
           "path": "/settings/trusted-cas",
           "label": "Trusted CAs",
           "route": "settingsCARoute"
+        },
+        {
+          "path": "/settings/api-access",
+          "label": "API access",
+          "route": "settingsApiAccessRoute"
         }
       ]
     }

@@ -242,6 +242,44 @@ class UserSession(Base):
     user: Mapped[User] = relationship(back_populates="sessions")
 
 
+class ApiToken(TimestampMixin, Base):
+    """Bearer credential for the admin REST API (EAB-78, hub ADR 0022).
+
+    A token is owned by exactly one principal: an ``AdminUser`` (instance
+    administrator) or an OIDC ``User``. Two nullable FKs plus a check
+    constraint keep the owner explicit and let both principal tables keep
+    their own cascade behaviour. Only the SHA-256 hex digest of the
+    plaintext is stored; ``token_prefix`` is the short non-sensitive display
+    label. ``scopes`` is a JSONB list drawn from ``read``/``write`` (write
+    implies read), ``expires_at`` is required (no never-expires tokens), and
+    revocation is immediate via ``revoked_at``.
+    """
+
+    __tablename__ = "api_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "(admin_user_id IS NOT NULL AND user_id IS NULL) OR "
+            "(admin_user_id IS NULL AND user_id IS NOT NULL)",
+            name="ck_api_tokens_exactly_one_owner",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSONB, default=lambda: ["read"], nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CatalogState(Base):
     """Singleton revision for catalog writes and cross-replica notifications.
 

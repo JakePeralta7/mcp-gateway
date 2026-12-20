@@ -34,6 +34,9 @@ export type ErrorEnvelope = Schemas["ErrorEnvelope"];
 export type FieldError = Schemas["FieldError"];
 
 export type AdminUserOut = Schemas["AdminUserOut"];
+export type ApiTokenOut = Schemas["ApiTokenOut"];
+export type ApiTokenCreatedOut = Schemas["ApiTokenCreatedOut"];
+export type ApiTokenCreateIn = Schemas["ApiTokenCreateIn"];
 export type SessionUserOut = Schemas["SessionUserOut"];
 export type BootstrapStatusOut = Schemas["BootstrapStatusOut"];
 export type SetupStatusOut = Schemas["SetupStatusOut"];

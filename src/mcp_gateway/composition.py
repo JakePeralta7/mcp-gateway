@@ -37,6 +37,7 @@ class FeatureSpec:
 BASE_FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("health", "mcp_gateway.api.health", 10),
     FeatureSpec("admin_auth", "mcp_gateway.api.admin_auth", 100),
+    FeatureSpec("api_tokens", "mcp_gateway.api.tokens", 105),
     FeatureSpec("setup", "mcp_gateway.api.setup", 110),
     FeatureSpec("oidc_auth", "mcp_gateway.auth.oidc_auth", 120),
     FeatureSpec("mcps", "mcp_gateway.api.mcps", 150),

@@ -625,6 +625,30 @@
       "tag": "oidc-auth"
     },
     {
+      "id": "listApiTokens",
+      "method": "GET",
+      "path": "/api/auth/tokens",
+      "tag": "api-tokens"
+    },
+    {
+      "id": "createApiToken",
+      "method": "POST",
+      "path": "/api/auth/tokens",
+      "tag": "api-tokens"
+    },
+    {
+      "id": "revokeApiToken",
+      "method": "DELETE",
+      "path": "/api/auth/tokens/{token_id}",
+      "tag": "api-tokens"
+    },
+    {
+      "id": "rotateApiToken",
+      "method": "POST",
+      "path": "/api/auth/tokens/{token_id}/rotate",
+      "tag": "api-tokens"
+    },
+    {
       "id": "health_api_health_get",
       "method": "GET",
       "path": "/api/health",

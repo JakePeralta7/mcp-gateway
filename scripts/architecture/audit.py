@@ -37,7 +37,7 @@ def main_py_path(root: Path) -> Path:
     return root / "main.py"
 
 
-_IDENTITY_DEPS = {"require_admin", "current_user_or_admin"}
+_IDENTITY_DEPS = {"require_admin", "require_session", "current_user_or_admin"}
 _AUDIT_ACTOR_KWARGS = {"actor_type", "actor_id", "actor_name"}
 # Every MCP request passes through AgentAuthMiddleware, which binds the agent.
 # hitl_approvals is only invoked from Gatekeeper.call_tool on that same path
