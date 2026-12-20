@@ -43,6 +43,10 @@ const ConfiguredPage = lazyRouteComponent(
   "ConfiguredPage",
 );
 const SkillsPage = lazyRouteComponent(() => import("./pages/skills/skills-page"), "SkillsPage");
+const SkillSourcesPage = lazyRouteComponent(
+  () => import("./pages/skills/skill-sources-page"),
+  "SkillSourcesPage",
+);
 const SettingsLayout = lazyRouteComponent(
   () => import("./pages/settings/settings-page"),
   "SettingsLayout",
@@ -180,6 +184,12 @@ const skillsRoute = createRoute({
   component: SkillsPage,
 });
 
+const skillSourcesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: "/skills/sources",
+  component: SkillSourcesPage,
+});
+
 const catalogRevisionsRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: "/mcps/revisions",
@@ -260,6 +270,7 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminLayoutRoute.addChildren([
       skillsRoute,
+      skillSourcesRoute,
       catalogRevisionsRoute,
       usersRoute,
       groupsRoute,

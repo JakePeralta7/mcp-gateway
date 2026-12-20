@@ -34,6 +34,15 @@ describe("visibleNavDefs", () => {
     ]);
   });
 
+  it("keeps git sources under the admin-only Skills entry", () => {
+    const skillsForAdmin = visibleNavDefs(true).find((def) => def.label === "Skills");
+    expect(skillsForAdmin?.children?.map((child) => child.label)).toEqual([
+      "Catalog",
+      "Git sources",
+    ]);
+    expect(visibleNavDefs(false).find((def) => def.label === "Skills")).toBeUndefined();
+  });
+
   it("does not mutate the manifest when filtering", () => {
     visibleNavDefs(false);
     expect(NAV_DEFS.map((def) => def.label)).toContain("Skills");

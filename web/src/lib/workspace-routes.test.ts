@@ -15,6 +15,7 @@ describe("isWorkspaceScopedPath", () => {
     expect(isWorkspaceScopedPath("/policies")).toBe(true);
     expect(isWorkspaceScopedPath("/cache")).toBe(true);
     expect(isWorkspaceScopedPath("/skills")).toBe(true);
+    expect(isWorkspaceScopedPath("/skills/sources")).toBe(true);
   });
 
   it("requires a path-segment boundary, not a bare string prefix", () => {

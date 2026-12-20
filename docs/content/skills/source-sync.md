@@ -42,6 +42,33 @@ A source's own interval, auto-apply flag and token override those defaults.
 `source_mode=pin` requires a 40-character commit SHA as the ref. Tokens are
 envelope-encrypted at rest and only a masked hint is ever returned.
 
+## Admin UI
+
+Open **Skills → Git sources** (admin only). The list follows the header
+workspace selector: global sources are always shown, and each workspace's
+sources appear when that workspace is selected.
+
+- **New git source** registers a repository. Pick the owner workspace and
+  whether the source is Global, then enter an HTTPS repository URL, a ref and
+  mode (track a branch/tag or pin a 40-character commit), an optional
+  subdirectory, the sync interval, auto-apply and enabled flags, and an
+  optional write-only access token.
+- The table shows scope, last status, next sync, last error and the masked
+  credential hint. The token itself is never displayed.
+- Row actions are **Sync now**, **Revision history**, **Edit source**,
+  **Rotate credential** and **Delete source**. Delete asks for confirmation
+  and detaches synced skills instead of deleting them; revision history is
+  removed with the source.
+- **Revision history** lists every revision with its state (`staged`,
+  `applied`, `failed` or `superseded`), commit, manifest summary, diff and
+  sanitized error. Review a staged revision and choose **Apply staged
+  revision**, or **Roll back to this revision** for an older applied one;
+  both actions are confirmed in place. **Sync now** in the dialog fetches the
+  current ref again.
+- Review-first is the default: with auto-apply off, a sync only stages a
+  revision until an admin applies it. A manual sync takes the per-source lock,
+  so a concurrent sync returns `409`.
+
 ## API
 
 All routes are admin-only under `/api/admin/skills/sources`:

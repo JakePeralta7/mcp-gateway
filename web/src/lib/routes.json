@@ -47,6 +47,12 @@
       "workspaceScoped": true
     },
     {
+      "name": "skillSourcesRoute",
+      "parent": "adminLayoutRoute",
+      "path": "/skills/sources",
+      "workspaceScoped": true
+    },
+    {
       "name": "catalogRevisionsRoute",
       "parent": "adminLayoutRoute",
       "path": "/mcps/revisions"
@@ -99,7 +105,11 @@
       "label": "Skills",
       "icon": "tool",
       "route": "skillsRoute",
-      "adminOnly": true
+      "adminOnly": true,
+      "children": [
+        { "path": "/skills", "label": "Catalog", "route": "skillsRoute" },
+        { "path": "/skills/sources", "label": "Git sources", "route": "skillSourcesRoute" }
+      ]
     },
     {
       "path": "/workspaces",
