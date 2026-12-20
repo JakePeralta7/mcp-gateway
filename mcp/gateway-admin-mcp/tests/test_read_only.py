@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from mcp_gateway_client import McpGatewayClient
 from mcp_gateway_client.errors import PluginError
+from mcp_gateway_client.models import PolicyIn
 from mcp_gateway_client.testing import FakeTransport, make_response
 from pydantic import BaseModel, RootModel, SecretStr
 
@@ -107,6 +108,66 @@ def test_client_seam_allows_a_write_when_both_switches_are_on() -> None:
     result = client.execute("deleteAdminPoliciesByPolicyId", path_params={"policy_id": 1})
     assert result.status == 204
     assert len(transport.requests) == 1
+
+
+_READ_SCOPE_POSTS = (
+    (
+        "admin_preflight_mcp",
+        "/admin/mcps/1/preflight",
+        {
+            "diagnostic": {"code": "ok", "message": "ok", "phase": "preflight", "status": "ok"},
+            "finished_at": 2.0,
+            "ok": True,
+            "started_at": 1.0,
+        },
+    ),
+    (
+        "admin_test_mcp",
+        "/admin/mcps/1/test",
+        {
+            "diagnostic": {"code": "ok", "message": "ok", "phase": "test", "status": "ok"},
+            "ok": True,
+            "tools": ["ping"],
+        },
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "path", "payload"),
+    _READ_SCOPE_POSTS,
+    ids=[case[0] for case in _READ_SCOPE_POSTS],
+)
+def test_client_seam_allows_read_scope_post_diagnostics_in_read_only_mode(
+    tool_name: str, path: str, payload: dict[str, Any]
+) -> None:
+    # The gateway classifies preflight/test as read-scope POSTs. In the default
+    # read-only mode the guard must let them through to the transport; the
+    # registration seam already advertises them as READ_ONLY tools.
+    runtime.set_read_only(True)
+    runtime.set_token_write_scope(False)
+    transport = FakeTransport([make_response(200, json=payload)])
+    runtime.set_client(_client(transport))
+    result = tool_functions()[tool_name](1)
+    assert result["ok"] is True
+    assert result["diagnostic"]["code"] == "ok"
+    if "tools" in payload:
+        assert result["tools"] == payload["tools"]
+    assert [request.method for request in transport.requests] == ["POST"]
+    assert transport.requests[0].url.endswith(path)
+
+
+def test_client_seam_blocks_a_write_post_in_read_only_mode() -> None:
+    # Defense in depth on the other side: a write-scope POST stays blocked
+    # before the transport even with a declared write-scope token.
+    runtime.set_read_only(True)
+    runtime.set_token_write_scope(True)
+    transport = FakeTransport([])
+    client = _client(transport)
+    with pytest.raises(PluginError) as caught:
+        client.execute("postAdminPolicies", body=PolicyIn(name="ops", workspace_id=1))
+    assert runtime.error_code_for(caught.value) == "READ_ONLY"
+    assert transport.requests == []
 
 
 @pytest.mark.parametrize("spec", allowlist.WRITE_SPECS, ids=lambda spec: spec.name)

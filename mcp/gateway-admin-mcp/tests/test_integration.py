@@ -46,6 +46,10 @@ if not os.environ.get("MCP_GATEWAY_URL") or not os.environ.get("MCP_GATEWAY_API_
         pytrace=False,
     )
 
+# The documented opt-in command selects this suite with `-m integration`; the
+# module-level gates above still keep a default run from touching the network.
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture(scope="module")
 def live() -> Any:

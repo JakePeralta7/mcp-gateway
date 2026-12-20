@@ -24,7 +24,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --no-dev --no-emit-project -o requirements.txt && \
     uv pip install --target=/install -r requirements.txt
 
-# App layer.
+# App layer. LICENSE is a declared hatchling build input (license-files), so
+# it must be in the context the app-layer build sees.
+COPY mcp/gateway-admin-mcp/LICENSE ./
 COPY mcp/gateway-admin-mcp/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-deps --target=/install .

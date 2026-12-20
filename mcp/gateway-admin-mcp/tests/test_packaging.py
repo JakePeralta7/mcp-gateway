@@ -98,6 +98,15 @@ def test_stdio_only() -> None:
     assert 'run(transport="http")' not in server_source
 
 
+_PINNED_IMAGE = re.compile(
+    r"(python:3\.15\.3-slim|ghcr\.io/astral-sh/uv:0\.13\.7)@sha256:([0-9a-f]{64})"
+)
+
+
+def _pinned_images(dockerfile: str) -> dict[str, str]:
+    return dict(_PINNED_IMAGE.findall(dockerfile))
+
+
 def test_dockerfile_is_digest_pinned_non_root_and_secret_free() -> None:
     dockerfile = (PROJECT / "Dockerfile").read_text(encoding="utf-8")
     from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
@@ -113,6 +122,26 @@ def test_dockerfile_is_digest_pinned_non_root_and_secret_free() -> None:
     assert "ARG " not in dockerfile
     assert 'ENTRYPOINT ["python", "-m", "gateway_admin_mcp"]' in dockerfile
     assert "python:3.15.3-slim@sha256:" in dockerfile
+
+
+def test_dockerfile_base_digests_match_the_gateway_image() -> None:
+    mcp = _pinned_images((PROJECT / "Dockerfile").read_text(encoding="utf-8"))
+    gateway = _pinned_images((REPO / "Dockerfile").read_text(encoding="utf-8"))
+    assert set(mcp) == {"python:3.15.3-slim", "ghcr.io/astral-sh/uv:0.13.7"}
+    assert set(gateway) == set(mcp)
+    assert mcp == gateway
+
+
+def test_license_is_a_declared_and_copied_build_input() -> None:
+    # hatchling's license-files glob is silently empty when LICENSE is absent,
+    # so pin both the declaration and the Dockerfile copy the app layer needs.
+    project = pyproject()["project"]
+    assert project["license-files"] == ["LICENSE"]
+    assert (PROJECT / "LICENSE").is_file()
+    dockerfile = (PROJECT / "Dockerfile").read_text(encoding="utf-8")
+    copy = "COPY mcp/gateway-admin-mcp/LICENSE ./"
+    assert copy in dockerfile
+    assert dockerfile.index(copy) < dockerfile.index("uv pip install --no-deps --target=/install .")
 
 
 def test_root_dockerignore_lets_the_mcp_readme_into_the_context() -> None:

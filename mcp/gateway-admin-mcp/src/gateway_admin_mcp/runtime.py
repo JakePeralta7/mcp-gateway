@@ -188,15 +188,23 @@ class GatewayAdminMcpError(ToolError):
         blockers: Iterable[str] = (),
         request_id: str | None = None,
     ) -> None:
+        # ``code`` is the MCP's own stable mapping, never a server-controlled
+        # string. Every other envelope field comes from the gateway (or a
+        # proxy) and is redacted and bounded like free text, so a credential
+        # echoed into a problem code, request id or field name cannot leak.
         self.code = code
         self.message = safe_message(message)
-        self.problem_code = problem_code
+        self.problem_code = safe_message(problem_code) if problem_code else None
         self.errors = tuple(
-            FieldError(field=entry.field, code=entry.code, detail=safe_message(entry.detail))
+            FieldError(
+                field=safe_message(entry.field),
+                code=safe_message(entry.code),
+                detail=safe_message(entry.detail),
+            )
             for entry in errors
         )
         self.blockers = tuple(safe_message(blocker) for blocker in blockers)
-        self.request_id = request_id
+        self.request_id = safe_message(request_id) if request_id else None
         super().__init__(self._render())
 
     def _render(self) -> str:

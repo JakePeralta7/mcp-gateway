@@ -58,6 +58,47 @@ def test_gateway_error_renders_redacted_fields() -> None:
     assert "scope_forbidden" in str(error)
 
 
+def test_problem_envelope_fields_are_redacted() -> None:
+    from mcp_gateway_client.errors import FieldError
+
+    runtime.configure_secrets([SECRET])
+    error = runtime.GatewayAdminMcpError(
+        "INVALID_INPUT",
+        "bad input",
+        problem_code=f"problem_{SECRET}",
+        errors=(
+            FieldError(
+                field=f"field_{SECRET}",
+                code=f"code_{SECRET}",
+                detail=f"detail_{SECRET}",
+            ),
+        ),
+        request_id=f"request_{SECRET}",
+    )
+    rendered = str(error)
+    assert SECRET not in rendered
+    assert SECRET not in (error.problem_code or "")
+    assert SECRET not in (error.request_id or "")
+    assert all(SECRET not in entry.field + entry.code + entry.detail for entry in error.errors)
+
+
+def test_non_secret_problem_identifiers_are_preserved() -> None:
+    from mcp_gateway_client.errors import FieldError
+
+    error = runtime.GatewayAdminMcpError(
+        "INVALID_INPUT",
+        "bad input",
+        problem_code="validation_error",
+        errors=(FieldError(field="name", code="required", detail="name is required"),),
+        request_id="req-abc123",
+    )
+    rendered = str(error)
+    assert "problem_code=validation_error" in rendered
+    assert "request_id=req-abc123" in rendered
+    assert "name: name is required" in rendered
+    assert error.errors[0].code == "required"
+
+
 def test_safe_args_hides_sensitive_and_bulk_values() -> None:
     def sample(token: str, password: str, policy: dict, note: str) -> None: ...
 

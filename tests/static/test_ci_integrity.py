@@ -56,6 +56,31 @@ def test_workflow_concurrency_groups_cancel_stale_runs() -> None:
         assert concurrency["cancel-in-progress"] is True, name
 
 
+def test_every_workflow_step_is_a_run_or_a_uses_step() -> None:
+    # GitHub only accepts `working-directory` on `run` steps; on a `uses` step
+    # it is an unexpected key and the workflow fails validation when triggered.
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert isinstance(workflow, dict), path.name
+        for job_name, job in (workflow.get("jobs") or {}).items():
+            for index, step in enumerate(job.get("steps") or []):
+                where = (path.name, job_name, index)
+                assert ("run" in step) ^ ("uses" in step), where
+                if "uses" in step:
+                    assert "working-directory" not in step, where
+
+
+def test_publish_admin_mcp_workflow_is_least_privilege_and_not_cancelling() -> None:
+    workflow = _workflow("publish-gateway-admin-mcp.yml")
+    assert workflow["permissions"] == {"contents": "read"}
+    concurrency = workflow["concurrency"]
+    assert concurrency["group"] == "publish-mcp-gateway-admin-mcp-${{ github.ref }}"
+    assert concurrency["cancel-in-progress"] is False
+    job = workflow["jobs"]["publish"]
+    assert job["permissions"] == {"contents": "read", "packages": "write"}
+    assert isinstance(job["timeout-minutes"], int) and job["timeout-minutes"] > 0
+
+
 def test_release_concurrency_groups_cannot_deadlock() -> None:
     # A main push starts standalone backend/frontend CI, the release top
     # level, and release's reusable gate calls into backend.yml/frontend.yml.

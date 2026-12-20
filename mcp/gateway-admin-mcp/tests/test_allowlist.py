@@ -67,6 +67,16 @@ def test_every_spec_operation_exists_in_the_client_registry() -> None:
         assert operation.path.startswith("/")
 
 
+def test_every_spec_access_matches_the_contract_scope() -> None:
+    # Defense in depth: the client-seam guard trusts the operation scope, so a
+    # ToolSpec must never advertise READ for a write-scope operation (or the
+    # reverse) or a read-only process could register a mutating tool.
+    registry = default_registry()
+    for spec in allowlist.TOOL_SPECS:
+        operation = registry.get(spec.operation_id)
+        assert operation.required_scope == spec.access.value, spec.name
+
+
 def test_allowed_operation_ids_is_the_spec_union() -> None:
     assert allowlist.ALLOWED_OPERATION_IDS == {spec.operation_id for spec in allowlist.TOOL_SPECS}
 
