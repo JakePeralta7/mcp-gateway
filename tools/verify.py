@@ -60,6 +60,33 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Type check", "uv run mypy src"),
     ("Architecture checks", "uv run python scripts/check_architecture.py --all"),
     ("Static tests", "uv run pytest tests/static -q"),
+    # The standalone Python client (clients/python, an independent uv project)
+    # mirrors its backend.yml job command for command; its commands repeat the
+    # root ones as strings but run in a different cwd.
+    ("Client lockfile is current", "clients/python", "uv lock --check"),
+    ("Client install (locked)", "clients/python", "uv sync --frozen --group dev"),
+    ("Client lint", "clients/python", "uv run ruff check ."),
+    ("Client format check", "clients/python", "uv run ruff format --check ."),
+    ("Client type check", "clients/python", "uv run mypy src"),
+    ("Client import contracts", "clients/python", "uv run lint-imports"),
+    (
+        "Client registry check",
+        "clients/python",
+        "uv run python -m mcp_gateway_client.registry --check",
+    ),
+    (
+        "Client generated models are current",
+        "clients/python",
+        "uv run python scripts/generate_models.py --check",
+    ),
+    (
+        "Client public API contract check",
+        "clients/python",
+        "uv run python scripts/check_openapi_contract.py",
+    ),
+    ("Client tests", "clients/python", "uv run pytest -q"),
+    ("Client build", "clients/python", "uv build --no-sources"),
+    ("Client wheel check", "clients/python", "uv run python scripts/check_wheel.py"),
     ("Migration tests", "uv run pytest tests/e2e/test_migrations.py -q"),
     ("Web install (locked)", "web", "pnpm install --frozen-lockfile"),
     ("Web typecheck", "web", "pnpm typecheck"),

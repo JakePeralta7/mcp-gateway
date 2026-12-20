@@ -33,6 +33,7 @@ REQUIRED_BACKEND_COMMANDS = (
 )
 
 _RUN_LINE = re.compile(r"^(?P<prefix>[ ]*(?:-[ ]+)?)run:(?:[ ]+(?P<value>.*?))?[ ]*$")
+_JOB_KEY = re.compile(r"^  (?P<name>[A-Za-z0-9_-]+):[ ]*$")
 _BLOCK_MARKERS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 
@@ -112,8 +113,8 @@ def _ci_commands() -> list[str]:
     return commands
 
 
-def _verify_commands(verify_text: str) -> list[str]:
-    """Pull the command string (last element) out of each COMMANDS tuple."""
+def _verify_entries(verify_text: str) -> list[tuple[str | None, str]]:
+    """Pull (cwd, command) out of each COMMANDS tuple; cwd is None at the root."""
     tree = ast.parse(verify_text)
     for node in ast.walk(tree):
         if not isinstance(node, ast.AnnAssign | ast.Assign):
@@ -124,14 +125,48 @@ def _verify_commands(verify_text: str) -> list[str]:
         value = node.value
         if not isinstance(value, ast.List):
             continue
-        commands: list[str] = []
+        entries: list[tuple[str | None, str]] = []
         for entry in value.elts:
-            if isinstance(entry, ast.Tuple) and entry.elts:
-                last = entry.elts[-1]
-                if isinstance(last, ast.Constant) and isinstance(last.value, str):
-                    commands.append(last.value)
-        return commands
+            if not isinstance(entry, ast.Tuple) or not entry.elts:
+                continue
+            values = [
+                element.value
+                for element in entry.elts
+                if isinstance(element, ast.Constant) and isinstance(element.value, str)
+            ]
+            if len(values) == 2:
+                entries.append((None, values[1]))
+            elif len(values) == 3:
+                entries.append((values[1], values[2]))
+        return entries
     raise AssertionError("no COMMANDS table found in tools/verify.py")
+
+
+def _verify_commands(verify_text: str) -> list[str]:
+    """Pull the command string (last element) out of each COMMANDS tuple."""
+    return [command for _cwd, command in _verify_entries(verify_text)]
+
+
+def _job_commands(ci_text: str) -> dict[str, list[str]]:
+    """Map each job in a workflow to its run commands, in order, with duplicates."""
+    lines = ci_text.splitlines()
+    jobs_start = next((index for index, line in enumerate(lines) if line.rstrip() == "jobs:"), None)
+    assert jobs_start is not None, "workflow has no jobs: section"
+    jobs: dict[str, list[str]] = {}
+    current: str | None = None
+    body: list[str] = []
+    for line in lines[jobs_start + 1 :]:
+        match = _JOB_KEY.match(line)
+        if match is not None:
+            if current is not None:
+                jobs[current] = _run_commands("\n".join(body))
+            current = match.group("name")
+            body = []
+        elif current is not None:
+            body.append(line)
+    if current is not None:
+        jobs[current] = _run_commands("\n".join(body))
+    return jobs
 
 
 def test_verify_and_ci_commands_match() -> None:
@@ -161,6 +196,100 @@ def test_verify_and_ci_commands_match() -> None:
     assert not problems, "CI/verify command drift:\n" + "\n".join(problems)
 
 
+def _normalized_list(commands: list[str]) -> list[str]:
+    return [_normalize(command) for command in commands]
+
+
+def _expected_commands(cwd: str | None) -> list[str]:
+    entries = _verify_entries(VERIFY_PATH.read_text(encoding="utf-8"))
+    return [command for entry_cwd, command in entries if entry_cwd == cwd]
+
+
+def _backend_jobs() -> dict[str, list[str]]:
+    return _job_commands(CI_PATHS[0].read_text(encoding="utf-8"))
+
+
+def test_python_client_job_matches_verify_command_for_command() -> None:
+    # Exact sequence, so removing or duplicating one step is noticed even when
+    # the same command string still exists elsewhere (the root job repeats
+    # several of them).
+    expected = _normalized_list(_expected_commands("clients/python"))
+    assert expected
+    assert _normalized_list(_backend_jobs()["python-client"]) == expected
+
+
+def test_static_and_migration_jobs_match_verify_command_for_command() -> None:
+    jobs = _backend_jobs()
+    root = _expected_commands(None)
+    assert _normalized_list(jobs["static"]) == _normalized_list(root[:9])
+    assert _normalized_list(jobs["migrations"]) == _normalized_list(
+        ["uv sync --frozen", "uv run pytest tests/e2e/test_migrations.py -q"]
+    )
+
+
+def _job_bounds(lines: list[str], job: str) -> tuple[int, int]:
+    jobs_start = next(index for index, line in enumerate(lines) if line.rstrip() == "jobs:")
+    start = next(
+        index
+        for index in range(jobs_start + 1, len(lines))
+        if (match := _JOB_KEY.match(lines[index])) is not None and match.group("name") == job
+    )
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if _JOB_KEY.match(lines[index]) is not None
+        ),
+        len(lines),
+    )
+    return start, end
+
+
+def _drop_from_job(ci_text: str, job: str, command: str) -> str:
+    lines = ci_text.splitlines()
+    start, end = _job_bounds(lines, job)
+    wanted = re.compile(r"^\s*- run: " + re.escape(command) + r"\s*$")
+    for index in range(start, end):
+        if wanted.match(lines[index]):
+            del lines[index]
+            return "\n".join(lines) + "\n"
+    raise AssertionError(f"{command!r} not found in job {job!r}")
+
+
+def _duplicate_in_job(ci_text: str, job: str, command: str) -> str:
+    lines = ci_text.splitlines()
+    start, end = _job_bounds(lines, job)
+    wanted = re.compile(r"^\s*- run: " + re.escape(command) + r"\s*$")
+    for index in range(start, end):
+        if wanted.match(lines[index]):
+            indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
+            lines.insert(index + 1, f"{indent}- run: {command}")
+            return "\n".join(lines) + "\n"
+    raise AssertionError(f"{command!r} not found in job {job!r}")
+
+
+def test_removing_one_duplicated_client_step_is_detected() -> None:
+    text = CI_PATHS[0].read_text(encoding="utf-8")
+    modified = _drop_from_job(text, "python-client", "uv run mypy src")
+    actual = _normalized_list(_job_commands(modified)["python-client"])
+    expected = _normalized_list(_expected_commands("clients/python"))
+    assert actual != expected
+    assert actual.count("uv run mypy src") == expected.count("uv run mypy src") - 1
+    # The old whole-workflow set comparison could not see this: the root
+    # static job still contains the same command string.
+    assert _normalized_set(_run_commands(modified)) == _normalized_set(_run_commands(text))
+
+
+def test_adding_a_duplicated_client_step_is_detected() -> None:
+    text = CI_PATHS[0].read_text(encoding="utf-8")
+    modified = _duplicate_in_job(text, "python-client", "uv run mypy src")
+    actual = _normalized_list(_job_commands(modified)["python-client"])
+    expected = _normalized_list(_expected_commands("clients/python"))
+    assert actual != expected
+    assert actual.count("uv run mypy src") == expected.count("uv run mypy src") + 1
+    assert set(actual) == set(expected)
+
+
 def test_parser_handles_multiline_block_scalars() -> None:
     sample = (
         "jobs:\n"
@@ -182,8 +311,11 @@ def test_added_ci_command_is_reported_missing() -> None:
 
 
 def test_verify_command_without_ci_step_is_reported_missing() -> None:
+    # The client job repeats the root "uv lock --check" as a string with a
+    # different cwd; drift exactly one of them, so the expected report stays
+    # one entry (the parity check itself is unchanged).
     verify_text = VERIFY_PATH.read_text(encoding="utf-8").replace(
-        '"uv lock --check"', '"uv lock --check --brand-new"'
+        '"uv lock --check"', '"uv lock --check --brand-new"', 1
     )
     ci_set = _normalized_set(_ci_commands())
     assert _missing(_verify_commands(verify_text), ci_set) == ["uv lock --check --brand-new"]

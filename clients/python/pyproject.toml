@@ -1,0 +1,113 @@
+[project]
+name = "mcp-gateway-client"
+version = "0.1.0"
+description = "Python client for the mcp-gateway public REST API (/api/v1)."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp-gateway", "api-client", "mcp"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    "httpx>=0.28.1,<1",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/JakePeralta7/mcp-gateway"
+Source = "https://github.com/JakePeralta7/mcp-gateway/tree/main/clients/python"
+Changelog = "https://github.com/JakePeralta7/mcp-gateway/blob/main/clients/python/CHANGELOG.md"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",
+    "pytest-asyncio>=1.5.0,<2",
+    "ruff>=0.17.6,<1",
+    "mypy>=2.4,<3",
+    "import-linter>=2.17,<3",
+    "datamodel-code-generator",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_gateway_client"]
+
+# The publish workflow uploads the whole dist/, so the sdist is gated too: no
+# local caches (import-linter runs before the build in CI), virtualenvs, dotenv
+# files or build leftovers may enter it.
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "/.env",
+  "/.env.*",
+  "/.import_linter_cache",
+  "/.mypy_cache",
+  "/.pytest_cache",
+  "/.ruff_cache",
+  "/.venv",
+  "/build",
+  "/dist",
+  "**/__pycache__",
+  "**/*.pyc",
+  "/src/mcp_gateway_client/models/_generated.check.py",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4"]
+
+# _generated.py is datamodel-code-generator output. Its Field(title=...) lines
+# mirror the contract's titles and exceed 100 columns; freshness is checked by
+# scripts/generate_models.py, not by hand formatting.
+[tool.ruff.lint.per-file-ignores]
+"src/mcp_gateway_client/models/_generated.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+
+# _generated.py is datamodel-code-generator output; it is checked for freshness
+# and linted, but hand-written mypy precision does not apply to generated code.
+[[tool.mypy.overrides]]
+module = "mcp_gateway_client.models._generated"
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_package = "mcp_gateway_client"
+
+[[tool.importlinter.contracts]]
+name = "mcp_gateway_client layers"
+type = "layers"
+layers = [
+    "(mcp_gateway_client.client)",
+    "(mcp_gateway_client.resources)",
+    "(mcp_gateway_client.executor)",
+    "(mcp_gateway_client.registry) | mcp_gateway_client.plugins | mcp_gateway_client.pagination",
+    "mcp_gateway_client.transport",
+    "mcp_gateway_client.errors",
+    "mcp_gateway_client.models",
+]
+
+[[tool.importlinter.contracts]]
+name = "plugins are independent of transport"
+type = "independence"
+modules = [
+    "mcp_gateway_client.plugins",
+    "mcp_gateway_client.transport",
+]

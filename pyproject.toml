@@ -96,6 +96,9 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py314"
+# clients/python is an independent uv project with its own ruff configuration
+# (and its own CI job); the root toolchain must not lint or format it.
+extend-exclude = ["clients/python"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE", "ASYNC"]

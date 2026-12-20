@@ -23,6 +23,10 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - single test: `uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list`
 - migration: `uv run alembic revision --autogenerate -m "describe change"`
 - API snapshot: `uv run python scripts/export_openapi.py` (regenerate), `--check` (verify)
+- python client (in `clients/python`, an independent uv project -- hub ADR
+  0012/0022; not a workspace member): `uv sync --group dev`, `uv run ruff check .`,
+  `uv run mypy src`, `uv run pytest -q`, `uv run python -m mcp_gateway_client.registry
+  --check`, `uv run python scripts/check_openapi_contract.py`, `uv build --no-sources`
 - frontend (in `web/`): `pnpm install`, `pnpm dev` (:5173), `pnpm typecheck`, `pnpm lint`, `pnpm format`, `pnpm test`,
   `pnpm check:api`, `pnpm check:docs`, `pnpm check:icons`,
   `pnpm check:icons:coverage`, `pnpm check:resources`, `pnpm check:routes`,

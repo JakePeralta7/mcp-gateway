@@ -19,6 +19,12 @@ Dockerfile, compose or package value and this document in the same commit.
 | `uv image (Dockerfile)` | `0.13.7` | `Dockerfile` |
 | `ruff target` | `py314` | `pyproject.toml` `[tool.ruff]` |
 
+The standalone Python client (`clients/python`, hub ADR 0012/0022) is an
+independent uv project with its own `uv.lock`, its own Python floor
+(`>=3.14`) and its own pinned dev toolchain; Dependabot's `/clients/python`
+entry and the client CI job track them, so the rows above describe the app
+only.
+
 The Python floor intentionally trails the runtime train: `requires-python` is a
 compatibility promise for users, not the interpreter CI and the image run, and
 ruff tracks the floor (`py314`) rather than the runtime. The PostgreSQL row

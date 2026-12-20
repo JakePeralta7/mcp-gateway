@@ -1,0 +1,120 @@
+"""Python client for the mcp-gateway public REST API (/api/v1)."""
+
+from ._version import __version__
+from .client import AsyncMcpGatewayClient, McpGatewayClient
+from .errors import (
+    AuthenticationError,
+    ConfigurationError,
+    ConflictError,
+    FieldError,
+    McpGatewayClientError,
+    NotFoundError,
+    PermissionDeniedError,
+    PluginError,
+    ProtocolError,
+    RateLimitedError,
+    ServerError,
+    TransportError,
+    ValidationFailedError,
+)
+from .executor import OperationResult
+from .models import *  # noqa: F403
+from .models import __all__ as _model_exports
+from .operations import OPERATIONS, default_registry
+from .pagination import Page, aiter_all, iter_all
+from .plugins.base import Plugin, PluginChain, PluginIssue, PluginSlot
+from .plugins.builtin import (
+    AuthPlugin,
+    CorrelationPlugin,
+    RedactionPlugin,
+    RequestMetric,
+    TelemetryPlugin,
+    UrlGuardPlugin,
+)
+from .registry import Operation, OperationRegistry, Scope
+from .resources import (
+    AdminWorkspacesResource,
+    AgentsResource,
+    AuditResource,
+    CacheResource,
+    GroupsResource,
+    McpsResource,
+    MeResource,
+    PoliciesResource,
+    Resources,
+    SkillsResource,
+    WorkspacesResource,
+)
+from .retry import RetryDecision, RetryPolicy
+from .transport import (
+    MAX_TIMEOUT_SECONDS,
+    AsyncTransport,
+    HttpxAsyncTransport,
+    HttpxSyncTransport,
+    PreparedRequest,
+    RawResponse,
+    SyncTransport,
+    Timeout,
+    normalize_base_url,
+)
+
+__all__ = [
+    "MAX_TIMEOUT_SECONDS",
+    "OPERATIONS",
+    "AdminWorkspacesResource",
+    "AgentsResource",
+    "AsyncMcpGatewayClient",
+    "AsyncTransport",
+    "AuditResource",
+    "AuthenticationError",
+    "AuthPlugin",
+    "CacheResource",
+    "ConfigurationError",
+    "ConflictError",
+    "CorrelationPlugin",
+    "FieldError",
+    "GroupsResource",
+    "HttpxAsyncTransport",
+    "HttpxSyncTransport",
+    "McpGatewayClient",
+    "McpGatewayClientError",
+    "McpsResource",
+    "MeResource",
+    "NotFoundError",
+    "Operation",
+    "OperationRegistry",
+    "OperationResult",
+    "Page",
+    "PermissionDeniedError",
+    "Plugin",
+    "PluginChain",
+    "PluginError",
+    "PluginIssue",
+    "PluginSlot",
+    "PoliciesResource",
+    "PreparedRequest",
+    "ProtocolError",
+    "RateLimitedError",
+    "RawResponse",
+    "RedactionPlugin",
+    "RequestMetric",
+    "Resources",
+    "RetryDecision",
+    "RetryPolicy",
+    "Scope",
+    "ServerError",
+    "SkillsResource",
+    "SyncTransport",
+    "TelemetryPlugin",
+    "Timeout",
+    "TransportError",
+    "UrlGuardPlugin",
+    "ValidationFailedError",
+    "WorkspacesResource",
+    "__version__",
+    "aiter_all",
+    "default_registry",
+    "iter_all",
+    "normalize_base_url",
+    *_model_exports,
+]
