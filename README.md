@@ -178,6 +178,27 @@ uv run alembic revision --autogenerate -m "describe change"
 `MCP_GATEWAY_DATABASE_URL` (and a valid `MCP_GATEWAY_MASTER_KEY`) pointing at
 the target database first.
 
+## Python client
+
+`clients/python` is the standalone Python client for the public API:
+distribution `mcp-gateway-client`, import `mcp_gateway_client`, Python >= 3.14,
+httpx + pydantic. It is an independent uv project (own `uv.lock`, not a
+workspace member) whose wire models are generated from the committed public
+contract `api/openapi-v1.json`; it never imports server code and talks to the
+gateway over `/api/v1` with a bearer API token (`mcpapi_...`) only.
+
+```bash
+cd clients/python
+uv sync --group dev
+uv run pytest -q
+uv run python scripts/check_openapi_contract.py
+```
+
+See `clients/python/README.md` for the quickstart and coverage table, and
+`clients/python/AGENTS.md` for the project conventions. Releases are tag-gated
+(`mcp-gateway-client-v<version>`) and operator-approved; nothing is on PyPI
+until that workflow runs.
+
 ## Tests
 
 ```bash

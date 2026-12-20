@@ -9,6 +9,17 @@ updates:
         patterns:
           - "*"
 
+  # The standalone Python client is an independent uv project (hub ADR 0012):
+  # its lockfile moves separately from the app's.
+  - package-ecosystem: uv
+    directory: "/clients/python"
+    schedule:
+      interval: weekly
+    groups:
+      python-client:
+        patterns:
+          - "*"
+
   - package-ecosystem: npm
     directory: "/web"
     schedule:

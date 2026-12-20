@@ -182,8 +182,11 @@ def test_added_ci_command_is_reported_missing() -> None:
 
 
 def test_verify_command_without_ci_step_is_reported_missing() -> None:
+    # The client job repeats the root "uv lock --check" as a string with a
+    # different cwd; drift exactly one of them, so the expected report stays
+    # one entry (the parity check itself is unchanged).
     verify_text = VERIFY_PATH.read_text(encoding="utf-8").replace(
-        '"uv lock --check"', '"uv lock --check --brand-new"'
+        '"uv lock --check"', '"uv lock --check --brand-new"', 1
     )
     ci_set = _normalized_set(_ci_commands())
     assert _missing(_verify_commands(verify_text), ci_set) == ["uv lock --check --brand-new"]

@@ -46,6 +46,38 @@ jobs:
       - run: uv run python scripts/check_architecture.py --all
       - run: uv run pytest tests/static -q
 
+  # The standalone Python client is an independent uv project under
+  # clients/python (hub ADR 0012/0022). It generates its wire models from the
+  # committed public contract (api/openapi-v1.json), so it runs every gate in
+  # its own project directory; no services are needed.
+  python-client:
+    name: Python client (clients/python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - run: uv lock --check
+      - run: uv sync --frozen --group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run lint-imports
+      - run: uv run python -m mcp_gateway_client.registry --check
+      - run: uv run python scripts/generate_models.py --check
+      - run: uv run python scripts/check_openapi_contract.py
+      - run: uv run pytest -q
+      - run: uv build --no-sources
+      - run: uv run python scripts/check_wheel.py
+
   migrations:
     name: Real-DB Alembic migration tests
     runs-on: ubuntu-latest

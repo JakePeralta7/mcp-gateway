@@ -1,0 +1,99 @@
+name: Publish mcp-gateway-client
+
+# Tag-gated release: a `mcp-gateway-client-v<version>` tag publishes the wheel
+# that the gated build below produces. The actual publish is operator-approved
+# via the `pypi-mcp-gateway-client` environment; this workflow is the only
+# path. The tag deliberately does not start with "v", so it never triggers the
+# application release workflow.
+on:
+  push:
+    tags: ["mcp-gateway-client-v*"]
+
+# Least privilege: the build job only reads the repo. id-token: write for
+# Trusted Publishing is granted to the publish job alone below (job
+# permissions replace, not extend, this floor). There is no PyPI token
+# anywhere: PyPI trusts this workflow via OIDC.
+permissions:
+  contents: read
+
+# Literal prefix, never ${{ github.workflow }}: a publish run must not
+# deadlock against a CI concurrency group. cancel-in-progress is false: a
+# publish run is never cancelled mid-flight; a newer tag queues behind it.
+concurrency:
+  group: publish-mcp-gateway-client-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/python
+    steps:
+      # Pins are the same as the client CI job (checkout v7.0.1, setup-uv
+      # v10.4.2); the artifact actions and the publish action are resolved to
+      # real commit SHAs, never floating tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+      # The same gates as the python-client CI job, so the tagged tree itself
+      # is proven before anything is built.
+      - name: Install (locked)
+        run: uv sync --frozen --group dev
+      # Single version source: the tag must equal clients/python's version.
+      - name: Verify tag matches client version
+        run: |
+          tag="${GITHUB_REF_NAME#mcp-gateway-client-v}"
+          version="$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          test "$tag" = "$version"
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format check
+        run: uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy src
+      - name: Import contracts
+        run: uv run lint-imports
+      - name: Registry check
+        run: uv run python -m mcp_gateway_client.registry --check
+      - name: Generated models are current
+        run: uv run python scripts/generate_models.py --check
+      - name: Public API contract is current
+        run: uv run python scripts/check_openapi_contract.py
+      - name: Test
+        run: uv run pytest -q
+      - name: Build (no local sources)
+        run: uv build --no-sources
+      # Fail the build if the wheel carries tests, caches, dotenv files, the
+      # lockfile or scripts: only the package itself may reach PyPI.
+      - name: Inspect wheel
+        run: uv run python scripts/check_wheel.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcp-gateway-client-dist
+          path: clients/python/dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi-mcp-gateway-client
+      url: https://pypi.org/p/mcp-gateway-client
+    permissions:
+      id-token: write # Trusted Publishing (OIDC); never a PyPI token
+      contents: read
+    steps:
+      # Least privilege: the publish job neither checks out source nor
+      # builds; it only uploads the artifact the gated build job produced.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcp-gateway-client-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
