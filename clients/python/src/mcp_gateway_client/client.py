@@ -71,9 +71,12 @@ def _build_chain(
 
     Protected defaults (URL guard, bearer auth) can never be replaced: passing
     a plugin with the same id is a configuration error. Non-protected defaults
-    (correlation, redaction) are replaced by a caller plugin with the same id,
-    e.g. to pass a configured ``traceparent``.
+    (correlation) is replaced by a caller plugin with the same id, e.g. to
+    pass a configured ``traceparent``. Caller redaction plugins are merged into
+    the token-seeded default instead of replacing it, so token scrubbing is
+    always active.
     """
+    token_redaction = RedactionPlugin(secrets=[token])
     defaults: tuple[Plugin, ...] = (
         UrlGuardPlugin(
             base_url,
@@ -84,14 +87,30 @@ def _build_chain(
         CorrelationPlugin(),
         # The bearer token is a configured secret so it is scrubbed from error
         # details even when it appears outside an Authorization header.
-        RedactionPlugin(secrets=[token]),
+        token_redaction,
     )
     provided = tuple(plugins)
     provided_ids = {plugin.id for plugin in provided}
-    merged = (
-        *(plugin for plugin in defaults if plugin.protected or plugin.id not in provided_ids),
-        *provided,
-    )
+    redactions: list[RedactionPlugin] = []
+    for plugin in provided:
+        if plugin.id != "redaction":
+            continue
+        if not isinstance(plugin, RedactionPlugin):
+            raise ConfigurationError(
+                "a plugin with id 'redaction' must be a RedactionPlugin so token"
+                " redaction stays active"
+            )
+        redactions.append(plugin)
+    merged: list[Plugin] = []
+    for plugin in defaults:
+        if plugin is token_redaction:
+            combined = token_redaction
+            for extra in redactions:
+                combined = combined.merged_with(extra)
+            merged.append(combined)
+        elif plugin.protected or plugin.id not in provided_ids:
+            merged.append(plugin)
+    merged.extend(plugin for plugin in provided if plugin.id != "redaction")
     return PluginChain.build(merged, required=frozenset({"auth", "url_guard"}))
 
 

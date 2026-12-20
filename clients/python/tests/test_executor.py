@@ -183,9 +183,22 @@ def test_the_token_is_redacted_from_error_details() -> None:
     )
     with pytest.raises(AuthenticationError) as caught:
         _executor(transport).execute("getMe")
-    rendered = str(caught.value)
-    assert TOKEN not in rendered
-    assert "[REDACTED]" in rendered
+    for rendered in (str(caught.value), repr(caught.value)):
+        assert TOKEN not in rendered
+        assert "[REDACTED]" in rendered
+
+
+def test_token_shaped_values_are_redacted_even_when_not_configured() -> None:
+    # Not the configured fixture token: only the mcpapi_ pattern catches it.
+    pattern_token = "mcpapi_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+    transport = FakeTransport(
+        [make_problem(401, code="authentication_failed", detail=f"token {pattern_token} rejected")]
+    )
+    with pytest.raises(AuthenticationError) as caught:
+        _executor(transport).execute("getMe")
+    for rendered in (str(caught.value), repr(caught.value)):
+        assert pattern_token not in rendered
+        assert "[REDACTED]" in rendered
 
 
 def test_the_token_is_in_the_header_but_not_the_request_repr() -> None:

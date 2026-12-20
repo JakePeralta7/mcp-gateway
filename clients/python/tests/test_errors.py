@@ -153,12 +153,14 @@ def test_retry_after_seconds_and_http_date() -> None:
     assert invalid.retry_after is None
 
 
-def test_str_never_contains_the_problem_body_or_secrets() -> None:
+def test_error_from_response_preserves_the_detail_unredacted_by_itself() -> None:
+    """The parser keeps the server detail; redaction is the executor's job."""
     content = _problem(401, detail="token mcpapi_supersecretvalue rejected")
     error = error_from_response(status=401, content=content, request_id="req-1")
     rendered = str(error)
     assert "req-1" in rendered
     assert "HTTP 401" in rendered
+    assert "mcpapi_supersecretvalue" in rendered
 
 
 def test_base_error_defaults() -> None:

@@ -39,6 +39,25 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcp_gateway_client"]
 
+# The publish workflow uploads the whole dist/, so the sdist is gated too: no
+# local caches (import-linter runs before the build in CI), virtualenvs, dotenv
+# files or build leftovers may enter it.
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "/.env",
+  "/.env.*",
+  "/.import_linter_cache",
+  "/.mypy_cache",
+  "/.pytest_cache",
+  "/.ruff_cache",
+  "/.venv",
+  "/build",
+  "/dist",
+  "**/__pycache__",
+  "**/*.pyc",
+  "/src/mcp_gateway_client/models/_generated.check.py",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py314"

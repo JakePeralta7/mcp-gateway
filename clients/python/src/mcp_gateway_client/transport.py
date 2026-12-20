@@ -47,7 +47,10 @@ SENSITIVE_HEADERS: frozenset[str] = frozenset(
     {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
 )
 
-_API_PATH_RE = re.compile(r"/api(?:/(?P<version>[^/]+))?")
+#: The /api marker only matches a real path segment: /api-gateway is a
+#: deployment prefix, not the unversioned API. The lookahead keeps the match
+#: from ending inside a longer segment (e.g. /apis or /api-v2).
+_API_PATH_RE = re.compile(r"/api(?:/(?P<version>[^/]+))?(?=/|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,7 +190,14 @@ class HttpxSyncTransport:
             content=request.content,
         )
         http_request.extensions["timeout"] = request.timeout.as_httpx().as_dict()
-        response = self._client.send(http_request, follow_redirects=False)
+        # No cookies: the client is bearer-only. httpx always keeps a cookie
+        # jar, so clear it around every send; a Set-Cookie response can never
+        # be replayed on a later request.
+        self._client.cookies.clear()
+        try:
+            response = self._client.send(http_request, follow_redirects=False)
+        finally:
+            self._client.cookies.clear()
         return _raw_response(response)
 
     def close(self) -> None:
@@ -226,7 +236,14 @@ class HttpxAsyncTransport:
             content=request.content,
         )
         http_request.extensions["timeout"] = request.timeout.as_httpx().as_dict()
-        response = await self._client.send(http_request, follow_redirects=False)
+        # No cookies: the client is bearer-only. httpx always keeps a cookie
+        # jar, so clear it around every send; a Set-Cookie response can never
+        # be replayed on a later request.
+        self._client.cookies.clear()
+        try:
+            response = await self._client.send(http_request, follow_redirects=False)
+        finally:
+            self._client.cookies.clear()
         return _raw_response(response)
 
     async def aclose(self) -> None:

@@ -51,9 +51,18 @@ jobs:
   # committed public contract (api/openapi-v1.json), so it runs every gate in
   # its own project directory; no services are needed.
   python-client:
-    name: Python client (clients/python)
+    name: Python client (clients/python, ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor is a promise (requires-python >=3.14), so it is tested,
+        # not just documented; 3.15 is the current interpreter.
+        python-version: ["3.14", "3.15"]
+    env:
+      # Overrides clients/python/.python-version so both interpreters are real.
+      UV_PYTHON: ${{ matrix.python-version }}
     defaults:
       run:
         working-directory: clients/python
@@ -62,7 +71,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.15"
+          python-version: ${{ matrix.python-version }}
           enable-cache: true
 
       - run: uv lock --check

@@ -62,6 +62,12 @@ class RedactionPlugin(Plugin):
                 values.add(raw)
         self._secrets = tuple(sorted(values, key=len, reverse=True))
 
+    def merged_with(self, other: RedactionPlugin) -> RedactionPlugin:
+        """A plugin that scrubs the secrets of both this and ``other``."""
+        combined = RedactionPlugin()
+        combined._secrets = tuple(sorted({*self._secrets, *other._secrets}, key=len, reverse=True))
+        return combined
+
     def redact(self, text: str) -> str:
         """Return ``text`` with configured secrets and token-like values removed."""
         result = text

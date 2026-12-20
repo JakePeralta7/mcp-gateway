@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
+import tarfile
 import tomllib
 from pathlib import Path
+
+from scripts import check_wheel
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -40,3 +44,50 @@ def test_the_wheel_check_script_exists() -> None:
 def test_the_lockfile_is_committed_independently() -> None:
     assert (PROJECT / "uv.lock").is_file()
     assert not (PROJECT / ".." / ".." / "pyproject.toml").samefile(PROJECT / "pyproject.toml")
+
+
+def _sdist(tmp_path: Path, relative_names: list[str]) -> Path:
+    archive = tmp_path / "mcp_gateway_client-0.1.0.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for name in relative_names:
+            payload = b"x"
+            info = tarfile.TarInfo(f"mcp_gateway_client-0.1.0/{name}")
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    return archive
+
+
+_REQUIRED_SDIST = [
+    "PKG-INFO",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "src/mcp_gateway_client/py.typed",
+    "src/mcp_gateway_client/models/_generated.py",
+]
+
+
+def test_a_clean_sdist_passes(tmp_path: Path) -> None:
+    archive = _sdist(
+        tmp_path,
+        [*_REQUIRED_SDIST, "tests/test_client.py", "scripts/check_wheel.py", "uv.lock"],
+    )
+    assert check_wheel.check_sdist(archive) == []
+
+
+def test_the_sdist_check_rejects_caches_and_dotenv(tmp_path: Path) -> None:
+    archive = _sdist(
+        tmp_path,
+        [
+            *_REQUIRED_SDIST,
+            ".import_linter_cache/meta.json",
+            ".env",
+            "src/mcp_gateway_client/__pycache__/client.cpython-314.pyc",
+        ],
+    )
+    problems = check_wheel.check_sdist(archive)
+    assert any("forbidden sdist entries" in problem for problem in problems)
+    rendered = "\n".join(problems)
+    assert ".import_linter_cache" in rendered
+    assert ".env" in rendered
+    assert "__pycache__" in rendered

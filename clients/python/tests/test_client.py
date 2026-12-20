@@ -6,8 +6,15 @@ import pytest
 from pydantic import SecretStr
 
 from mcp_gateway_client.client import AsyncMcpGatewayClient, McpGatewayClient
-from mcp_gateway_client.errors import ConfigurationError
-from mcp_gateway_client.testing import AsyncFakeTransport, FakeTransport, make_response
+from mcp_gateway_client.errors import AuthenticationError, ConfigurationError
+from mcp_gateway_client.plugins.base import Plugin
+from mcp_gateway_client.plugins.builtin import RedactionPlugin
+from mcp_gateway_client.testing import (
+    AsyncFakeTransport,
+    FakeTransport,
+    make_problem,
+    make_response,
+)
 
 TOKEN = "mcpapi_0123456789abcdef0123456789abcdef"
 
@@ -75,6 +82,45 @@ def test_context_manager_closes() -> None:
     with _client(transport) as client:
         assert client.token_configured is True
     assert transport.closed is True
+
+
+def test_a_caller_redaction_plugin_is_merged_with_token_redaction() -> None:
+    caller_secret = "caller-supplied-secret-value"
+    transport = FakeTransport(
+        [
+            make_problem(
+                401,
+                code="authentication_failed",
+                detail=f"{TOKEN} and {caller_secret} are both rejected",
+            )
+        ]
+    )
+    client = McpGatewayClient(
+        "https://gateway.example",
+        SecretStr(TOKEN),
+        transport=transport,
+        plugins=[RedactionPlugin(secrets=[caller_secret])],
+        allow_private_network=True,
+    )
+    with pytest.raises(AuthenticationError) as caught:
+        client.execute("getMe")
+    rendered = str(caught.value)
+    assert TOKEN not in rendered
+    assert caller_secret not in rendered
+
+
+def test_a_custom_plugin_may_not_take_over_redaction() -> None:
+    class CustomRedaction(Plugin):
+        id = "redaction"
+
+    with pytest.raises(ConfigurationError, match="RedactionPlugin"):
+        McpGatewayClient(
+            "https://gateway.example",
+            SecretStr(TOKEN),
+            transport=FakeTransport(),
+            plugins=[CustomRedaction()],
+            allow_private_network=True,
+        )
 
 
 def test_token_must_be_a_secret_str() -> None:

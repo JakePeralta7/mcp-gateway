@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -93,15 +94,18 @@ def render(output: Path) -> None:
 
 
 def is_current(output: Path = DEFAULT_OUTPUT) -> bool:
-    """Whether the committed models equal a fresh generation, byte for byte."""
+    """Whether the committed models equal a fresh generation, byte for byte.
+
+    The fresh generation is rendered into a throwaway directory: a check must
+    never write inside the shipped package (an interrupted run would leave a
+    file that could be packaged).
+    """
     if not output.is_file():
         return False
-    fresh = output.with_name(output.stem + ".check" + output.suffix)
-    try:
+    with tempfile.TemporaryDirectory() as directory:
+        fresh = Path(directory) / output.name
         render(fresh)
         return fresh.read_text(encoding="utf-8") == output.read_text(encoding="utf-8")
-    finally:
-        fresh.unlink(missing_ok=True)
 
 
 def _ruff(*args: str) -> None:
