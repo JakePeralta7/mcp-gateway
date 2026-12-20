@@ -39,6 +39,7 @@
       "workspaceScoped": true
     },
     { "name": "workspacesRoute", "parent": "protectedLayoutRoute", "path": "/workspaces" },
+    { "name": "apiAccessRoute", "parent": "protectedLayoutRoute", "path": "/api-access" },
     { "name": "adminLayoutRoute", "parent": "protectedLayoutRoute", "id": "admin" },
     {
       "name": "skillsRoute",
@@ -99,6 +100,12 @@
       "label": "Agents",
       "icon": "agent",
       "route": "agentsRoute"
+    },
+    {
+      "path": "/api-access",
+      "label": "API access",
+      "icon": "lock",
+      "route": "apiAccessRoute"
     },
     {
       "path": "/skills",

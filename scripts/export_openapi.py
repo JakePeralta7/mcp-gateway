@@ -56,11 +56,132 @@ def build_schema() -> dict[str, object]:
             continue
         seen.add(id(router))
         app.include_router(router, responses=error_responses())
-    return app.openapi()
+    return apply_security(app.openapi())
 
 
 def render(schema: dict[str, object]) -> str:
     return json.dumps(schema, indent=2, sort_keys=True) + "\n"
+
+
+#: Operations that need no gateway credential (session or bearer).
+_PUBLIC_PATHS = frozenset(
+    {
+        "/healthz",
+        "/readyz",
+        "/api/auth/login",
+        "/api/admin/bootstrap",
+        "/api/auth/oidc/authorize",
+        "/api/auth/oidc/callback",
+        "/api/auth/oidc/config",
+    }
+)
+#: HITL approval decisions authenticate by a one-time HMAC query token.
+_APPROVAL_PREFIX = "/api/approvals/"
+
+
+def _security_schemes() -> dict[str, dict[str, object]]:
+    """Auth schemes for the UI snapshot.
+
+    The session cookie name is configurable at runtime; the contract documents
+    the Settings default rather than a second hardcoded copy of the literal.
+    """
+    from mcp_gateway.config import Settings
+
+    cookie_name = Settings.model_fields["session_cookie_name"].default
+    return {
+        "bearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "mcpapi_ API token",
+            "description": (
+                "API token for the versioned public API (/api/v1). Tokens are "
+                "issued in the mcp-gateway UI and are never accepted in a query "
+                "string or cookie."
+            ),
+        },
+        "sessionCookie": {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": cookie_name,
+            "description": (
+                "Admin UI session cookie (CSRF-protected, same-origin only); "
+                "the cookie name is configurable and this documents the default."
+            ),
+        },
+    }
+
+
+def apply_security(schema: dict[str, object]) -> dict[str, object]:
+    """Declare the auth schemes and attach security to authenticated operations.
+
+    Cookie auth is documented separately from bearer auth so a generated
+    client never treats the session cookie as the default credential. Bearer
+    is listed only where API tokens are accepted at all; the always-forbidden
+    families advertise the session cookie alone.
+    """
+    from mcp_gateway.auth.api_tokens import is_token_forbidden
+
+    paths = schema.get("paths")
+    if not isinstance(paths, dict):
+        raise ValueError("OpenAPI schema has no paths object")
+    components = schema.setdefault("components", {})
+    if not isinstance(components, dict):
+        raise ValueError("OpenAPI components is not an object")
+    components["securitySchemes"] = _security_schemes()
+    for path, item in paths.items():
+        if not isinstance(item, dict):
+            continue
+        for method in HTTP_METHODS:
+            operation = item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            if path in _PUBLIC_PATHS or path.startswith(_APPROVAL_PREFIX):
+                continue
+            security: list[dict[str, list[str]]] = []
+            if not is_token_forbidden(method.upper(), path):
+                security.append({"bearerAuth": []})
+            security.append({"sessionCookie": []})
+            operation["security"] = security
+    return schema
+
+
+def operation_ids_output(openapi_output: Path) -> Path:
+    return openapi_output.parent / "operation-ids.json"
+
+
+def scope_registry_output() -> Path:
+    return ROOT / "src" / "mcp_gateway" / "auth" / "token_scope_registry.json"
+
+
+def build_scope_registry(schema: dict[str, object]) -> dict[str, str]:
+    """Every REST operation's read/write class, pinned in one committed file."""
+    from mcp_gateway.auth.token_scopes import classify
+
+    operations = build_operations(schema)["operations"]
+    if not isinstance(operations, list):
+        raise ValueError("operation descriptor is not a list")
+    return {
+        f"{operation['method']} {operation['path']}": classify(
+            operation["method"], operation["path"]
+        )
+        for operation in operations
+    }
+
+
+def render_scope_registry(registry: dict[str, str]) -> str:
+    return json.dumps({"operations": registry}, indent=2, sort_keys=True) + "\n"
+
+
+def build_operation_ids(schema: dict[str, object]) -> list[str]:
+    """Sorted operation IDs pinned as the rename/removal ratchet."""
+    operations = build_operations(schema)["operations"]
+    if not isinstance(operations, list):
+        raise ValueError("operation descriptor is not a list")
+    return sorted(operation["id"] for operation in operations)
+
+
+def render_operation_ids(ids: list[str]) -> str:
+    return json.dumps(ids, indent=2) + "\n"
 
 
 def operations_output(openapi_output: Path) -> Path:
@@ -115,10 +236,13 @@ def snapshot_drift(
             schema = build_schema()
     expected_openapi = render(schema)
     expected_operations = render_operations(build_operations(schema))
+    expected_ids = render_operation_ids(build_operation_ids(schema))
     drift: list[str] = []
     for path, expected in (
         (output, expected_openapi),
         (operations_output(output), expected_operations),
+        (operation_ids_output(output), expected_ids),
+        (scope_registry_output(), render_scope_registry(build_scope_registry(schema))),
     ):
         if not path.exists():
             drift.append(f"API snapshot missing: {_display_path(path)}")
@@ -157,12 +281,20 @@ def main() -> int:
         schema = build_schema()
     expected_openapi = render(schema)
     expected_operations = render_operations(build_operations(schema))
+    expected_ids = render_operation_ids(build_operation_ids(schema))
     operations_path = operations_output(args.output)
+    ids_path = operation_ids_output(args.output)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     operations_path.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(expected_openapi, encoding="utf-8", newline="\n")
     operations_path.write_text(expected_operations, encoding="utf-8", newline="\n")
+    ids_path.write_text(expected_ids, encoding="utf-8", newline="\n")
+    scope_path = scope_registry_output()
+    scope_path.parent.mkdir(parents=True, exist_ok=True)
+    scope_path.write_text(
+        render_scope_registry(build_scope_registry(schema)), encoding="utf-8", newline="\n"
+    )
     print(
         f"Wrote {args.output} and {operations_path} ({build_path_count(expected_openapi)} paths)."
     )

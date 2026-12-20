@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.config_reader import RuntimeSnapshot
@@ -41,3 +42,14 @@ def get_auth_runtime(
     consistent revision and tests override one dependency.
     """
     return AuthRuntime.from_reader(snapshot)
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession] | None:
+    """The process session factory for independent writes (rate limiting).
+
+    An explicit provider so routers never import the mutable module global
+    directly and tests can override it like every other dependency.
+    """
+    from mcp_gateway.db.session import session_factory
+
+    return session_factory

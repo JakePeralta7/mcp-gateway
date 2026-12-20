@@ -233,7 +233,7 @@ def test_migration_0005_adds_and_backfills_key_issued_at() -> None:
     script = ScriptDirectory.from_config(cfg)
     # 0006 (T25a catalog revisions) chains above 0005; this test pins 0005's
     # own shape, so assert the current head separately from 0005's revision.
-    assert script.get_heads() == ["0008"]
+    assert script.get_heads() == ["0009"]
     assert script.get_revision("0008").down_revision == "0007"
     assert script.get_revision("0007").down_revision == "0006"
     assert script.get_revision("0006").down_revision == "0005"

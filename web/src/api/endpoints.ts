@@ -4,6 +4,9 @@ import type {
   AgentCreateOut,
   AgentIn,
   AgentOut,
+  ApiTokenCreatedOut,
+  ApiTokenCreateIn,
+  ApiTokenOut,
   AuditColumnsResponse,
   AuditFilter,
   AuditQueryResponse,
@@ -648,4 +651,20 @@ export async function clearConfigSecret(
 
 export async function reloadConfig(): Promise<{ revision: number }> {
   return apiFetch("/api/admin/config/reload", { method: "POST" });
+}
+
+export async function listApiTokens(signal?: AbortSignal): Promise<ApiTokenOut[]> {
+  return apiFetch("/api/auth/tokens", { signal });
+}
+
+export async function createApiToken(body: ApiTokenCreateIn): Promise<ApiTokenCreatedOut> {
+  return apiFetch("/api/auth/tokens", { method: "POST", body: JSON.stringify(body) });
+}
+
+export async function revokeApiToken(id: number): Promise<void> {
+  return apiFetch(`/api/auth/tokens/${id}`, { method: "DELETE" });
+}
+
+export async function rotateApiToken(id: number): Promise<ApiTokenCreatedOut> {
+  return apiFetch(`/api/auth/tokens/${id}/rotate`, { method: "POST" });
 }

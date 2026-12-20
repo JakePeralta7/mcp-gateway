@@ -63,6 +63,10 @@ const TrustedCAsPage = lazyRouteComponent(
   () => import("./pages/settings/trusted-cas-page"),
   "TrustedCAsPage",
 );
+const ApiAccessPage = lazyRouteComponent(
+  () => import("./pages/settings/api-access-page"),
+  "ApiAccessPage",
+);
 
 /** Router-wide fallback for route render/loader errors; `reset` retries the route. */
 function RouteErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
@@ -171,6 +175,13 @@ const workspacesRoute = createRoute({
   component: WorkspacesPage,
 });
 
+// Personal token management: available to admin and user sessions alike.
+const apiAccessRoute = createRoute({
+  getParentRoute: () => protectedLayoutRoute,
+  path: "/api-access",
+  component: ApiAccessPage,
+});
+
 // Superadmin-only pages share a pathless guard under the protected layout.
 const adminLayoutRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
@@ -268,6 +279,7 @@ const routeTree = rootRoute.addChildren([
     auditRoute,
     cacheRoute,
     workspacesRoute,
+    apiAccessRoute,
     adminLayoutRoute.addChildren([
       skillsRoute,
       skillSourcesRoute,

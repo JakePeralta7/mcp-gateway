@@ -90,6 +90,9 @@ DATASETS: dict[str, EventSpec] = {
     "user_login": EventSpec("authentication", "authentication", "login", "user"),
     "user_login_failed": EventSpec("authentication", "authentication", "login", "user"),
     "user_logout": EventSpec("authentication", "authentication", "logout", "user"),
+    "api_token_created": EventSpec("api_token_change", "iam", "create", "api_token"),
+    "api_token_revoked": EventSpec("api_token_change", "iam", "revoke", "api_token"),
+    "api_token_rotated": EventSpec("api_token_change", "iam", "rotate", "api_token"),
     "user_updated": EventSpec("user_change", "iam", "update", "user"),
     "user_deleted": EventSpec("user_change", "iam", "delete", "user"),
     # Groups / teams
@@ -358,6 +361,7 @@ def spec_for(operation: str) -> EventSpec:
 _SUBJECT_LABELS = {
     "admin_user": "admin user",
     "user": "user",
+    "api_token": "API token",
     "agent": "agent",
     "group": "group",
     "policy": "policy",
@@ -380,6 +384,7 @@ _SUBJECT_LABELS = {
 _NAME_KEYS = {
     "admin_user": ("object_name", "username"),
     "user": ("object_name", "username"),
+    "api_token": ("token_name", "object_name"),
     "agent": ("agent_name", "object_name"),
     "group": ("group_name", "object_name"),
     "policy": ("policy_name", "object_name"),
@@ -407,6 +412,7 @@ _ACTION_VERBS = {
     "pull_image": "image pulled",
     "reconnect": "reconnected",
     "reject": "rejected",
+    "revoke": "revoked",
     "reload": "reloaded",
     "remove_member": "member removed",
     "request": "requested",

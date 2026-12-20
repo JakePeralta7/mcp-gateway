@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp_gateway.error_handlers import error_response
+from mcp_gateway.middleware.api_version import versioned_path
 from mcp_gateway.middleware.trace_id import get_request_id
 from mcp_gateway.security.client_ip import client_ip_from_request
 from mcp_gateway.security.rate_limit import increment_fixed_window
@@ -174,14 +175,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.trusted_proxies = trusted_proxies
 
     async def dispatch(self, request: Request, call_next: Callable) -> JSONResponse:
-        if request.url.path not in self.endpoints:
+        # The /api/v1 alias rewrites paths inside the stack, but this limiter
+        # wraps that rewrite, so normalize here too: both prefixes must share
+        # one budget (matching the canonical endpoint and counter scope).
+        endpoint = versioned_path(request.url.path) or request.url.path
+        if endpoint not in self.endpoints:
             return await call_next(request)
 
         if self.db_factory is None:
             return await call_next(request)
 
         client_ip = client_ip_from_request(request, self.trusted_proxies) or "unknown"
-        endpoint = request.url.path
         try:
             decision = await increment_fixed_window(
                 self.db_factory,

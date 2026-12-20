@@ -403,12 +403,16 @@ async def test_proxy_headers_adapter_ignores_lifespan() -> None:
     assert captured["client"] == ("10.0.0.1", 1)
 
 
-def test_proxy_headers_is_the_outermost_registered_middleware() -> None:
+def test_proxy_headers_is_added_first_and_runs_innermost() -> None:
+    # Starlette's add_middleware prepends: the first spec added (highest order)
+    # is innermost at request time, the last added (lowest order) outermost.
     from mcp_gateway.middleware.registry import middleware_specs
 
     specs = middleware_specs()
     assert specs[0].name == "proxy_headers"
     assert specs[0].order > max(spec.order for spec in specs[1:])
+    assert specs[-1].name == "no_store"
+    assert specs[-1].order < min(spec.order for spec in specs[:-1])
 
 
 def test_uvicorn_proxy_layer_is_disabled_in_both_launchers() -> None:
