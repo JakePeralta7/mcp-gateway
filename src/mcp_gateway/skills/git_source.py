@@ -263,7 +263,8 @@ def _peel_to_commit(repo: Repo, sha: bytes) -> Commit:
         if isinstance(obj, Commit):
             return obj
         if isinstance(obj, Tag):
-            current = obj.object[0]
+            # Tag.object is (object class, sha); peel to the sha.
+            current = obj.object[1]
             continue
         break
     raise SkillSourceError("not_found", "ref does not point at a commit")

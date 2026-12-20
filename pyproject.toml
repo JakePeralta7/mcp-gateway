@@ -53,7 +53,7 @@ dependencies = [
     "opentelemetry-exporter-prometheus>=0.66b2,<1",
     # Pure-Python git client for git-backed skill sources: the runtime image
     # has no git binary and objects are read without a working-tree checkout.
-    "dulwich>=0.24,<1",
+    "dulwich>=1.2.9,<2",
 ]
 
 [dependency-groups]

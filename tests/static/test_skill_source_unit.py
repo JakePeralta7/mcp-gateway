@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from dulwich.objects import Blob, Commit, Tree
+from dulwich.objects import Blob, Commit, Tag, Tree
 from dulwich.repo import Repo
 
 from mcp_gateway.api.schemas.skill_sources import source_out
@@ -14,6 +14,7 @@ from mcp_gateway.skills.git_source import (
     SkillSourceError,
     SourceLimits,
     _classify,
+    _peel_to_commit,
     discover_skills,
     fetch_snapshot,
     resolve_remote_ref,
@@ -66,6 +67,20 @@ def _manual_repo(tmp_path, files: dict[tuple[str, ...], tuple[int, bytes]]) -> t
     repo.object_store.add_object(commit)
     repo.refs[b"refs/heads/main"] = commit.id
     return repo, commit
+
+
+def test_peel_annotated_tag_to_commit(tmp_path):
+    """Tag.object is (class, sha): peeling must follow the sha, not the class."""
+    repo, commit = _manual_repo(tmp_path, {("SKILL.md",): (0o100644, _skill("tagged"))})
+    tag = Tag()
+    tag.object = (Commit, commit.id)
+    tag.name = b"v1"
+    tag.tagger = b"A <a@b.c>"
+    tag.tag_time = 0
+    tag.tag_timezone = 0
+    tag.message = b"annotated"
+    repo.object_store.add_object(tag)
+    assert _peel_to_commit(repo, tag.id) == commit
 
 
 def _skill(name: str, description: str = "A test skill.") -> bytes:

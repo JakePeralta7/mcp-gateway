@@ -510,17 +510,19 @@ def test_skill_catalog_entries_cascade_on_workspace_delete(fresh_db) -> None:
     assert asyncio.run(run()) == (0, 0)
 
 
-def test_upgrade_preserves_data_0005_to_head(fresh_db) -> None:
-    """Seeded rows survive upgrading from 0005 to head (0006, T25a).
+def test_upgrade_preserves_data_0007_to_head(fresh_db) -> None:
+    """Seeded rows survive upgrading from 0007 to head (0008, EAB-54).
 
     The seed uses current ORM models, so ``from_rev`` must be a revision
-    whose schema covers every seeded column. Pinned to 0005: 0004 added
-    ``policy_permissions.tool_class``/``high_privilege`` and 0005 added
-    ``agents.key_issued_at``, both of which broke the old 0001 pin (the
-    test failed at the 3727af5 baseline for exactly that reason). Seeding
-    at 0005 and upgrading to head exercises 0006 preservation for real.
+    whose schema covers every seeded column. 0008 adds nullable
+    ``source_id``/``source_path``/``source_commit`` to ``skill_catalog_entries``,
+    which the ORM insert includes, so the pin moved from 0005 to 0007
+    (0006/0007 only changed catalog revision tables the seed does not
+    write). Seeding at 0007 and upgrading to head exercises 0008
+    preservation for real; 0008 downgrade has its own round-trip test
+    below.
     """
-    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0005"))
+    expected, before, after = asyncio.run(_run_upgrade_preserves_data("0007"))
     assert before == after
     # One seeded row in every snapshotted table.
     assert {name: len(rows) for name, rows in after.items()} == {name: 1 for name in after}
@@ -670,6 +672,110 @@ def test_recheck_migration_round_trip(fresh_db) -> None:
             ).scalar_one()
             # Backfill: promoted-before-0007 rows are unavailable, not pending.
             assert status == "unavailable"
+
+    asyncio.run(run())
+
+
+def test_skill_sources_migration_round_trip(fresh_db) -> None:
+    """0008 downgrade drops source tables/columns; re-upgrade restores shape.
+
+    Existing entries survive (the source columns are nullable and not
+    backfilled), so a hand-authored entry stays manually managed.
+    """
+
+    async def run() -> None:
+        await _drop_schema()
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO workspaces (name, slug) "
+                    "VALUES ('Source upgrade', 'source-upgrade')"
+                )
+            )
+            workspace_id = (
+                await conn.execute(text("SELECT id FROM workspaces WHERE slug = 'source-upgrade'"))
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_catalog_entries "
+                    "(workspace_id, is_global, name, description, manifest, "
+                    "catalog_token, version, revision) "
+                    "VALUES (:workspace_id, false, 'source-skill', 'source skill', "
+                    "'manifest', 'source-token', 'v1', 1)"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_sources "
+                    "(workspace_id, label, repo_url, schedule_seconds) "
+                    "VALUES (:workspace_id, 'source', "
+                    "'https://example.invalid/repo.git', 3600)"
+                ),
+                {"workspace_id": workspace_id},
+            )
+            source_id = (
+                await conn.execute(
+                    text("SELECT id FROM skill_sources WHERE workspace_id = :workspace_id"),
+                    {"workspace_id": workspace_id},
+                )
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "UPDATE skill_catalog_entries SET source_id = :source_id, "
+                    "source_path = 'skills/source', source_commit = :commit "
+                    "WHERE workspace_id = :workspace_id"
+                ),
+                {"source_id": source_id, "commit": "a" * 40, "workspace_id": workspace_id},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO skill_source_revisions "
+                    "(source_id, commit_sha, state, manifest, diff) "
+                    "VALUES (:source_id, :commit, 'staged', '[]', '{}')"
+                ),
+                {"source_id": source_id, "commit": "b" * 40},
+            )
+        async with _eng().connect() as conn:
+            await conn.run_sync(_downgrade, "0007")
+        async with _eng().connect() as conn:
+            tables = (
+                await conn.execute(
+                    text(
+                        "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+                        "AND tablename IN ('skill_sources', 'skill_source_revisions')"
+                    )
+                )
+            ).all()
+            assert tables == []
+            columns = (
+                await conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name='skill_catalog_entries' "
+                        "AND column_name LIKE 'source_%'"
+                    )
+                )
+            ).all()
+            assert columns == []
+            surviving = (
+                await conn.execute(text("SELECT count(*) FROM skill_catalog_entries"))
+            ).scalar_one()
+            assert surviving == 1
+        async with _eng().connect() as conn:
+            await conn.run_sync(_upgrade)
+        async with _eng().connect() as conn:
+            diffs = await conn.run_sync(_diffs)
+            assert diffs == [], diffs
+            entry_source = (
+                await conn.execute(text("SELECT source_id FROM skill_catalog_entries"))
+            ).scalar_one()
+            # No backfill: a pre-0008 entry stays manually managed.
+            assert entry_source is None
+            sources = (await conn.execute(text("SELECT count(*) FROM skill_sources"))).scalar_one()
+            assert sources == 0
 
     asyncio.run(run())
 
