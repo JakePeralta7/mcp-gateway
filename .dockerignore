@@ -17,3 +17,5 @@ tests
 Dockerfile
 compose.yaml
 README*
+# The admin MCP Dockerfile copies its README for the hatchling build metadata.
+!mcp/gateway-admin-mcp/README.md

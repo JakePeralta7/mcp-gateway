@@ -218,6 +218,14 @@ def test_python_client_job_matches_verify_command_for_command() -> None:
     assert _normalized_list(_backend_jobs()["python-client"]) == expected
 
 
+def test_gateway_admin_mcp_job_matches_verify_command_for_command() -> None:
+    # Same exact-sequence check as the client job: the admin MCP is a separate
+    # uv project, so its commands repeat root ones with a different cwd.
+    expected = _normalized_list(_expected_commands("mcp/gateway-admin-mcp"))
+    assert expected
+    assert _normalized_list(_backend_jobs()["gateway-admin-mcp"]) == expected
+
+
 def test_static_and_migration_jobs_match_verify_command_for_command() -> None:
     jobs = _backend_jobs()
     root = _expected_commands(None)

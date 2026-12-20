@@ -1,0 +1,3820 @@
+{
+  "add_workspace_member": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Add a member to a workspace.",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceMemberIn": {
+          "properties": {
+            "role": {
+              "anyOf": [
+                {
+                  "pattern": "^(owner|admin|member)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "member",
+              "title": "Role"
+            },
+            "user_id": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "user_id"
+          ],
+          "title": "WorkspaceMemberIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "member": {
+          "$ref": "#/$defs/WorkspaceMemberIn"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "member"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_add_workspace_member": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Add a member to any workspace (admin view).",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceMemberIn": {
+          "properties": {
+            "role": {
+              "anyOf": [
+                {
+                  "pattern": "^(owner|admin|member)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "member",
+              "title": "Role"
+            },
+            "user_id": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "user_id"
+          ],
+          "title": "WorkspaceMemberIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "member": {
+          "$ref": "#/$defs/WorkspaceMemberIn"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "member"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_audit_columns": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the columns available for audit filtering.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_cache_stats": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Tool-cache statistics for a workspace.",
+    "input_schema": {
+      "properties": {
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_create_policy": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create a policy in a workspace.",
+    "input_schema": {
+      "$defs": {
+        "AllowedIPIn": {
+          "properties": {
+            "cidr": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Cidr",
+              "type": "string"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Enabled"
+            },
+            "label": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Label",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cidr",
+            "label"
+          ],
+          "title": "AllowedIPIn",
+          "type": "object"
+        },
+        "PolicyIn": {
+          "properties": {
+            "agent_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Ids"
+            },
+            "allowed_ips": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/AllowedIPIn"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Allowed Ips"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "hitl_webhook_url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hitl Webhook Url"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "permissions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/PolicyPermissionIn"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permissions"
+            },
+            "workspace_id": {
+              "title": "Workspace Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "workspace_id"
+          ],
+          "title": "PolicyIn",
+          "type": "object"
+        },
+        "PolicyPermissionIn": {
+          "properties": {
+            "mcp_id": {
+              "title": "Mcp Id",
+              "type": "integer"
+            },
+            "requires_hitl": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false,
+              "title": "Requires Hitl"
+            },
+            "tool_class": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Class"
+            },
+            "tool_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Name"
+            }
+          },
+          "required": [
+            "mcp_id"
+          ],
+          "title": "PolicyPermissionIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/PolicyIn"
+        }
+      },
+      "required": [
+        "policy"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_create_workspace": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create a workspace as an administrator.",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceIn": {
+          "properties": {
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "WorkspaceIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceIn"
+        }
+      },
+      "required": [
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_delete_policy": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Delete a policy (destructive; requires confirm).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "policy_id": {
+          "description": "Policy id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_delete_workspace": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Delete a workspace (destructive; requires confirm).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_agent": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one agent (admin view; keys stay masked by the API).",
+    "input_schema": {
+      "properties": {
+        "agent_id": {
+          "description": "Agent id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_group": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one group by id.",
+    "input_schema": {
+      "properties": {
+        "group_id": {
+          "description": "Group id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_mcp": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one MCP's configuration (secrets stay masked by the API).",
+    "input_schema": {
+      "properties": {
+        "mcp_id": {
+          "description": "MCP id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mcp_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_policy": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one policy by id.",
+    "input_schema": {
+      "properties": {
+        "policy_id": {
+          "description": "Policy id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_skill_entry": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one skill catalog entry by id.",
+    "input_schema": {
+      "properties": {
+        "entry_id": {
+          "description": "Skill catalog entry id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entry_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_skill_source": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one skill source (credential hint only, never the secret).",
+    "input_schema": {
+      "properties": {
+        "source_id": {
+          "description": "Skill source id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_get_workspace": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get any workspace by id (admin view).",
+    "input_schema": {
+      "properties": {
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_list_agents": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the agents in a workspace (admin view).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_audit": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List audit rows with structured filters (no ad-hoc SQL).",
+    "input_schema": {
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dataset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mcp_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts_from": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts_to": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_group_members": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List a group's members.",
+    "input_schema": {
+      "properties": {
+        "group_id": {
+          "description": "Group id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_groups": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List every group on the instance.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_mcp_events": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List an MCP's lifecycle events (server supports a limit only).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mcp_id": {
+          "description": "MCP id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mcp_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_mcps": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the MCPs configured in a workspace (admin view).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_policies": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the policies in a workspace (admin view).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_skill_catalogs": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List skill catalogs and their entries (one composite payload).",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_list_skill_source_revisions": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the revisions of a skill source.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "source_id": {
+          "description": "Skill source id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_skill_sources": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List skill sources (credentials stay masked by the API).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_workspace_members": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List any workspace's members (admin view).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_list_workspaces": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List every workspace on the instance (admin view).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "admin_preflight_mcp": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Run a read-only preflight check for an MCP.",
+    "input_schema": {
+      "properties": {
+        "mcp_id": {
+          "description": "MCP id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mcp_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_preview_agent_tools": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Preview the tools an agent would see right now.",
+    "input_schema": {
+      "properties": {
+        "agent_id": {
+          "description": "Agent id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {},
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object"
+    }
+  },
+  "admin_remove_workspace_member": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Remove a member from any workspace (destructive; requires confirm).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "user_id": {
+          "description": "User id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_test_mcp": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Run a read-only connectivity test for an MCP.",
+    "input_schema": {
+      "properties": {
+        "mcp_id": {
+          "description": "MCP id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mcp_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_update_policy": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Replace a policy's fields.",
+    "input_schema": {
+      "$defs": {
+        "AllowedIPIn": {
+          "properties": {
+            "cidr": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Cidr",
+              "type": "string"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Enabled"
+            },
+            "label": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Label",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cidr",
+            "label"
+          ],
+          "title": "AllowedIPIn",
+          "type": "object"
+        },
+        "PolicyIn": {
+          "properties": {
+            "agent_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Ids"
+            },
+            "allowed_ips": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/AllowedIPIn"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Allowed Ips"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "hitl_webhook_url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hitl Webhook Url"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "permissions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/PolicyPermissionIn"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permissions"
+            },
+            "workspace_id": {
+              "title": "Workspace Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "workspace_id"
+          ],
+          "title": "PolicyIn",
+          "type": "object"
+        },
+        "PolicyPermissionIn": {
+          "properties": {
+            "mcp_id": {
+              "title": "Mcp Id",
+              "type": "integer"
+            },
+            "requires_hitl": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false,
+              "title": "Requires Hitl"
+            },
+            "tool_class": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Class"
+            },
+            "tool_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Name"
+            }
+          },
+          "required": [
+            "mcp_id"
+          ],
+          "title": "PolicyPermissionIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/PolicyIn"
+        },
+        "policy_id": {
+          "description": "Policy id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id",
+        "policy"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_update_policy_permissions": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Replace a policy's MCP/tool permissions.",
+    "input_schema": {
+      "$defs": {
+        "PolicyPermissionIn": {
+          "properties": {
+            "mcp_id": {
+              "title": "Mcp Id",
+              "type": "integer"
+            },
+            "requires_hitl": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false,
+              "title": "Requires Hitl"
+            },
+            "tool_class": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Class"
+            },
+            "tool_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool Name"
+            }
+          },
+          "required": [
+            "mcp_id"
+          ],
+          "title": "PolicyPermissionIn",
+          "type": "object"
+        },
+        "PutAdminPoliciesByPolicyIdPermissionsRequest": {
+          "items": {
+            "$ref": "#/$defs/PolicyPermissionIn"
+          },
+          "title": "Permissions",
+          "type": "array"
+        }
+      },
+      "properties": {
+        "permissions": {
+          "$ref": "#/$defs/PutAdminPoliciesByPolicyIdPermissionsRequest"
+        },
+        "policy_id": {
+          "description": "Policy id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id",
+        "permissions"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_update_workspace": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Update a workspace's name/description as an administrator.",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceIn": {
+          "properties": {
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "WorkspaceIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceIn"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "admin_update_workspace_member": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Change a workspace member's role (admin view).",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceMemberUpdate": {
+          "properties": {
+            "role": {
+              "pattern": "^(owner|admin|member)$",
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "title": "WorkspaceMemberUpdate",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "update": {
+          "$ref": "#/$defs/WorkspaceMemberUpdate"
+        },
+        "user_id": {
+          "description": "User id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "user_id",
+        "update"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "create_workspace": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create a workspace owned by the caller.",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceIn": {
+          "properties": {
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "WorkspaceIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceIn"
+        }
+      },
+      "required": [
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "gateway_identity": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Who the API token belongs to (principal, role, workspace memberships).",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_my_agent": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one of the caller's agents.",
+    "input_schema": {
+      "properties": {
+        "agent_id": {
+          "description": "Agent id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_workspace": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one caller-visible workspace by id.",
+    "input_schema": {
+      "properties": {
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_workspace_cache_stats": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Tool-cache statistics for one workspace (read-only).",
+    "input_schema": {
+      "properties": {
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "list_my_agents": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the caller's agents in a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_agents": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the agents in a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_audit": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List a workspace's audit rows with structured filters (never ad-hoc SQL).",
+    "input_schema": {
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dataset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mcp_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts_from": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts_to": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_catalog": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the MCP catalog entries available to a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_groups": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the groups a workspace is shared with.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_invitable_groups": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List groups that can still be shared into a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_invitable_users": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List users who can still be invited to a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_mcps": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the MCPs configured in a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_members": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List a workspace's members.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspace_policies": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the policies attached to a workspace.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_workspaces": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List the caller's workspaces (sliced locally; the endpoint has no paging).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above MCP_GATEWAY_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {},
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "request_id",
+        "meta"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "remove_workspace_member": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Remove a member from a workspace (destructive; requires confirm).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "user_id": {
+          "description": "User id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "share_workspace_group": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Share a workspace with a group.",
+    "input_schema": {
+      "$defs": {
+        "ShareGroupIn": {
+          "properties": {
+            "group_id": {
+              "title": "Group Id",
+              "type": "integer"
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "pattern": "^(owner|admin|member)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "member",
+              "title": "Role"
+            }
+          },
+          "required": [
+            "group_id"
+          ],
+          "title": "ShareGroupIn",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "share": {
+          "$ref": "#/$defs/ShareGroupIn"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "share"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "transfer_workspace_ownership": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Transfer workspace ownership (destructive; requires confirm).",
+    "input_schema": {
+      "$defs": {
+        "TransferOwnershipBody": {
+          "properties": {
+            "new_owner_id": {
+              "title": "New Owner Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "new_owner_id"
+          ],
+          "title": "TransferOwnershipBody",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "transfer": {
+          "$ref": "#/$defs/TransferOwnershipBody"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "transfer"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "unshare_workspace_group": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Remove a group's access to a workspace (destructive; requires confirm).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "group_id": {
+          "description": "Group id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "group_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "update_workspace_member": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Change a workspace member's role.",
+    "input_schema": {
+      "$defs": {
+        "WorkspaceMemberUpdate": {
+          "properties": {
+            "role": {
+              "pattern": "^(owner|admin|member)$",
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "title": "WorkspaceMemberUpdate",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "update": {
+          "$ref": "#/$defs/WorkspaceMemberUpdate"
+        },
+        "user_id": {
+          "description": "User id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "description": "Workspace id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "user_id",
+        "update"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  }
+}

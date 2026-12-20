@@ -25,6 +25,11 @@ independent uv project with its own `uv.lock`, its own Python floor
 entry and the client CI job track them, so the rows above describe the app
 only.
 
+The admin MCP (`mcp/gateway-admin-mcp`, hub ADR 0022) is the same kind of
+independent uv project (own `uv.lock`, `>=3.14` floor, own pinned dev
+toolchain and Dockerfile); Dependabot's `/mcp/gateway-admin-mcp` entries and
+its CI job track them.
+
 The Python floor intentionally trails the runtime train: `requires-python` is a
 compatibility promise for users, not the interpreter CI and the image run, and
 ruff tracks the floor (`py314`) rather than the runtime. The PostgreSQL row

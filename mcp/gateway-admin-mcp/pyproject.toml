@@ -1,0 +1,78 @@
+[project]
+name = "mcp-gateway-admin-mcp"
+version = "0.1.0"
+description = "MCP server (stdio) for the mcp-gateway admin REST API: workspaces, MCPs, agents, policies, groups, skills and audit."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp-gateway", "mcp", "admin"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    # First-party client pinned exactly; the path source keeps the monorepo
+    # checkout resolvable until the PyPI release is published.
+    "mcp-gateway-client==0.1.0",
+    "mcp>=2.3,<3",
+    "pydantic>=2,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/JakePeralta7/mcp-gateway"
+Source = "https://github.com/JakePeralta7/mcp-gateway/tree/main/mcp/gateway-admin-mcp"
+
+[tool.uv.sources]
+mcp-gateway-client = { path = "../../clients/python" }
+
+[project.scripts]
+gateway-admin-mcp = "gateway_admin_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.6,<1",
+    "mypy>=2.4,<3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gateway_admin_mcp"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "/.env",
+  "/.env.*",
+  "/.mypy_cache",
+  "/.pytest_cache",
+  "/.ruff_cache",
+  "/.venv",
+  "/build",
+  "/dist",
+  "**/__pycache__",
+  "**/*.pyc",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: tests that need a live seeded mcp-gateway (set MCP_GATEWAY_INTEGRATION=1)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4"]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true

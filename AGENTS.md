@@ -27,6 +27,9 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
   0012/0022; not a workspace member): `uv sync --group dev`, `uv run ruff check .`,
   `uv run mypy src`, `uv run pytest -q`, `uv run python -m mcp_gateway_client.registry
   --check`, `uv run python scripts/check_openapi_contract.py`, `uv build --no-sources`
+- admin MCP (in `mcp/gateway-admin-mcp`, another independent uv project -- hub ADR
+  0022): `uv sync --group dev`, `uv run ruff check .`, `uv run mypy src`, `uv run
+  pytest -q`, `uv build`
 - frontend (in `web/`): `pnpm install`, `pnpm dev` (:5173), `pnpm typecheck`, `pnpm lint`, `pnpm format`, `pnpm test`,
   `pnpm check:api`, `pnpm check:docs`, `pnpm check:icons`,
   `pnpm check:icons:coverage`, `pnpm check:resources`, `pnpm check:routes`,
