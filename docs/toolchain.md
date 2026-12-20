@@ -29,4 +29,3 @@ ecosystem-wide image train is owned by the cross-app XAPP-09 baseline.
 
 | Tool | Pin | Why | Retires when |
 | --- | --- | --- | --- |
-| `setup-uv action` | `v9.0.0@c771a70e6277c0a99b617c7a806ffedaca235ff9` | Both backend jobs still pin v9.0.0; the canonical ecosystem train is v10.4.2 (cross-app-code-reuse F12). | both backend jobs move to the canonical setup-uv pin |
