@@ -286,7 +286,7 @@ FastAPI proxy between AI agents and downstream MCP tools (RBAC, audit, tool cach
 - Frontend: strict TS (+ `noUnusedLocals`/`noUnusedParameters`); Tailwind 4 CSS-first
   (`@tailwindcss/vite`; `index.css` imports the shared tokens/theme and declares `@source`);
   Radix UI + TanStack Router/Query. Shared UI primitives/layouts/tokens live in the
-  `@jakeperalta7/ui-components` npm package (exact pin `1.0.3`, public
+  `@jakeperalta7/ui-components` npm package (exact pin `2.0.0`, public
   registry, no install auth) and are imported via `@ui`; app-specific pieces stay in
   `web/src/components`. `vite.config.ts` aliases/dedupes React and shared peers so a
   stray second React instance cannot be loaded.

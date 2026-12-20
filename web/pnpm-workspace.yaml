@@ -14,6 +14,6 @@ minimumReleaseAgeIgnoreMissingTime: false
 # Bypasses a minimum release age when the installing environment enforces one.
 # minimumReleaseAgeExcludePrune: true will remove aged-out entries automatically.
 minimumReleaseAgeExclude:
-  - "@jakeperalta7/ui-components@1.2.0"
+  - "@jakeperalta7/ui-components@2.0.0"
 
 trustPolicy: no-downgrade
