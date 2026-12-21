@@ -494,3 +494,67 @@ async def test_start_session_modern_starts_listen_and_end_session_joins() -> Non
 
     assert task.done()
     assert subs.listen_task(1) is None
+
+
+# -- rapid stream churn backoff ---------------------------------------------
+
+
+def test_reconnect_delay_doubles_and_caps() -> None:
+    subs = DownstreamSubscriptions(
+        schedule_primitives_refresh=lambda handle: None,
+        fire_resource_updated=lambda handle, uri: None,
+        reconnect_delay_seconds=1.0,
+        max_reconnect_delay_seconds=8.0,
+    )
+    # 0 = no short stream yet; every further short stream doubles the delay.
+    assert [subs._reconnect_delay(n) for n in range(6)] == [1.0, 1.0, 2.0, 4.0, 8.0, 8.0]
+
+
+async def test_run_listen_backs_off_after_rapid_stream_ends() -> None:
+    """A downstream cycling its listen stream settles instead of re-opening 1/s."""
+    delays: list[float] = []
+    entries: list[int] = []
+    refreshed: list[int] = []
+    holder: dict[str, Any] = {}
+
+    async def _sleep(delay: float) -> None:
+        delays.append(delay)
+        await asyncio.sleep(0)
+        if len(delays) >= 4:
+            subs.stop_listen(holder["handle"])
+
+    @asynccontextmanager
+    async def _ends_immediately(
+        session: Any,
+        *,
+        resources_list_changed: bool,
+        prompts_list_changed: bool = False,
+        resource_subscriptions: Any = (),
+    ) -> Any:
+        entries.append(1)
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        queue.put_nowait(None)
+        yield _FakeSubscription(queue)
+
+    subs = DownstreamSubscriptions(
+        schedule_primitives_refresh=lambda handle: refreshed.append(handle.mcp.id),
+        fire_resource_updated=lambda handle, uri: None,
+        listen_factory=_ends_immediately,
+        reconnect_delay_seconds=1.0,
+        max_reconnect_delay_seconds=8.0,
+        stable_stream_seconds=60.0,
+        sleep=_sleep,
+    )
+    handle = _handle(session=object(), era="modern", caps=_caps())
+    holder["handle"] = handle
+    await subs.subscribe(handle, "file:///a.txt")
+    for _ in range(100):
+        if len(delays) >= 4:
+            break
+        await asyncio.sleep(0)
+    assert delays == [1.0, 2.0, 4.0, 8.0]
+    # Every short graceful close recaptures once, so a longer gap cannot
+    # leave the inventory stale.
+    assert len(entries) == 4
+    assert len(refreshed) == 4
+    await subs.stop_and_join_listen(handle)

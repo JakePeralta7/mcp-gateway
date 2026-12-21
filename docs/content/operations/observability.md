@@ -22,6 +22,10 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 | `gateway_cache_miss_total` | counter | `workspace`, `mcp` | Tool-response cache misses |
 | `gateway_grant_cache_hit_total` | counter | `workspace` | RBAC grant cache hits |
 | `gateway_grant_cache_miss_total` | counter | `workspace` | RBAC grant cache misses |
+| `gateway_list_changed_visibility_queries_total` | counter | `primitive` | DB-backed visible-set recomputes started for list_changed diffing |
+| `gateway_list_changed_visibility_coalesced_total` | counter | `primitive`, `reason` (`cached`/`single_flight`) | Recomputes served without a new DB query |
+| `gateway_list_changed_notifications_total` | counter | `primitive` | list_changed notifications sent to client sessions |
+| `gateway_list_changed_sessions` | gauge | `primitive` | Registered client sessions tracked for list_changed diffing |
 | `gateway_mcp_phase_duration_seconds` | histogram | `workspace`, `mcp`, `phase`, `status` | Connection phases |
 | `gateway_mcp_status` | gauge | `workspace`, `mcp` | 1 connected, 0 stopped, -1 error |
 | `gateway_mcp_connection_events_total` | counter | `workspace`, `mcp`, `event`, `status` | Lifecycle events |

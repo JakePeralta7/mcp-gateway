@@ -53,6 +53,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from mcp_gateway.metrics import (
+    record_list_changed_notification,
+    record_list_changed_sessions,
+    record_list_changed_visibility_coalesced,
+    record_list_changed_visibility_query,
+)
 from mcp_gateway.proxy.rbac import AgentPrincipal
 
 logger = logging.getLogger(__name__)
@@ -70,6 +76,20 @@ LIST_CHANGED_COALESCE_WINDOW_SECONDS = 0.25
 #: mcp 2.3): a session that quiet is being torn down by the transport
 #: anyway. 0 disables eviction.
 LIST_CHANGED_ENTRY_TTL_SECONDS = 1800.0
+
+#: Upper bound on concurrent DB-backed visibility recomputes per notifier.
+#: Three notifiers exist (tools/resources/prompts), so the default keeps at
+#: most 12 checks on the database pool (5+20) and leaves the rest for ordinary
+#: request traffic. This is a resilience backstop: coalescing below means a
+#: hook storm costs at most one recompute per principal per generation, and
+#: the semaphore keeps even a pathological principal fan-out from draining
+#: the pool.
+LIST_CHANGED_MAX_CONCURRENT_CHECKS = 4
+
+#: Bounded retries when a cached recompute is invalidated by a newer hook
+#: while it is awaited. After this the caller keeps the latest result; the
+#: dirty flag schedules a trailing check, so no update is lost either way.
+_MAX_VISIBLE_RESOLVE_ATTEMPTS = 3
 
 VisibleNamesProvider = Callable[[AgentPrincipal], Awaitable[Iterable[str]]]
 Sender = Callable[[], Awaitable[None]]
@@ -101,11 +121,33 @@ class _SessionEntry:
     sender: Sender
     visible: frozenset[str] | None = None
     task: asyncio.Task[None] | None = None
-    # Set by schedule_check when a tick arrives while a check task is
-    # already running past its coalesce sleep; honoured in
-    # _check_entry's finally, which schedules one follow-up check.
+    # True once the check is past its coalesce sleep (recomputing or sending).
+    # Only then can a tick's input be stale: during the sleep the check reads
+    # the state at wake time, so a tick then is absorbed without a follow-up.
+    in_flight: bool = False
+    # Set by schedule_check when a tick arrives while this entry is in
+    # flight; honoured in _check_entry's finally, which schedules exactly one
+    # follow-up check.
     dirty: bool = False
     last_seen: float = field(default_factory=time.monotonic)
+
+
+@dataclass(frozen=True)
+class _VisibleSnapshot:
+    """One cached visible-name set, tagged with what produced it."""
+
+    generation: int
+    epoch: int
+    names: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _VisibleFlight:
+    """The single in-flight visibility recompute for one principal."""
+
+    task: asyncio.Task[frozenset[str]]
+    generation: int
+    epoch: int
 
 
 class ListChangedNotifier:
@@ -114,6 +156,15 @@ class ListChangedNotifier:
     ``visible_provider`` resolves a principal to its current visible tool
     names (the gatekeeper seam). All public methods are safe to call from
     the manager hook and request handlers; scheduling never awaits a send.
+
+    Visibility recomputes are shared per principal, not per session: one
+    manager hook advances a generation, and every session with the same
+    principal joins a single DB-backed flight for that generation (sessions
+    of one agent are the common fan-out). A per-principal epoch is bumped
+    whenever a session rebaselines from a fresh list, so a client refetch
+    invalidates cached results exactly like it rebaselines the entry. At
+    most ``max_concurrent_checks`` provider calls run at once, so a hook
+    storm can queue checks but never drain the SQLAlchemy pool.
     """
 
     def __init__(
@@ -122,15 +173,29 @@ class ListChangedNotifier:
         *,
         coalesce_window_seconds: float = LIST_CHANGED_COALESCE_WINDOW_SECONDS,
         entry_ttl_seconds: float = LIST_CHANGED_ENTRY_TTL_SECONDS,
+        max_concurrent_checks: int = LIST_CHANGED_MAX_CONCURRENT_CHECKS,
+        label: str = "unknown",
     ) -> None:
         self._visible_provider = visible_provider
         self._window = max(0.0, coalesce_window_seconds)
         self._entry_ttl = max(0.0, entry_ttl_seconds)
+        self._label = label
         self._entries: dict[str, _SessionEntry] = {}
+        # One generation per schedule_check tick: a cached visible set is
+        # only reused for the same generation, so every hook re-reads.
+        self._generation = 0
+        # Per-principal invalidation epoch, bumped on a fresh list baseline.
+        self._epochs: dict[tuple[int, int | None], int] = {}
+        self._visible_cache: dict[tuple[int, int | None], _VisibleSnapshot] = {}
+        self._visible_flights: dict[tuple[int, int | None], _VisibleFlight] = {}
+        self._check_slots = asyncio.Semaphore(max(1, max_concurrent_checks))
 
     @property
     def session_count(self) -> int:
         return len(self._entries)
+
+    def _principal_key(self, principal: AgentPrincipal) -> tuple[int, int | None]:
+        return (principal.agent_id, principal.workspace_id)
 
     def register(
         self,
@@ -154,15 +219,23 @@ class ListChangedNotifier:
         names = frozenset(visible) if visible is not None else None
         if entry is None:
             self._entries[key] = _SessionEntry(principal=principal, sender=sender, visible=names)
-            return
-        entry.principal = principal
-        entry.sender = sender
-        entry.last_seen = time.monotonic()
+        else:
+            entry.principal = principal
+            entry.sender = sender
+            entry.last_seen = time.monotonic()
+            if names is not None:
+                entry.visible = names
         if names is not None:
-            entry.visible = names
+            # A fresh list is an authoritative baseline: invalidate any cached
+            # recompute for this principal so a pending check cannot diff a
+            # pre-refetch snapshot against the new baseline and double-notify.
+            principal_key = self._principal_key(principal)
+            self._epochs[principal_key] = self._epochs.get(principal_key, 0) + 1
+        record_list_changed_sessions(self._label, len(self._entries))
 
     def unregister(self, key: str) -> None:
         self._entries.pop(key, None)
+        record_list_changed_sessions(self._label, len(self._entries))
 
     def schedule_check(self) -> None:
         """Queue a coalesced visibility check for every registered session.
@@ -170,17 +243,23 @@ class ListChangedNotifier:
         Synchronous and non-blocking by design: the manager hook calls this
         and returns immediately. Sessions with a check already pending
         absorb the tick (burst coalescing); the pending check recomputes
-        the latest visible set when it runs.
+        the latest visible set when it runs. Each tick advances the
+        generation, which is what invalidates the shared per-principal
+        recompute cache.
         """
+        self._generation += 1
         self._evict_stale()
         for key in list(self._entries):
             entry = self._entries[key]
             if entry.task is not None and not entry.task.done():
-                # Absorb into the pending check -- but remember the tick:
-                # if that check already snapshotted its inputs (past the
-                # sleep), the dirty flag buys one follow-up check so the
-                # trailing change is never lost.
-                entry.dirty = True
+                # Absorb into the pending check -- but only remember the tick
+                # once the check has passed its sleep: while sleeping it will
+                # read the latest state on wake, so a follow-up would be pure
+                # duplicate work. Past the sleep its inputs are snapshotted,
+                # so the dirty flag buys one trailing check and the final
+                # change is never lost.
+                if entry.in_flight:
+                    entry.dirty = True
                 continue
             entry.dirty = False
             entry.task = asyncio.create_task(self._check_entry(key))
@@ -192,10 +271,21 @@ class ListChangedNotifier:
         stale = [
             key for key, entry in self._entries.items() if now - entry.last_seen > self._entry_ttl
         ]
+        if not stale:
+            return
+        live_principals = {
+            self._principal_key(entry.principal)
+            for key, entry in self._entries.items()
+            if key not in stale
+        }
         for key in stale:
             self._entries.pop(key, None)
-        if stale:
-            logger.debug("evicted %d stale list_changed session(s)", len(stale))
+        for principal_key in [*self._visible_cache, *self._epochs]:
+            if principal_key not in live_principals and principal_key not in self._visible_flights:
+                self._visible_cache.pop(principal_key, None)
+                self._epochs.pop(principal_key, None)
+        record_list_changed_sessions(self._label, len(self._entries))
+        logger.debug("evicted %d stale list_changed session(s)", len(stale))
 
     async def flush(self) -> None:
         """Await all currently pending checks (tests / graceful shutdown).
@@ -213,6 +303,77 @@ class ListChangedNotifier:
                 return
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def _resolve_visible(self, principal: AgentPrincipal) -> frozenset[str]:
+        """Current visible names, shared per principal within one generation.
+
+        Sessions of the same agent join one provider flight instead of each
+        opening their own DB session; the result is cached until the next
+        hook generation or a fresh-list epoch bump. The provider call is
+        bounded by the notifier's concurrency slots and never runs while a
+        check is sleeping (the sleep happens before this is called).
+        """
+        principal_key = self._principal_key(principal)
+        for _attempt in range(_MAX_VISIBLE_RESOLVE_ATTEMPTS):
+            generation = self._generation
+            epoch = self._epochs.get(principal_key, 0)
+            cached = self._visible_cache.get(principal_key)
+            if cached is not None and cached.generation == generation and cached.epoch == epoch:
+                record_list_changed_visibility_coalesced(self._label, "cached")
+                return cached.names
+            flight = self._visible_flights.get(principal_key)
+            if (
+                flight is None
+                or flight.task.done()
+                or flight.generation != generation
+                or flight.epoch != epoch
+            ):
+                flight = _VisibleFlight(
+                    task=asyncio.create_task(
+                        self._run_visible_provider(principal, principal_key, generation, epoch)
+                    ),
+                    generation=generation,
+                    epoch=epoch,
+                )
+                self._visible_flights[principal_key] = flight
+            else:
+                record_list_changed_visibility_coalesced(self._label, "single_flight")
+            # Shield the shared flight: one waiter being cancelled must not
+            # cancel the recompute other sessions are awaiting.
+            names = await asyncio.shield(flight.task)
+            if self._generation == generation and self._epochs.get(principal_key, 0) == epoch:
+                return names
+            # A newer hook or refetch landed while awaiting. Retry against the
+            # current state; the caller's dirty flag is the final backstop.
+        return names
+
+    async def _run_visible_provider(
+        self,
+        principal: AgentPrincipal,
+        principal_key: tuple[int, int | None],
+        generation: int,
+        epoch: int,
+    ) -> frozenset[str]:
+        try:
+            async with self._check_slots:
+                record_list_changed_visibility_query(self._label)
+                names = frozenset(await self._visible_provider(principal))
+            # Tag with the state the query started under: if a hook advanced
+            # the generation meanwhile, this result must not satisfy it.
+            self._visible_cache[principal_key] = _VisibleSnapshot(
+                generation=generation, epoch=epoch, names=names
+            )
+            return names
+        finally:
+            current = asyncio.current_task()
+            flight = self._visible_flights.get(principal_key)
+            if flight is not None and flight.task is current:
+                del self._visible_flights[principal_key]
+                if principal_key not in {
+                    self._principal_key(entry.principal) for entry in self._entries.values()
+                }:
+                    self._visible_cache.pop(principal_key, None)
+                    self._epochs.pop(principal_key, None)
+
     async def _check_entry(self, key: str) -> None:
         current = asyncio.current_task()
         try:
@@ -221,8 +382,9 @@ class ListChangedNotifier:
             entry = self._entries.get(key)
             if entry is None:
                 return
+            entry.in_flight = True
             try:
-                visible = frozenset(await self._visible_provider(entry.principal))
+                visible = await self._resolve_visible(entry.principal)
             except Exception:  # noqa: BLE001 - a failed diff never breaks the loop
                 logger.warning(
                     "list_changed visibility recompute failed; skipping session",
@@ -250,10 +412,13 @@ class ListChangedNotifier:
                     exc_info=True,
                 )
                 self._entries.pop(key, None)
+            else:
+                record_list_changed_notification(self._label)
         finally:
             entry = self._entries.get(key)
             if entry is not None and entry.task is current:
                 entry.task = None
+                entry.in_flight = False
                 if entry.dirty:
                     # A tick arrived while this check was recomputing or
                     # sending (past the coalesce sleep, so the pending

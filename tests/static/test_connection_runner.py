@@ -207,3 +207,58 @@ async def test_refresh_schedulers_launch_background_tasks() -> None:
         await asyncio.sleep(0)
     assert session.calls == 1
     assert hooks.calls == ["tools"]
+
+
+async def test_finalize_tools_live_refresh_with_same_names_skips_hook() -> None:
+    """A no-op live recapture must not fan out DB-backed session checks."""
+    runner, hooks, _ = _runner()
+    handle = _handle()
+    handle.mark_connected(object())  # type: ignore[arg-type]
+    handle.tools = [_tool("one")]
+
+    await runner.finalize_tools(handle, [_tool("one")], {})
+    assert hooks.calls == []
+
+    await runner.finalize_tools(handle, [_tool("two")], {})
+    assert hooks.calls == ["tools"]
+
+
+async def test_finalize_tools_reconnect_with_same_names_still_fires_hook() -> None:
+    """After a disconnect the hook must fire even with an identical inventory."""
+    runner, hooks, _ = _runner()
+    handle = _handle()
+    handle.tools = [_tool("one")]
+    handle.status = "failed"
+
+    await runner.finalize_tools(handle, [_tool("one")], {})
+    assert hooks.calls == ["tools"]
+
+
+def test_finalize_primitives_live_refresh_with_same_inventory_skips_hook() -> None:
+    runner, hooks, _ = _runner()
+    handle = _handle()
+    handle.mark_connected(object())  # type: ignore[arg-type]
+    capture = PrimitivesCapture(
+        server_capabilities=_caps(),
+        resources=[_resource("file:///a")],
+        prompts=[_prompt("p")],
+    )
+
+    runner.finalize_primitives(handle, capture)
+    assert hooks.calls == ["primitives"]
+
+    runner.finalize_primitives(
+        handle,
+        PrimitivesCapture(
+            server_capabilities=_caps(),
+            resources=[_resource("file:///a")],
+            prompts=[_prompt("p")],
+        ),
+    )
+    assert hooks.calls == ["primitives"]
+
+    runner.finalize_primitives(
+        handle,
+        PrimitivesCapture(server_capabilities=_caps(), resources=[_resource("file:///b")]),
+    )
+    assert hooks.calls == ["primitives", "primitives"]
