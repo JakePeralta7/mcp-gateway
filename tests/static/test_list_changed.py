@@ -641,3 +641,205 @@ def test_connection_without_handler_ignores_notifications() -> None:
     conn = StdioMcpConnection(_Runtime(), ContainerConfig(image="example/mcp"), "alpha", "ws")  # type: ignore[arg-type]
     assert conn.tools_list_changed_handler is None
     assert isinstance(conn, McpConnection)
+
+
+# -- per-principal coalescing and bounded DB fan-out -------------------------
+
+
+async def test_visibility_recompute_shared_by_sessions_of_one_principal() -> None:
+    """Five sessions of one agent cost one DB-backed recompute, not five."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return ["one"]
+
+    sends: list[int] = []
+
+    async def _sender() -> None:
+        sends.append(1)
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0)
+    for index in range(5):
+        notifier.register(f"s{index}", _PRINCIPAL_A, _sender, visible=["one"])
+    notifier.schedule_check()
+    await notifier.flush()
+    assert calls == 1
+    assert sends == []
+
+
+async def test_visibility_cache_invalidated_by_each_generation() -> None:
+    """The cache never hides a change: every tick re-reads once per principal."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    state = ["one"]
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return list(state)
+
+    sends: list[int] = []
+
+    async def _sender() -> None:
+        sends.append(1)
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0)
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    notifier.schedule_check()
+    await notifier.flush()
+    assert (calls, sends) == (1, [])
+
+    state.append("two")
+    notifier.schedule_check()
+    await notifier.flush()
+    assert (calls, sends) == (2, [1])
+
+
+async def test_visibility_recompute_single_flight_per_principal() -> None:
+    """Concurrent sessions of one agent join the in-flight recompute."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        return ["one"]
+
+    async def _sender() -> None:
+        return None
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0)
+    for index in range(3):
+        notifier.register(f"s{index}", _PRINCIPAL_A, _sender, visible=["one"])
+    notifier.schedule_check()
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    await asyncio.sleep(0)
+    assert calls == 1
+    release.set()
+    await notifier.flush()
+    assert calls == 1
+
+
+async def test_visibility_recompute_concurrency_is_bounded() -> None:
+    """Distinct principals queue on the notifier's semaphore, never the pool."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    active = 0
+    peak = 0
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal active, peak, calls
+        calls += 1
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.01)
+            return ["one"]
+        finally:
+            active -= 1
+
+    async def _sender() -> None:
+        return None
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0, max_concurrent_checks=2)
+    for index in range(10):
+        principal = AgentPrincipal(agent_id=100 + index, agent_name="a", workspace_id=1)
+        notifier.register(f"s{index}", principal, _sender, visible=["one"])
+    notifier.schedule_check()
+    await notifier.flush()
+    assert calls == 10
+    assert peak <= 2
+
+
+async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
+    """The DB-backed recompute never runs while a check is waiting."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return ["one"]
+
+    async def _sender() -> None:
+        return None
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05)
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    notifier.schedule_check()
+    await asyncio.sleep(0.01)
+    assert calls == 0
+    await notifier.flush()
+    assert calls == 1
+
+
+async def test_tick_during_coalesce_sleep_does_not_duplicate_check() -> None:
+    """A tick inside the sleep is absorbed: the wake already reads latest state."""
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    state = ["one"]
+    calls = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return list(state)
+
+    sends: list[int] = []
+
+    async def _sender() -> None:
+        sends.append(1)
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05)
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    state.append("two")
+    notifier.schedule_check()
+    await asyncio.sleep(0.01)
+    notifier.schedule_check()
+    await notifier.flush()
+    assert calls == 1
+    assert sends == [1]
+
+
+async def test_failed_visibility_recompute_releases_flight_for_next_tick(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+
+    attempts = 0
+
+    async def _provider(principal: AgentPrincipal) -> list[str]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("db unavailable")
+        return ["one", "two"]
+
+    sends: list[int] = []
+
+    async def _sender() -> None:
+        sends.append(1)
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0)
+    notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
+    with caplog.at_level(logging.WARNING):
+        notifier.schedule_check()
+        await notifier.flush()
+    assert (attempts, sends) == (1, [])
+    notifier.schedule_check()
+    await notifier.flush()
+    assert (attempts, sends) == (2, [1])

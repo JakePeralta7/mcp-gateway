@@ -254,6 +254,7 @@ class GatewayServer:
         self._list_changed = ListChangedNotifier(
             self._visible_tool_names,
             coalesce_window_seconds=list_changed_coalesce_window_seconds,
+            label="tools",
         )
         # Register the manager seam when the manager supports it (unit
         # fakes predate the hook and simply never fire it).
@@ -267,6 +268,7 @@ class GatewayServer:
         self._resources_list_changed = ListChangedNotifier(
             self._visible_resource_names,
             coalesce_window_seconds=list_changed_coalesce_window_seconds,
+            label="resources",
         )
         self._resource_subscriptions = ResourceSubscriptionRegistry()
         set_resources_hook = getattr(manager, "set_resources_changed_hook", None)
@@ -282,6 +284,7 @@ class GatewayServer:
         self._prompts_list_changed = ListChangedNotifier(
             self._visible_prompt_names,
             coalesce_window_seconds=list_changed_coalesce_window_seconds,
+            label="prompts",
         )
         set_prompts_hook = getattr(manager, "set_prompts_changed_hook", None)
         if callable(set_prompts_hook):

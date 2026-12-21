@@ -58,6 +58,38 @@ gateway_grant_cache_miss_total = Counter(
     registry=registry,
 )
 
+# list_changed fan-out metrics (proxy/list_changed.py). "primitive" is
+# tools/resources/prompts. visibility_queries counts DB-backed recomputes
+# actually started; coalesced counts ticks served by the per-principal cache
+# or an in-flight single-flight join instead.
+gateway_list_changed_visibility_queries_total = Counter(
+    "gateway_list_changed_visibility_queries_total",
+    "DB-backed visible-set recomputes started for list_changed diffing",
+    ["primitive"],
+    registry=registry,
+)
+
+gateway_list_changed_visibility_coalesced_total = Counter(
+    "gateway_list_changed_visibility_coalesced_total",
+    "list_changed recomputes served without a new DB query",
+    ["primitive", "reason"],
+    registry=registry,
+)
+
+gateway_list_changed_notifications_total = Counter(
+    "gateway_list_changed_notifications_total",
+    "list_changed notifications successfully sent to client sessions",
+    ["primitive"],
+    registry=registry,
+)
+
+gateway_list_changed_sessions = Gauge(
+    "gateway_list_changed_sessions",
+    "Registered client sessions tracked for list_changed diffing",
+    ["primitive"],
+    registry=registry,
+)
+
 # MCP status metrics
 gateway_mcp_status = Gauge(
     "gateway_mcp_status",
@@ -273,6 +305,26 @@ def record_grant_cache_hit(workspace: str) -> None:
 def record_grant_cache_miss(workspace: str) -> None:
     """Record a grant cache miss."""
     gateway_grant_cache_miss_total.labels(workspace=workspace).inc()
+
+
+def record_list_changed_visibility_query(primitive: str) -> None:
+    """Count one DB-backed visible-set recompute."""
+    gateway_list_changed_visibility_queries_total.labels(primitive=primitive).inc()
+
+
+def record_list_changed_visibility_coalesced(primitive: str, reason: str) -> None:
+    """Count one recompute avoided by the cache or a single-flight join."""
+    gateway_list_changed_visibility_coalesced_total.labels(primitive=primitive, reason=reason).inc()
+
+
+def record_list_changed_notification(primitive: str) -> None:
+    """Count one list_changed notification sent to a client session."""
+    gateway_list_changed_notifications_total.labels(primitive=primitive).inc()
+
+
+def record_list_changed_sessions(primitive: str, count: int) -> None:
+    """Set the registered-session gauge for one primitive."""
+    gateway_list_changed_sessions.labels(primitive=primitive).set(max(0, count))
 
 
 def set_mcp_status(workspace: str, mcp: str, status: int) -> None:

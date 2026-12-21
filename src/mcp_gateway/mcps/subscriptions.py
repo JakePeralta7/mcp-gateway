@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -75,11 +76,19 @@ class DownstreamSubscriptions:
         fire_resource_updated: Callable[[McpHandle, str], None],
         listen_factory: Callable[..., Any] = _modern_listen,
         reconnect_delay_seconds: float = 1.0,
+        max_reconnect_delay_seconds: float = 30.0,
+        stable_stream_seconds: float = 10.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.schedule_primitives_refresh = schedule_primitives_refresh
         self.fire_resource_updated = fire_resource_updated
         self.listen_factory = listen_factory
         self.reconnect_delay_seconds = reconnect_delay_seconds
+        self.max_reconnect_delay_seconds = max_reconnect_delay_seconds
+        self.stable_stream_seconds = stable_stream_seconds
+        # Test seam: the driver's only timing dependency, so backoff is
+        # asserted deterministically without wall-clock sleeps.
+        self._sleep = sleep
         # Desired downstream subscriptions per MCP id (original URIs).
         self._desired: dict[int, set[str]] = {}
         # One listen task per MCP; generations invalidate stale tasks.
@@ -259,6 +268,23 @@ class DownstreamSubscriptions:
             if self._listen_tasks.get(handle.mcp.id) is task:
                 self._listen_tasks.pop(handle.mcp.id, None)
 
+    def _reconnect_delay(self, consecutive_short_streams: int) -> float:
+        """Exponential backoff for listen streams that keep ending immediately.
+
+        A downstream whose listen stream completes/loses about once a second
+        would otherwise re-open forever, and every re-open can fire a
+        primitives recapture and a per-session list_changed fan-out. The
+        first retry keeps the configured base delay; each further short
+        stream doubles it up to max_reconnect_delay_seconds. A stream that
+        lived stable_stream_seconds resets the sequence.
+        """
+        base = max(0.0, self.reconnect_delay_seconds)
+        if consecutive_short_streams <= 1:
+            return base
+        cap = max(base, self.max_reconnect_delay_seconds)
+        exponent = min(consecutive_short_streams - 1, 32)
+        return min(cap, base * (2**exponent))
+
     async def _run_listen(self, handle: McpHandle, session: Any, generation: int) -> None:
         """Consume one handle modern listen stream; re-listen on loss.
 
@@ -269,6 +295,14 @@ class DownstreamSubscriptions:
         triggers a recapture plus re-listen with the then-current filter.
         Any other failure degrades to reconnect-only change detection
         (the pre-T30b posture) instead of looping against a broken stream.
+
+        Re-open churn is backed off exponentially (see _reconnect_delay):
+        a stream that ends within stable_stream_seconds counts as
+        short-lived, so a downstream cycling its stream every second
+        settles to at most one re-listen per max_reconnect_delay_seconds.
+        Before a backed-off retry the primitives are recaptured, so a
+        longer gap never serves a stale inventory; unchanged recaptures
+        are hook-free (connection_runner).
         """
 
         def _current() -> bool:
@@ -277,9 +311,12 @@ class DownstreamSubscriptions:
                 and handle.session is session
             )
 
+        short_streams = 0
         while _current():
             desired = tuple(sorted(self._desired.get(handle.mcp.id, set())))
             caps_now = getattr(handle, "server_capabilities", None)
+            started = time.monotonic()
+            ended_lost = False
             try:
                 async with self.listen_factory(
                     session,
@@ -306,6 +343,7 @@ class DownstreamSubscriptions:
                 logger.debug("downstream listen unsupported for mcp %s; degrading", handle.mcp.name)
                 return
             except SubscriptionLost:
+                ended_lost = True
                 logger.warning("downstream listen lost for mcp %s; re-listening", handle.mcp.name)
                 if not _current():
                     return
@@ -319,5 +357,16 @@ class DownstreamSubscriptions:
                 return
             if not _current():
                 return
-            if self.reconnect_delay_seconds > 0:
-                await asyncio.sleep(self.reconnect_delay_seconds)
+            if time.monotonic() - started >= self.stable_stream_seconds:
+                short_streams = 0
+            else:
+                short_streams += 1
+                if not ended_lost:
+                    # A gracefully completed stream that lasted almost no
+                    # time may have missed changes after its last event:
+                    # recapture once per backoff cycle so longer delays
+                    # cannot serve a stale inventory.
+                    self.schedule_primitives_refresh(handle)
+            delay = self._reconnect_delay(short_streams)
+            if delay > 0:
+                await self._sleep(delay)

@@ -121,12 +121,21 @@ class McpConnectionRunner:
             tools=valid,
             catalog_annotations=catalog_annotations,
         )
+        previous_names = frozenset(tool.name for tool in handle.tools)
         handle.tools = valid
         await self._record_annotation_flips(handle, flips)
         await self._detect_tool_definition_changes(handle)
         # The handle's visible tool set just settled (initial connect or
-        # downstream refresh): let per-session diffing see it.
-        self._fire_tools_changed()
+        # downstream refresh). A live-session refresh that settled the same
+        # name set cannot change any session's visible tool-name diff, so
+        # skipping the hook avoids one DB-backed recompute per session for a
+        # guaranteed no-op -- the churn case when a downstream keeps
+        # recapturing without changes. Reconnect finalisation always fires
+        # (status is not "connected"): sessions were told the handle vanished
+        # on the disconnect seam and must hear that it came back, even with
+        # an identical inventory.
+        if handle.status != "connected" or previous_names != frozenset(tool.name for tool in valid):
+            self._fire_tools_changed()
 
     def finalize_primitives(self, handle: McpHandle, capture: PrimitivesCapture) -> None:
         """Store a primitives capture on the handle (connect + refresh).
@@ -139,6 +148,7 @@ class McpConnectionRunner:
         per-session resources/list_changed notifier diffs each session
         visible URI set against this settled inventory.
         """
+        previous_signature = self._primitive_visibility_signature(handle)
         handle.server_capabilities = capture.server_capabilities
         handle.resources = filter_namespaceable_resources(
             mcp_id=handle.mcp.id, mcp_name=handle.mcp.name, resources=capture.resources
@@ -163,8 +173,31 @@ class McpConnectionRunner:
         handle.resource_templates_list_ttl_ms = capture.resource_templates_ttl_ms
         handle.resource_templates_list_cache_scope = capture.resource_templates_cache_scope
         # The handle visible resource/prompt sets just settled (initial
-        # connect or downstream refresh): let per-session diffing see them.
-        self._fire_primitives_changed()
+        # connect or downstream refresh). Same rule as tools: a live refresh
+        # with an unchanged visible signature cannot change the per-session
+        # resource/prompt diffs, so the hook (and its DB-backed recomputes)
+        # is skipped; reconnect finalisation always fires.
+        if handle.status != "connected" or previous_signature != (
+            self._primitive_visibility_signature(handle)
+        ):
+            self._fire_primitives_changed()
+
+    @staticmethod
+    def _primitive_visibility_signature(handle: McpHandle) -> tuple[Any, ...]:
+        """What the resources/prompts notifiers diff, plus capability gates.
+
+        URI/template/name sets only: definition changes do not alter the
+        visible set either notifier compares (the rug-pull tripwire handles
+        those separately).
+        """
+        caps = handle.server_capabilities
+        return (
+            caps is not None and getattr(caps, "resources", None) is not None,
+            caps is not None and getattr(caps, "prompts", None) is not None,
+            frozenset(resource.uri for resource in handle.resources),
+            frozenset(template.uri_template for template in handle.resource_templates),
+            frozenset(prompt.name for prompt in handle.prompts),
+        )
 
     def schedule_tools_refresh(self, handle: McpHandle) -> None:
         """Queue a downstream tools refresh without blocking the read loop."""
