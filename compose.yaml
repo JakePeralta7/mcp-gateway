@@ -53,18 +53,6 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Local OTLP collector and trace UI. The gateway exports spans over OTLP/HTTP
-  # to jaeger:4318 on mcp-gateway-net; the UI is published on the host.
-  jaeger:
-    image: jaegertracing/all-in-one:1.76.0@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
-    ports:
-      - "127.0.0.1:16686:16686"
-    networks:
-      - mcp-gateway-net
-    restart: unless-stopped
-
   # Mediates access to the Docker daemon so the gateway never holds the raw
   # socket. Only the API sections the gateway needs are exposed. It is attached
   # ONLY to the internal docker-api network (shared with the app), so db,
@@ -207,8 +195,6 @@ services:
       # app must not be gated on ClickHouse being healthy.
       clickhouse:
         condition: service_started
-      jaeger:
-        condition: service_started
       socket-proxy:
         condition: service_started
     restart: unless-stopped
@@ -231,8 +217,8 @@ networks:
   mcp-gateway-net:
     name: mcp-gateway-net
   # Docker API seam: internal bridge (no NAT, no outside route) shared only by
-  # the app and socket-proxy. Nothing else -- db, clickhouse, egress-proxy,
-  # jaeger or any spawned MCP container -- is attached, so the Docker daemon
+  # the app and socket-proxy. Nothing else -- db, clickhouse, egress-proxy
+  # or any spawned MCP container -- is attached, so the Docker daemon
   # proxy has no reachable surface beyond the gateway itself. Internal is safe
   # because socket-proxy only listens (it reaches the daemon over the mounted
   # unix socket) and the app reaches it by service DNS.
@@ -245,7 +231,7 @@ networks:
   # LAN hosts) but no peering with the gateway app, and that either cannot
   # be meaningfully allowlisted (arbitrary-fetch class) or are not proven
   # to honor proxy env vars. The app service is deliberately NOT attached
-  # here, so these containers cannot resolve or dial the app, Jaeger, the
+  # here, so these containers cannot resolve or dial the app, the
   # socket-proxy, or gateway-tier HTTP MCPs; they keep NAT outbound
   # egress. MCP containers join exactly one tier network. No compose
   # service attaches to this network (by design), and Compose does not
