@@ -15,7 +15,7 @@ deliberate, reviewable change.
 
 | Surface | Pin | Where |
 | --- | --- | --- |
-| Postgres, ClickHouse, Jaeger, socket-proxy | `image:tag@sha256:…` | `compose.yaml` |
+| Postgres, ClickHouse, socket-proxy | `image:tag@sha256:…` | `compose.yaml` |
 | Node, Python, uv, Docker CLI build bases | `image:tag@sha256:…` | `Dockerfile` |
 | GitHub Actions | full commit SHA + `# vX.Y.Z` comment | `.github/workflows/` |
 | Python deps | `uv.lock` + `<next-major` caps in `pyproject.toml` | repo root |

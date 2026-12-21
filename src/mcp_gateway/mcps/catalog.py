@@ -131,7 +131,7 @@ class McpCatalogEntry:
 # exactly as before; only an explicit proxied re-tiers an entry onto the
 # internal network. The app is NOT attached to either egress network in
 # compose.yaml: open-egress MCPs keep NAT outbound reachability but cannot
-# dial the app, Jaeger, or gateway-tier HTTP MCPs, while proxied-tier MCPs
+# dial the app or gateway-tier HTTP MCPs, while proxied-tier MCPs
 # have no direct outbound route at all and must use the egress-proxy
 # service (proxy env injected at launch, see apply_egress_proxy_env).
 

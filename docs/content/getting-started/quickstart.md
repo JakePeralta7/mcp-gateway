@@ -37,7 +37,7 @@ For local development you can choose `api_key` mode in
 ## Start the stack
 
 ```bash
-docker compose up -d --build        # gateway + Postgres + ClickHouse (+ Jaeger, socket-proxy)
+docker compose up -d --build        # gateway + Postgres + ClickHouse (+ socket-proxy)
 docker compose logs -f app
 ```
 

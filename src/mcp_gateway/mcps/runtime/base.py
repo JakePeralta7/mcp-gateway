@@ -25,7 +25,7 @@ BUILTIN_NETWORKS = frozenset({"none", "bridge", "host"})
 #: declaring ``network: egress`` joins the egress-tier Docker network instead
 #: of the shared gateway network; the gateway app itself is never attached to
 #: that network, so egress-tier MCPs can reach their upstreams but cannot
-#: resolve or dial the app, Jaeger, or gateway-tier HTTP MCPs. The keyword is
+#: resolve or dial the app or gateway-tier HTTP MCPs. The keyword is
 #: rename-proof (unlike a literal network name): it always resolves to the
 #: configured egress network (``settings.mcp_egress_network``).
 EGRESS_NETWORK_TIER = "egress"

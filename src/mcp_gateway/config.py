@@ -459,10 +459,10 @@ class Settings(BaseSettings):
     # Isolated egress-tier network for stdio MCPs that need outbound
     # connections but no peering with the gateway app (T24a). The app service
     # is deliberately NOT attached to this network in compose.yaml, so
-    # egress-tier containers cannot reach the app, Jaeger, or gateway-tier
-    # HTTP MCPs. This stays an ordinary bridge with open NAT egress (T24b
-    # keeps the T24a meaning): it serves entries that cannot be meaningfully
-    # allowlisted or are not proven to honor proxy env vars.
+    # egress-tier containers cannot reach the app or gateway-tier HTTP MCPs.
+    # This stays an ordinary bridge with open NAT egress (T24b keeps the T24a
+    # meaning): it serves entries that cannot be meaningfully allowlisted or
+    # are not proven to honor proxy env vars.
     mcp_egress_network: str = "mcp-egress-net"
 
     # Internal proxied-egress network (T24b) for stdio MCPs whose upstreams

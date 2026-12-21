@@ -102,17 +102,21 @@ distinguishable from a slow downstream `initialize` in dashboards.
 ## OpenTelemetry traces
 
 Set an OTLP endpoint in **Settings → Monitoring & audit** (stored in Postgres,
-not in an environment variable) to ship spans to a collector. The shipped Compose
-stack includes a Jaeger all-in-one service on `mcp-gateway-net`:
+not in an environment variable) to ship spans to a collector. No tracing
+backend is bundled: the shipped Compose stack has no collector or trace UI, so
+point the gateway at your own OTLP-compatible backend (Jaeger v2, Tempo, an
+OpenTelemetry Collector, or a vendor endpoint) reachable from the `app`
+container:
 
-| Setting | Value for the shipped Jaeger |
+| Setting | Example |
 | --- | --- |
-| `otel_exporter_otlp_endpoint` | `http://jaeger:4318/v1/traces` |
-| `otel_exporter_otlp_protocol` | `http` |
+| `otel_exporter_otlp_endpoint` | `http://otel-collector:4318/v1/traces` |
+| `otel_exporter_otlp_protocol` | `http` (or `grpc` for a `:4317` endpoint) |
 
-Both settings require a gateway restart. Jaeger's UI is at
-`http://localhost:16686`; the OTLP receiver is internal to the Compose network
-(4317 gRPC, 4318 HTTP) unless you publish those ports yourself.
+The endpoint must be an `http(s)://` URL. Both settings require a gateway
+restart. Attach the backend to a network the app can reach (for example
+`mcp-gateway-net`) and publish its UI or receiver ports yourself if you need
+them from the host.
 
 When no endpoint is set, spans are still created (instrumentation and the
 Prometheus reader stay active) but nothing is exported. There is deliberately

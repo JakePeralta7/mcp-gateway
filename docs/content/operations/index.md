@@ -15,7 +15,6 @@ order: 8
 | `app` | FastAPI gateway + admin UI + docs | `8001` → `8000` |
 | `db` | Postgres | `5433` → `5432` |
 | `clickhouse` | Audit store | `8123` |
-| `jaeger` | OTLP collector + trace UI | `16686` (UI) |
 | `socket-proxy` | Allow-listed Docker API | internal only |
 
 The `app` port is published on all host interfaces **intentionally**

@@ -143,7 +143,9 @@ def test_socket_proxy_is_on_no_tier_network() -> None:
 
 def test_existing_service_network_memberships_unchanged() -> None:
     compose = _compose()
-    assert _service_networks(compose, "jaeger") == {"mcp-gateway-net"}
+    # No tracing backend is bundled: OTLP backends are operator-provided, so
+    # Jaeger must not reappear as a compose service (and tier peer) by accident.
+    assert "jaeger" not in compose["services"]
     # db / clickhouse carry no networks key (implicit default only) and stay
     # off every MCP tier network.
     for service in ("db", "clickhouse"):

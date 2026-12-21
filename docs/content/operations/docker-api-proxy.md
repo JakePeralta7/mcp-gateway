@@ -30,7 +30,7 @@ replacing it must not require an application change.
   `tcp://`/`http://`/`https://` endpoint forms.
 - **Network isolation**: the proxy lives only on the internal `docker-api`
   Compose network, together with the app. Nothing else (`db`,
-  `clickhouse`, `egress-proxy`, `jaeger`, or any spawned MCP container) may
+  `clickhouse`, `egress-proxy`, or any spawned MCP container) may
   join it or reach the proxy by any other path.
 
 ## API surface the gateway actually uses

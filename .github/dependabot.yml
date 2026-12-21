@@ -67,7 +67,6 @@ updates:
         patterns:
           - "postgres"
           - "clickhouse"
-          - "jaeger"
           - "docker-socket-proxy"
 
   - package-ecosystem: github-actions
