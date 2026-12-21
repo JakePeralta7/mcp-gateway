@@ -4,7 +4,7 @@ description: "Dispatch task boards access: workspaces, projects, boards, statuse
 # Digest-pinned: published to GHCR by the Dispatch repo's release
 # workflow (.github/workflows/release.yml, on pushes touching
 # mcp/dispatch-mcp/**). Refresh this digest after every publish.
-image: ghcr.io/jakeperalta7/dispatch-mcp:latest@sha256:b35749d9c50ca81a775a6e3212a45130e5b0865e927a2cffc7adc4941b842b3c
+image: ghcr.io/jakeperalta7/dispatch-mcp:latest@sha256:5475c680175855e26cb16a2cea6e97a559ddc141d3266e4e5fe6384ba3d544f2
 # Tier: egress -- OPEN (T24a/T24b, deliberate exception). DISPATCH_URL
 # points at an operator-run instance, typically host-published
 # (host.docker.internal:8888, plain HTTP): a host-local destination the
