@@ -1,6 +1,5 @@
 {
   "backendOnly": {
-    "agent_tools_preview_api_admin_agents__agent_id__tools_get": "Agent access is shown from assigned policies in the agent list; no admin UI screen consumes the tool preview route.",
     "approve_tool_call_api_approvals__approval_id__approve_post": "External HITL approver calls this with a decision token; the admin UI does not post approvals.",
     "get_agent_api_admin_agents__agent_id__get": "Admin agent detail is embedded in the list response; no client wrapper needs the single-item route.",
     "get_catalog_entry_api_admin_mcps_catalog__key__get": "Catalog entry detail is embedded in the catalog list response; the browser and MCP form read from the list.",
@@ -12,7 +11,6 @@
     "get_setting_api_admin_settings__key__get": "The settings page reads the DB-backed config list and saves through the config API; this legacy keyed settings route has no client consumer.",
     "debug_ping_debug_ping_get": "Operator liveness ping retained from the former main.py debug router; deployment tooling may call it directly, not the admin API client (healthz is the canonical probe).",
     "healthz_healthz_get": "Deployment probes and container health checks call this directly, not the admin API client.",
-    "readyz_readyz_get": "Load balancers gate traffic on this readiness probe directly, not the admin API client.",
     "list_my_agents_api_user_agents_get": "User agents are listed through the workspace-scoped route so membership gating stays in one place.",
     "list_secrets_api_admin_config_secrets_get": "Secret presence is returned by the config list; the raw secret list is an operator maintenance endpoint.",
     "list_workspace_members_api_admin_workspaces__workspace_id__members_get": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",

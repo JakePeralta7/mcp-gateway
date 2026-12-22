@@ -11,6 +11,7 @@ import type { AuditEntry, McpOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { formatEpochSec } from "../../lib/utils";
+import { SystemStatusCard } from "./system-status-card";
 
 export function DashboardPage() {
   const { workspace } = useWorkspace();
@@ -27,7 +28,18 @@ export function DashboardPage() {
   return (
     <PageLayout
       title="Dashboard"
-      subtitle={workspace ? `${workspace.name} overview` : "Gateway overview"}
+      subtitle={
+        workspace ? (
+          <>
+            <Link to="/workspaces" className="hover:text-accent-700 hover:underline">
+              {workspace.name}
+            </Link>{" "}
+            overview
+          </>
+        ) : (
+          "Gateway overview"
+        )
+      }
     >
       <div className="flex flex-col gap-6">
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -71,6 +83,8 @@ export function DashboardPage() {
           />
         </div>
 
+        <SystemStatusCard spoolPending={audit.data?.spool_pending} />
+
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader
@@ -102,7 +116,13 @@ export function DashboardPage() {
                   {mcpRows.slice(0, 5).map((p) => (
                     <li key={p.id} className="flex items-center justify-between gap-3 px-5 py-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-fg">{p.name}</p>
+                        <Link
+                          to="/mcps/configured"
+                          search={{ q: p.name }}
+                          className="block truncate text-sm font-medium text-fg hover:text-accent-700 hover:underline"
+                        >
+                          {p.name}
+                        </Link>
                         <p className="text-xs text-fg-muted">
                           {p.tool_count ?? 0} tools · last seen {formatEpochSec(p.last_seen)}
                         </p>

@@ -1,9 +1,10 @@
-import { apiFetch } from "./client";
+import { ApiError, apiFetch } from "./client";
 import type {
   AdminUserOut,
   AgentCreateOut,
   AgentIn,
   AgentOut,
+  AgentPermissionPreview,
   ApiTokenCreatedOut,
   ApiTokenCreateIn,
   ApiTokenOut,
@@ -39,6 +40,7 @@ import type {
   PolicyIn,
   PolicyOut,
   PullImageResult,
+  ReadyzOut,
   SessionUserOut,
   SettingIn,
   SettingOut,
@@ -103,6 +105,25 @@ export async function oidcConfig(signal?: AbortSignal): Promise<{ enabled: boole
 
 export async function health(signal?: AbortSignal): Promise<HealthOut> {
   return apiFetch("/api/health", { signal });
+}
+
+/**
+ * Gateway readiness probe. A 503 is a normal reportable outcome (the probe
+ * answers with the same {status, reason, checks} payload as a 200), so it is
+ * resolved as data; any other failure still rejects.
+ */
+export async function readyz(signal?: AbortSignal): Promise<ReadyzOut> {
+  try {
+    return await apiFetch("/readyz", { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      const body = error.body;
+      if (typeof body === "object" && body !== null && "checks" in body) {
+        return body as ReadyzOut;
+      }
+    }
+    throw error;
+  }
 }
 
 export async function listWorkspaces(signal?: AbortSignal): Promise<WorkspaceOut[]> {
@@ -294,6 +315,14 @@ export async function deleteAgent(id: number): Promise<void> {
 
 export async function rotateAgentKey(id: number): Promise<AgentCreateOut> {
   return apiFetch(`/api/admin/agents/${id}/rotate-key`, { method: "POST" });
+}
+
+/** Superadmin-only effective tool grants for one agent, grouped by MCP. */
+export async function previewAgentTools(
+  id: number,
+  signal?: AbortSignal,
+): Promise<AgentPermissionPreview[]> {
+  return apiFetch(`/api/admin/agents/${id}/tools`, { signal });
 }
 
 export async function listAudit(filter: AuditFilter, signal?: AbortSignal): Promise<AuditResponse> {
