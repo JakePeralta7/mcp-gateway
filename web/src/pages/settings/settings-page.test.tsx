@@ -670,6 +670,26 @@ describe("SettingsPage grouped sections", () => {
     expect(provider).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("re-opens a manually collapsed group from its error summary link", async () => {
+    renderGrouped();
+    const input = screen.getByLabelText("OIDC JWKS cache TTL");
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+
+    const summary = (await screen.findByText("There is a problem")).closest(
+      "[role='alert']",
+    ) as HTMLElement;
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(tuning);
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(within(summary).getByRole("link", { name: /OIDC JWKS cache TTL/ }));
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(input).toHaveFocus());
+  });
+
   it("keeps a manual collapse of an Advanced group after an edit", async () => {
     renderGrouped();
     const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });

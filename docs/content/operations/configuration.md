@@ -67,7 +67,8 @@ advanced groups collapsed behind a labelled `Advanced: …` disclosure, and
 deep-links a group as `/settings/<section>#<group-id>`. Groups gated by
 `visible_when` (when every field in the group shares it) stay available with an
 explanatory note when inactive and open automatically when active;
-unconfigured secrets start expanded, and any group can still be collapsed
+unconfigured secrets start expanded, and every group shown with a disclosure
+(advanced, conditionally gated, or secrets-only) can still be collapsed
 manually. Saving is
 per section, Discard resets only the active section, and discarding every
 section is confirmed in the leave dialog. Old section URLs such as

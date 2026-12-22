@@ -161,6 +161,7 @@ export function SettingsPage() {
   const [clearing, setClearing] = useState<ConfigEntryOut | null>(null);
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const [manualGroups, setManualGroups] = useState<Record<string, boolean>>({});
+  const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const [hashTarget, setHashTarget] = useState<string>(readHashTarget);
 
   const seedFrom = (data: ConfigListOut) => {
@@ -427,6 +428,38 @@ export function SettingsPage() {
     document.getElementById(`config-${firstErrorKey}`)?.focus();
   }, [firstErrorKey]);
 
+  // The shared ErrorSummary focuses the linked field itself, but a field inside
+  // a manually collapsed group is hidden and that focus is a no-op. Re-open the
+  // target group (only an explicit collapse is overridden) and focus once it is
+  // rendered; ordinary navigation keeps respecting a manual collapse. The
+  // listener is attached natively because the wrapper is not interactive - the
+  // summary's own links are.
+  const errorSummaryRef = useRef<HTMLDivElement>(null);
+  const revealErrorField = useCallback(
+    (event: Event) => {
+      const anchor = (event.target as HTMLElement).closest("a");
+      const fieldId = anchor?.getAttribute("href")?.replace(/^#/, "") ?? "";
+      if (!fieldId.startsWith("config-")) return;
+      const key = fieldId.slice("config-".length);
+      const groupKey = `${active}:${entryByKey.get(key)?.ui_group ?? "section"}`;
+      setManualGroups((prev) => (prev[groupKey] === false ? { ...prev, [groupKey]: true } : prev));
+      setPendingFocus(fieldId);
+    },
+    [active, entryByKey],
+  );
+  const hasFieldErrors = errorItems.length > 0;
+  useEffect(() => {
+    const node = errorSummaryRef.current;
+    if (!hasFieldErrors || !node) return;
+    node.addEventListener("click", revealErrorField);
+    return () => node.removeEventListener("click", revealErrorField);
+  }, [hasFieldErrors, revealErrorField]);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    document.getElementById(pendingFocus)?.focus();
+    setPendingFocus(null);
+  }, [pendingFocus]);
+
   // Re-run when the section switches or entries load so a deep link can scroll
   // to a group that was not rendered on the first pass.
   // biome-ignore lint/correctness/useExhaustiveDependencies: active and the revision are render triggers, not reads.
@@ -551,7 +584,9 @@ export function SettingsPage() {
             ) : (
               <div className="flex flex-col gap-4">
                 {errorItems.length > 0 ? (
-                  <ErrorSummary errors={errorItems} heading="There is a problem" />
+                  <div ref={errorSummaryRef}>
+                    <ErrorSummary errors={errorItems} heading="There is a problem" />
+                  </div>
                 ) : null}
 
                 {warnings.length > 0 ? (
