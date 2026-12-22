@@ -147,7 +147,7 @@ export function useDeleteWorkspace() {
   });
 }
 
-export function useMcps(workspaceId: number) {
+export function useMcps(workspaceId: number, options: { refetchInterval?: number } = {}) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
@@ -156,6 +156,9 @@ export function useMcps(workspaceId: number) {
       isAdmin ? api.listMcps(workspaceId, signal) : api.listUserMcps(workspaceId, signal),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
+    refetchInterval: options.refetchInterval,
+    // Keep polling tied to a visible page; hidden tabs resume on focus.
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -458,10 +461,10 @@ export function usePullMcpImage(workspaceId: number | undefined) {
   });
 }
 
-export function useContainerLogs(id: number | null) {
+export function useContainerLogs(id: number | null, tail = 200) {
   return useQuery({
-    queryKey: QUERY_KEYS.mcpLogs(id),
-    queryFn: ({ signal }) => api.containerLogs(id as number, undefined, signal),
+    queryKey: QUERY_KEYS.mcpLogs(id, tail),
+    queryFn: ({ signal }) => api.containerLogs(id as number, tail, signal),
     enabled: id != null,
   });
 }
