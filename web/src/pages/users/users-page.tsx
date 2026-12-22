@@ -174,10 +174,10 @@ export function UsersPage() {
               <EmptyState
                 icon={<Users className="h-8 w-8" />}
                 title="No users match this filter"
-                description="No users have that account status. Clear the filter to see everyone."
+                description="No users have that account status. Clear the status filter to see everyone."
                 action={
                   <Button size="sm" variant="secondary" onClick={() => setStatusFilter("all")}>
-                    Clear filter
+                    Clear status filter
                   </Button>
                 }
               />

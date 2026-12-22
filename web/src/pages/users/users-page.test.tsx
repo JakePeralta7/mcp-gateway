@@ -7,7 +7,12 @@ import { UsersPage } from "./users-page";
 const mocks = vi.hoisted(() => ({
   usersData: [] as UserOut[],
   usersCalls: [] as Array<[boolean, boolean | undefined]>,
-  userState: { data: undefined, isLoading: false, isError: false, error: null },
+  userState: {
+    data: undefined as UserOut | undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  },
 }));
 
 vi.mock("../../api/hooks", () => ({
@@ -77,6 +82,16 @@ describe("UsersPage", () => {
     expect(screen.getAllByText("Disabled").length).toBeGreaterThan(0);
   });
 
+  it("fires delete from the mobile card action", async () => {
+    const userEventSetup = userEvent.setup();
+    render(<UsersPage />);
+
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete alice" });
+    await userEventSetup.click(deleteButtons[deleteButtons.length - 1] as HTMLElement);
+
+    expect(screen.getByRole("dialog", { name: "Delete alice?" })).toBeInTheDocument();
+  });
+
   it("shows a loading state inside the edit dialog instead of a blank dialog", async () => {
     const userEventSetup = userEvent.setup();
     mocks.userState = { data: undefined, isLoading: true, isError: false, error: null };
@@ -97,7 +112,7 @@ describe("UsersPage", () => {
 
     await userEventSetup.selectOptions(screen.getByLabelText("Status"), "disabled");
     expect(screen.getByText("No users match this filter")).toBeInTheDocument();
-    await userEventSetup.click(screen.getByRole("button", { name: "Clear filter" }));
+    await userEventSetup.click(screen.getByRole("button", { name: "Clear status filter" }));
     expect(screen.getByText("No users yet")).toBeInTheDocument();
   });
 });

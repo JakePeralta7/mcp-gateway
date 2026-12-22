@@ -251,7 +251,7 @@ function GroupEditDialog({ group, onClose }: { group: GroupOut; onClose: () => v
       open
       onOpenChange={(open) => !open && onClose()}
       title={`Edit ${group.name}`}
-      description="Rename the group or update its description. Members and workspace shares are kept."
+      description="Rename the group or update its description. Members and workspace shares are kept; the slug stays unchanged."
     >
       <form
         className="flex flex-col gap-4"

@@ -82,6 +82,9 @@ describe("GroupsPage", () => {
     await user.click(screen.getAllByRole("button", { name: "Edit engineering" })[0] as HTMLElement);
     expect(screen.getByLabelText("Name")).toHaveValue("engineering");
     expect(screen.getByLabelText("Description")).toHaveValue("Builders");
+    expect(screen.getByRole("dialog", { name: "Edit engineering" })).toHaveTextContent(
+      "slug stays unchanged",
+    );
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "platform" } });
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Platform team" } });
@@ -137,5 +140,15 @@ describe("GroupsPage", () => {
     render(<GroupsPage />);
     expect(screen.getAllByText("engineering").length).toBeGreaterThan(1);
     expect(screen.getAllByText("Builders").length).toBeGreaterThan(0);
+  });
+
+  it("opens member management from the mobile card action", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<GroupsPage />);
+
+    const membersButtons = screen.getAllByRole("button", { name: "Members" });
+    await user.click(membersButtons[membersButtons.length - 1] as HTMLElement);
+
+    expect(screen.getByRole("dialog", { name: "engineering members" })).toBeInTheDocument();
   });
 });

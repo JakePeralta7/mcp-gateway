@@ -85,10 +85,6 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
   const transferOwnership = useTransferOwnership();
 
   const [removing, setRemoving] = useState<WorkspaceMemberOut | null>(null);
-  const [demoting, setDemoting] = useState<{
-    member: WorkspaceMemberOut;
-    role: WorkspaceRole;
-  } | null>(null);
   const [transferTargetId, setTransferTargetId] = useState("");
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferError, setTransferError] = useState<unknown>(null);
@@ -97,7 +93,15 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
     (u) => !members.data?.some((m) => m.user_id === u.id),
   );
   const ownerCount = (members.data ?? []).filter((m) => m.role === "owner").length;
-  const transferCandidates = (members.data ?? []).filter((m) => m.user_id !== me.data?.id);
+  // /api/me returns the Admin row id for superadmins, while WorkspaceMember
+  // rows reference User ids, so self-exclusion only applies to regular users.
+  const selfUserId = me.data?.role === "user" ? me.data.id : null;
+  // Group-sourced rows are accepted by the transfer endpoint, but group sync
+  // can later delete the row and orphan the workspace, so keep them out of the
+  // picker (direct API calls can still target them; see the slice report).
+  const transferCandidates = (members.data ?? []).filter(
+    (m) => !m.source_group_id && m.user_id !== selfUserId,
+  );
   const transferTarget = transferCandidates.find((m) => String(m.user_id) === transferTargetId);
 
   const changeRole = async (member: WorkspaceMemberOut, role: WorkspaceRole) => {
@@ -113,44 +117,65 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
     }
   };
 
-  const requestRoleChange = (member: WorkspaceMemberOut, role: WorkspaceRole) => {
-    // Role changes stay immediate except demoting the last owner, which the
-    // backend rejects with a 400; confirm it here first.
-    if (member.role === "owner" && role !== "owner" && ownerCount <= 1) {
-      setDemoting({ member, role });
-      return;
+  // The backend rejects demoting or removing the last owner with a 400, so
+  // those controls are disabled with the reason instead of offering a
+  // confirmed action that can only fail.
+  const isLastOwner = (m: WorkspaceMemberOut) => m.role === "owner" && ownerCount <= 1;
+
+  const roleControl = (m: WorkspaceMemberOut) => {
+    if (!canGrantOwner && m.role === "owner") {
+      return (
+        <Badge variant="success" title="Only a workspace owner can change an owner's role">
+          owner
+        </Badge>
+      );
     }
-    void changeRole(member, role);
+    const lastOwner = isLastOwner(m);
+    return (
+      <Select
+        aria-label={`Role for ${m.username}`}
+        className="h-7 w-auto px-2 text-xs"
+        value={m.role}
+        disabled={lastOwner}
+        title={
+          lastOwner
+            ? "The last owner's role can't be changed. Transfer ownership or grant the owner role to someone else first."
+            : undefined
+        }
+        onChange={(e) => void changeRole(m, e.target.value as WorkspaceRole)}
+      >
+        <option value="member">member</option>
+        <option value="admin">admin</option>
+        {canGrantOwner || m.role === "owner" ? (
+          <option value="owner" disabled={!canGrantOwner}>
+            owner
+          </option>
+        ) : null}
+      </Select>
+    );
   };
 
-  const roleControl = (m: WorkspaceMemberOut) => (
-    <Select
-      aria-label={`Role for ${m.username}`}
-      className="h-7 w-auto px-2 text-xs"
-      value={m.role}
-      onChange={(e) => requestRoleChange(m, e.target.value as WorkspaceRole)}
-    >
-      <option value="member">member</option>
-      <option value="admin">admin</option>
-      {canGrantOwner || m.role === "owner" ? (
-        <option value="owner" disabled={!canGrantOwner}>
-          owner
-        </option>
-      ) : null}
-    </Select>
-  );
-
-  const removeControl = (m: WorkspaceMemberOut) => (
-    <Button
-      variant="ghost"
-      size="icon"
-      title="Remove member"
-      aria-label={`Remove ${m.username} from ${workspace.name}`}
-      onClick={() => setRemoving(m)}
-    >
-      <Trash2 className="h-4 w-4 text-danger-500" />
-    </Button>
-  );
+  const removeControl = (m: WorkspaceMemberOut) => {
+    const lastOwner = isLastOwner(m);
+    return (
+      <Button
+        variant="ghost"
+        size="icon"
+        disabled={lastOwner}
+        title={
+          lastOwner ? "The last owner can't be removed. Transfer ownership first." : "Remove member"
+        }
+        aria-label={
+          lastOwner
+            ? `Remove ${m.username} from ${workspace.name} (last owner can't be removed)`
+            : `Remove ${m.username} from ${workspace.name}`
+        }
+        onClick={() => setRemoving(m)}
+      >
+        <Trash2 className="h-4 w-4 text-danger-500" />
+      </Button>
+    );
+  };
 
   const columns: Column<WorkspaceMemberOut>[] = [
     {
@@ -291,8 +316,9 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
           <div>
             <p className="text-sm font-medium text-fg">Transfer ownership</p>
             <p className="text-xs text-fg-muted">
-              Make another member the owner. The new owner gets full control of this workspace,
-              including access and deletion; if you are a member, your role becomes admin.
+              Make another member the owner. The new owner can manage access, sharing and member
+              roles; if you are an owner, your role becomes admin. Deleting the workspace stays with
+              superadmins.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -347,22 +373,6 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
         />
       ) : null}
 
-      {demoting ? (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => !open && setDemoting(null)}
-          title={`Demote the last owner, ${demoting.member.username}?`}
-          description={`${demoting.member.username} is the only owner of ${workspace.name}. The server rejects demoting the last owner, so this change will fail unless another member is made owner first. Transfer ownership or grant the owner role to someone else, then change this role.`}
-          confirmLabel={`Change role to ${demoting.role}`}
-          variant="primary"
-          loading={updateRole.isPending}
-          onConfirm={async () => {
-            await changeRole(demoting.member, demoting.role);
-            setDemoting(null);
-          }}
-        />
-      ) : null}
-
       {transferOpen && transferTarget ? (
         <ConfirmDialog
           open
@@ -373,7 +383,7 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
             }
           }}
           title={`Transfer ownership of ${workspace.name}?`}
-          description={`${transferTarget.username} becomes the owner with full control of the workspace. If you are a member, your role changes to admin, so you can no longer transfer ownership or grant the owner role unless the new owner promotes you back.`}
+          description={`${transferTarget.username} becomes the owner and can manage access, sharing and member roles. If you are an owner, your role changes to admin, so you can no longer transfer ownership or grant the owner role unless the new owner promotes you back.`}
           confirmLabel={`Make ${transferTarget.username} owner`}
           variant="primary"
           loading={transferOwnership.isPending}

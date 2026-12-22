@@ -8,6 +8,11 @@ const mocks = vi.hoisted(() => ({
   membersData: [] as WorkspaceMemberOut[],
   myRole: "owner" as "owner" | "admin" | "member" | null,
   isAdmin: false,
+  me: { id: 1, username: "alice", role: "user" } as {
+    id: number;
+    username: string;
+    role: "user" | "admin";
+  },
   addMutate: vi.fn(),
   updateRoleMutate: vi.fn(),
   removeMutate: vi.fn(),
@@ -48,7 +53,7 @@ vi.mock("../../api/hooks", () => {
 });
 
 vi.mock("../../api/me", () => ({
-  useMe: () => ({ data: { id: 1, username: "alice", role: "user", workspaces: [] } }),
+  useMe: () => ({ data: { ...mocks.me, workspaces: [] } }),
 }));
 
 vi.mock("sonner", () => ({
@@ -85,6 +90,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.myRole = "owner";
   mocks.isAdmin = false;
+  mocks.me = { id: 1, username: "alice", role: "user" };
   mocks.membersData = [
     member({}),
     member({ user_id: 2, username: "bob", email: "bob@example.com", role: "admin" }),
@@ -141,6 +147,52 @@ describe("WorkspaceSharingDialog ownership transfer", () => {
       screen.getByRole("dialog", { name: "Transfer ownership of Alpha?" }),
     ).toBeInTheDocument();
   });
+
+  it("makes no transfer call when the confirmation is cancelled", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "New owner" }));
+    await user.click(screen.getByRole("option", { name: /bob/ }));
+    await user.click(screen.getByRole("button", { name: "Transfer ownership" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(mocks.transferMutate).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: "Transfer ownership of Alpha?" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("excludes group-sourced members from the transfer picker", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    mocks.membersData = [
+      member({}),
+      member({ user_id: 2, username: "bob", role: "admin" }),
+      member({
+        user_id: 4,
+        username: "dave",
+        role: "member",
+        source_group_id: 7,
+        source_group_name: "Team",
+      }),
+    ];
+    renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "New owner" }));
+    expect(screen.getByRole("option", { name: /bob/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /dave/ })).not.toBeInTheDocument();
+  });
+
+  it("does not exclude a member whose User id matches the superadmin's Admin id", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    mocks.me = { id: 2, username: "root", role: "admin" };
+    mocks.isAdmin = true;
+    mocks.myRole = null;
+    renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "New owner" }));
+    expect(screen.getByRole("option", { name: /bob/ })).toBeInTheDocument();
+  });
 });
 
 describe("WorkspaceSharingDialog access revocation", () => {
@@ -165,25 +217,45 @@ describe("WorkspaceSharingDialog access revocation", () => {
     );
   });
 
-  it("guards demoting the last owner with a confirmation", async () => {
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
+  it("disables demoting and removing the last owner instead of offering a doomed action", () => {
     mocks.membersData = [member({})];
     renderDialog();
 
-    await user.selectOptions(screen.getAllByLabelText("Role for alice")[0] as HTMLElement, "admin");
-    expect(screen.getByRole("dialog", { name: "Demote the last owner, alice?" })).toHaveTextContent(
-      "only owner",
-    );
+    expect(screen.getAllByLabelText("Role for alice")[0]).toBeDisabled();
+    expect(
+      screen.getAllByRole("button", {
+        name: "Remove alice from Alpha (last owner can't be removed)",
+      })[0],
+    ).toBeDisabled();
+    expect(screen.queryByText(/Demote the last owner/)).not.toBeInTheDocument();
     expect(mocks.updateRoleMutate).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Change role to admin" }));
-    await waitFor(() =>
-      expect(mocks.updateRoleMutate).toHaveBeenCalledWith({
-        workspaceId: 10,
-        userId: 1,
-        body: { role: "admin" },
+  it("hides role and remove controls for group-managed members", () => {
+    mocks.membersData = [
+      member({}),
+      member({
+        user_id: 4,
+        username: "dave",
+        source_group_id: 7,
+        source_group_name: "Team",
       }),
-    );
+    ];
+    renderDialog();
+
+    expect(screen.getAllByText("Managed by group")[0]).toBeInTheDocument();
+    expect(screen.queryByLabelText("Role for dave")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove dave from Alpha" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an owner-role badge instead of a doomed select for workspace admins", () => {
+    mocks.myRole = "admin";
+    renderDialog();
+
+    expect(screen.queryByLabelText("Role for alice")).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText("Role for bob").length).toBeGreaterThan(0);
   });
 
   it("changes a non-owner role immediately without a confirmation", async () => {

@@ -29,6 +29,12 @@ vi.mock("../../contexts/workspace-context", () => ({
   useWorkspace: () => ({ workspace: { id: 1, name: "Alpha" } }),
 }));
 
+vi.mock("./workspace-sharing-dialog", () => ({
+  WorkspaceSharingDialog: ({ workspace }: { workspace: WorkspaceOut }) => (
+    <div role="dialog" aria-label={`Sharing ${workspace.name}`} />
+  ),
+}));
+
 beforeEach(() => {
   mocks.role = "admin";
   mocks.workspacesData = [
@@ -58,6 +64,16 @@ describe("WorkspacesPage", () => {
     ).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "Edit Alpha" }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "Delete Alpha" }).length).toBeGreaterThan(0);
+  });
+
+  it("opens access management from the mobile card action", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacesPage />);
+
+    const manageButtons = screen.getAllByRole("button", { name: "Manage access for Alpha" });
+    await user.click(manageButtons[manageButtons.length - 1] as HTMLElement);
+
+    expect(screen.getByRole("dialog", { name: "Sharing Alpha" })).toBeInTheDocument();
   });
 
   it("filters the list with global search", async () => {
