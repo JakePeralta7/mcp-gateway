@@ -41,6 +41,7 @@ export const QUERY_KEYS = {
   trustedCAs: ["trusted-cas"] as const,
   apiTokens: ["api-tokens"] as const,
   users: ["users"] as const,
+  usersByEnabled: (enabled: boolean) => ["users", "enabled", enabled] as const,
   user: (id: number) => ["users", id] as const,
   userNone: ["users", "none"] as const,
   userWorkspaces: (id: number) => ["users", id, "workspaces"] as const,

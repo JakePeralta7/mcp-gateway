@@ -5,6 +5,7 @@ import { type Column, DataTable } from "@ui/ui/DataTable";
 import { Dialog } from "@ui/ui/Dialog";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input, Textarea } from "@ui/ui/FormField";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { errorDetail } from "../../lib/utils";
@@ -65,6 +66,14 @@ export interface ResourceManagerDescriptor<T extends { id: number }, TCreate, TD
       row: T,
       controls: { view: (id: number) => void; remove: (row: T) => void },
     ) => ReactNode;
+    /**
+     * Mobile card renderer (below `md`) for the list. Receives the same
+     * controls as `actions` so card and table actions stay in step.
+     */
+    renderCard?: (
+      row: T,
+      controls: { view: (id: number) => void; remove: (row: T) => void },
+    ) => ReactNode;
   };
   create?: {
     useCreate: () => ResourceMutation<TCreate>;
@@ -87,6 +96,8 @@ export interface ResourceManagerDescriptor<T extends { id: number }, TCreate, TD
   detail?: {
     fetch: (id: number) => Promise<TDetail>;
     title: (detail: TDetail) => ReactNode;
+    /** Dialog title while the detail request is in flight. */
+    loadingLabel?: string;
     description?: string;
     failureToast: string;
     content: (detail: TDetail) => ReactNode;
@@ -108,14 +119,32 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
   const [addOpen, setAddOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ id: number; name: string } | null>(null);
   const [viewing, setViewing] = useState<TDetail | null>(null);
+  const [viewingLoading, setViewingLoading] = useState(false);
+  const viewRequest = useRef(0);
 
   const view = async (id: number) => {
     if (!descriptor.detail) return;
+    // Open the dialog immediately so the fetch renders a loading state inside
+    // it instead of leaving the page looking inert until the request resolves.
+    const request = ++viewRequest.current;
+    setViewingLoading(true);
     try {
-      setViewing(await descriptor.detail.fetch(id));
+      const detail = await descriptor.detail.fetch(id);
+      if (request === viewRequest.current) setViewing(detail);
     } catch (err) {
-      toast.error(descriptor.detail.failureToast, { description: errorDetail(err) });
+      if (request === viewRequest.current) {
+        toast.error(descriptor.detail.failureToast, { description: errorDetail(err) });
+      }
+    } finally {
+      if (request === viewRequest.current) setViewingLoading(false);
     }
+  };
+
+  const controls = {
+    view: (id: number) => void view(id),
+    remove: (row: T) => {
+      if (descriptor.remove) setDeleting(descriptor.remove.target(row));
+    },
   };
 
   const columns: Column<T>[] = [
@@ -125,13 +154,7 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
           {
             id: "actions",
             header: "",
-            cell: (row: T) =>
-              descriptor.list.actions!(row, {
-                view: (id) => void view(id),
-                remove: (row) => {
-                  if (descriptor.remove) setDeleting(descriptor.remove.target(row));
-                },
-              }),
+            cell: (row: T) => descriptor.list.actions!(row, controls),
           } satisfies Column<T>,
         ]
       : []),
@@ -170,6 +193,9 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
               loading={list.isLoading}
               caption={descriptor.list.caption}
               emptyState={descriptor.list.emptyState}
+              {...(descriptor.list.renderCard
+                ? { renderCard: (row: T) => descriptor.list.renderCard!(row, controls) }
+                : {})}
             />
           )}
         </CardBody>
@@ -194,14 +220,28 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
         />
       ) : null}
 
-      {viewing != null && descriptor.detail ? (
+      {descriptor.detail && (viewing != null || viewingLoading) ? (
         <Dialog
           open
-          onOpenChange={(open) => !open && setViewing(null)}
-          title={descriptor.detail.title(viewing)}
+          onOpenChange={(open) => {
+            if (open) return;
+            // Invalidate the in-flight fetch so a late response cannot reopen it.
+            viewRequest.current += 1;
+            setViewing(null);
+            setViewingLoading(false);
+          }}
+          title={
+            viewing != null
+              ? descriptor.detail.title(viewing)
+              : (descriptor.detail.loadingLabel ?? "Loading…")
+          }
           description={descriptor.detail.description}
         >
-          {descriptor.detail.content(viewing)}
+          {viewing != null ? (
+            descriptor.detail.content(viewing)
+          ) : (
+            <LoadingSpinner label={descriptor.detail.loadingLabel ?? "Loading…"} />
+          )}
         </Dialog>
       ) : null}
     </PageLayout>

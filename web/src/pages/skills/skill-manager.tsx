@@ -267,6 +267,7 @@ export function SkillManager() {
       id: "name",
       header: "Skill",
       sortable: true,
+      filterValue: (row) => `${row.name} ${row.description}`,
       cell: (row) => (
         <div className="min-w-0 max-w-80">
           <p className="truncate font-medium text-fg" title={row.name}>
@@ -297,6 +298,7 @@ export function SkillManager() {
     {
       id: "enabled",
       header: "Status",
+      filterValue: (row) => (row.enabled ? "enabled" : "disabled"),
       cell: (row) => <StatusBadge status={row.enabled ? "enabled" : "disabled"} />,
     },
     {
@@ -452,6 +454,9 @@ export function SkillManager() {
               keyExtractor={(row) => row.id}
               loading={catalog.isLoading}
               caption="Skills"
+              globalSearch
+              globalSearchPlaceholder="Search skills…"
+              globalSearchLabel="Search skills"
               emptyState={<EmptyState title="No skills" />}
               renderCard={(row) => (
                 <MobileRecordCard

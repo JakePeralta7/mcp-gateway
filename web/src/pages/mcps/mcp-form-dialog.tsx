@@ -4,17 +4,27 @@ import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";
-import type { McpIn, McpOut } from "../../api/types";
+import type { McpCatalogEntryOut, McpIn, McpOut } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
+import { CatalogEntryBadges, HighPrivilegeWarning } from "./catalog-entry-badges";
 
 function without(set: ReadonlySet<string>, key: string): Set<string> {
   const next = new Set(set);
   next.delete(key);
   return next;
+}
+
+/** Catalog defaults for the env inputs; never a secret default (defense in depth). */
+function catalogDefaults(entry: McpCatalogEntryOut): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const variable of entry.env ?? []) {
+    if (variable.default && !variable.secret) defaults[variable.name] = variable.default;
+  }
+  return defaults;
 }
 
 export function McpFormDialog({
@@ -48,46 +58,56 @@ export function McpFormDialog({
   const [clearSet, setClearSet] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
 
-  const catalogEntries = Array.isArray(catalog.data)
-    ? catalog.data
-    : ((catalog.data as { entries?: typeof catalog.data } | undefined)?.entries ?? []);
+  const catalogEntries = useMemo<McpCatalogEntryOut[]>(() => {
+    const data = catalog.data as
+      | McpCatalogEntryOut[]
+      | { entries?: McpCatalogEntryOut[] }
+      | undefined;
+    return Array.isArray(data) ? data : (data?.entries ?? []);
+  }, [catalog.data]);
   const preset = catalogEntries.find((item) => item.key === catalogKey);
   const redactedEnv = new Set(mcp?.redacted_env ?? []);
+  // Seed the form only when the dialog opens or its target changes. Catalog
+  // refetches previously re-ran the reset effect and wiped in-flight edits.
+  const seededRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setName(mcp?.name ?? "");
-      setDescription(mcp?.description ?? "");
-      setEnabled(mcp?.enabled ?? true);
-      setCatalogKey(mcp?.catalog_key ?? "");
-      setError(null);
-      setClearSet(new Set());
-      setRevealed(new Set());
+    if (!open) {
+      seededRef.current = null;
+      return;
+    }
+    const target = isEdit ? `edit:${mcp?.id ?? "none"}` : `create:${initialCatalogKey ?? ""}`;
+    if (seededRef.current === target) return;
+    // A preset needs the catalog; wait for it without marking the target done.
+    if (!isEdit && initialCatalogKey && catalogEntries.length === 0) return;
+    seededRef.current = target;
 
-      if (isEdit && mcp?.container?.env) {
-        // Secrets are deliberately absent here; they stay untouched unless typed.
-        // Copied so typing never mutates the query cache.
-        setEnvValues({ ...mcp.container.env });
-      } else {
-        setEnvValues({});
-      }
+    setName(mcp?.name ?? "");
+    setDescription(mcp?.description ?? "");
+    setEnabled(mcp?.enabled ?? true);
+    setCatalogKey(mcp?.catalog_key ?? "");
+    setError(null);
+    setClearSet(new Set());
+    setRevealed(new Set());
 
-      if (initialCatalogKey && !isEdit) {
-        const entry = catalogEntries.find((item) => item.key === initialCatalogKey);
-        if (entry) {
-          setCatalogKey(initialCatalogKey);
-          setName(entry.name);
-          setDescription(entry.description);
-          const defaults: Record<string, string> = {};
-          for (const v of entry.env ?? []) {
-            if (v.default) defaults[v.name] = v.default;
-          }
-          setEnvValues(defaults);
-        }
+    if (isEdit && mcp?.container?.env) {
+      // Secrets are deliberately absent here; they stay untouched unless typed.
+      // Copied so typing never mutates the query cache.
+      setEnvValues({ ...mcp.container.env });
+    } else {
+      setEnvValues({});
+    }
+
+    if (initialCatalogKey && !isEdit) {
+      const entry = catalogEntries.find((item) => item.key === initialCatalogKey);
+      if (entry) {
+        setCatalogKey(initialCatalogKey);
+        setName(entry.name);
+        setDescription(entry.description);
+        setEnvValues(catalogDefaults(entry));
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mcp, initialCatalogKey, isEdit, catalog.data]);
+  }, [open, mcp, initialCatalogKey, isEdit, catalogEntries]);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,11 +214,7 @@ export function McpFormDialog({
                   if (entry) {
                     setName(entry.name);
                     setDescription(entry.description);
-                    const defaults: Record<string, string> = {};
-                    for (const v of entry.env ?? []) {
-                      if (v.default) defaults[v.name] = v.default;
-                    }
-                    setEnvValues(defaults);
+                    setEnvValues(catalogDefaults(entry));
                   }
                 }}
                 disabled={catalog.isLoading || saving}
@@ -229,14 +245,16 @@ export function McpFormDialog({
 
         {preset && !isEdit ? (
           <div className="rounded-md border border-border-default bg-bg-inset px-3 py-2 text-xs text-fg-muted">
-            <p className="font-medium text-fg">{preset.name}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-medium text-fg">{preset.name}</p>
+              <code className="rounded bg-bg-muted px-1.5 py-0.5 font-mono text-caption text-fg-muted">
+                {preset.key}
+              </code>
+            </div>
             <p className="mt-0.5">{preset.description}</p>
+            <CatalogEntryBadges entry={preset} className="mt-1.5" />
+            <HighPrivilegeWarning entry={preset} className="mt-1.5" />
             <code className="mt-1 block font-mono text-fg-faint">{preset.image}</code>
-            <p className="mt-1 font-mono text-fg-faint">
-              {preset.transport === "http"
-                ? `${preset.transport} · port ${preset.container_port ?? "?"}${preset.path ? ` · ${preset.path}` : ""}`
-                : preset.transport}
-            </p>
           </div>
         ) : null}
 
@@ -276,7 +294,9 @@ export function McpFormDialog({
                 ? isCleared
                   ? "will be cleared"
                   : "••••••••"
-                : (v.default ?? "");
+                : isSecret
+                  ? ""
+                  : (v.default ?? "");
 
               const hint = !isSecret
                 ? v.description

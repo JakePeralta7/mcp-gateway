@@ -92,12 +92,13 @@ a caller cannot widen the query to another workspace.
 
 ## Self-service sharing
 
-Owners and admins can invite users, share groups, change roles, and transfer
-ownership from **Manage access** on the Workspaces page, without a superadmin.
+Owners and admins can invite users, share groups, and change roles from
+**Manage access** on the Workspaces page, without a superadmin. Only owners may
+grant `owner` or transfer ownership (the transfer makes the target the owner and
+demotes the previous owner to admin); superadmins bypass the role check.
 Regular users see only their workspaces; superadmins see all of them. Routes are
-in the [API reference](../api.md#workspaces). Only owners may grant `owner` or
-transfer ownership; membership changes are written to the
-[audit log](../operations/observability.md).
+in the [API reference](../api.md#workspaces). Membership changes are written to
+the [audit log](../operations/observability.md).
 
 ### Audit operations
 

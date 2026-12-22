@@ -39,3 +39,13 @@ export function canonicalSection(section: string): string {
 export function settingsSectionPath(section: string): string {
   return `/settings/${section}`;
 }
+
+/** Sidebar label for a config section, marked while it holds unsaved edits. */
+export function settingsSectionLabel(
+  section: string,
+  labels: Record<string, string> | undefined,
+  dirty = false,
+): string {
+  const label = formatSectionLabel(section, labels);
+  return dirty ? `${label} (unsaved)` : label;
+}

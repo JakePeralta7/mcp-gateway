@@ -1,4 +1,4 @@
-import { Navigate, Outlet, useParams } from "@tanstack/react-router";
+import { Navigate, Outlet, useBlocker, useParams } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Alert } from "@ui/ui/Alert";
 import { Button } from "@ui/ui/Button";
@@ -11,7 +11,7 @@ import { Field, Input } from "@ui/ui/FormField";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   useClearConfigSecret,
@@ -23,9 +23,12 @@ import {
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import {
   ConfigField,
+  configValuesEqual,
   SecretConfigRow,
   validateConfigValue,
+  valuesEqual,
 } from "../../components/config/config-field";
+import { useSettingsDraft } from "../../contexts/settings-draft-context";
 import { canonicalSection, formatSectionLabel } from "../../lib/settings-sections";
 import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
@@ -54,7 +57,13 @@ export function SettingsIndexRoute() {
   return <Navigate to="/settings/$section" params={{ section: first }} replace />;
 }
 
+/** Path helper: another settings section keeps this route component mounted. */
+function isSettingsSectionPath(pathname: string): boolean {
+  return /^\/settings\/[^/]+$/.test(pathname) && pathname !== "/settings/trusted-cas";
+}
+
 export function SettingsPage() {
+  const { reportDirtySections } = useSettingsDraft();
   const config = useConfig();
   const update = useUpdateConfig();
   const clearSecret = useClearConfigSecret();
@@ -105,6 +114,40 @@ export function SettingsPage() {
     setSaveError(null);
   }, [active]);
 
+  // Dirty keys can span sections (switching sections keeps this component and
+  // the draft mounted), so report every affected section to the sidebar.
+  const allEntries = useMemo(() => config.data?.entries ?? [], [config.data?.entries]);
+  const dirtySections = useMemo(() => {
+    const result = new Set<string>();
+    for (const key of dirty) {
+      const entry = allEntries.find((item) => item.key === key);
+      if (entry && !entry.secret) result.add(entry.section);
+    }
+    return result;
+  }, [dirty, allEntries]);
+  useEffect(() => {
+    reportDirtySections(dirtySections);
+  }, [dirtySections, reportDirtySections]);
+  useEffect(() => () => reportDirtySections(new Set()), [reportDirtySections]);
+
+  // Leaving /settings unmounts the draft; switching sections does not. Block
+  // only the former, and let the browser guard reloads/tab closes. The callbacks
+  // are memoized because useBlocker re-registers its blocker whenever they
+  // change identity.
+  const dirtyCount = dirty.size;
+  const shouldBlockFn = useCallback(
+    ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) => {
+      if (dirtyCount === 0) return false;
+      return !(isSettingsSectionPath(current.pathname) && isSettingsSectionPath(next.pathname));
+    },
+    [dirtyCount],
+  );
+  const blocker = useBlocker({
+    shouldBlockFn,
+    enableBeforeUnload: dirtyCount > 0,
+    withResolver: true,
+  });
+
   // Stale or unknown section in the URL: normalize it to the first section.
   if (firstSection && requestedSection !== active) {
     return <Navigate to="/settings/$section" params={{ section: active }} replace />;
@@ -120,8 +163,19 @@ export function SettingsPage() {
   );
 
   const change = (key: string, value: unknown) => {
+    const entry = allEntries.find((item) => item.key === key);
     setDraft((prev) => ({ ...prev, [key]: value }));
-    setDirty((prev) => new Set(prev).add(key));
+    setDirty((prev) => {
+      const next = new Set(prev);
+      // Editing back to the saved value is not a dirty change. List drafts are
+      // comma-separated text, so compare them with their baseline normalized.
+      const unchanged = entry
+        ? configValuesEqual(entry, value, baseline[key])
+        : valuesEqual(value, baseline[key]);
+      if (unchanged) next.delete(key);
+      else next.add(key);
+      return next;
+    });
     setFieldErrors((prev) => ({ ...prev, [key]: "" }));
     setSaveError(null);
     setConflictNotice(null);
@@ -156,8 +210,9 @@ export function SettingsPage() {
     return next;
   };
 
-  const save = async () => {
-    if (sectionDirty.length === 0) return;
+  /** Saves the active section; resolves true when the draft is clean. */
+  const save = async (): Promise<boolean> => {
+    if (sectionDirty.length === 0) return true;
     setSaveError(null);
     setConflictNotice(null);
 
@@ -170,28 +225,47 @@ export function SettingsPage() {
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       setSaveError("Fix the highlighted fields before saving.");
-      return;
+      return false;
     }
 
+    const savedKeys = [...sectionDirty];
     const changes: Record<string, unknown> = {};
-    for (const key of sectionDirty) changes[key] = draft[key];
+    for (const key of savedKeys) changes[key] = draft[key];
     try {
       const result = await update.mutateAsync({ changes, expected_revision: revision });
       setRevision(result.revision);
-      setDirty(new Set());
+      // Only the saved section becomes clean: edits in other sections keep
+      // their drafts and "(unsaved)" markers. Their baseline moves to the
+      // accepted values so editing them back compares against the new server
+      // state instead of the stale seed.
+      setDirty((prev) => {
+        const next = new Set(prev);
+        for (const key of savedKeys) next.delete(key);
+        return next;
+      });
+      setBaseline((prev) => ({ ...prev, ...changes }));
       await config.refetch();
       setRestartNotice(result.restart_required ?? []);
       toast.success("Settings saved");
+      return true;
     } catch (err) {
       if (isConflict(err) || isNotFound(err)) {
         await reseedAfterConflict();
-        return;
+        return false;
       }
       const formatted = formatApiError(err);
       setSaveError(
         formatted.detail ? `${formatted.message} ${formatted.detail}` : formatted.message,
       );
+      return false;
     }
+  };
+
+  // "Save and leave" is only offered when every dirty key belongs to the
+  // active section; otherwise only discarding can leave without losing edits.
+  const canSaveAndLeave = sectionDirty.length > 0 && sectionDirty.length === dirty.size;
+  const saveAndLeave = async () => {
+    if (await save()) blocker.proceed?.();
   };
 
   return (
@@ -361,6 +435,45 @@ export function SettingsPage() {
               });
           }}
         />
+
+        {blocker.status === "blocked" ? (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) blocker.reset?.();
+            }}
+            title="Unsaved settings changes"
+            description="Leaving this page discards edits that have not been saved."
+          >
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-fg-muted">
+                Unsaved sections:{" "}
+                {[...dirtySections]
+                  .map((section) => formatSectionLabel(section, config.data?.section_labels))
+                  .join(", ")}
+                .
+              </p>
+              {saveError ? (
+                <p role="alert" className="text-xs text-danger-700">
+                  {saveError}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="secondary" onClick={() => blocker.reset?.()}>
+                  Keep editing
+                </Button>
+                {canSaveAndLeave ? (
+                  <Button onClick={() => void saveAndLeave()} loading={update.isPending}>
+                    Save section and leave
+                  </Button>
+                ) : null}
+                <Button variant="danger" onClick={() => blocker.proceed?.()}>
+                  Discard and leave
+                </Button>
+              </div>
+            </div>
+          </Dialog>
+        ) : null}
       </div>
     </PageLayout>
   );

@@ -2,11 +2,11 @@ import { PageLayout } from "@ui/layout/PageLayout";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardHeader } from "@ui/ui/Card";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
+import { type Column, DataTable } from "@ui/ui/DataTable";
 import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Input } from "@ui/ui/FormField";
-import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { Copy, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import {
   useRotateApiToken,
 } from "../../api/hooks";
 import type { ApiTokenOut } from "../../api/types";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { errorDetail } from "../../lib/utils";
 
 const DEFAULT_EXPIRY_DAYS = 90;
@@ -50,6 +51,72 @@ export function ApiAccessPage() {
 
   const rows = tokens.data ?? [];
 
+  const renderStatus = (token: ApiTokenOut) => {
+    const status = tokenStatus(token);
+    return (
+      <span
+        className={
+          status === "active"
+            ? "rounded-full bg-success-100 px-2 py-0.5 text-caption text-success-800"
+            : "rounded-full bg-bg-muted px-2 py-0.5 text-caption text-fg-muted"
+        }
+      >
+        {status}
+      </span>
+    );
+  };
+
+  const renderActions = (token: ApiTokenOut) => {
+    if (tokenStatus(token) !== "active") return null;
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Rotate ${token.name}`}
+          title="Rotate token"
+          onClick={() => setRotating(token)}
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Revoke ${token.name}`}
+          title="Revoke token"
+          onClick={() => setRevoking(token)}
+        >
+          <Trash2 className="h-4 w-4 text-danger-500" aria-hidden="true" />
+        </Button>
+      </div>
+    );
+  };
+
+  const renderExpiry = (token: ApiTokenOut) => (
+    <>
+      {formatDate(token.expires_at)}
+      {token.rotation_due && tokenStatus(token) === "active" ? (
+        <span className="ml-2 rounded-full bg-warning-100 px-2 py-0.5 text-caption text-warning-800">
+          rotate ({(token.rotation_reasons ?? []).join(", ")})
+        </span>
+      ) : null}
+    </>
+  );
+
+  const tokenColumns: Column<ApiTokenOut>[] = [
+    { id: "name", header: "Name", cell: (token) => <span className="text-fg">{token.name}</span> },
+    {
+      id: "prefix",
+      header: "Prefix",
+      cell: (token) => <code className="text-xs text-fg-muted">{token.prefix}…</code>,
+    },
+    { id: "scopes", header: "Scopes", cell: (token) => token.scopes.join(", ") },
+    { id: "expires_at", header: "Expires", cell: renderExpiry },
+    { id: "last_used_at", header: "Last used", cell: (token) => formatDate(token.last_used_at) },
+    { id: "status", header: "Status", cell: renderStatus },
+    { id: "actions", header: "", cell: renderActions },
+  ];
+
   return (
     <PageLayout
       title="API access"
@@ -76,105 +143,34 @@ export function ApiAccessPage() {
               title="Could not load API tokens"
               onRetry={() => void tokens.refetch()}
             />
-          ) : tokens.isLoading ? (
-            <LoadingSpinner />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              icon={<KeyRound className="h-8 w-8" />}
-              title="No API tokens yet"
-              description="Create one to let a script or client call the gateway API as you."
-            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <caption className="sr-only">Your API tokens</caption>
-                <thead>
-                  <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-fg-muted">
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Name
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Prefix
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Scopes
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Expires
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Last used
-                    </th>
-                    <th scope="col" className="py-2 pr-3 font-medium">
-                      Status
-                    </th>
-                    <th scope="col" className="py-2 font-medium">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((token) => {
-                    const status = tokenStatus(token);
-                    return (
-                      <tr key={token.id} className="border-b border-border last:border-0">
-                        <td className="py-3 pr-3 text-fg">{token.name}</td>
-                        <td className="py-3 pr-3">
-                          <code className="text-xs text-fg-muted">{token.prefix}…</code>
-                        </td>
-                        <td className="py-3 pr-3 text-fg-muted">{token.scopes.join(", ")}</td>
-                        <td className="py-3 pr-3 text-fg-muted">
-                          {formatDate(token.expires_at)}
-                          {token.rotation_due && status === "active" ? (
-                            <span className="ml-2 rounded-full bg-warning-100 px-2 py-0.5 text-caption text-warning-800">
-                              rotate ({(token.rotation_reasons ?? []).join(", ")})
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="py-3 pr-3 text-fg-muted">
-                          {formatDate(token.last_used_at)}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <span
-                            className={
-                              status === "active"
-                                ? "rounded-full bg-success-100 px-2 py-0.5 text-caption text-success-800"
-                                : "rounded-full bg-bg-muted px-2 py-0.5 text-caption text-fg-muted"
-                            }
-                          >
-                            {status}
-                          </span>
-                        </td>
-                        <td className="py-3">
-                          {status === "active" ? (
-                            <div className="flex items-center justify-end gap-1">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Rotate ${token.name}`}
-                                title="Rotate token"
-                                onClick={() => setRotating(token)}
-                              >
-                                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Revoke ${token.name}`}
-                                title="Revoke token"
-                                onClick={() => setRevoking(token)}
-                              >
-                                <Trash2 className="h-4 w-4 text-danger-500" aria-hidden="true" />
-                              </Button>
-                            </div>
-                          ) : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              data={rows}
+              columns={tokenColumns}
+              keyExtractor={(token) => token.id}
+              loading={tokens.isLoading}
+              caption="Your API tokens"
+              emptyState={
+                <EmptyState
+                  icon={<KeyRound className="h-8 w-8" />}
+                  title="No API tokens yet"
+                  description="Create one to let a script or client call the gateway API as you."
+                />
+              }
+              renderCard={(token) => (
+                <MobileRecordCard
+                  title={token.name}
+                  subtitle={<code className="text-xs text-fg-muted">{token.prefix}…</code>}
+                  status={renderStatus(token)}
+                  meta={[
+                    { label: "Scopes", value: token.scopes.join(", ") || "none" },
+                    { label: "Expires", value: renderExpiry(token) },
+                    { label: "Last used", value: formatDate(token.last_used_at) },
+                  ]}
+                  actions={renderActions(token)}
+                />
+              )}
+            />
           )}
         </CardBody>
       </Card>

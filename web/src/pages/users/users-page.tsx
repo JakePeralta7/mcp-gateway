@@ -5,18 +5,23 @@ import type { Column } from "@ui/ui/DataTable";
 import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
 import { ApiErrorView } from "@ui/ui/ErrorState";
-import { Field, Input } from "@ui/ui/FormField";
+import { Field, Input, Select } from "@ui/ui/FormField";
+import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { Switch } from "@ui/ui/Switch";
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useDeleteUser, useUpdateUser, useUser, useUsers } from "../../api/hooks";
 import type { UserOut } from "../../api/types";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
 
+type StatusFilter = "all" | "enabled" | "disabled";
+
 export function UsersPage() {
-  const users = useUsers();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const users = useUsers(true, statusFilter === "all" ? undefined : statusFilter === "enabled");
   const deleteUser = useDeleteUser();
   const [editing, setEditing] = useState<UserOut | null>(null);
   const [deleting, setDeleting] = useState<UserOut | null>(null);
@@ -40,6 +45,7 @@ export function UsersPage() {
     {
       id: "enabled",
       header: "Status",
+      filterValue: (u) => (u.enabled ? "enabled" : "disabled"),
       cell: (u) => (
         <Badge variant={u.enabled ? "success" : "danger"}>
           {u.enabled ? "Enabled" : "Disabled"}
@@ -62,16 +68,53 @@ export function UsersPage() {
       className: "text-right",
       cell: (u) => (
         <div className="flex items-center justify-end gap-1">
-          <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(u)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Edit"
+            aria-label={`Edit ${u.username}`}
+            onClick={() => setEditing(u)}
+          >
             <Pencil className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" title="Delete" onClick={() => setDeleting(u)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Delete"
+            aria-label={`Delete ${u.username}`}
+            onClick={() => setDeleting(u)}
+          >
             <Trash2 className="h-4 w-4 text-danger-500" />
           </Button>
         </div>
       ),
     },
   ];
+
+  const rowActions = (u: UserOut) => (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        title="Edit"
+        aria-label={`Edit ${u.username}`}
+        onClick={() => setEditing(u)}
+      >
+        <Pencil className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        title="Delete"
+        aria-label={`Delete ${u.username}`}
+        onClick={() => setDeleting(u)}
+      >
+        <Trash2 className="h-4 w-4 text-danger-500" />
+      </Button>
+    </>
+  );
+
+  const filtered = statusFilter !== "all";
 
   return (
     <PageLayout title="Users" subtitle="Manage OIDC-authenticated users and their access">
@@ -90,12 +133,61 @@ export function UsersPage() {
           loading={users.isLoading}
           error={users.error}
           onRetry={() => users.refetch()}
-          emptyState={
-            <EmptyState
-              icon={<Users className="h-8 w-8" />}
-              title="No users yet"
-              description="Users appear here after they log in with OIDC for the first time."
+          globalSearch
+          globalSearchPlaceholder="Search users…"
+          actions={
+            <div className="flex items-center gap-2">
+              <label htmlFor="users-status-filter" className="text-xs font-medium text-fg-muted">
+                Status
+              </label>
+              <Select
+                id="users-status-filter"
+                className="h-8 w-auto"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              >
+                <option value="all">All</option>
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+              </Select>
+            </div>
+          }
+          renderCard={(u) => (
+            <MobileRecordCard
+              title={u.username}
+              subtitle={u.email ?? u.display_name ?? undefined}
+              status={
+                <Badge variant={u.enabled ? "success" : "danger"}>
+                  {u.enabled ? "Enabled" : "Disabled"}
+                </Badge>
+              }
+              meta={[
+                { label: "Display name", value: u.display_name ?? "—" },
+                { label: "Workspaces", value: u.workspace_count ?? 0 },
+                { label: "Created", value: formatDateTime(u.created_at) },
+              ]}
+              actions={rowActions(u)}
             />
+          )}
+          emptyState={
+            filtered ? (
+              <EmptyState
+                icon={<Users className="h-8 w-8" />}
+                title="No users match this filter"
+                description="No users have that account status. Clear the status filter to see everyone."
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => setStatusFilter("all")}>
+                    Clear status filter
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={<Users className="h-8 w-8" />}
+                title="No users yet"
+                description="Users appear here after they log in with OIDC for the first time."
+              />
+            )
           }
         />
 
@@ -154,6 +246,19 @@ function EditUserDialog({
           title="Could not load user"
           onRetry={() => user.refetch()}
         />
+      </Dialog>
+    );
+  }
+
+  if (user.isLoading) {
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => !open && onClose()}
+        title="Edit user"
+        description="Loading the user's identity and memberships."
+      >
+        <LoadingSpinner label="Loading user…" />
       </Dialog>
     );
   }

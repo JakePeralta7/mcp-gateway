@@ -99,16 +99,17 @@ applied on the next app start.
 ### 4. Add an MCP from the catalog
 
 Navigate to **MCPs → Catalog**. Pick a server (e.g., **Fetch**) and click
-**Add to workspace**. Fill in any required environment variables (for Fetch,
+**Add MCP**. Fill in any required environment variables (for Fetch,
 none are required). Catalog entries are managed through
 `/api/admin/mcp-catalog`; changes are stored in Postgres and apply without a
 restart.
 
 ### 5. Create a workspace and agent
 
-Go to **Workspaces → New**. Create a workspace (e.g., "Production").
+Go to **Access → Workspaces** and click **Create workspace**. Create a
+workspace (e.g., "Production").
 
-Then **Agents → New**:
+Then open **Agents** and click **Add agent**:
 - Name: `my-agent`
 - Workspace: the one you just created
 - Auth type: `api_key` (simpler for testing)
@@ -117,7 +118,7 @@ The API key (`mcpk_...`) is shown **once** — copy it.
 
 ### 6. Grant tool access
 
-In **Policies → New**, create a policy:
+In **Access → Policies**, click **Create policy**:
 - Name: `fetch-policy`
 - Add permission: MCP = Fetch, Tool = `fetch` (or `*` for all)
 - Assign the policy to your agent.
