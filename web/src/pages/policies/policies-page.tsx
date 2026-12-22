@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
@@ -159,7 +159,6 @@ export function PoliciesPage() {
                         <button
                           key={policy.id}
                           type="button"
-                          aria-label={policy.name}
                           onClick={() => selectPolicy(policy.id)}
                           className={`focus-ring w-full px-4 py-3 text-left transition-colors hover:bg-bg-muted ${
                             selected?.id === policy.id
@@ -240,7 +239,20 @@ export function PoliciesPage() {
                               key={mcpName}
                               className="rounded-md border border-border-default bg-bg-muted p-3"
                             >
-                              <p className="mb-2 font-medium text-fg">{mcpName}</p>
+                              <p className="mb-2 font-medium text-fg">
+                                {perms[0]?.mcp_name ? (
+                                  <Link
+                                    to="/mcps/configured"
+                                    search={{ q: perms[0].mcp_name }}
+                                    className="hover:text-accent-600 hover:underline"
+                                    title={`Open ${perms[0].mcp_name} in Configured MCPs`}
+                                  >
+                                    {mcpName}
+                                  </Link>
+                                ) : (
+                                  mcpName
+                                )}
+                              </p>
                               <div className="space-y-1">
                                 {perms.map((perm) => (
                                   <div key={perm.id} className="flex items-center gap-2 text-sm">
@@ -301,15 +313,17 @@ export function PoliciesPage() {
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {selected.agents.map((a) => (
-                            <span
+                            <Link
                               key={a.id}
-                              className="flex items-center gap-1.5 rounded-md border border-border-default bg-bg-muted px-2.5 py-1 text-sm"
+                              to="/agents"
+                              className="flex items-center gap-1.5 rounded-md border border-border-default bg-bg-muted px-2.5 py-1 text-sm hover:border-border-strong hover:bg-bg-inset"
+                              title={`Open agents to find ${a.name}`}
                             >
                               {a.name}
                               {!a.enabled && (
                                 <span className="text-caption text-fg-muted">(disabled)</span>
                               )}
-                            </span>
+                            </Link>
                           ))}
                         </div>
                       )}

@@ -6,17 +6,24 @@ import {
   zodResolver,
 } from "@ui/forms";
 import { cn } from "@ui/lib/cn";
+import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { FormSection, RemoveButton } from "@ui/ui/Form";
-import { Field, Input, Select } from "@ui/ui/FormField";
+import { CheckboxField, Field, Input, Select } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
-import { Lock, Plus, Users } from "lucide-react";
+import { Lock, Plus, ShieldAlert, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ApiError } from "../../api/client";
-import { useAgents, useCreatePolicy, useMcps, useUpdatePolicy } from "../../api/hooks";
+import {
+  useAgents,
+  useCreatePolicy,
+  useMcpCatalog,
+  useMcps,
+  useUpdatePolicy,
+} from "../../api/hooks";
 import type { McpOut, PolicyOut } from "../../api/types";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
 import { useWorkspace } from "../../contexts/workspace-context";
@@ -26,6 +33,7 @@ import {
   isValidCidr,
   type PermissionDraft,
   type PolicyDraft,
+  TOOL_CLASSES,
   toDraft,
   toPolicyInput,
 } from "./policy-draft";
@@ -39,7 +47,10 @@ const FORM_ID = "policy-form";
  * (the pilot's intended display change). `getMcpName` supplies the live MCP
  * name the old submit-time map lookup used, falling back to `MCP #<id>`.
  */
-export function buildPolicySchema(getMcpName: (mcpId: number) => string) {
+export function buildPolicySchema(
+  getMcpName: (mcpId: number) => string,
+  isHighPrivilege: (mcpId: number) => boolean = () => false,
+) {
   return z
     .object({
       name: z.string(),
@@ -72,6 +83,17 @@ export function buildPolicySchema(getMcpName: (mcpId: number) => string) {
             code: "custom",
             path: ["perms", index, "toolNames"],
             message: `${getMcpName(perm.mcpId)}: select at least one tool or choose "All tools".`,
+          });
+        }
+        // Mirrors the server's D5 guardrail (api/policies._reject_high_privilege_wildcards)
+        // so the rejection is visible before saving, not a 400 surprise.
+        if (perm.allTools && isHighPrivilege(perm.mcpId)) {
+          // Reported on the Tools field because that is the visible control
+          // owning the wildcard toggle (All tools lives in its popover).
+          ctx.addIssue({
+            code: "custom",
+            path: ["perms", index, "toolNames"],
+            message: `${getMcpName(perm.mcpId)} is high privilege: "All tools" is not allowed; select specific tools or a tool class.`,
           });
         }
       });
@@ -179,7 +201,7 @@ function isVisibleFieldPath(path: string, values: PolicyDraft): boolean {
       Number.isInteger(index) &&
       index >= 0 &&
       index < values.perms.length &&
-      (segments[2] === "mcpId" || segments[2] === "toolNames")
+      (segments[2] === "mcpId" || segments[2] === "toolNames" || segments[2] === "allTools")
     );
   }
   if (segments.length === 3 && segments[0] === "allowedIps") {
@@ -217,6 +239,7 @@ export default function PolicyForm({
 }) {
   const { workspace } = useWorkspace();
   const mcps = useMcps(workspace?.id ?? 0);
+  const catalog = useMcpCatalog(workspace?.id);
   const refetchMcps = mcps.refetch;
   const agents = useAgents(workspace?.id ?? 0);
   const createPolicy = useCreatePolicy(workspace?.id);
@@ -232,8 +255,25 @@ export default function PolicyForm({
     mcpNamesRef.current = new Map((mcps.data ?? []).map((m) => [m.id, m.name]));
   }, [mcps.data]);
 
+  // Catalog high_privilege flags joined to configured MCPs by catalog_key,
+  // kept in a ref for the submit-time schema (same pattern as mcpNamesRef).
+  const highPrivilegeRef = useRef<(mcpId: number) => boolean>(() => false);
+  useEffect(() => {
+    const highKeys = new Set(
+      (catalog.data ?? []).filter((entry) => entry.high_privilege).map((entry) => entry.key),
+    );
+    highPrivilegeRef.current = (mcpId) => {
+      const key = (mcps.data ?? []).find((mcp) => mcp.id === mcpId)?.catalog_key;
+      return key != null && highKeys.has(key);
+    };
+  }, [catalog.data, mcps.data]);
+
   const schema = useMemo(
-    () => buildPolicySchema((mcpId) => mcpNamesRef.current.get(mcpId) ?? `MCP #${mcpId}`),
+    () =>
+      buildPolicySchema(
+        (mcpId) => mcpNamesRef.current.get(mcpId) ?? `MCP #${mcpId}`,
+        (mcpId) => highPrivilegeRef.current(mcpId),
+      ),
     [],
   );
   const form = useForm<PolicyFormValues>({
@@ -274,6 +314,13 @@ export default function PolicyForm({
 
   const mcpById = (id: number): McpOut | undefined => (mcps.data ?? []).find((m) => m.id === id);
   const toolsFor = (id: number): string[] => mcpById(id)?.tools ?? [];
+  const highPrivilegeKeys = new Set(
+    (catalog.data ?? []).filter((entry) => entry.high_privilege).map((entry) => entry.key),
+  );
+  const isHighPrivilege = (id: number): boolean => {
+    const key = mcpById(id)?.catalog_key;
+    return key != null && highPrivilegeKeys.has(key);
+  };
 
   const onValid = async (values: PolicyFormValues) => {
     const body = toPolicyInput(values, workspace?.id ?? 0);
@@ -356,6 +403,7 @@ export default function PolicyForm({
                   {
                     mcpId: next.id,
                     toolNames: [],
+                    toolClassGrants: [],
                     allTools: false,
                     requiresHitl: false,
                     hitlOverrides: {},
@@ -390,6 +438,8 @@ export default function PolicyForm({
               const usedByOther = new Set(
                 perms.map((p) => p.mcpId).filter((id) => id !== perm.mcpId),
               );
+              const mcpName = mcpById(perm.mcpId)?.name ?? `MCP ${index + 1}`;
+              const highPrivilege = isHighPrivilege(perm.mcpId);
               return (
                 <div
                   key={index}
@@ -400,7 +450,7 @@ export default function PolicyForm({
                       control={control}
                       name={`perms.${index}.mcpId`}
                       id={`policy-mcp-${index}`}
-                      label={index === 0 ? "MCP" : ""}
+                      label={index === 0 ? "MCP" : `MCP ${index + 1}`}
                       className="flex-1"
                     >
                       {(api) => (
@@ -415,6 +465,7 @@ export default function PolicyForm({
                             form.setValue(`perms.${index}.allTools`, false);
                             form.setValue(`perms.${index}.requiresHitl`, false);
                             form.setValue(`perms.${index}.hitlOverrides`, {});
+                            form.setValue(`perms.${index}.toolClassGrants`, []);
                           }}
                           disabled={saving}
                           aria-invalid={api.invalid || undefined}
@@ -430,6 +481,7 @@ export default function PolicyForm({
                       )}
                     </RhfField>
                     <RemoveButton
+                      title={`Remove MCP permission ${index + 1}`}
                       onClick={() =>
                         form.setValue(
                           "perms",
@@ -439,6 +491,17 @@ export default function PolicyForm({
                       disabled={saving}
                     />
                   </div>
+                  {highPrivilege ? (
+                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <Badge variant="warning">
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        High privilege
+                      </Badge>
+                      <span className="text-xs text-fg-muted">
+                        Whole-MCP wildcard grants are rejected by the server for this MCP.
+                      </span>
+                    </div>
+                  ) : null}
                   <div className="space-y-3">
                     <Controller
                       control={control}
@@ -451,10 +514,15 @@ export default function PolicyForm({
                             : {})}
                         >
                           <ToolMultiSelect
-                            aria-label={`Tools for ${mcpById(perm.mcpId)?.name ?? "MCP"}`}
+                            aria-label={`Tools for ${mcpName}`}
                             tools={toolsFor(perm.mcpId)}
                             value={field.value ?? []}
                             allTools={perm.allTools}
+                            allToolsDisabledReason={
+                              highPrivilege
+                                ? "Whole-MCP wildcard grants are blocked for this high-privilege MCP. Select specific tools or use a tool class grant."
+                                : undefined
+                            }
                             onChange={(toolNames, allTools) => {
                               field.onChange(toolNames);
                               form.setValue(`perms.${index}.allTools`, allTools);
@@ -464,17 +532,59 @@ export default function PolicyForm({
                         </Field>
                       )}
                     />
-                    {perm.toolClassGrants && perm.toolClassGrants.length > 0 ? (
-                      <p className="text-xs text-fg-muted">
-                        Class grants preserved on save (read-only here):{" "}
-                        {perm.toolClassGrants
-                          .map((g) => `${g.toolClass} tools${g.requiresHitl ? " (HITL)" : ""}`)
-                          .join(", ")}
+                    <div className="space-y-1 rounded-md border border-border-default bg-bg-inset p-2">
+                      <p className="px-1 text-xs text-fg-muted">
+                        Tool class grants apply to every tool in a class, including tools added
+                        later. They are separate from the whole-MCP wildcard above.
                       </p>
-                    ) : null}
+                      {TOOL_CLASSES.map((toolClass) => {
+                        const grant = (perm.toolClassGrants ?? []).find(
+                          (item) => item.toolClass === toolClass,
+                        );
+                        return (
+                          <div
+                            key={toolClass}
+                            className="flex items-center justify-between gap-2 rounded px-1 py-1"
+                          >
+                            <CheckboxField
+                              id={`policy-class-${index}-${toolClass}`}
+                              label={`${toolClass} class for ${mcpName}`}
+                              checked={grant !== undefined}
+                              onChange={(checked) => {
+                                const current = perm.toolClassGrants ?? [];
+                                form.setValue(
+                                  `perms.${index}.toolClassGrants`,
+                                  checked
+                                    ? [
+                                        ...current.filter((g) => g.toolClass !== toolClass),
+                                        { toolClass, requiresHitl: false },
+                                      ]
+                                    : current.filter((g) => g.toolClass !== toolClass),
+                                );
+                              }}
+                            />
+                            {grant ? (
+                              <Switch
+                                aria-label={`Require approval for ${toolClass} class tools on ${mcpName}`}
+                                checked={grant.requiresHitl}
+                                onCheckedChange={(requiresHitl) =>
+                                  form.setValue(
+                                    `perms.${index}.toolClassGrants`,
+                                    (perm.toolClassGrants ?? []).map((g) =>
+                                      g.toolClass === toolClass ? { ...g, requiresHitl } : g,
+                                    ),
+                                  )
+                                }
+                                disabled={saving}
+                              />
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
                     <div className="flex items-center gap-2">
                       <Switch
-                        aria-label="Require human-in-the-loop approval"
+                        aria-label={`Require human-in-the-loop approval for ${mcpName}`}
                         checked={perm.requiresHitl}
                         onCheckedChange={(requiresHitl) =>
                           form.setValue(`perms.${index}.requiresHitl`, requiresHitl)
@@ -506,7 +616,7 @@ export default function PolicyForm({
                             >
                               <span className="truncate font-mono text-xs">{tool}</span>
                               <Switch
-                                aria-label={`Require approval for ${tool}`}
+                                aria-label={`Require approval for ${tool} on ${mcpName}`}
                                 checked={checked}
                                 onCheckedChange={(value) =>
                                   form.setValue(`perms.${index}.hitlOverrides`, {
@@ -531,7 +641,8 @@ export default function PolicyForm({
 
       <FormSection title="IP Restrictions">
         <div className="space-y-4">
-          <div className="flex gap-4">
+          <fieldset className="flex gap-4">
+            <legend className="sr-only">IP restriction mode</legend>
             {[
               { value: false, label: "No IP restrictions" },
               { value: true, label: "Restrict to specific IPs/CIDRs" },
@@ -547,7 +658,7 @@ export default function PolicyForm({
                 <span className="text-sm text-fg">{option.label}</span>
               </label>
             ))}
-          </div>
+          </fieldset>
 
           {useIpRestriction ? (
             <div className="space-y-3">
@@ -557,7 +668,7 @@ export default function PolicyForm({
                     control={control}
                     name={`allowedIps.${index}.label`}
                     id={`policy-ip-label-${index}`}
-                    label={index === 0 ? "Label" : ""}
+                    label={index === 0 ? "Label" : `Label ${index + 1}`}
                     placeholder="Corporate VPN"
                     disabled={saving}
                     className="flex-1"
@@ -566,7 +677,7 @@ export default function PolicyForm({
                     control={control}
                     name={`allowedIps.${index}.cidr`}
                     id={`policy-ip-cidr-${index}`}
-                    label={index === 0 ? "CIDR" : ""}
+                    label={index === 0 ? "CIDR" : `CIDR ${index + 1}`}
                     className="flex-1"
                   >
                     {(api) => (
@@ -586,6 +697,7 @@ export default function PolicyForm({
                     )}
                   </RhfField>
                   <RemoveButton
+                    title={`Remove IP range ${index + 1}`}
                     onClick={() =>
                       form.setValue(
                         "allowedIps",

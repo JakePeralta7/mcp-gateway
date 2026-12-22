@@ -1,5 +1,9 @@
 import type { PolicyIn, PolicyOut, PolicyPermissionIn } from "../../api/types";
 
+/** Tool classes accepted by the backend (D5); mirrors TOOL_CLASSES in mcps/tool_annotations.py. */
+export const TOOL_CLASSES = ["read", "write", "destructive"] as const;
+export type ToolClass = (typeof TOOL_CLASSES)[number];
+
 export interface ToolClassGrantDraft {
   toolClass: string;
   requiresHitl: boolean;
@@ -13,7 +17,7 @@ export interface PermissionDraft {
    * re-emitted verbatim on save. A class row is NOT the whole-MCP wildcard:
    * treating it as allTools would silently widen one class to every tool.
    * Optional so hand-built drafts (new policies) may omit it (= no class
-   * grants); toDraft always populates it. The editor shows these read-only.
+   * grants); toDraft always populates it. The editor edits one row per class.
    */
   toolClassGrants?: ToolClassGrantDraft[];
   /** Explicit wildcard grant. An empty tool list alone no longer means "all". */
@@ -58,9 +62,19 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
     // A null tool_name WITH a tool_class is a class grant (D5) and must
     // round-trip as one, never as allTools.
     const wildcard = group.find((p) => !p.tool_name && !p.tool_class);
-    const toolClassGrants: ToolClassGrantDraft[] = group
-      .filter((p) => !p.tool_name && !!p.tool_class)
-      .map((p) => ({ toolClass: p.tool_class as string, requiresHitl: p.requires_hitl }));
+    // One editable row per class: the API may carry duplicate class rows, but
+    // a single checkbox cannot represent two HITL values. HITL wins when
+    // merging so an edit can never silently weaken an approval requirement.
+    const toolClassGrants: ToolClassGrantDraft[] = [];
+    for (const p of group) {
+      if (p.tool_name || !p.tool_class) continue;
+      const existing = toolClassGrants.find((grant) => grant.toolClass === p.tool_class);
+      if (existing) {
+        existing.requiresHitl = existing.requiresHitl || p.requires_hitl;
+      } else {
+        toolClassGrants.push({ toolClass: p.tool_class, requiresHitl: p.requires_hitl });
+      }
+    }
     const named = group.filter((p) => !!p.tool_name);
     const toolNames = Array.from(new Set(named.map((p) => p.tool_name as string)));
     const requiresHitl = wildcard

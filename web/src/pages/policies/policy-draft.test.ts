@@ -221,6 +221,60 @@ describe("toDraft", () => {
       ),
     ).toBeNull();
   });
+
+  it("merges duplicate class rows for one class without weakening HITL", () => {
+    const result = toDraft(
+      policy({
+        permissions: [
+          {
+            id: 1,
+            mcp_id: 5,
+            mcp_name: "m",
+            tool_name: null,
+            tool_class: "read",
+            requires_hitl: false,
+          },
+          {
+            id: 2,
+            mcp_id: 5,
+            mcp_name: "m",
+            tool_name: null,
+            tool_class: "read",
+            requires_hitl: true,
+          },
+        ],
+      }),
+    );
+    expect(result.perms[0]?.toolClassGrants).toEqual([{ toolClass: "read", requiresHitl: true }]);
+  });
+
+  it("round-trips a wildcard, a class grant and a per-tool override together", () => {
+    const input = toPolicyInput(
+      toDraft(
+        policy({
+          permissions: [
+            { id: 1, mcp_id: 5, mcp_name: "m", tool_name: null, requires_hitl: false },
+            {
+              id: 2,
+              mcp_id: 5,
+              mcp_name: "m",
+              tool_name: null,
+              tool_class: "read",
+              requires_hitl: true,
+            },
+            { id: 3, mcp_id: 5, mcp_name: "m", tool_name: "a", requires_hitl: true },
+            { id: 4, mcp_id: 5, mcp_name: "m", tool_name: "b", requires_hitl: false },
+          ],
+        }),
+      ),
+      7,
+    );
+    expect(input.permissions).toEqual([
+      { mcp_id: 5, tool_name: null, tool_class: "read", requires_hitl: true },
+      { mcp_id: 5, tool_name: null, requires_hitl: false },
+      { mcp_id: 5, tool_name: "a", requires_hitl: true },
+    ]);
+  });
 });
 
 describe("validateDraft", () => {

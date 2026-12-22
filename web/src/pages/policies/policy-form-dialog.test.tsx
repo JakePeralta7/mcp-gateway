@@ -1,3 +1,4 @@
+import { expectNoSeriousAxeViolations } from "@jakeperalta7/ui-components/test/axe";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -19,8 +20,12 @@ const mocks = vi.hoisted(() => ({
   createMutate: vi.fn(),
   updateMutate: vi.fn(),
   mcpsData: [
-    { id: 5, name: "filesystem", tools: ["read_file", "write_file"] },
-    { id: 6, name: "database", tools: ["query"] },
+    { id: 5, name: "filesystem", catalog_key: "filesystem", tools: ["read_file", "write_file"] },
+    { id: 6, name: "database", catalog_key: "database", tools: ["query"] },
+  ],
+  catalogData: [
+    { key: "filesystem", name: "Filesystem", high_privilege: false },
+    { key: "database", name: "Database", high_privilege: true },
   ],
   agentsData: [{ id: 3, name: "agent-1", enabled: true }],
 }));
@@ -32,6 +37,13 @@ vi.mock("../../contexts/workspace-context", () => ({
 vi.mock("../../api/hooks", () => ({
   useMcps: () => ({
     data: mocks.mcpsData,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useMcpCatalog: () => ({
+    data: mocks.catalogData,
     isLoading: false,
     isError: false,
     error: null,
@@ -171,10 +183,9 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     expect(mocks.createMutate).not.toHaveBeenCalled();
 
     // Recovery: removing the offending row and resubmitting succeeds and the
-    // field error is gone. (Choosing tools goes through ToolMultiSelect's
-    // Radix popover, which this fireEvent harness cannot drive in jsdom;
-    // that component is untouched by the pilot.)
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    // field error is gone. (ToolMultiSelect's Radix popover is driven
+    // separately by the wildcard/high-privilege tests below.)
+    fireEvent.click(screen.getByRole("button", { name: "Remove MCP permission 1" }));
     fireEvent.click(await findEnabledSubmit("Create policy"));
     await waitFor(() => expect(mocks.createMutate).toHaveBeenCalledTimes(1));
     expect(mocks.createMutate).toHaveBeenCalledWith(expect.objectContaining({ permissions: [] }));
@@ -328,6 +339,271 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Name")).toHaveValue("Other");
     });
+  });
+
+  it("warns about and blocks a whole-MCP wildcard on a high-privilege MCP", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 6,
+          mcp_name: "database",
+          tool_name: null,
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(screen.getByText("High privilege")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Whole-MCP wildcard grants are rejected by the server/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    expect(await screen.findByText(/database is high privilege/)).toBeInTheDocument();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    // Removing the wildcard row makes the policy saveable again.
+    fireEvent.click(screen.getByRole("button", { name: "Remove MCP permission 1" }));
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+  });
+
+  it("disables selecting a new wildcard on a high-privilege MCP but keeps an existing one removable", async () => {
+    const named = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 6,
+          mcp_name: "database",
+          tool_name: "query",
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    const { rerender, onOpenChange, onSaved } = renderDialog({ policy: named });
+    await findRealNameInput();
+
+    fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
+    expect(await screen.findByRole("checkbox", { name: "All tools (*)" })).toBeDisabled();
+    expect(screen.getByText(/blocked for this high-privilege MCP/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
+
+    // A legacy wildcard is not locked: unchecking it is how it gets repaired.
+    rerender(
+      <PolicyFormDialog
+        open
+        onOpenChange={onOpenChange}
+        onSaved={onSaved}
+        policy={policyFixture({
+          permissions: [
+            {
+              id: 2,
+              mcp_id: 6,
+              mcp_name: "database",
+              tool_name: null,
+              tool_class: null,
+              requires_hitl: false,
+            } as PolicyOut["permissions"][number],
+          ],
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Tools for database" })).toHaveTextContent(
+        "All tools (*)",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
+    const legacy = await screen.findByRole("checkbox", { name: "All tools (*)" });
+    expect(legacy).toBeChecked();
+    expect(legacy).not.toBeDisabled();
+  });
+
+  it("disables the wildcard only for the high-privilege MCP row", async () => {
+    renderDialog();
+    await findRealNameInput();
+    fireEvent.click(await screen.findByRole("button", { name: "Add MCP" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Tools for filesystem" }));
+    expect(await screen.findByRole("checkbox", { name: "All tools (*)" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Tools for filesystem" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
+    expect(await screen.findByRole("checkbox", { name: "All tools (*)" })).toBeDisabled();
+  });
+
+  it("keeps the wildcard+HITL union note for existing policies", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: null,
+          requires_hitl: true,
+        } as PolicyOut["permissions"][number],
+        {
+          id: 2,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: "read_file",
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+    expect(
+      screen.getByText(/every tool requires approval; per-tool exemptions are not supported/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the wildcard available for a non-high-privilege MCP", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+    expect(screen.queryByText("High privilege")).not.toBeInTheDocument();
+
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+    expect(mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions).toEqual([
+      { mcp_id: 5, tool_name: null, requires_hitl: false },
+    ]);
+  });
+
+  it("edits class grants and round-trips them as class rows, never a wildcard", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(screen.getByLabelText("read class for filesystem")).toBeChecked();
+    fireEvent.click(screen.getByLabelText("destructive class for filesystem"));
+    fireEvent.click(
+      screen.getByRole("switch", {
+        name: "Require approval for read class tools on filesystem",
+      }),
+    );
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+
+    const permissions = mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions;
+    expect(permissions).toEqual([
+      { mcp_id: 5, tool_name: null, tool_class: "read", requires_hitl: true },
+      { mcp_id: 5, tool_name: null, tool_class: "destructive", requires_hitl: false },
+    ]);
+    expect(
+      permissions.some(
+        (perm: { tool_name: string | null; tool_class?: string | null }) =>
+          perm.tool_name === null && perm.tool_class == null,
+      ),
+    ).toBe(false);
+  });
+
+  it("removes one class grant without touching the others", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: true,
+        } as PolicyOut["permissions"][number],
+        {
+          id: 2,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "write",
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    fireEvent.click(screen.getByLabelText("read class for filesystem"));
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+    expect(mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions).toEqual([
+      { mcp_id: 5, tool_name: null, tool_class: "write", requires_hitl: false },
+    ]);
+  });
+
+  it("preserves existing class grants when only the name changes", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "destructive",
+          requires_hitl: true,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    const name = await findRealNameInput();
+    fireEvent.change(name, { target: { value: "Renamed" } });
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+    expect(mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions).toEqual([
+      { mcp_id: 5, tool_name: null, tool_class: "destructive", requires_hitl: true },
+    ]);
+  });
+
+  it("gives second+ MCP and CIDR rows unique accessible labels", async () => {
+    renderDialog();
+    await findRealNameInput();
+    fireEvent.click(await screen.findByRole("button", { name: "Add MCP" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP" }));
+    expect(screen.getByLabelText("MCP 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("Tools for database")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Restrict to specific IPs/CIDRs"));
+    fireEvent.click(screen.getByRole("button", { name: "Add IP Range" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add IP Range" }));
+    expect(screen.getByLabelText("Label 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("CIDR 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove IP range 2" })).toBeInTheDocument();
+  });
+
+  it("has no serious axe violations while open", async () => {
+    renderDialog();
+    await findRealNameInput();
+    await expectNoSeriousAxeViolations(document.body);
   });
 });
 
