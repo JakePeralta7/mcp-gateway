@@ -17,6 +17,19 @@ const mocks = vi.hoisted(() => ({
   reloadMutate: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  blocker: {
+    status: "idle" as "idle" | "blocked",
+    proceed: vi.fn(),
+    reset: vi.fn(),
+  },
+  blockerOptions: null as null | {
+    shouldBlockFn: (args: {
+      current: { pathname: string };
+      next: { pathname: string };
+      action: string;
+    }) => boolean;
+    enableBeforeUnload?: boolean | (() => boolean);
+  },
 }));
 
 vi.mock("../../api/hooks", () => ({
@@ -29,6 +42,10 @@ vi.mock("../../api/hooks", () => ({
 vi.mock("@tanstack/react-router", () => ({
   Navigate: ({ to }: { to: string }) => <span data-testid="navigate">{to}</span>,
   useParams: () => ({ section: mocks.section }),
+  useBlocker: (options: NonNullable<typeof mocks.blockerOptions>) => {
+    mocks.blockerOptions = options;
+    return mocks.blocker;
+  },
 }));
 
 vi.mock("sonner", () => ({
@@ -120,7 +137,25 @@ function configData(overrides: Partial<ConfigListOut> = {}): ConfigListOut {
   };
 }
 
+function shouldBlock(nextPath: string, currentPath = "/settings/database"): boolean {
+  if (!mocks.blockerOptions) throw new Error("useBlocker was not called");
+  return mocks.blockerOptions.shouldBlockFn({
+    current: { pathname: currentPath },
+    next: { pathname: nextPath },
+    action: "PUSH",
+  });
+}
+
+function beforeUnloadEnabled(): boolean {
+  const option = mocks.blockerOptions?.enableBeforeUnload;
+  return typeof option === "function" ? option() : Boolean(option);
+}
+
 beforeEach(() => {
+  mocks.blocker.status = "idle";
+  mocks.blocker.proceed.mockReset();
+  mocks.blocker.reset.mockReset();
+  mocks.blockerOptions = null;
   mocks.section = "database";
   mocks.config.data = configData();
   mocks.config.isError = false;
@@ -217,5 +252,94 @@ describe("SettingsPage runtime tuning fields", () => {
 
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("Restart mcp-gateway to apply: Log level.");
+  });
+});
+
+describe("SettingsPage unsaved-changes guard", () => {
+  it("blocks leaving settings, allows section switches, and guards unload only while dirty", async () => {
+    render(<SettingsPage />);
+    await screen.findByLabelText("DB retry max attempts");
+    expect(shouldBlock("/agents")).toBe(false);
+    expect(beforeUnloadEnabled()).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("DB retry max attempts"), { target: { value: "5" } });
+
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(true));
+    expect(shouldBlock("/settings/general")).toBe(false);
+    expect(shouldBlock("/settings/trusted-cas")).toBe(true);
+    expect(beforeUnloadEnabled()).toBe(true);
+  });
+
+  it("keeps the draft (and the guard) when switching settings sections", async () => {
+    const { rerender } = render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    mocks.section = "tools-discovery";
+    rerender(<SettingsPage />);
+    expect(await screen.findByLabelText("RBAC cache TTL")).toBeInTheDocument();
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(true));
+    expect(screen.queryByLabelText("DB retry max attempts")).not.toBeInTheDocument();
+  });
+
+  it("clears the guard after a successful save", async () => {
+    render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalled());
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(false));
+    expect(beforeUnloadEnabled()).toBe(false);
+  });
+
+  it("clears the guard after discarding", async () => {
+    render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(false));
+  });
+
+  it("does not flag a value edited back to the saved value", async () => {
+    render(<SettingsPage />);
+    const input = await screen.findByLabelText("DB retry max attempts");
+    fireEvent.change(input, { target: { value: "5" } });
+    fireEvent.change(input, { target: { value: "3" } });
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(false));
+    expect(screen.getByRole("button", { name: "Save section" })).toBeDisabled();
+  });
+
+  it("offers keep editing, save and leave, and discard in the blocker dialog", async () => {
+    mocks.blocker.status = "blocked";
+    render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(mocks.blocker.reset).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section and leave" }));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.blocker.proceed).toHaveBeenCalled());
+  });
+
+  it("only offers discard when unsaved edits span sections", async () => {
+    mocks.blocker.status = "blocked";
+    const { rerender } = render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    mocks.section = "tools-discovery";
+    rerender(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("RBAC cache TTL"), { target: { value: "45" } });
+
+    expect(
+      screen.queryByRole("button", { name: "Save section and leave" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard and leave" }));
+    expect(mocks.blocker.proceed).toHaveBeenCalled();
   });
 });
