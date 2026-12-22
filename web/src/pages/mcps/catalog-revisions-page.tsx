@@ -9,7 +9,7 @@ import { EmptyState } from "@ui/ui/EmptyState";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Loading } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
-import { History, Rocket, Undo2 } from "lucide-react";
+import { Download, History, Rocket, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -27,6 +27,7 @@ import type {
   HitlRecheckReport,
 } from "../../api/types";
 import { errorDetail, formatDateTime, truncateMiddle } from "../../lib/utils";
+import { snapshotExportPayload, snapshotFilename } from "./catalog-snapshot";
 
 /** Narrowed shapes for the JSON-dict fields (diff / HITL impact). */
 interface CatalogDiffChange {
@@ -332,6 +333,24 @@ export function CatalogRevisionsPage() {
     }
   };
 
+  const onDownloadSnapshot = () => {
+    if (!detailData) return;
+    // Mask before serialising: the unmasked snapshot is never stringified.
+    const blob = new Blob([JSON.stringify(snapshotExportPayload(detailData), null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = snapshotFilename(detailData);
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    // Revoke after the click's default action has been queued: revoking in the
+    // same tick can cancel the download in some browsers.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
   const columns: Column<CatalogRevisionOut>[] = [
     {
       id: "revision",
@@ -459,7 +478,7 @@ export function CatalogRevisionsPage() {
                 }
               />
               <CardBody className="flex flex-col gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     disabled={promoteDisabledReason !== undefined}
                     title={promoteDisabledReason ?? `Promote revision ${detailData.id}`}
@@ -469,6 +488,15 @@ export function CatalogRevisionsPage() {
                     <Rocket className="mr-1.5 h-4 w-4" aria-hidden="true" />
                     Promote revision
                   </Button>
+                  <Button
+                    variant="secondary"
+                    title="Download this revision's snapshot as JSON with header values masked"
+                    onClick={onDownloadSnapshot}
+                  >
+                    <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Download snapshot
+                  </Button>
+                  <span className="text-xs text-fg-muted">JSON with header values masked.</span>
                   {promoteDisabledReason ? (
                     <span className="text-xs text-fg-muted">{promoteDisabledReason}</span>
                   ) : null}
