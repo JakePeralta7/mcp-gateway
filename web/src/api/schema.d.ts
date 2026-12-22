@@ -238,7 +238,11 @@ export interface paths {
         get: operations["list_config_api_admin_config_get"];
         /**
          * Update Config
-         * @description Validate and atomically update one or more non-secret config keys.
+         * @description Validate and atomically save config values and draft secret changes.
+         *
+         *     ``changes`` holds non-secret values; ``secrets`` holds write-only secret
+         *     set/replace (string) or clear (``null``) actions. Both commit together under
+         *     one revision, so the Settings form's save is all-or-nothing.
          */
         put: operations["update_config_api_admin_config_put"];
         post?: never;
@@ -298,13 +302,23 @@ export interface paths {
         get?: never;
         /**
          * Set Secret
-         * @description Set or rotate an encrypted secret. The value is write-only.
+         * @deprecated
+         * @description Set or rotate an encrypted secret immediately (deprecated).
+         *
+         *     The Settings UI now saves draft secret changes through ``PUT /api/admin/config``
+         *     (``secrets``), so keep/replace/clear shares the form's discard and leave guard.
+         *     This endpoint stays for non-UI clients and writes outside that draft.
          */
         put: operations["set_secret_api_admin_config_secrets__key__put"];
         post?: never;
         /**
          * Clear Secret
-         * @description Remove a secret. Downstream consumers fall back to generated/empty values.
+         * @deprecated
+         * @description Remove a secret immediately (deprecated).
+         *
+         *     Prefer ``PUT /api/admin/config`` with ``secrets: {key: null}`` so the clear is
+         *     part of the form draft. Kept for non-UI clients; downstream consumers fall
+         *     back to generated/empty values.
          */
         delete: operations["clear_secret_api_admin_config_secrets__key__delete"];
         options?: never;
@@ -2689,14 +2703,25 @@ export interface components {
             /** Wizard Groups */
             wizard_groups: string[];
         };
-        /** ConfigUpdateIn */
+        /**
+         * ConfigUpdateIn
+         * @description One atomic save: non-secret values plus draft secret set/clear changes.
+         *
+         *     ``secrets`` keeps the write-only secret lifecycle in the same form draft as
+         *     ordinary fields: a string sets/replaces the value and ``null`` clears it.
+         *     Omitting a key keeps the stored secret untouched.
+         */
         ConfigUpdateIn: {
             /** Changes */
-            changes: {
+            changes?: {
                 [key: string]: unknown;
             };
             /** Expected Revision */
             expected_revision: number;
+            /** Secrets */
+            secrets?: {
+                [key: string]: string | null;
+            };
         };
         /** ConfigUpdateOut */
         ConfigUpdateOut: {

@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   bootstrapMutate: vi.fn(),
   completeMutate: vi.fn(),
   updateMutate: vi.fn(),
-  setSecretMutate: vi.fn(),
+  updateReset: vi.fn(),
   configRefetch: vi.fn(),
   statusRefetch: vi.fn(),
   bootstrapStatusRefetch: vi.fn(),
@@ -56,8 +56,11 @@ vi.mock("../../api/hooks", () => ({
   useBootstrap: () => ({ mutateAsync: mocks.bootstrapMutate, isPending: false }),
   useCompleteSetup: () => ({ mutateAsync: mocks.completeMutate, isPending: false }),
   useConfig: () => mocks.config,
-  useUpdateConfig: () => ({ mutateAsync: mocks.updateMutate, isPending: false }),
-  useSetConfigSecret: () => ({ mutateAsync: mocks.setSecretMutate, isPending: false }),
+  useUpdateConfig: () => ({
+    mutateAsync: mocks.updateMutate,
+    reset: mocks.updateReset,
+    isPending: false,
+  }),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -103,13 +106,8 @@ beforeEach(() => {
     username: "operator",
     created_at: "2026-12-13T00:00:00Z",
   });
+  mocks.updateReset.mockReset();
   mocks.updateMutate.mockResolvedValue({
-    revision: 8,
-    applied: [],
-    applied_now: [],
-    restart_required: [],
-  });
-  mocks.setSecretMutate.mockResolvedValue({
     revision: 8,
     applied: [],
     applied_now: [],
@@ -307,7 +305,12 @@ describe("SetupPage step flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
     expect(await screen.findByText("Step 3 of 3")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Ready to go" })).toBeInTheDocument();
-    expect(mocks.updateMutate).toHaveBeenCalledWith({ changes: {}, expected_revision: 7 });
+    expect(mocks.updateMutate).toHaveBeenCalledWith({
+      changes: {},
+      secrets: {},
+      expected_revision: 7,
+    });
+    expect(mocks.updateReset).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" }));

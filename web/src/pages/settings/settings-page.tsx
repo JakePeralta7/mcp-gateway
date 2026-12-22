@@ -1,6 +1,9 @@
 import { Navigate, Outlet, useBlocker, useNavigate, useParams } from "@tanstack/react-router";
-import { ErrorSummary } from "@ui/layout/ErrorSummary";
+import { ErrorSummary, fieldErrorsToSummaryItems } from "@ui/layout/ErrorSummary";
 import { PageLayout } from "@ui/layout/PageLayout";
+import { SettingsGroup } from "@ui/layout/SettingsGroup";
+import { SettingsNavSelect } from "@ui/layout/SettingsNavSelect";
+import { SettingsSaveBar } from "@ui/layout/SettingsSaveBar";
 import { Alert } from "@ui/ui/Alert";
 import { Breadcrumbs } from "@ui/ui/Breadcrumbs";
 import { Button } from "@ui/ui/Button";
@@ -9,33 +12,31 @@ import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
 import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
 import { ApiErrorView, ConflictPanel } from "@ui/ui/ErrorState";
-import { Field, Input, Select } from "@ui/ui/FormField";
+import { Field, Input } from "@ui/ui/FormField";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import {
-  useClearConfigSecret,
-  useConfig,
-  useReloadConfig,
-  useSetConfigSecret,
-  useUpdateConfig,
-} from "../../api/hooks";
+import { useConfig, useReloadConfig, useUpdateConfig } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import {
   ConfigField,
   configValuesEqual,
-  SecretConfigRow,
   validateConfigValue,
   valuesEqual,
 } from "../../components/config/config-field";
 import {
+  KEEP_SECRET,
+  SecretConfigRow,
+  type SecretDraft,
+} from "../../components/config/secret-config-row";
+import {
   groupCondition,
   groupSectionEntries,
   isConditionActive,
-  SettingsGroup,
   type SettingsGroupCounts,
+  SettingsGroupSummary,
   shouldExpandGroup,
 } from "../../components/config/settings-group";
 import { useSettingsDraft } from "../../contexts/settings-draft-context";
@@ -145,7 +146,6 @@ export function SettingsPage() {
   const { reportDirtySections } = useSettingsDraft();
   const config = useConfig();
   const update = useUpdateConfig();
-  const clearSecret = useClearConfigSecret();
   const reload = useReloadConfig();
   const navigate = useNavigate();
 
@@ -157,6 +157,7 @@ export function SettingsPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [restartNotice, setRestartNotice] = useState<string[]>([]);
+  const [secretDrafts, setSecretDrafts] = useState<Record<string, SecretDraft>>({});
   const [rotating, setRotating] = useState<ConfigEntryOut | null>(null);
   const [clearing, setClearing] = useState<ConfigEntryOut | null>(null);
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
@@ -174,6 +175,7 @@ export function SettingsPage() {
     setRevision(data.revision);
     setFieldErrors({});
     setDirty(new Set());
+    setSecretDrafts({});
     setSaveError(null);
   };
 
@@ -234,7 +236,7 @@ export function SettingsPage() {
     const result = new Set<string>();
     for (const key of dirty) {
       const entry = entryByKey.get(key);
-      if (entry && !entry.secret) result.add(entry.section);
+      if (entry) result.add(entry.section);
     }
     return result;
   }, [dirty, entryByKey]);
@@ -267,7 +269,7 @@ export function SettingsPage() {
   const values = sectionEntries.filter((entry) => !entry.secret);
   const secrets = sectionEntries.filter((entry) => entry.secret);
   const sectionDirty = [...dirty].filter((key) =>
-    sectionEntries.some((entry) => entry.key === key && !entry.secret),
+    sectionEntries.some((entry) => entry.key === key),
   );
   const groups = useMemo(() => groupSectionEntries(sectionEntries), [sectionEntries]);
   const advancedKeys = useMemo(
@@ -305,17 +307,52 @@ export function SettingsPage() {
     setRestartNotice([]);
   };
 
+  /** Keep/replace/clear a write-only secret in the draft; nothing is written yet. */
+  const changeSecret = (entry: ConfigEntryOut, next: SecretDraft) => {
+    setSecretDrafts((prev) => {
+      const copy = { ...prev };
+      if (next.action === "keep") delete copy[entry.key];
+      else copy[entry.key] = next;
+      return copy;
+    });
+    setDirty((prev) => {
+      const set = new Set(prev);
+      const pending = next.action === "replace" || (next.action === "clear" && entry.configured);
+      if (pending) set.add(entry.key);
+      else set.delete(entry.key);
+      return set;
+    });
+    setFieldErrors((prev) => ({ ...prev, [entry.key]: "" }));
+    setSaveError(null);
+    setConflictNotice(null);
+    setRestartNotice([]);
+  };
+
+  /** Server state with the pending draft action applied (never the value). */
+  const secretConfigured = (entry: ConfigEntryOut): boolean => {
+    const pending = secretDrafts[entry.key];
+    if (pending?.action === "replace") return true;
+    if (pending?.action === "clear") return false;
+    return entry.configured;
+  };
+
   /** Reset only the active section; other sections keep their drafts. */
   const discardSection = () => {
     const keys = new Set(sectionDirty);
+    const valueKeys = [...keys].filter((key) => !entryByKey.get(key)?.secret);
     setDraft((prev) => {
       const next = { ...prev };
-      for (const key of keys) next[key] = baseline[key];
+      for (const key of valueKeys) next[key] = baseline[key];
       return next;
     });
     setDirty((prev) => {
       const next = new Set(prev);
       for (const key of keys) next.delete(key);
+      return next;
+    });
+    setSecretDrafts((prev) => {
+      const next = { ...prev };
+      for (const key of keys) delete next[key];
       return next;
     });
     setFieldErrors((prev) => {
@@ -332,6 +369,7 @@ export function SettingsPage() {
   const discardAll = () => {
     setDraft(baseline);
     setDirty(new Set());
+    setSecretDrafts({});
     setFieldErrors({});
     setSaveError(null);
     setConflictNotice(null);
@@ -348,16 +386,7 @@ export function SettingsPage() {
     setRestartNotice([]);
   };
 
-  // A secret write can conflict on its own revision even when the text fields
-  // are untouched. Refresh before retrying so the dialog uses a current revision.
-  const refreshRevision = async (): Promise<number> => {
-    const fresh = await config.refetch();
-    const next = fresh.data?.revision ?? revision;
-    setRevision(next);
-    return next;
-  };
-
-  /** Saves the active section; resolves true when the draft is clean. */
+  /** Saves the active section (values and draft secrets); true when clean. */
   const save = async (): Promise<boolean> => {
     if (sectionDirty.length === 0) return true;
     setSaveError(null);
@@ -369,6 +398,13 @@ export function SettingsPage() {
       const message = validateConfigValue(entry, draft[entry.key]);
       if (message) errors[entry.key] = message;
     }
+    for (const entry of secrets) {
+      if (!dirty.has(entry.key)) continue;
+      const pending = secretDrafts[entry.key];
+      if (pending?.action === "replace" && !pending.value) {
+        errors[entry.key] = "Enter a secret value.";
+      }
+    }
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       setSaveError("Fix the highlighted fields before saving.");
@@ -377,9 +413,22 @@ export function SettingsPage() {
 
     const savedKeys = [...sectionDirty];
     const changes: Record<string, unknown> = {};
-    for (const key of savedKeys) changes[key] = draft[key];
+    const secretChanges: Record<string, string | null> = {};
+    for (const key of savedKeys) {
+      if (entryByKey.get(key)?.secret) {
+        const pending = secretDrafts[key];
+        if (pending?.action === "replace") secretChanges[key] = pending.value;
+        else if (pending?.action === "clear") secretChanges[key] = null;
+      } else {
+        changes[key] = draft[key];
+      }
+    }
     try {
-      const result = await update.mutateAsync({ changes, expected_revision: revision });
+      const result = await update.mutateAsync({
+        changes,
+        secrets: secretChanges,
+        expected_revision: revision,
+      });
       setRevision(result.revision);
       // Only the saved section becomes clean: edits in other sections keep
       // their drafts and "(unsaved)" markers. Their baseline moves to the
@@ -391,6 +440,11 @@ export function SettingsPage() {
         return next;
       });
       setBaseline((prev) => ({ ...prev, ...changes }));
+      setSecretDrafts((prev) => {
+        const next = { ...prev };
+        for (const key of savedKeys) if (entryByKey.get(key)?.secret) delete next[key];
+        return next;
+      });
       await config.refetch();
       setRestartNotice(result.restart_required ?? []);
       toast.success("Settings saved");
@@ -405,6 +459,10 @@ export function SettingsPage() {
         formatted.detail ? `${formatted.message} ${formatted.detail}` : formatted.message,
       );
       return false;
+    } finally {
+      // Drop the mutation variables so saved secret plaintext does not linger
+      // in the React Query cache until garbage collection.
+      update.reset();
     }
   };
 
@@ -415,14 +473,20 @@ export function SettingsPage() {
     if (await save()) blocker.proceed?.();
   };
 
-  const errorItems = values
-    .filter((entry) => fieldErrors[entry.key])
-    .map((entry) => ({
-      fieldId: `config-${entry.key}`,
-      message: `${entry.label}: ${fieldErrors[entry.key]}`,
-    }));
+  const sectionErrorMap = Object.fromEntries(
+    sectionEntries
+      .filter((entry) => fieldErrors[entry.key])
+      .map((entry) => [entry.key, fieldErrors[entry.key]]),
+  );
+  const errorItems = fieldErrorsToSummaryItems(sectionErrorMap, {
+    order: sectionEntries.map((entry) => entry.key),
+    fieldIdByName: Object.fromEntries(
+      sectionEntries.map((entry) => [entry.key, `config-${entry.key}`]),
+    ),
+    labelByName: Object.fromEntries(sectionEntries.map((entry) => [entry.key, entry.label])),
+  });
 
-  const firstErrorKey = values.find((entry) => fieldErrors[entry.key])?.key ?? "";
+  const firstErrorKey = sectionEntries.find((entry) => fieldErrors[entry.key])?.key ?? "";
   useEffect(() => {
     if (!firstErrorKey) return;
     document.getElementById(`config-${firstErrorKey}`)?.focus();
@@ -490,7 +554,7 @@ export function SettingsPage() {
 
   const countsFor = (group: (typeof groups)[number]): SettingsGroupCounts => {
     const keys = [...group.entries, ...group.secrets].map((entry) => entry.key);
-    const configuredSecrets = group.secrets.filter((entry) => entry.configured).length;
+    const configuredSecrets = group.secrets.filter(secretConfigured).length;
     return {
       customised: group.entries.filter((entry) => {
         if (entry.default === null || entry.default === undefined) return false;
@@ -542,28 +606,16 @@ export function SettingsPage() {
       }
     >
       <div className="flex flex-col gap-6">
-        {sections.length > 1 ? (
-          <div className="md:hidden">
-            <Field label="Section" htmlFor="settings-section-select">
-              <Select
-                id="settings-section-select"
-                value={active ?? ""}
-                onChange={(event) =>
-                  void navigate({
-                    to: "/settings/$section",
-                    params: { section: event.target.value },
-                  })
-                }
-              >
-                {sections.map((section) => (
-                  <option key={section} value={section}>
-                    {formatSectionLabel(section, config.data?.section_labels)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-        ) : null}
+        <SettingsNavSelect
+          className="md:hidden"
+          label="Section"
+          options={sections.map((section) => ({
+            value: section,
+            label: formatSectionLabel(section, config.data?.section_labels),
+          }))}
+          value={active ?? ""}
+          onChange={(section) => void navigate({ to: "/settings/$section", params: { section } })}
+        />
 
         <Card>
           <CardHeader
@@ -646,15 +698,17 @@ export function SettingsPage() {
                       {group.secrets.length > 0 ? (
                         <div className="flex flex-col gap-2">
                           <p className="text-xs font-medium text-fg-muted">
-                            Secrets save immediately; values are encrypted in Postgres and
-                            write-only.
+                            Secret changes are saved with this section; values are encrypted in
+                            Postgres and write-only.
                           </p>
                           {group.secrets.map((entry) => (
                             <SecretConfigRow
                               key={entry.key}
                               entry={entry}
-                              onRotate={() => setRotating(entry)}
+                              draft={secretDrafts[entry.key] ?? KEEP_SECRET}
+                              onEdit={() => setRotating(entry)}
                               onClear={() => setClearing(entry)}
+                              onCancel={() => changeSecret(entry, KEEP_SECRET)}
                             />
                           ))}
                         </div>
@@ -670,13 +724,18 @@ export function SettingsPage() {
                   return (
                     <SettingsGroup
                       key={group.id}
-                      group={group}
-                      counts={counts}
+                      id={group.id}
+                      title={group.advanced ? `Advanced: ${group.label}` : group.label}
+                      description={
+                        condition && !conditionActive && conditionLabel
+                          ? `Used when ${conditionLabel}. These fields stay available but are not required right now.`
+                          : undefined
+                      }
+                      summary={<SettingsGroupSummary counts={counts} />}
                       open={open}
-                      onToggle={() => setManualGroups((prev) => ({ ...prev, [groupKey]: !open }))}
-                      condition={condition}
-                      conditionActive={conditionActive}
-                      conditionLabel={conditionLabel}
+                      onOpenChange={(next) =>
+                        setManualGroups((prev) => ({ ...prev, [groupKey]: next }))
+                      }
                     >
                       {body}
                     </SettingsGroup>
@@ -705,9 +764,16 @@ export function SettingsPage() {
                   </div>
                 ) : null}
 
-                <div className="sticky bottom-0 z-sticky -mx-5 -mb-5 mt-2 rounded-b-card border-t border-border/60 bg-bg-surface/95 px-5 py-3 backdrop-blur">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+                <SettingsSaveBar
+                  className="-mx-5 -mb-5 mt-2 rounded-b-card px-5"
+                  dirty={sectionDirty.length > 0}
+                  saving={update.isPending}
+                  saveLabel="Save section"
+                  discardLabel="Discard section"
+                  onSave={() => void save()}
+                  onDiscard={discardSection}
+                  summary={
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span>
                         {sectionDirty.length > 0
                           ? `${sectionDirty.length} unsaved${advancedDirtyCount > 0 ? ` (${advancedDirtyCount} in Advanced)` : ""}`
@@ -723,42 +789,20 @@ export function SettingsPage() {
                         </button>
                       ) : null}
                     </div>
-                    <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                      <Button
-                        variant="secondary"
-                        className="w-full sm:w-auto"
-                        onClick={discardSection}
-                        disabled={sectionDirty.length === 0}
-                      >
-                        Discard section
-                      </Button>
-                      <Button
-                        className="w-full sm:w-auto"
-                        onClick={save}
-                        loading={update.isPending}
-                        disabled={sectionDirty.length === 0}
-                      >
-                        Save section
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+                  }
+                />
               </div>
             )}
           </CardBody>
         </Card>
 
         {rotating ? (
-          <RotateSecretDialog
+          <SecretDraftDialog
             entry={rotating}
-            revision={revision}
-            onRevisionRefresh={refreshRevision}
             onClose={() => setRotating(null)}
-            onSaved={(nextRevision) => {
-              setRevision(nextRevision);
+            onApply={(value) => {
+              changeSecret(rotating, { action: "replace", value });
               setRotating(null);
-              void config.refetch();
-              toast.success(`${rotating.key} updated`);
             }}
           />
         ) : null}
@@ -766,34 +810,17 @@ export function SettingsPage() {
         <ConfirmDialog
           open={clearing !== null}
           onOpenChange={(open) => !open && setClearing(null)}
-          title={`Clear ${clearing?.key ?? "secret"}?`}
+          title={`Clear ${clearing?.label ?? "secret"}?`}
           description={
             clearing
-              ? `The stored value for "${clearing.label}" will be removed. ${clearing.description} Downstream features that need it will fall back to defaults or be disabled.`
-              : "The stored value will be removed."
+              ? `The stored value for "${clearing.label}" will be removed when this section is saved. ${clearing.description} Downstream features that need it will fall back to defaults or be disabled.`
+              : "The stored value will be removed when the section is saved."
           }
-          confirmLabel="Clear secret"
-          loading={clearSecret.isPending}
+          confirmLabel="Clear on save"
           onConfirm={() => {
             if (!clearing) return;
-            void clearSecret
-              .mutateAsync({ key: clearing.key, expectedRevision: revision })
-              .then((result) => {
-                setRevision(result.revision);
-                setClearing(null);
-                void config.refetch();
-                toast.success(`${clearing.key} cleared`);
-              })
-              .catch(async (err) => {
-                if (isConflict(err) || isNotFound(err)) {
-                  const next = await refreshRevision();
-                  setConflictNotice(
-                    `Configuration changed (revision ${next}). Latest values are loaded; try clearing the secret again.`,
-                  );
-                  return;
-                }
-                toast.error("Failed to clear secret", { description: errorDetail(err) });
-              });
+            changeSecret(clearing, { action: "clear" });
+            setClearing(null);
           }}
         />
 
@@ -857,27 +884,20 @@ export function SettingsPage() {
   );
 }
 
-function RotateSecretDialog({
+function SecretDraftDialog({
   entry,
-  revision,
-  onRevisionRefresh,
   onClose,
-  onSaved,
+  onApply,
 }: {
   entry: ConfigEntryOut;
-  revision: number;
-  onRevisionRefresh: () => Promise<number>;
   onClose: () => void;
-  onSaved: (revision: number) => void;
+  onApply: (value: string) => void;
 }) {
-  const mutation = useSetConfigSecret();
-  const [currentRevision, setCurrentRevision] = useState(revision);
   const [value, setValue] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const save = async () => {
+  const apply = () => {
     setError(null);
     if (!value) {
       setError("Value is required.");
@@ -887,30 +907,15 @@ function RotateSecretDialog({
       setError("Values do not match.");
       return;
     }
-    try {
-      const result = await mutation.mutateAsync({
-        key: entry.key,
-        value,
-        expectedRevision: currentRevision,
-      });
-      onSaved(result.revision);
-    } catch (err) {
-      if (isConflict(err) || isNotFound(err)) {
-        const next = await onRevisionRefresh();
-        setCurrentRevision(next);
-        setNotice("The configuration changed. Latest values are loaded — try again.");
-        return;
-      }
-      setError(errorDetail(err));
-    }
+    onApply(value);
   };
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()} title={`Set ${entry.label}`}>
       <div className="flex flex-col gap-4">
         <p className="text-xs text-fg-muted">
-          Encrypted at rest and write-only — the value cannot be displayed again. Saving a secret
-          applies immediately and is not part of the section draft.
+          Encrypted at rest and write-only — the value cannot be displayed again. This change is
+          kept in the section draft and saved with the form.
         </p>
         <Field label="New value" htmlFor="secret-value">
           <Input
@@ -930,15 +935,12 @@ function RotateSecretDialog({
             autoComplete="new-password"
           />
         </Field>
-        {notice ? <ConflictPanel>{notice}</ConflictPanel> : null}
         {error ? <p className="text-xs text-danger-700">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} loading={mutation.isPending}>
-            Save secret
-          </Button>
+          <Button onClick={apply}>Use in draft</Button>
         </div>
       </div>
     </Dialog>

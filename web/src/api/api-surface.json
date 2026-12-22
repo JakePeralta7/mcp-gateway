@@ -13,6 +13,8 @@
     "healthz_healthz_get": "Deployment probes and container health checks call this directly, not the admin API client.",
     "list_my_agents_api_user_agents_get": "User agents are listed through the workspace-scoped route so membership gating stays in one place.",
     "list_secrets_api_admin_config_secrets_get": "Secret presence is returned by the config list; the raw secret list is an operator maintenance endpoint.",
+    "set_secret_api_admin_config_secrets__key__put": "Deprecated immediate secret write kept for non-UI clients; the Settings UI now saves draft secrets through PUT /api/admin/config.",
+    "clear_secret_api_admin_config_secrets__key__delete": "Deprecated immediate secret clear kept for non-UI clients; the Settings UI now clears draft secrets through PUT /api/admin/config.",
     "list_workspace_members_api_admin_workspaces__workspace_id__members_get": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
     "add_workspace_member_api_admin_workspaces__workspace_id__members_post": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",
     "update_workspace_member_api_admin_workspaces__workspace_id__members__user_id__patch": "Membership UI uses the user-facing workspace routes; the admin variant exists for operator tooling.",

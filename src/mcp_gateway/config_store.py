@@ -461,17 +461,20 @@ class ConfigStore:
         *,
         expected_revision: int,
         actor: str,
+        secret_changes: dict[str, str | None] | None = None,
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> int:
         """Validate and atomically apply a set of config/secret changes.
 
-        Returns the new global revision. ``expected_revision`` is required and
-        checked while holding a row lock, so concurrent writers cannot both win.
+        ``secret_changes`` is the draft-save path for write-only secrets: a
+        string sets/replaces the value, ``None`` clears the stored row. Values and
+        secrets commit in one transaction under one revision bump, so a section
+        save is all-or-nothing. Returns the new global revision.
+        ``expected_revision`` is required and checked while holding a row lock,
+        so concurrent writers cannot both win.
         """
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("ConfigStore has no session factory")
-        if not changes:
+        secret_changes = dict(secret_changes or {})
+        if not changes and not secret_changes:
             raise ConfigError("no changes supplied")
 
         validated: dict[str, Any] = {}
@@ -480,14 +483,29 @@ class ConfigStore:
             if spec is None:
                 raise ConfigError(f"unknown config key: {key}")
             if spec.secret:
+                raise ConfigError(f"{key} is a secret; use secret_changes")
+            try:
+                validated[key] = spec.validate(value)
+            except (ValueError, TypeError) as exc:
+                raise ConfigError(str(exc)) from exc
+
+        validated_secrets: dict[str, str | None] = {}
+        for key, value in secret_changes.items():
+            spec = CONFIG_SPECS.get(key)
+            if spec is None:
+                raise ConfigError(f"unknown config key: {key}")
+            if not spec.secret:
+                raise ConfigError(f"{key} is not a secret")
+            if value is not None:
                 if not isinstance(value, str):
                     raise ConfigError(f"{key} must be a string")
-                validated[key] = value
-            else:
-                try:
-                    validated[key] = spec.validate(value)
-                except (ValueError, TypeError) as exc:
-                    raise ConfigError(str(exc)) from exc
+                if not value:
+                    raise ConfigError(f"secret value cannot be empty; use null to remove {key}")
+            validated_secrets[key] = value
+
+        factory = factory or self._factory
+        if factory is None:
+            raise RuntimeError("ConfigStore has no session factory")
 
         candidate = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
         candidate.update(self._values)
@@ -508,45 +526,44 @@ class ConfigStore:
                 )
 
                 for key, value in validated.items():
-                    spec = CONFIG_SPECS[key]
-                    if spec.secret:
-                        if not value:
-                            raise ConfigError(
-                                f"secret value cannot be empty; use DELETE to remove {key}"
+                    config_row = await db.get(AppConfig, key)
+                    if config_row is None:
+                        db.add(
+                            AppConfig(
+                                key=key,
+                                value=value,
+                                revision=current + 1,
+                                updated_by=actor,
                             )
-                        row = await db.get(AppSecret, key)
-                        blob = secret_crypto.encrypt(value, self._master_key)
-                        hint = secret_crypto.hint_for(value)
-                        if row is None:
-                            db.add(
-                                AppSecret(
-                                    key=key,
-                                    ciphertext=blob,
-                                    hint=hint,
-                                    revision=current + 1,
-                                    updated_by=actor,
-                                )
-                            )
-                        else:
-                            row.ciphertext = blob
-                            row.hint = hint
-                            row.revision = current + 1
-                            row.updated_by = actor
+                        )
                     else:
-                        config_row = await db.get(AppConfig, key)
-                        if config_row is None:
-                            db.add(
-                                AppConfig(
-                                    key=key,
-                                    value=value,
-                                    revision=current + 1,
-                                    updated_by=actor,
-                                )
+                        config_row.value = value
+                        config_row.revision = current + 1
+                        config_row.updated_by = actor
+
+                for key, secret_value in validated_secrets.items():
+                    secret_row = await db.get(AppSecret, key)
+                    if secret_value is None:
+                        if secret_row is not None:
+                            await db.delete(secret_row)
+                        continue
+                    blob = secret_crypto.encrypt(secret_value, self._master_key)
+                    hint = secret_crypto.hint_for(secret_value)
+                    if secret_row is None:
+                        db.add(
+                            AppSecret(
+                                key=key,
+                                ciphertext=blob,
+                                hint=hint,
+                                revision=current + 1,
+                                updated_by=actor,
                             )
-                        else:
-                            config_row.value = value
-                            config_row.revision = current + 1
-                            config_row.updated_by = actor
+                        )
+                    else:
+                        secret_row.ciphertext = blob
+                        secret_row.hint = hint
+                        secret_row.revision = current + 1
+                        secret_row.updated_by = actor
 
                 # NOTIFY is delivered on commit, so every replica sees it.
                 new_revision = await bump_revision(db, CONFIG_RESOURCE, current)

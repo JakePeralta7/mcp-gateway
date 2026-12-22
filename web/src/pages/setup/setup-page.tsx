@@ -19,7 +19,6 @@ import {
   useCompleteSetup,
   useConfig,
   useMe,
-  useSetConfigSecret,
   useSetupStatus,
   useUpdateConfig,
 } from "../../api/hooks";
@@ -152,7 +151,6 @@ export function SetupPage() {
 
   // Step 2: required configuration.
   const update = useUpdateConfig();
-  const setSecret = useSetConfigSecret();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [secretDraft, setSecretDraft] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -331,26 +329,20 @@ export function SetupPage() {
     try {
       const changes: Record<string, unknown> = {};
       for (const entry of visibleNonSecrets) changes[entry.key] = draft[entry.key];
-      let nextRevision = (
+      const secrets: Record<string, string> = {};
+      for (const entry of visibleSecrets) {
+        const value = secretDraft[entry.key] ?? "";
+        if (value) secrets[entry.key] = value;
+      }
+      const nextRevision = (
         await update.mutateAsync({
           changes,
+          secrets,
           expected_revision: currentRevision,
         })
       ).revision;
       applied.push("configuration values");
-
-      for (const entry of visibleSecrets) {
-        const value = secretDraft[entry.key] ?? "";
-        if (!value) continue;
-        nextRevision = (
-          await setSecret.mutateAsync({
-            key: entry.key,
-            value,
-            expectedRevision: nextRevision,
-          })
-        ).revision;
-        applied.push(`secret ${entry.key}`);
-      }
+      applied.push(...Object.keys(secrets).map((key) => `secret ${key}`));
       setRevision(nextRevision);
       setReviewStep(2);
     } catch (err) {
@@ -359,6 +351,10 @@ export function SetupPage() {
       } else {
         setConfigError(formatApiError(err).message);
       }
+    } finally {
+      // Drop the mutation variables so submitted secret plaintext does not
+      // linger in the React Query cache until garbage collection.
+      update.reset();
     }
   };
 
@@ -404,7 +400,7 @@ export function SetupPage() {
       : step === 1
         ? {
             label: "Save and continue",
-            busy: update.isPending || setSecret.isPending,
+            busy: update.isPending,
             busyLabel: "Saving…",
           }
         : {

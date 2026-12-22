@@ -16,8 +16,7 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   updateMutate: vi.fn(),
-  clearSecretMutate: vi.fn(),
-  setSecretMutate: vi.fn(),
+  updateReset: vi.fn(),
   reloadMutate: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -39,9 +38,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../api/hooks", () => ({
   useConfig: () => mocks.config,
-  useUpdateConfig: () => ({ mutateAsync: mocks.updateMutate, isPending: false }),
-  useClearConfigSecret: () => ({ mutateAsync: mocks.clearSecretMutate, isPending: false }),
-  useSetConfigSecret: () => ({ mutateAsync: mocks.setSecretMutate, isPending: false }),
+  useUpdateConfig: () => ({
+    mutateAsync: mocks.updateMutate,
+    reset: mocks.updateReset,
+    isPending: false,
+  }),
   useReloadConfig: () => ({ mutateAsync: mocks.reloadMutate, isPending: false }),
 }));
 
@@ -172,8 +173,6 @@ function beforeUnloadEnabled(): boolean {
 
 beforeEach(() => {
   mocks.navigate.mockReset();
-  mocks.setSecretMutate.mockReset();
-  mocks.setSecretMutate.mockResolvedValue({ revision: 8 });
   window.location.hash = "";
   mocks.blocker.status = "idle";
   mocks.blocker.proceed.mockReset();
@@ -190,13 +189,13 @@ beforeEach(() => {
       : undefined;
     return { data: mocks.config.data };
   });
+  mocks.updateReset.mockReset();
   mocks.updateMutate.mockResolvedValue({
     revision: 8,
     applied: [],
     applied_now: [],
     restart_required: [],
   });
-  mocks.clearSecretMutate.mockResolvedValue({ revision: 8 });
   mocks.reloadMutate.mockResolvedValue({ revision: 8 });
 });
 
@@ -216,6 +215,7 @@ describe("SettingsPage runtime tuning fields", () => {
     await waitFor(() =>
       expect(mocks.updateMutate).toHaveBeenCalledWith({
         changes: { db_retry_max_attempts: 5 },
+        secrets: {},
         expected_revision: 7,
       }),
     );
@@ -235,6 +235,7 @@ describe("SettingsPage runtime tuning fields", () => {
     await waitFor(() =>
       expect(mocks.updateMutate).toHaveBeenCalledWith({
         changes: { rbac_cache_ttl: 45 },
+        secrets: {},
         expected_revision: 7,
       }),
     );
@@ -362,6 +363,7 @@ describe("SettingsPage unsaved-changes guard", () => {
     await waitFor(() =>
       expect(mocks.updateMutate).toHaveBeenCalledWith({
         changes: { rbac_cache_ttl: 45 },
+        secrets: {},
         expected_revision: 7,
       }),
     );
@@ -739,18 +741,93 @@ describe("SettingsPage grouped sections", () => {
     expect(configured).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("keeps secret rotate and clear flows labelled and immediate", async () => {
+  it("keeps a secret replacement in the draft and saves it with the section", async () => {
     renderGrouped({ secretConfigured: true });
     fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Rotate secret OIDC client secret" }));
     const rotate = await screen.findByRole("dialog", { name: "Set OIDC client secret" });
-    expect(rotate).toHaveTextContent("applies immediately");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(rotate).toHaveTextContent("saved with the form");
+    expect(rotate).not.toHaveTextContent("applies immediately");
+    fireEvent.change(within(rotate).getByLabelText("New value"), {
+      target: { value: "new-secret" },
+    });
+    fireEvent.change(within(rotate).getByLabelText("Confirm value"), {
+      target: { value: "new-secret" },
+    });
+    fireEvent.click(within(rotate).getByRole("button", { name: "Use in draft" }));
+
+    expect(
+      await screen.findByText("Replacement pending: saved with this section."),
+    ).toBeInTheDocument();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+    await waitFor(() =>
+      expect(mocks.updateMutate).toHaveBeenCalledWith({
+        changes: {},
+        secrets: { oidc_client_secret: "new-secret" },
+        expected_revision: 7,
+      }),
+    );
+  });
+
+  it("clears a secret only on save and resets the pending clear on discard", async () => {
+    renderGrouped({ secretConfigured: true });
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Clear secret OIDC client secret" }));
-    const confirm = await screen.findByRole("dialog", { name: "Clear oidc_client_secret?" });
-    expect(confirm).toHaveTextContent('stored value for "OIDC client secret" will be removed');
+    const confirm = await screen.findByRole("dialog", { name: "Clear OIDC client secret?" });
+    expect(confirm).toHaveTextContent("when this section is saved");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Clear on save" }));
+
+    expect(
+      await screen.findByText("Will be cleared when this section is saved."),
+    ).toBeInTheDocument();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Discard section" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Will be cleared when this section is saved."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Configured")).toBeInTheDocument();
+  });
+
+  it("saves a cleared secret as null and drops the mutation variables", async () => {
+    renderGrouped({ secretConfigured: true });
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear secret OIDC client secret" }));
+    const confirm = await screen.findByRole("dialog", { name: "Clear OIDC client secret?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Clear on save" }));
+
+    await screen.findByText("Will be cleared when this section is saved.");
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+    await waitFor(() =>
+      expect(mocks.updateMutate).toHaveBeenCalledWith({
+        changes: {},
+        secrets: { oidc_client_secret: null },
+        expected_revision: 7,
+      }),
+    );
+    await waitFor(() => expect(mocks.updateReset).toHaveBeenCalled());
+  });
+
+  it("keeps a draft secret change inside the leave guard", async () => {
+    renderGrouped({ secretConfigured: true });
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear secret OIDC client secret" }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear on save" }),
+    );
+
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Discard section" }));
+    await waitFor(() => expect(shouldBlock("/agents")).toBe(false));
   });
 
   it("scopes Discard to the active section and moves Discard all behind a confirmation", async () => {

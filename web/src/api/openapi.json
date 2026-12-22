@@ -2291,6 +2291,7 @@
         "type": "object"
       },
       "ConfigUpdateIn": {
+        "description": "One atomic save: non-secret values plus draft secret set/clear changes.\n\n``secrets`` keeps the write-only secret lifecycle in the same form draft as\nordinary fields: a string sets/replaces the value and ``null`` clears it.\nOmitting a key keeps the stored secret untouched.",
         "properties": {
           "changes": {
             "additionalProperties": true,
@@ -2300,10 +2301,23 @@
           "expected_revision": {
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Secrets",
+            "type": "object"
           }
         },
         "required": [
-          "changes",
           "expected_revision"
         ],
         "title": "ConfigUpdateIn",
@@ -6951,7 +6965,7 @@
         ]
       },
       "put": {
-        "description": "Validate and atomically update one or more non-secret config keys.",
+        "description": "Validate and atomically save config values and draft secret changes.\n\n``changes`` holds non-secret values; ``secrets`` holds write-only secret\nset/replace (string) or clear (``null``) actions. Both commit together under\none revision, so the Settings form's save is all-or-nothing.",
         "operationId": "update_config_api_admin_config_put",
         "requestBody": {
           "content": {
@@ -7076,7 +7090,8 @@
     },
     "/api/admin/config/secrets/{key}": {
       "delete": {
-        "description": "Remove a secret. Downstream consumers fall back to generated/empty values.",
+        "deprecated": true,
+        "description": "Remove a secret immediately (deprecated).\n\nPrefer ``PUT /api/admin/config`` with ``secrets: {key: null}`` so the clear is\npart of the form draft. Kept for non-UI clients; downstream consumers fall\nback to generated/empty values.",
         "operationId": "clear_secret_api_admin_config_secrets__key__delete",
         "parameters": [
           {
@@ -7131,7 +7146,8 @@
         ]
       },
       "put": {
-        "description": "Set or rotate an encrypted secret. The value is write-only.",
+        "deprecated": true,
+        "description": "Set or rotate an encrypted secret immediately (deprecated).\n\nThe Settings UI now saves draft secret changes through ``PUT /api/admin/config``\n(``secrets``), so keep/replace/clear shares the form's discard and leave guard.\nThis endpoint stays for non-UI clients and writes outside that draft.",
         "operationId": "set_secret_api_admin_config_secrets__key__put",
         "parameters": [
           {

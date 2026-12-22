@@ -748,35 +748,6 @@ export function useUpdateConfig() {
   });
 }
 
-export function useSetConfigSecret() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      key,
-      value,
-      expectedRevision,
-    }: {
-      key: string;
-      value: string;
-      expectedRevision: number;
-    }) => api.setConfigSecret(key, value, expectedRevision),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
-    },
-  });
-}
-
-export function useClearConfigSecret() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ key, expectedRevision }: { key: string; expectedRevision: number }) =>
-      api.clearConfigSecret(key, expectedRevision),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: QUERY_KEYS.config });
-    },
-  });
-}
-
 export function useReloadConfig() {
   const client = useQueryClient();
   return useMutation({

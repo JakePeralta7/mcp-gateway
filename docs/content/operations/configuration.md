@@ -42,9 +42,16 @@ into two classes, and the environment is never a live configuration source.
   wizard writes the same database tables as Settings.
 - **Secrets are write-only**: stored envelope-encrypted in `app_secrets`; reads
   return only metadata, configured state, and a masked hint (never the value,
-  ciphertext, or a reversible hint). Setting, rotating, and clearing secrets are
-  explicit audited actions; secret values never appear in logs, errors, or audit
-  details.
+  ciphertext, or a reversible hint). In the Settings UI and setup wizard,
+  setting/replacing and clearing a secret are part of the form draft: they are
+  written only when the form is saved, in the same transaction and revision as
+  ordinary values, and the discard/leave guard covers them. Each save is
+  audited; secret values never appear in logs, errors, audit details, or API
+  responses. The admin API takes both in one call: `PUT /api/admin/config`
+  with `changes` and `secrets` (`{"key": "value"}` to set/replace,
+  `{"key": null}` to clear). The older `PUT`/`DELETE
+  /api/admin/config/secrets/{key}` endpoints remain for non-UI clients but are
+  deprecated and write immediately, outside the form draft.
 - **Restart-required behavior**: a key marked `restart_required` is persisted
   and validated immediately but only takes effect on the next app start. It is
   shown with a restart badge (`pending_restart` once saved) and the Settings save
@@ -55,21 +62,23 @@ into two classes, and the environment is never a live configuration source.
 
 Changes are validated and audited. Keys marked `restart_required` in the UI are
 applied on the next app start; other keys are hot-reloaded across replicas over
-Postgres `LISTEN/NOTIFY`. Secrets are write-only: the UI shows a masked hint,
+Postgres `LISTEN/NOTIFY`. Secrets are write-only and draft-saved with the
+form: the UI shows Configured/Not set plus any pending replace/clear state,
 never the stored value.
 
 Settings uses one flat, task-oriented sidebar level (no in-page tabs). Section
 titles, field labels, ordering, group cards (`ui_group` / `ui_group_label`),
 advanced disclosures (`advanced`), the registry seed `default` (non-secret keys
 only) and wizard visibility come from `/api/admin/config`; the UI does not keep a
-second metadata list. Each section renders its groups as titled cards, keeps
-advanced groups collapsed behind a labelled `Advanced: …` disclosure, and
-deep-links a group as `/settings/<section>#<group-id>`. Groups gated by
+second metadata list. Each section renders its groups as collapsible cards: every group, basic
+or advanced, has a disclosure toggle, with basic groups starting expanded
+and advanced groups collapsed behind a labelled `Advanced: …` disclosure.
+A group deep-links as `/settings/<section>#<group-id>`. Groups gated by
 `visible_when` (when every field in the group shares it) stay available with an
 explanatory note when inactive and open automatically when active;
-unconfigured secrets start expanded, and every group shown with a disclosure
-(advanced, conditionally gated, or secrets-only) can still be collapsed
-manually. Saving is
+unconfigured secrets start expanded, every group can still be collapsed
+manually, and secret keep/replace/clear changes stay in the section draft and
+save with it. Saving is
 per section, Discard resets only the active section, and discarding every
 section is confirmed in the leave dialog. Old section URLs such as
 `/settings/auth`, `/settings/cache`, and `/settings/observability` still redirect
