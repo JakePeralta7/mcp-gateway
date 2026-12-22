@@ -116,8 +116,10 @@ export function McpDeleteDialog({
               aria-describedby={`${confirmId}-hint`}
             />
             <p id={`${confirmId}-hint`} className="mt-1 text-xs text-fg-muted">
-              The name must match exactly. The data volume cannot be recovered after deletion. The
-              path above is the mount target inside the container, not a host path.
+              The name must match exactly. The data volume cannot be recovered after deletion.
+              {target.data_path
+                ? " The path above is the mount target inside the container, not a host path."
+                : " The gateway manages the volume; its mount path was not reported."}
             </p>
           </div>
         </div>

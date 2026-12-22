@@ -77,6 +77,14 @@ describe("McpDeleteDialog", () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(1));
   });
 
+  it("does not claim a path when the mount target is not reported", () => {
+    renderDialog(mcp({ persistent: true, data_path: null }));
+
+    expect(screen.getByText(/persistent data volume attached to this MCP/i)).toBeInTheDocument();
+    expect(screen.queryByText(/path above/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/mount path was not reported/i)).toBeInTheDocument();
+  });
+
   it("keeps ephemeral copy shorter and confirms without typing a name", async () => {
     const { mutateAsync } = renderDialog(mcp({ persistent: false }));
 
@@ -84,6 +92,7 @@ describe("McpDeleteDialog", () => {
     expect(screen.getByText(/no persistent data volume/i)).toBeInTheDocument();
     expect(screen.queryByText(/Persistent MCP data will be destroyed/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/to confirm/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/path above/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete MCP" }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(1));
