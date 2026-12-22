@@ -11,6 +11,93 @@ export function displayValue(value: unknown): string {
   return String(value);
 }
 
+/**
+ * Structural equality for JSON config values (primitives, arrays, objects).
+ * Used to decide whether a draft still differs from its baseline or from the
+ * effective value.
+ */
+export function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+/** Normalize a `string_list` value to trimmed strings for comparison. */
+function listValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim());
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Compare a draft against a baseline/effective value. `string_list` drafts are
+ * edited as comma-separated text while the baseline is an array, so both sides
+ * are normalized before comparing; every other type uses structural equality.
+ */
+export function configValuesEqual(entry: ConfigEntryOut, a: unknown, b: unknown): boolean {
+  if (entry.type === "string_list") return valuesEqual(listValues(a), listValues(b));
+  return valuesEqual(a, b);
+}
+
+const EFFECTIVE_VALUE_MAX_LENGTH = 120;
+
+function truncateValue(text: string): string {
+  return text.length > EFFECTIVE_VALUE_MAX_LENGTH
+    ? `${text.slice(0, EFFECTIVE_VALUE_MAX_LENGTH - 1)}…`
+    : text;
+}
+
+/**
+ * Human-readable, bounded rendering of an effective value. Returns null for
+ * secrets and missing values so callers omit the hint entirely.
+ */
+export function formatEffectiveValue(entry: ConfigEntryOut, value: unknown): string | null {
+  if (entry.secret || value == null) return null;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "(empty list)";
+    const scalarsOnly = value.every((item) => item == null || typeof item !== "object");
+    return truncateValue(scalarsOnly ? value.map(String).join(", ") : JSON.stringify(value));
+  }
+  if (typeof value === "object") {
+    const json = JSON.stringify(value);
+    return json == null ? null : truncateValue(json);
+  }
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "string") return value === "" ? "(empty)" : truncateValue(value);
+  return truncateValue(String(value));
+}
+
+/**
+ * Text of the "Effective now" hint for restart-pending entries: the value still
+ * applied to this process differs from the draft. Secret values are never
+ * returned.
+ */
+function effectiveValueHint(entry: ConfigEntryOut, value: unknown): string | null {
+  if (!entry.pending_restart || entry.secret) return null;
+  const effective = entry.effective_value;
+  if (effective == null || configValuesEqual(entry, effective, value)) return null;
+  return formatEffectiveValue(entry, effective);
+}
+
+/** "Effective now" hint rendered as a sibling of the control (bool branch). */
+function EffectiveValueHint({ entry, value }: { entry: ConfigEntryOut; value: unknown }) {
+  const formatted = effectiveValueHint(entry, value);
+  if (formatted == null) return null;
+  return (
+    <span className="block text-xs font-normal text-fg-muted">
+      Effective now: <span className="font-medium text-fg">{formatted}</span>
+    </span>
+  );
+}
+
 /** Local validation so invalid numeric drafts never reach the API as `""`. */
 export function validateConfigValue(entry: ConfigEntryOut, value: unknown): string | null {
   if (entry.type !== "int" && entry.type !== "float") return null;
@@ -45,16 +132,32 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
       {entry.pending_restart ? "Restart pending" : "Restart required"}
     </Badge>
   ) : null;
+  const effectiveHint = effectiveValueHint(entry, value);
+  // Hints render below the control inside Field, not inside its <label>, so they
+  // become the input's description rather than part of its accessible name.
+  const fieldHint =
+    hint || restartBadge || effectiveHint ? (
+      <>
+        {hint ? <span className="block">{hint}</span> : null}
+        {restartBadge}
+        {effectiveHint ? (
+          <span className="block">
+            Effective now: <span className="font-medium text-fg">{effectiveHint}</span>
+          </span>
+        ) : null}
+      </>
+    ) : undefined;
 
   if (entry.type === "bool") {
     return (
       <div className="flex items-center justify-between gap-4 rounded-lg border border-border-default px-3 py-2">
-        <div>
+        <div className="min-w-0">
           <label htmlFor={id} className="text-sm font-medium text-fg">
             {entry.label}
           </label>
           {hint ? <p className="text-xs text-fg-muted">{hint}</p> : null}
           {restartBadge}
+          <EffectiveValueHint entry={entry} value={value} />
         </div>
         <Switch
           id={id}
@@ -68,17 +171,7 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
 
   if (entry.type === "enum") {
     return (
-      <Field
-        label={
-          <span className="inline-flex items-center gap-2">
-            {entry.label}
-            {restartBadge}
-          </span>
-        }
-        htmlFor={id}
-        hint={hint}
-        error={error}
-      >
+      <Field label={entry.label} htmlFor={id} hint={fieldHint} error={error}>
         <Select id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
           {(entry.choices ?? []).map((choice) => (
             <option key={choice} value={choice}>
@@ -92,17 +185,7 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
 
   const inputType = entry.type === "int" || entry.type === "float" ? "number" : "text";
   return (
-    <Field
-      label={
-        <span className="inline-flex items-center gap-2">
-          {entry.label}
-          {restartBadge}
-        </span>
-      }
-      htmlFor={id}
-      hint={hint}
-      error={error}
-    >
+    <Field label={entry.label} htmlFor={id} hint={fieldHint} error={error}>
       <Input
         id={id}
         type={inputType}

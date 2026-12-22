@@ -5,6 +5,7 @@ import { Eye, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { getTrustedCA } from "../../api/endpoints";
 import { useCreateTrustedCA, useDeleteTrustedCA, useTrustedCAs } from "../../api/hooks";
 import type { TrustedCADetailOut, TrustedCAIn, TrustedCAOut } from "../../api/types";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { ResourceManagerPage } from "../../components/ui/resource-manager";
 
 const caColumns: Column<TrustedCAOut>[] = [
@@ -70,6 +71,42 @@ export function TrustedCAsPage() {
               </Button>
             </div>
           ),
+          renderCard: (row, { view, remove }) => (
+            <MobileRecordCard
+              title={row.name}
+              subtitle={
+                <code className="text-xs text-fg-muted">{row.fingerprint.slice(0, 16)}…</code>
+              }
+              meta={[
+                {
+                  label: "Added",
+                  value: new Date(row.created_at).toLocaleDateString(),
+                },
+              ]}
+              actions={
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={`View ${row.name} certificate`}
+                    onClick={() => view(row.id)}
+                  >
+                    <Eye className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    View
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete ${row.name}`}
+                    onClick={() => remove(row)}
+                  >
+                    <Trash2 className="mr-1.5 h-4 w-4 text-danger-500" aria-hidden="true" />
+                    Delete
+                  </Button>
+                </>
+              }
+            />
+          ),
         },
         create: {
           useCreate: useCreateTrustedCA,
@@ -114,6 +151,7 @@ export function TrustedCAsPage() {
         detail: {
           fetch: getTrustedCA,
           title: (detail) => detail.name,
+          loadingLabel: "Loading certificate…",
           description: "Certificate details",
           failureToast: "Failed to load CA",
           content: (detail) => (
