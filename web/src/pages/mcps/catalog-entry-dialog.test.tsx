@@ -19,6 +19,17 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/hooks", () => ({
+  useConfig: () => ({
+    data: {
+      entries: [
+        {
+          key: "mcp_gateway_network",
+          value: "mcp-gateway-net",
+          effective_value: "mcp-gateway-net",
+        },
+      ],
+    },
+  }),
   useCreateCatalogEntry: () => ({ mutateAsync: mocks.create, isPending: false }),
   useUpdateCatalogEntry: () => ({ mutateAsync: mocks.update, isPending: false }),
 }));
@@ -59,7 +70,7 @@ function entry(overrides: Partial<AdminCatalogEntryOut> = {}): AdminCatalogEntry
 function renderDialog(props: { entry?: AdminCatalogEntryOut; revision?: number } = {}) {
   const onOpenChange = vi.fn();
   const onReload = vi.fn();
-  render(
+  const view = render(
     <CatalogEntryDialog
       open
       onOpenChange={onOpenChange}
@@ -68,7 +79,7 @@ function renderDialog(props: { entry?: AdminCatalogEntryOut; revision?: number }
       onReload={onReload}
     />,
   );
-  return { onOpenChange, onReload };
+  return { ...view, onOpenChange, onReload };
 }
 
 function fillRequired(values: { key?: string; name?: string; image?: string } = {}) {
@@ -187,12 +198,118 @@ describe("CatalogEntryDialog", () => {
     });
     const value = screen.getByLabelText("Header 1 value") as HTMLInputElement;
     expect(value).toHaveAttribute("type", "password");
+    expect(value).toHaveAttribute("autocomplete", "new-password");
     expect(value).toHaveValue("Bearer super-secret");
     // The credential is never rendered as visible text.
     expect(screen.queryByText("Bearer super-secret")).not.toBeInTheDocument();
 
+    const toggle = screen.getByRole("button", { name: "Show values" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText("Header 1 value")).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "Hide values" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("offers the configured gateway tier and creates a stdio entry on it", async () => {
+    renderDialog();
+    fillRequired();
+    const select = screen.getByLabelText("Network tier") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "",
+      "none",
+      "mcp-gateway-net",
+      "egress",
+      "proxied",
+    ]);
+    fireEvent.change(select, { target: { value: "mcp-gateway-net" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create entry" }));
+
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    expect(mocks.create).toHaveBeenCalledWith({
+      entry: expect.objectContaining({ transport: "stdio", network: "mcp-gateway-net" }),
+      expectedRevision: 7,
+    });
+  });
+
+  it("round-trips the gateway tier when editing", async () => {
+    renderDialog({ entry: entry({ network: "mcp-gateway-net" }) });
+    expect(screen.getByLabelText("Network tier")).toHaveValue("mcp-gateway-net");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entry: expect.objectContaining({ network: "mcp-gateway-net" }),
+      }),
+    );
+  });
+
+  it("shows a duplicate-key 409 as a key error, not a revision conflict", async () => {
+    mocks.create.mockRejectedValue(
+      new ApiError({ status: 409, message: "catalog entry already exists" }),
+    );
+    renderDialog();
+    fillRequired();
+    fireEvent.click(screen.getByRole("button", { name: "Create entry" }));
+
+    expect(await screen.findByText("catalog entry already exists")).toBeInTheDocument();
+    expect(
+      screen.getByText("This key already exists. Edit the existing entry or choose another key."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Catalog changed while you were editing/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reload catalog" })).not.toBeInTheDocument();
+  });
+
+  it("clears a field error as soon as the field is edited", async () => {
+    renderDialog();
+    fillRequired({ key: "Bad Key" });
+    fireEvent.click(screen.getByRole("button", { name: "Create entry" }));
+    expect(await screen.findByText(/Key must be 2-100 lowercase/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "good-key" } });
+    expect(screen.queryByText(/Key must be 2-100 lowercase/)).not.toBeInTheDocument();
+  });
+
+  it("adds env rows with the backend required default", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Add env var" }));
+    expect(screen.getByLabelText("Required")).toBeChecked();
+  });
+
+  it("keeps edits when the catalog refetches the same entry", () => {
+    const view = renderDialog({ entry: entry() });
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Edited" } });
+
+    view.rerender(
+      <CatalogEntryDialog
+        open
+        onOpenChange={view.onOpenChange}
+        entry={entry({ description: "Refetched" })}
+        revision={7}
+        onReload={view.onReload}
+      />,
+    );
+
+    expect(screen.getByLabelText("Display name")).toHaveValue("Edited");
+  });
+
+  it("re-masks header values when the dialog reopens", () => {
+    const props = {
+      entry: entry({ headers: { Authorization: "Bearer super-secret" } }),
+      revision: 7,
+      onOpenChange: vi.fn(),
+      onReload: vi.fn(),
+    };
+    const view = render(<CatalogEntryDialog open {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Show values" }));
     expect(screen.getByLabelText("Header 1 value")).toHaveAttribute("type", "text");
+
+    view.rerender(<CatalogEntryDialog open={false} {...props} />);
+    view.rerender(<CatalogEntryDialog open {...props} />);
+    expect(screen.getByLabelText("Header 1 value")).toHaveAttribute("type", "password");
   });
 
   it("reports malformed tool-annotation JSON", async () => {

@@ -134,10 +134,10 @@ function AdminCatalogView({ workspaceId }: { workspaceId: number | undefined }) 
         <div className="flex items-center gap-2">
           <RevisionBadge revision={revision} label="Catalog revision" />
           {catalog.isFetching ? (
-            <RefreshCw
-              className="h-4 w-4 animate-spin text-fg-muted"
-              aria-label="Refreshing catalog"
-            />
+            <span role="status" className="inline-flex items-center">
+              <RefreshCw className="h-4 w-4 animate-spin text-fg-muted" aria-hidden="true" />
+              <span className="sr-only">Refreshing catalog</span>
+            </span>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">

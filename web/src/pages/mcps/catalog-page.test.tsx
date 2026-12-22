@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
-import type { AdminCatalogEntryOut, McpOut } from "../../api/types";
+import type { AdminCatalogEntryOut, McpCatalogEntryOut, McpOut } from "../../api/types";
 import { CatalogPage } from "./catalog-page";
 
 const mocks = vi.hoisted(() => ({
-  isAdmin: true,
+  meRole: "admin" as "admin" | "user",
+  fetching: false,
   adminRefetch: vi.fn(),
   deleteMutate: vi.fn(),
   reloadMutate: vi.fn(),
@@ -42,6 +43,30 @@ function entry(overrides: Partial<AdminCatalogEntryOut> = {}): AdminCatalogEntry
   };
 }
 
+/** Member/global catalog shape: no admin metadata at all. */
+function memberEntry(overrides: Partial<McpCatalogEntryOut> = {}): McpCatalogEntryOut {
+  return {
+    key: "alpha",
+    name: "Alpha",
+    description: "Alpha MCP",
+    image: "example/alpha:1.0.0",
+    command: [],
+    env: [],
+    persistent: false,
+    data_path: null,
+    tool_annotations: {},
+    transport: "stdio",
+    container_port: null,
+    path: "/mcp",
+    publish: true,
+    network: null,
+    disable_network: false,
+    headers: {},
+    high_privilege: false,
+    ...overrides,
+  };
+}
+
 const mcp = { id: 1, name: "alpha-mcp", catalog_key: "alpha" } as McpOut;
 
 vi.mock("../../contexts/workspace-context", () => ({
@@ -49,17 +74,17 @@ vi.mock("../../contexts/workspace-context", () => ({
 }));
 
 vi.mock("../../api/hooks", () => ({
-  useAuthRole: () => ({ isAdmin: mocks.isAdmin, ready: true }),
+  useAuthRole: () => ({ isAdmin: mocks.meRole === "admin", ready: true }),
   useAdminCatalog: () => ({
     data: { revision: 7, entries: [entry()] },
     isLoading: false,
     isError: false,
     error: null,
     refetch: mocks.adminRefetch,
-    isFetching: false,
+    isFetching: mocks.fetching,
   }),
   useMcpCatalog: () => ({
-    data: [entry()],
+    data: [memberEntry()],
     isLoading: false,
     isError: false,
     error: null,
@@ -101,7 +126,8 @@ vi.mock("./mcp-form-dialog", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.isAdmin = true;
+  mocks.meRole = "admin";
+  mocks.fetching = false;
   mocks.deleteMutate.mockReset();
   mocks.reloadMutate.mockReset();
   mocks.deleteMutate.mockResolvedValue(undefined);
@@ -121,16 +147,36 @@ describe("CatalogPage", () => {
   });
 
   it("keeps non-admins read-only while still browsing and searching", () => {
-    mocks.isAdmin = false;
+    mocks.meRole = "user";
     render(<CatalogPage />);
     expect(screen.getByLabelText("Search catalog")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Alpha" })).toBeInTheDocument();
     expect(screen.getByText("Configured in workspace")).toBeInTheDocument();
+    // The member response carries no admin metadata, so no source badge leaks.
+    expect(screen.queryByText("Builtin")).not.toBeInTheDocument();
+    expect(screen.queryByText("Custom")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New entry" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add MCP" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  });
+
+  it("treats workspace admins as read-only catalog members (role user)", () => {
+    // /api/me only distinguishes the catalog superadmin ("admin"); workspace
+    // admins and members are both "user" and must not gain catalog writes.
+    mocks.meRole = "user";
+    render(<CatalogPage />);
+    expect(screen.getByRole("heading", { name: "Alpha" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New entry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  });
+
+  it("announces a catalog refresh as a status", () => {
+    mocks.fetching = true;
+    render(<CatalogPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Refreshing catalog");
   });
 
   it("opens the create and edit dialogs", () => {

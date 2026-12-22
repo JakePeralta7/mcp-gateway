@@ -45,7 +45,9 @@ describe("catalogEntryDraft", () => {
     expect(draft.commandText).toBe("--flag\nvalue");
     expect(draft.transport).toBe("http");
     expect(draft.containerPort).toBe("8080");
-    expect(draft.headers).toEqual([{ name: "X-Header", value: "literal-value" }]);
+    expect(draft.headers).toEqual([
+      { uid: expect.any(String), name: "X-Header", value: "literal-value" },
+    ]);
     expect(draft.toolAnnotations).toContain("readOnlyHint");
 
     const payload = catalogEntryFromDraft(draft);
@@ -118,8 +120,15 @@ describe("validateCatalogEntryDraft", () => {
     draft.name = "Alpha";
     draft.image = "example/a:1";
     draft.env = [
-      { name: "TOKEN", description: "", required: true, default: "abc", secret: true },
-      { name: "TOKEN", description: "", required: false, default: "", secret: false },
+      {
+        uid: "row-1",
+        name: "TOKEN",
+        description: "",
+        required: true,
+        default: "abc",
+        secret: true,
+      },
+      { uid: "row-2", name: "TOKEN", description: "", required: false, default: "", secret: false },
     ];
     const errors = validateCatalogEntryDraft(draft);
     expect(errors["env-0-default"]).toBe("A secret env var cannot declare a default.");
@@ -155,4 +164,51 @@ describe("validateCatalogEntryDraft", () => {
     expect(errors.dataPath).toContain("absolute path");
     expect(errors.toolAnnotations).toContain("true or false");
   });
+
+  it("rejects data paths with whitespace or control characters (backend mirror)", () => {
+    const base = {
+      ...emptyCatalogEntryDraft(),
+      key: "alpha",
+      name: "Alpha",
+      image: "example/a:1",
+    };
+    expect(validateCatalogEntryDraft({ ...base, dataPath: "/data path" }).dataPath).toContain(
+      "whitespace or control characters",
+    );
+    expect(validateCatalogEntryDraft({ ...base, dataPath: "/data\tpath" }).dataPath).toContain(
+      "whitespace or control characters",
+    );
+    expect(validateCatalogEntryDraft({ ...base, dataPath: "/data/path" }).dataPath).toBeUndefined();
+  });
+
+  it("collapses an empty env default to null (documented UI behavior)", () => {
+    const draft = {
+      ...emptyCatalogEntryDraft(),
+      key: "alpha",
+      name: "Alpha",
+      image: "example/a:1",
+      env: [
+        {
+          uid: "row-1",
+          name: "OPTIONAL",
+          description: "",
+          required: false,
+          default: "",
+          secret: false,
+        },
+      ],
+    };
+    const payload = catalogEntryFromDraft(draft);
+    expect(payload.env).toHaveLength(1);
+    expect(payload.env?.[0]?.default).toBeNull();
+  });
+
+  it.each(["none", "egress", "proxied", "mcp-gateway-net"])(
+    "round-trips the %s network tier through the draft and payload",
+    (network) => {
+      const draft = catalogEntryDraft(entry({ network }));
+      expect(draft.network).toBe(network);
+      expect(catalogEntryFromDraft(draft).network).toBe(network);
+    },
+  );
 });

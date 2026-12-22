@@ -7,7 +7,7 @@ import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff, Plus, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useCreateCatalogEntry, useUpdateCatalogEntry } from "../../api/hooks";
+import { useConfig, useCreateCatalogEntry, useUpdateCatalogEntry } from "../../api/hooks";
 import type { AdminCatalogEntryOut } from "../../api/types";
 import { errorDetail, isConflict } from "../../lib/utils";
 import { CatalogEntryBadges, HighPrivilegeWarning } from "./catalog-entry-badges";
@@ -18,6 +18,8 @@ import {
   catalogEntryDraft,
   catalogEntryFromDraft,
   emptyCatalogEntryDraft,
+  newCatalogEnvRow,
+  newCatalogHeaderRow,
   validateCatalogEntryDraft,
 } from "./catalog-entry-form";
 
@@ -74,6 +76,31 @@ function RowError({ message }: { message?: string }) {
   );
 }
 
+/**
+ * A 409 from a stale catalog revision. Not every 409 is a revision conflict
+ * (a duplicate key create is also 409), and only this one keeps the draft and
+ * offers a reload: the backend detail carries "expected N, current M".
+ */
+function isRevisionConflict(error: unknown): boolean {
+  return (
+    isConflict(error) &&
+    /catalog changed concurrently|expected \d+, current \d+/i.test(errorDetail(error))
+  );
+}
+
+/** Draft field -> validation error keys it can invalidate. */
+const FIELD_ERROR_KEYS: Record<string, string[]> = {
+  key: ["key"],
+  name: ["name"],
+  image: ["image"],
+  transport: ["containerPort", "disableNetwork", "network"],
+  containerPort: ["containerPort"],
+  network: ["network"],
+  disableNetwork: ["disableNetwork"],
+  dataPath: ["dataPath"],
+  toolAnnotations: ["toolAnnotations"],
+};
+
 export function CatalogEntryDialog({
   open,
   onOpenChange,
@@ -90,7 +117,16 @@ export function CatalogEntryDialog({
   const isEdit = entry !== undefined;
   const createEntry = useCreateCatalogEntry();
   const updateEntry = useUpdateCatalogEntry();
+  const config = useConfig({ enabled: open });
   const saving = createEntry.isPending || updateEntry.isPending;
+
+  // The gateway tier is addressed by the configured network name, not a
+  // keyword: the backend validator only accepts mcp_gateway_network's value.
+  const gatewayNetwork = useMemo(() => {
+    const entry = config.data?.entries.find((item) => item.key === "mcp_gateway_network");
+    const value = entry?.effective_value ?? entry?.value;
+    return typeof value === "string" ? value.trim() : "";
+  }, [config.data]);
 
   const [draft, setDraft] = useState<CatalogEntryDraft>(emptyCatalogEntryDraft);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -115,35 +151,71 @@ export function CatalogEntryDialog({
     setShowHeaderValues(false);
   }, [open, entry]);
 
-  const patch = (next: Partial<CatalogEntryDraft>) =>
-    setDraft((current) => ({ ...current, ...next }));
+  const clearErrors = (...keys: string[]) =>
+    setErrors((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const key of keys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
 
-  const patchEnv = (index: number, next: Partial<CatalogEnvDraft>) =>
+  const clearRowErrors = (prefix: "env" | "header") =>
+    setErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${prefix}-`))),
+    );
+
+  const patch = (next: Partial<CatalogEntryDraft>) => {
+    setDraft((current) => ({ ...current, ...next }));
+    setFormError(null);
+    setConflict(null);
+    const errorKeys = Object.keys(next).flatMap((field) => FIELD_ERROR_KEYS[field] ?? []);
+    if (errorKeys.length > 0) clearErrors(...errorKeys);
+  };
+
+  const patchEnv = (index: number, next: Partial<CatalogEnvDraft>) => {
     setDraft((current) => ({
       ...current,
       env: current.env.map((row, rowIndex) => (rowIndex === index ? { ...row, ...next } : row)),
     }));
+    setFormError(null);
+    setConflict(null);
+    clearErrors(`env-${index}-name`, `env-${index}-default`);
+  };
 
-  const patchHeader = (index: number, next: Partial<CatalogHeaderDraft>) =>
+  const patchHeader = (index: number, next: Partial<CatalogHeaderDraft>) => {
     setDraft((current) => ({
       ...current,
       headers: current.headers.map((row, rowIndex) =>
         rowIndex === index ? { ...row, ...next } : row,
       ),
     }));
+    setFormError(null);
+    setConflict(null);
+    clearErrors(`header-${index}-name`);
+  };
 
   const networkOptions = useMemo(() => {
     const options = [
       { value: "", label: "Automatic (transport default)" },
       { value: "none", label: "No network (none)" },
+    ];
+    if (gatewayNetwork) {
+      options.push({ value: gatewayNetwork, label: "Gateway network" });
+    }
+    options.push(
       { value: "egress", label: "Egress network" },
       { value: "proxied", label: "Proxied network" },
-    ];
+    );
     if (draft.network && !options.some((option) => option.value === draft.network)) {
-      options.push({ value: draft.network, label: `${draft.network} (configured network)` });
+      options.push({ value: draft.network, label: `${draft.network} (stored network)` });
     }
     return options;
-  }, [draft.network]);
+  }, [draft.network, gatewayNetwork]);
 
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -168,8 +240,16 @@ export function CatalogEntryDialog({
       }
       onOpenChange(false);
     } catch (error) {
-      if (isConflict(error)) {
+      if (isRevisionConflict(error)) {
         setConflict(errorDetail(error));
+      } else if (isConflict(error)) {
+        const detail = errorDetail(error);
+        if (!isEdit && /already exists/i.test(detail)) {
+          setErrors({
+            key: "This key already exists. Edit the existing entry or choose another key.",
+          });
+        }
+        setFormError(detail);
       } else {
         setFormError(errorDetail(error));
       }
@@ -340,7 +420,7 @@ export function CatalogEntryDialog({
             label="Network tier"
             htmlFor="catalog-network"
             error={errors.network}
-            hint="stdio defaults to no network; HTTP defaults to the gateway network."
+            hint="Automatic: no network for stdio, gateway network for HTTP. The gateway tier lets the container reach the gateway; egress and proxied isolate outbound access."
           >
             <Select
               id="catalog-network"
@@ -408,7 +488,7 @@ export function CatalogEntryDialog({
             <div className="flex flex-col gap-3">
               {draft.env.map((row, index) => (
                 <div
-                  key={index}
+                  key={row.uid}
                   className="flex flex-col gap-2 rounded-md border border-border-default p-3"
                 >
                   <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
@@ -437,12 +517,15 @@ export function CatalogEntryDialog({
                         size="icon"
                         aria-label={`Remove env var ${row.name || index + 1}`}
                         disabled={saving}
-                        onClick={() =>
+                        onClick={() => {
                           setDraft((current) => ({
                             ...current,
                             env: current.env.filter((_, rowIndex) => rowIndex !== index),
-                          }))
-                        }
+                          }));
+                          setFormError(null);
+                          setConflict(null);
+                          clearRowErrors("env");
+                        }}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -488,10 +571,7 @@ export function CatalogEntryDialog({
             onClick={() =>
               setDraft((current) => ({
                 ...current,
-                env: [
-                  ...current.env,
-                  { name: "", description: "", required: false, default: "", secret: false },
-                ],
+                env: [...current.env, newCatalogEnvRow()],
               }))
             }
           >
@@ -513,6 +593,7 @@ export function CatalogEntryDialog({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  aria-pressed={showHeaderValues}
                   onClick={() => setShowHeaderValues((value) => !value)}
                 >
                   {showHeaderValues ? (
@@ -524,7 +605,7 @@ export function CatalogEntryDialog({
                 </Button>
               </div>
               {draft.headers.map((row, index) => (
-                <div key={index} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                <div key={row.uid} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
                   <Input
                     aria-label={`Header ${index + 1} name`}
                     value={row.name}
@@ -535,6 +616,7 @@ export function CatalogEntryDialog({
                   <Input
                     aria-label={`Header ${index + 1} value`}
                     type={showHeaderValues ? "text" : "password"}
+                    autoComplete="new-password"
                     value={row.value}
                     disabled={saving}
                     onChange={(event) => patchHeader(index, { value: event.target.value })}
@@ -546,12 +628,15 @@ export function CatalogEntryDialog({
                     size="icon"
                     aria-label={`Remove header ${row.name || index + 1}`}
                     disabled={saving}
-                    onClick={() =>
+                    onClick={() => {
                       setDraft((current) => ({
                         ...current,
                         headers: current.headers.filter((_, rowIndex) => rowIndex !== index),
-                      }))
-                    }
+                      }));
+                      setFormError(null);
+                      setConflict(null);
+                      clearRowErrors("header");
+                    }}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -568,7 +653,7 @@ export function CatalogEntryDialog({
             onClick={() =>
               setDraft((current) => ({
                 ...current,
-                headers: [...current.headers, { name: "", value: "" }],
+                headers: [...current.headers, newCatalogHeaderRow()],
               }))
             }
           >

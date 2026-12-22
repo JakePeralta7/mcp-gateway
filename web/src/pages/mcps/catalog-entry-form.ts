@@ -4,6 +4,8 @@ import type { McpCatalogEntryOut } from "../../api/types";
 export const CATALOG_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{1,99}$/;
 
 export interface CatalogEnvDraft {
+  /** Stable React key for the dynamic row (never the array index). */
+  uid: string;
   name: string;
   description: string;
   required: boolean;
@@ -12,8 +14,33 @@ export interface CatalogEnvDraft {
 }
 
 export interface CatalogHeaderDraft {
+  /** Stable React key for the dynamic row (never the array index). */
+  uid: string;
   name: string;
   value: string;
+}
+
+let nextRowUid = 0;
+
+function newRowUid(): string {
+  nextRowUid += 1;
+  return `row-${nextRowUid}`;
+}
+
+/** New env row, matching the backend model defaults (required: true). */
+export function newCatalogEnvRow(): CatalogEnvDraft {
+  return {
+    uid: newRowUid(),
+    name: "",
+    description: "",
+    required: true,
+    default: "",
+    secret: false,
+  };
+}
+
+export function newCatalogHeaderRow(): CatalogHeaderDraft {
+  return { uid: newRowUid(), name: "", value: "" };
 }
 
 export interface CatalogEntryDraft {
@@ -70,6 +97,7 @@ export function catalogEntryDraft(entry?: McpCatalogEntryOut): CatalogEntryDraft
     image: entry.image,
     commandText: (entry.command ?? []).join("\n"),
     env: (entry.env ?? []).map((item) => ({
+      uid: newRowUid(),
       name: item.name,
       description: item.description ?? "",
       required: item.required,
@@ -86,7 +114,11 @@ export function catalogEntryDraft(entry?: McpCatalogEntryOut): CatalogEntryDraft
     publish: entry.publish ?? true,
     network: entry.network ?? "",
     disableNetwork: entry.disable_network ?? false,
-    headers: Object.entries(entry.headers ?? {}).map(([name, value]) => ({ name, value })),
+    headers: Object.entries(entry.headers ?? {}).map(([name, value]) => ({
+      uid: newRowUid(),
+      name,
+      value,
+    })),
     highPrivilege: entry.high_privilege ?? false,
   };
 }
@@ -136,6 +168,13 @@ function activeHeaderRow(row: CatalogHeaderDraft): boolean {
   return row.name.trim() !== "" || row.value !== "";
 }
 
+/** Whitespace or control characters, mirroring the backend validators. */
+function hasForbiddenChars(value: string): boolean {
+  return [...value].some(
+    (ch) => /\s/.test(ch) || ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f,
+  );
+}
+
 /**
  * Client-side mirror of the catalog write schema. The backend stays
  * authoritative; this only catches the documented rules before a round trip.
@@ -153,8 +192,8 @@ export function validateCatalogEntryDraft(draft: CatalogEntryDraft): Record<stri
   const image = draft.image.trim();
   if (!image) {
     errors.image = "Image is required.";
-  } else if (/\s/.test(image) || image.startsWith("-")) {
-    errors.image = "Enter a valid image reference (no spaces; cannot start with '-').";
+  } else if (hasForbiddenChars(image) || image.startsWith("-")) {
+    errors.image = "Enter a valid image reference (no whitespace; cannot start with '-').";
   }
 
   const envNames = new Set<string>();
@@ -195,6 +234,8 @@ export function validateCatalogEntryDraft(draft: CatalogEntryDraft): Record<stri
       errors.dataPath = "Data path must be an absolute path starting with '/'.";
     } else if (dataPath.includes(",")) {
       errors.dataPath = "Data path cannot contain commas.";
+    } else if (hasForbiddenChars(dataPath)) {
+      errors.dataPath = "Data path cannot contain whitespace or control characters.";
     }
   }
 
@@ -236,6 +277,9 @@ export function catalogEntryFromDraft(draft: CatalogEntryDraft): McpCatalogEntry
         name: row.name.trim(),
         description: row.description.trim(),
         required: row.required,
+        // The text field treats an empty default as "no default" (null); the
+        // backend distinguishes "" from None only to force an empty value,
+        // which this input cannot express.
         default: row.default === "" ? null : row.default,
         secret: row.secret,
       })),
