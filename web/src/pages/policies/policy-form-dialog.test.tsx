@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
     { key: "filesystem", name: "Filesystem", high_privilege: false },
     { key: "database", name: "Database", high_privilege: true },
   ],
+  catalogLoading: false,
+  catalogError: null as Error | null,
   agentsData: [{ id: 3, name: "agent-1", enabled: true }],
 }));
 
@@ -43,10 +45,10 @@ vi.mock("../../api/hooks", () => ({
     refetch: vi.fn(),
   }),
   useMcpCatalog: () => ({
-    data: mocks.catalogData,
-    isLoading: false,
-    isError: false,
-    error: null,
+    data: mocks.catalogLoading || mocks.catalogError ? undefined : mocks.catalogData,
+    isLoading: mocks.catalogLoading,
+    isError: mocks.catalogError !== null,
+    error: mocks.catalogError,
     refetch: vi.fn(),
   }),
   useAgents: () => ({
@@ -104,6 +106,8 @@ async function findEnabledSubmit(label: string): Promise<HTMLButtonElement> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.catalogLoading = false;
+  mocks.catalogError = null;
   mocks.createMutate.mockReset();
   mocks.updateMutate.mockReset();
   mocks.createMutate.mockResolvedValue(undefined);
@@ -389,8 +393,14 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     await findRealNameInput();
 
     fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
-    expect(await screen.findByRole("checkbox", { name: "All tools (*)" })).toBeDisabled();
-    expect(screen.getByText(/blocked for this high-privilege MCP/)).toBeInTheDocument();
+    const guarded = await screen.findByRole("checkbox", { name: "All tools (*)" });
+    expect(guarded).toBeDisabled();
+    // The reason is wired to the checkbox itself, not a non-focusable fieldset.
+    const reasonId = guarded.getAttribute("aria-describedby");
+    expect(reasonId).toBeTruthy();
+    expect(document.getElementById(reasonId as string)).toHaveTextContent(
+      /blocked for this high-privilege MCP/,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
 
     // A legacy wildcard is not locked: unchecking it is how it gets repaired.
@@ -436,6 +446,47 @@ describe("PolicyFormDialog (RHF pilot)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Tools for database" }));
     expect(await screen.findByRole("checkbox", { name: "All tools (*)" })).toBeDisabled();
+  });
+
+  it("fails safe while the catalog loads: unknown privilege disables new wildcards", async () => {
+    mocks.catalogLoading = true;
+    renderDialog();
+    await findRealNameInput();
+    fireEvent.click(await screen.findByRole("button", { name: "Add MCP" }));
+
+    expect(await screen.findByText(/Loading MCP catalog/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tools for filesystem" }));
+    const allTools = await screen.findByRole("checkbox", { name: "All tools (*)" });
+    expect(allTools).toBeDisabled();
+    const reasonId = allTools.getAttribute("aria-describedby");
+    expect(document.getElementById(reasonId as string)).toHaveTextContent(/status is unknown/);
+  });
+
+  it("fails safe when the catalog errors: shows retry and blocks a wildcard save", async () => {
+    mocks.catalogError = new Error("catalog down");
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(screen.getByText(/MCP catalog unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    expect(
+      await screen.findByText(/filesystem: high-privilege status is unknown/),
+    ).toBeInTheDocument();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
   });
 
   it("keeps the wildcard+HITL union note for existing policies", async () => {
@@ -600,9 +651,82 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     expect(screen.getByRole("button", { name: "Remove IP range 2" })).toBeInTheDocument();
   });
 
-  it("has no serious axe violations while open", async () => {
+  it("disables class-grant controls while a save is in flight", async () => {
+    let resolveSave!: () => void;
+    mocks.updateMutate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(screen.getByLabelText("read class for filesystem")).toBeDisabled());
+    resolveSave();
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+  });
+
+  it("renders unknown class grants read-only with a remove action", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "admin",
+          requires_hitl: true,
+        } as PolicyOut["permissions"][number],
+        {
+          id: 2,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: "read_file",
+          tool_class: null,
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(screen.getByText(/Unrecognized tool classes are preserved/)).toBeInTheDocument();
+    expect(screen.getByText("admin")).toBeInTheDocument();
+    expect(screen.getByText("(unrecognized, requires approval)")).toBeInTheDocument();
+    // Read-only: no editable checkbox or HITL switch for the unknown class.
+    expect(screen.queryByLabelText("admin class for filesystem")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove unrecognized admin class grant for filesystem",
+      }),
+    );
+    fireEvent.click(await findEnabledSubmit("Update policy"));
+    await waitFor(() => expect(mocks.updateMutate).toHaveBeenCalledTimes(1));
+    expect(mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions).toEqual([
+      { mcp_id: 5, tool_name: "read_file", requires_hitl: false },
+    ]);
+  });
+
+  it("has no serious axe violations while open with permission rows", async () => {
     renderDialog();
     await findRealNameInput();
+    fireEvent.click(await screen.findByRole("button", { name: "Add MCP" }));
+    fireEvent.click(screen.getByLabelText("read class for filesystem"));
     await expectNoSeriousAxeViolations(document.body);
   });
 });
@@ -619,8 +743,11 @@ describe("buildPolicySchema (rule parity with validateDraft)", () => {
     agentIds: [] as number[],
   };
 
-  function issuesOf(value: unknown): { path: (string | number)[]; message: string }[] {
-    const result = schema.safeParse(value);
+  function issuesOf(
+    value: unknown,
+    target = schema,
+  ): { path: (string | number)[]; message: string }[] {
+    const result = target.safeParse(value);
     return result.success
       ? []
       : result.error.issues.map((issue) => ({
@@ -660,6 +787,36 @@ describe("buildPolicySchema (rule parity with validateDraft)", () => {
       }),
     ).toEqual([]);
     expect(schema.safeParse(valid).success).toBe(true);
+  });
+
+  it("guards the legacy tool_name '*' spelling and fails safe on unknown privilege", () => {
+    const perm = {
+      mcpId: 6,
+      toolNames: ["*"],
+      toolClassGrants: [],
+      allTools: false,
+      requiresHitl: false,
+      hitlOverrides: {},
+    };
+    const high = buildPolicySchema(
+      (id) => `MCP #${id}`,
+      () => "high",
+    );
+    const highIssues = issuesOf({ ...valid, perms: [perm] }, high);
+    expect(highIssues).toHaveLength(1);
+    expect(highIssues[0]?.path).toEqual(["perms", 0, "toolNames"]);
+    expect(highIssues[0]?.message).toContain("is high privilege");
+
+    // Unknown (catalog loading/error) blocks whole-MCP wildcards, but not
+    // ordinary tool or class grants.
+    const unknown = buildPolicySchema(
+      (id) => `MCP #${id}`,
+      () => "unknown",
+    );
+    expect(issuesOf({ ...valid, perms: [perm] }, unknown)[0]?.message).toContain(
+      "high-privilege status is unknown",
+    );
+    expect(issuesOf({ ...valid, perms: [{ ...perm, toolNames: ["query"] }] }, unknown)).toEqual([]);
   });
 
   it("validates IP rows only when the restriction is on, with the old messages", () => {

@@ -48,7 +48,12 @@ export function ToolMultiSelect({
   // Disable only the transition 0 -> 1: a legacy wildcard must stay
   // interactive so a policy saved before the guard can still be repaired.
   const allToolsBlocked = Boolean(allToolsDisabledReason) && !allTools;
-  const allToolsReasonId = allToolsDisabledReason ? `${checkboxId}-all-reason` : undefined;
+  // The hint owns the explanation: CheckboxField wires it to the input's
+  // aria-describedby, so a keyboard/SR user tabbing to the checkbox hears why
+  // it is disabled (a fieldset is not focusable).
+  const allToolsHint =
+    allToolsDisabledReason ??
+    (allTools ? "Grants every tool, including tools added to this MCP later." : undefined);
 
   let label: ReactNode;
   if (allTools) {
@@ -80,26 +85,14 @@ export function ToolMultiSelect({
           sideOffset={6}
           className="z-modal min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
         >
-          <fieldset
-            disabled={allToolsBlocked}
-            aria-describedby={allToolsReasonId}
-            className="rounded-md px-2.5 py-2 hover:bg-bg-muted"
-          >
+          <fieldset disabled={allToolsBlocked} className="rounded-md px-2.5 py-2 hover:bg-bg-muted">
             <CheckboxField
               id={`${checkboxId}-all`}
               label="All tools (*)"
               checked={allTools}
               onChange={toggleAll}
+              hint={allToolsHint}
             />
-            {allToolsDisabledReason ? (
-              <p id={allToolsReasonId} className="mt-1 text-xs text-fg-muted">
-                {allToolsDisabledReason}
-              </p>
-            ) : allTools ? (
-              <p className="mt-1 text-xs text-fg-muted">
-                Grants every tool, including tools added to this MCP later.
-              </p>
-            ) : null}
           </fieldset>
           {tools.length > 0 ? (
             <div className="max-h-56 overflow-y-auto border-t border-border-default pt-1">

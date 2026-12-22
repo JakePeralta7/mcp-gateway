@@ -104,6 +104,27 @@ describe("toDraft", () => {
     expect(result.hitlWebhookUrl).toBe("https://example.com/hook");
   });
 
+  it("normalizes the legacy '*' wildcard spelling and keeps HITL unioned", () => {
+    const result = toDraft(
+      policy({
+        permissions: [
+          { id: 1, mcp_id: 5, mcp_name: "m", tool_name: "*", requires_hitl: false },
+          { id: 2, mcp_id: 5, mcp_name: "m", tool_name: null, requires_hitl: true },
+          { id: 3, mcp_id: 5, mcp_name: "m", tool_name: "read", requires_hitl: false },
+        ],
+      }),
+    );
+    expect(result.perms[0]).toMatchObject({
+      allTools: true,
+      toolNames: ["read"],
+      requiresHitl: true,
+    });
+    // The wildcard union wins, so the false named row cannot weaken approval.
+    expect(toPolicyInput(result, 7).permissions).toEqual([
+      { mcp_id: 5, tool_name: null, requires_hitl: true },
+    ]);
+  });
+
   it("keeps named-only HITL exceptions as overrides and drops false exemptions under a HITL wildcard", () => {
     const namedOnly = toDraft(
       policy({

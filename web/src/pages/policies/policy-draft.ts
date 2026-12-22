@@ -13,11 +13,13 @@ export interface PermissionDraft {
   mcpId: number;
   toolNames: string[];
   /**
-   * Class grants (tool_name NULL + tool_class, D5) loaded from the API and
-   * re-emitted verbatim on save. A class row is NOT the whole-MCP wildcard:
-   * treating it as allTools would silently widen one class to every tool.
-   * Optional so hand-built drafts (new policies) may omit it (= no class
-   * grants); toDraft always populates it. The editor edits one row per class.
+   * Class grants (tool_name NULL + tool_class, D5) loaded from the API.
+   * A class row is NOT the whole-MCP wildcard: treating it as allTools would
+   * silently widen one class to every tool. Optional so hand-built drafts
+   * (new policies) may omit it (= no class grants); toDraft always populates
+   * it, merging duplicate rows per class with HITL OR, and the editor shows
+   * one editable row per known class (unknown classes stay preserved and
+   * removable).
    */
   toolClassGrants?: ToolClassGrantDraft[];
   /** Explicit wildcard grant. An empty tool list alone no longer means "all". */
@@ -58,10 +60,17 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
     if (seen.has(permission.mcp_id)) continue;
     seen.add(permission.mcp_id);
     const group = permissions.filter((p) => p.mcp_id === permission.mcp_id);
-    // Wildcard is ONLY the legacy row: tool_name null AND no tool_class.
-    // A null tool_name WITH a tool_class is a class grant (D5) and must
-    // round-trip as one, never as allTools.
-    const wildcard = group.find((p) => !p.tool_name && !p.tool_class);
+    // Wildcard is the legacy row: tool_name null/""/"*" AND no tool_class
+    // (the server treats all three spellings as whole-MCP). A tool_name WITH
+    // a tool_class is a class grant (D5) or an ambiguous legacy row and must
+    // not be folded into allTools.
+    const wildcardRows = group.filter(
+      (p) => (!p.tool_name || p.tool_name === "*") && !p.tool_class,
+    );
+    const wildcard = wildcardRows[0];
+    // Several wildcard spellings can coexist; the grant is a union, so HITL
+    // wins or an edit could silently drop an approval requirement.
+    const wildcardRequiresHitl = wildcardRows.some((p) => p.requires_hitl);
     // One editable row per class: the API may carry duplicate class rows, but
     // a single checkbox cannot represent two HITL values. HITL wins when
     // merging so an edit can never silently weaken an approval requirement.
@@ -75,17 +84,17 @@ export function toDraft(policy?: PolicyOut): PolicyDraft {
         toolClassGrants.push({ toolClass: p.tool_class, requiresHitl: p.requires_hitl });
       }
     }
-    const named = group.filter((p) => !!p.tool_name);
+    const named = group.filter((p) => !!p.tool_name && !(p.tool_name === "*" && !p.tool_class));
     const toolNames = Array.from(new Set(named.map((p) => p.tool_name as string)));
     const requiresHitl = wildcard
-      ? wildcard.requires_hitl
+      ? wildcardRequiresHitl
       : named.length > 0 && named.every((p) => p.requires_hitl);
     const hitlOverrides: Record<string, boolean> = {};
     for (const p of named) {
       if (p.requires_hitl === requiresHitl) continue;
       // A wildcard HITL grant is a union with per-tool rows, so "false" cannot
       // exempt a tool from it. Don't offer an override the backend ignores.
-      if (wildcard?.requires_hitl && !p.requires_hitl) continue;
+      if (wildcardRequiresHitl && !p.requires_hitl) continue;
       hitlOverrides[p.tool_name as string] = p.requires_hitl;
     }
     perms.push({

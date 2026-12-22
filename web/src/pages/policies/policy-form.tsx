@@ -47,9 +47,11 @@ const FORM_ID = "policy-form";
  * (the pilot's intended display change). `getMcpName` supplies the live MCP
  * name the old submit-time map lookup used, falling back to `MCP #<id>`.
  */
+export type HighPrivilegeState = "high" | "standard" | "unknown";
+
 export function buildPolicySchema(
   getMcpName: (mcpId: number) => string,
-  isHighPrivilege: (mcpId: number) => boolean = () => false,
+  highPrivilegeState: (mcpId: number) => HighPrivilegeState = () => "standard",
 ) {
   return z
     .object({
@@ -86,14 +88,20 @@ export function buildPolicySchema(
           });
         }
         // Mirrors the server's D5 guardrail (api/policies._reject_high_privilege_wildcards)
-        // so the rejection is visible before saving, not a 400 surprise.
-        if (perm.allTools && isHighPrivilege(perm.mcpId)) {
+        // so the rejection is visible before saving, not a 400 surprise. The
+        // legacy tool_name "*" spelling is a whole-MCP wildcard server-side too.
+        const wholeMcpWildcard = perm.allTools || perm.toolNames.includes("*");
+        const privilege = highPrivilegeState(perm.mcpId);
+        if (wholeMcpWildcard && privilege !== "standard") {
           // Reported on the Tools field because that is the visible control
           // owning the wildcard toggle (All tools lives in its popover).
           ctx.addIssue({
             code: "custom",
             path: ["perms", index, "toolNames"],
-            message: `${getMcpName(perm.mcpId)} is high privilege: "All tools" is not allowed; select specific tools or a tool class.`,
+            message:
+              privilege === "high"
+                ? `${getMcpName(perm.mcpId)} is high privilege: whole-MCP wildcard grants ("All tools" or tool "*") are not allowed; select specific tools or a tool class.`
+                : `${getMcpName(perm.mcpId)}: high-privilege status is unknown while the MCP catalog is unavailable; whole-MCP wildcards are blocked until it loads - select specific tools or a tool class.`,
           });
         }
       });
@@ -257,16 +265,19 @@ export default function PolicyForm({
 
   // Catalog high_privilege flags joined to configured MCPs by catalog_key,
   // kept in a ref for the submit-time schema (same pattern as mcpNamesRef).
-  const highPrivilegeRef = useRef<(mcpId: number) => boolean>(() => false);
+  // While the catalog loads or fails, the state is "unknown": the schema then
+  // blocks whole-MCP wildcards instead of silently assuming standard privilege.
+  const highPrivilegeRef = useRef<(mcpId: number) => HighPrivilegeState>(() => "standard");
   useEffect(() => {
     const highKeys = new Set(
       (catalog.data ?? []).filter((entry) => entry.high_privilege).map((entry) => entry.key),
     );
     highPrivilegeRef.current = (mcpId) => {
+      if (catalog.isLoading || catalog.isError) return "unknown";
       const key = (mcps.data ?? []).find((mcp) => mcp.id === mcpId)?.catalog_key;
-      return key != null && highKeys.has(key);
+      return key != null && highKeys.has(key) ? "high" : "standard";
     };
-  }, [catalog.data, mcps.data]);
+  }, [catalog.data, catalog.isLoading, catalog.isError, mcps.data]);
 
   const schema = useMemo(
     () =>
@@ -314,12 +325,14 @@ export default function PolicyForm({
 
   const mcpById = (id: number): McpOut | undefined => (mcps.data ?? []).find((m) => m.id === id);
   const toolsFor = (id: number): string[] => mcpById(id)?.tools ?? [];
+  const catalogUnavailable = catalog.isLoading || catalog.isError;
   const highPrivilegeKeys = new Set(
     (catalog.data ?? []).filter((entry) => entry.high_privilege).map((entry) => entry.key),
   );
-  const isHighPrivilege = (id: number): boolean => {
+  const highPrivilegeState = (id: number): HighPrivilegeState => {
+    if (catalogUnavailable) return "unknown";
     const key = mcpById(id)?.catalog_key;
-    return key != null && highPrivilegeKeys.has(key);
+    return key != null && highPrivilegeKeys.has(key) ? "high" : "standard";
   };
 
   const onValid = async (values: PolicyFormValues) => {
@@ -418,6 +431,22 @@ export default function PolicyForm({
           </Button>
         }
       >
+        {catalog.isError ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-500/40 bg-warning-500/10 px-3 py-2 text-sm text-warning-700">
+            <p>
+              MCP catalog unavailable: high-privilege status is unknown, so whole-MCP wildcards are
+              blocked until it loads.
+            </p>
+            <Button type="button" variant="ghost" size="sm" onClick={() => catalog.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : catalog.isLoading ? (
+          <p className="text-sm text-fg-muted">
+            Loading MCP catalog... high-privilege status is unknown; whole-MCP wildcards are blocked
+            until it loads.
+          </p>
+        ) : null}
         {mcps.isError ? (
           <ApiErrorView
             error={mcps.error}
@@ -439,7 +468,12 @@ export default function PolicyForm({
                 perms.map((p) => p.mcpId).filter((id) => id !== perm.mcpId),
               );
               const mcpName = mcpById(perm.mcpId)?.name ?? `MCP ${index + 1}`;
-              const highPrivilege = isHighPrivilege(perm.mcpId);
+              const privilege = highPrivilegeState(perm.mcpId);
+              const highPrivilege = privilege === "high";
+              const classGrants = perm.toolClassGrants ?? [];
+              const unknownClassGrants = classGrants.filter(
+                (grant) => !(TOOL_CLASSES as readonly string[]).includes(grant.toolClass),
+              );
               return (
                 <div
                   key={index}
@@ -519,9 +553,11 @@ export default function PolicyForm({
                             value={field.value ?? []}
                             allTools={perm.allTools}
                             allToolsDisabledReason={
-                              highPrivilege
+                              privilege === "high"
                                 ? "Whole-MCP wildcard grants are blocked for this high-privilege MCP. Select specific tools or use a tool class grant."
-                                : undefined
+                                : privilege === "unknown"
+                                  ? "High-privilege status is unknown while the MCP catalog is loading or unavailable. Retry the catalog, or select specific tools or a tool class."
+                                  : undefined
                             }
                             onChange={(toolNames, allTools) => {
                               field.onChange(toolNames);
@@ -532,15 +568,17 @@ export default function PolicyForm({
                         </Field>
                       )}
                     />
-                    <div className="space-y-1 rounded-md border border-border-default bg-bg-inset p-2">
+                    <fieldset
+                      disabled={saving}
+                      className="space-y-1 rounded-md border border-border-default bg-bg-inset p-2"
+                    >
+                      <legend className="sr-only">Tool class grants for {mcpName}</legend>
                       <p className="px-1 text-xs text-fg-muted">
                         Tool class grants apply to every tool in a class, including tools added
                         later. They are separate from the whole-MCP wildcard above.
                       </p>
                       {TOOL_CLASSES.map((toolClass) => {
-                        const grant = (perm.toolClassGrants ?? []).find(
-                          (item) => item.toolClass === toolClass,
-                        );
+                        const grant = classGrants.find((item) => item.toolClass === toolClass);
                         return (
                           <div
                             key={toolClass}
@@ -551,15 +589,14 @@ export default function PolicyForm({
                               label={`${toolClass} class for ${mcpName}`}
                               checked={grant !== undefined}
                               onChange={(checked) => {
-                                const current = perm.toolClassGrants ?? [];
                                 form.setValue(
                                   `perms.${index}.toolClassGrants`,
                                   checked
                                     ? [
-                                        ...current.filter((g) => g.toolClass !== toolClass),
+                                        ...classGrants.filter((g) => g.toolClass !== toolClass),
                                         { toolClass, requiresHitl: false },
                                       ]
-                                    : current.filter((g) => g.toolClass !== toolClass),
+                                    : classGrants.filter((g) => g.toolClass !== toolClass),
                                 );
                               }}
                             />
@@ -570,7 +607,7 @@ export default function PolicyForm({
                                 onCheckedChange={(requiresHitl) =>
                                   form.setValue(
                                     `perms.${index}.toolClassGrants`,
-                                    (perm.toolClassGrants ?? []).map((g) =>
+                                    classGrants.map((g) =>
                                       g.toolClass === toolClass ? { ...g, requiresHitl } : g,
                                     ),
                                   )
@@ -581,7 +618,41 @@ export default function PolicyForm({
                           </div>
                         );
                       })}
-                    </div>
+                      {unknownClassGrants.length > 0 ? (
+                        <>
+                          <p className="px-1 text-xs text-warning-700">
+                            Unrecognized tool classes are preserved as-is and can only be removed
+                            here; the server rejects them on save.
+                          </p>
+                          {unknownClassGrants.map((grant) => (
+                            <div
+                              key={grant.toolClass}
+                              className="flex items-center justify-between gap-2 rounded px-1 py-1"
+                            >
+                              <span className="text-sm text-fg">
+                                <span className="font-mono text-xs">{grant.toolClass}</span> class
+                                for {mcpName}
+                                <span className="text-fg-muted">
+                                  {grant.requiresHitl
+                                    ? " (unrecognized, requires approval)"
+                                    : " (unrecognized)"}
+                                </span>
+                              </span>
+                              <RemoveButton
+                                title={`Remove unrecognized ${grant.toolClass} class grant for ${mcpName}`}
+                                onClick={() =>
+                                  form.setValue(
+                                    `perms.${index}.toolClassGrants`,
+                                    classGrants.filter((g) => g.toolClass !== grant.toolClass),
+                                  )
+                                }
+                                disabled={saving}
+                              />
+                            </div>
+                          ))}
+                        </>
+                      ) : null}
+                    </fieldset>{" "}
                     <div className="flex items-center gap-2">
                       <Switch
                         aria-label={`Require human-in-the-loop approval for ${mcpName}`}
