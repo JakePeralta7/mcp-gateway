@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ConfigVisibility(BaseModel):
@@ -58,7 +58,15 @@ class ConfigListOut(BaseModel):
 
 
 class ConfigUpdateIn(BaseModel):
-    changes: dict[str, Any]
+    """One atomic save: non-secret values plus draft secret set/clear changes.
+
+    ``secrets`` keeps the write-only secret lifecycle in the same form draft as
+    ordinary fields: a string sets/replaces the value and ``null`` clears it.
+    Omitting a key keeps the stored secret untouched.
+    """
+
+    changes: dict[str, Any] = Field(default_factory=dict)
+    secrets: dict[str, str | None] = Field(default_factory=dict)
     expected_revision: int
 
 

@@ -193,20 +193,37 @@ async def update_config(
     store: ConfigStore = Depends(get_config_store),
     snapshot: RuntimeSnapshot = Depends(get_runtime_snapshot),
 ) -> ConfigUpdateOut:
-    """Validate and atomically update one or more non-secret config keys."""
+    """Validate and atomically save config values and draft secret changes.
+
+    ``changes`` holds non-secret values; ``secrets`` holds write-only secret
+    set/replace (string) or clear (``null``) actions. Both commit together under
+    one revision, so the Settings form's save is all-or-nothing.
+    """
     for key in body.changes:
         spec = CONFIG_SPECS.get(key)
         if spec is None:
             raise HTTPException(status_code=404, detail=f"unknown config key: {key}")
         if spec.secret:
+            raise HTTPException(status_code=400, detail=f"{key} is a secret; use the secrets map")
+    for key, value in body.secrets.items():
+        spec = CONFIG_SPECS.get(key)
+        if spec is None:
+            raise HTTPException(status_code=404, detail=f"unknown config key: {key}")
+        if not spec.secret:
             raise HTTPException(
-                status_code=400, detail=f"{key} is a secret; use /config/secrets/{key}"
+                status_code=400, detail=f"{key} is not a secret; use the changes map"
+            )
+        if value == "":
+            raise HTTPException(
+                status_code=400,
+                detail=f"secret value for {key} cannot be empty; use null to clear it",
             )
 
     before = {key: snapshot.get(key, CONFIG_SPECS[key].default) for key in body.changes}
     try:
         revision = await store.update(
             body.changes,
+            secret_changes=body.secrets,
             expected_revision=body.expected_revision,
             actor=_actor(request),
         )
@@ -219,29 +236,44 @@ async def update_config(
         logger.warning("config update rejected", exc_info=True)
         raise HTTPException(status_code=400, detail="invalid configuration") from exc
 
-    await _audit(
-        "config_updated",
-        keys=list(body.changes),
-        old_values={k: str(v) for k, v in before.items()},
-        new_values={k: str(v) for k, v in body.changes.items()},
-        revision=revision,
-    )
-    return _update_out(revision, list(body.changes), store)
+    if body.changes:
+        await _audit(
+            "config_updated",
+            keys=list(body.changes),
+            old_values={k: str(v) for k, v in before.items()},
+            new_values={k: str(v) for k, v in body.changes.items()},
+            revision=revision,
+        )
+    # Never log or audit a secret value: only the key and whether it is set.
+    for key, value in body.secrets.items():
+        await _audit(
+            "config_secret_rotated",
+            setting_key=key,
+            configured=value is not None,
+            revision=revision,
+        )
+    return _update_out(revision, [*body.changes, *body.secrets], store)
 
 
-@router.put("/secrets/{key}", response_model=ConfigUpdateOut)
+@router.put("/secrets/{key}", response_model=ConfigUpdateOut, deprecated=True)
 async def set_secret(
     key: str,
     body: SecretUpdateIn,
     request: Request,
     store: ConfigStore = Depends(get_config_store),
 ) -> ConfigUpdateOut:
-    """Set or rotate an encrypted secret. The value is write-only."""
+    """Set or rotate an encrypted secret immediately (deprecated).
+
+    The Settings UI now saves draft secret changes through ``PUT /api/admin/config``
+    (``secrets``), so keep/replace/clear shares the form's discard and leave guard.
+    This endpoint stays for non-UI clients and writes outside that draft.
+    """
     if key not in SECRET_KEYS:
         raise HTTPException(status_code=404, detail="unknown secret key")
     try:
         revision = await store.update(
-            {key: body.value},
+            {},
+            secret_changes={key: body.value},
             expected_revision=body.expected_revision,
             actor=_actor(request),
         )
@@ -264,14 +296,19 @@ async def set_secret(
     return _update_out(revision, [key], store)
 
 
-@router.delete("/secrets/{key}", response_model=ConfigUpdateOut)
+@router.delete("/secrets/{key}", response_model=ConfigUpdateOut, deprecated=True)
 async def clear_secret(
     key: str,
     request: Request,
     expected_revision: int,
     store: ConfigStore = Depends(get_config_store),
 ) -> ConfigUpdateOut:
-    """Remove a secret. Downstream consumers fall back to generated/empty values."""
+    """Remove a secret immediately (deprecated).
+
+    Prefer ``PUT /api/admin/config`` with ``secrets: {key: null}`` so the clear is
+    part of the form draft. Kept for non-UI clients; downstream consumers fall
+    back to generated/empty values.
+    """
     if key not in SECRET_KEYS:
         raise HTTPException(status_code=404, detail="unknown secret key")
     try:

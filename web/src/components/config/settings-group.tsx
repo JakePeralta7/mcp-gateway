@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ConfigEntryOut } from "../../api/types";
 
@@ -124,7 +123,7 @@ export function shouldExpandGroup({
   return !group.advanced;
 }
 
-function GroupSummary({ counts }: { counts: SettingsGroupCounts }) {
+export function SettingsGroupSummary({ counts }: { counts: SettingsGroupCounts }) {
   const parts: ReactNode[] = [];
   if (counts.totalSecrets > 0) {
     parts.push(
@@ -147,81 +146,5 @@ function GroupSummary({ counts }: { counts: SettingsGroupCounts }) {
         </span>
       ))}
     </p>
-  );
-}
-
-export interface SettingsGroupProps {
-  group: SettingsGroupData;
-  counts: SettingsGroupCounts;
-  open: boolean;
-  onToggle: () => void;
-  condition?: SettingsGroupCondition | null;
-  conditionActive?: boolean;
-  /** Human description of the condition, e.g. "Agent auth mode is oauth2". */
-  conditionLabel?: string | null;
-  children: ReactNode;
-}
-
-/**
- * Titled group with an optional disclosure. The panel stays mounted and is
- * only `hidden`, so draft values and DOM state survive collapsing.
- */
-export function SettingsGroup({
-  group,
-  counts,
-  open,
-  onToggle,
-  condition = null,
-  conditionActive = true,
-  conditionLabel = null,
-  children,
-}: SettingsGroupProps) {
-  const collapsible = group.advanced || condition !== null || group.entries.length === 0;
-  const buttonId = `${group.id}-toggle`;
-  const panelId = `${group.id}-panel`;
-  const title = group.advanced ? `Advanced: ${group.label}` : group.label;
-
-  return (
-    <section
-      id={group.id}
-      data-settings-group={group.id}
-      className="scroll-mt-24 rounded-lg border border-border/60 bg-bg-surface"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
-        {collapsible ? (
-          <h3 className="min-w-0 text-sm font-semibold text-fg">
-            <button
-              id={buttonId}
-              type="button"
-              aria-expanded={open}
-              aria-controls={panelId}
-              onClick={onToggle}
-              className="focus-ring flex items-center gap-2 rounded-sm text-left"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={`h-4 w-4 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`}
-              />
-              <span>{title}</span>
-            </button>
-          </h3>
-        ) : (
-          <h3 className="min-w-0 text-sm font-semibold text-fg">{title}</h3>
-        )}
-        <GroupSummary counts={counts} />
-      </div>
-      {condition && !conditionActive && conditionLabel ? (
-        <p className="px-4 pb-2 text-xs text-fg-muted">
-          Used when {conditionLabel}. These fields stay available but are not required right now.
-        </p>
-      ) : null}
-      {collapsible ? (
-        <div id={panelId} hidden={!open} className="border-t border-border/60 px-4 py-4">
-          {children}
-        </div>
-      ) : (
-        <div className="border-t border-border/60 px-4 py-4">{children}</div>
-      )}
-    </section>
   );
 }

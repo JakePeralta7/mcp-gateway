@@ -704,32 +704,13 @@ export async function listConfig(signal?: AbortSignal): Promise<ConfigListOut> {
 
 export async function updateConfig(body: {
   changes: Record<string, unknown>;
+  /** Draft secret changes saved with the form: a string sets/replaces, null clears. */
+  secrets?: Record<string, string | null>;
   expected_revision: number;
 }): Promise<ConfigUpdateOut> {
   return apiFetch("/api/admin/config", {
     method: "PUT",
     body: JSON.stringify(body),
-  });
-}
-
-export async function setConfigSecret(
-  key: string,
-  value: string,
-  expectedRevision: number,
-): Promise<ConfigUpdateOut> {
-  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}`, {
-    method: "PUT",
-    body: JSON.stringify({ value, expected_revision: expectedRevision }),
-  });
-}
-
-export async function clearConfigSecret(
-  key: string,
-  expectedRevision: number,
-): Promise<ConfigUpdateOut> {
-  const query = `expected_revision=${encodeURIComponent(expectedRevision)}`;
-  return apiFetch(`/api/admin/config/secrets/${encodeURIComponent(key)}?${query}`, {
-    method: "DELETE",
   });
 }
 

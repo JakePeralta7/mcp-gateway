@@ -79,6 +79,76 @@ def test_oidc_client_secret_is_settable_from_the_oidc_section(client: TestClient
     assert ConfigStore.instance().get_secret("oidc_client_secret") is None
 
 
+def test_draft_secret_changes_save_with_the_config_form(client: TestClient) -> None:
+    """Keep/replace/clear ride the same revisioned save as ordinary values."""
+    bootstrap_and_login(client)
+    listed = client.get("/api/admin/config").json()
+    revision = listed["revision"]
+    value = "draft-oidc-secret"
+
+    saved = client.put(
+        "/api/admin/config",
+        json={
+            "changes": {"rbac_cache_ttl": 45},
+            "secrets": {"oidc_client_secret": value},
+            "expected_revision": revision,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert {"rbac_cache_ttl", "oidc_client_secret"} <= set(body["applied"])
+    revision = body["revision"]
+
+    listed = client.get("/api/admin/config").json()
+    entry = next(e for e in listed["entries"] if e["key"] == "oidc_client_secret")
+    assert entry["configured"] is True
+    assert entry["value"] is None
+    assert value not in (entry["hint"] or "")
+    assert ConfigStore.instance().get_secret("oidc_client_secret") == value
+    assert next(e for e in listed["entries"] if e["key"] == "rbac_cache_ttl")["value"] == 45
+
+    # Keep: a save that omits the secret leaves it untouched.
+    kept = client.put(
+        "/api/admin/config",
+        json={"changes": {"rbac_cache_ttl": 30}, "expected_revision": revision},
+    )
+    assert kept.status_code == 200, kept.text
+    revision = kept.json()["revision"]
+    assert ConfigStore.instance().get_secret("oidc_client_secret") == value
+
+    # Clear commits together with a value change.
+    cleared = client.put(
+        "/api/admin/config",
+        json={
+            "changes": {"rbac_cache_ttl": 60},
+            "secrets": {"oidc_client_secret": None},
+            "expected_revision": revision,
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    revision = cleared.json()["revision"]
+    assert ConfigStore.instance().get_secret("oidc_client_secret") is None
+    listed = client.get("/api/admin/config").json()
+    assert (
+        next(e for e in listed["entries"] if e["key"] == "oidc_client_secret")["configured"]
+        is False
+    )
+
+    # A stale revision saves nothing, including the secret.
+    stale = client.put(
+        "/api/admin/config",
+        json={
+            "changes": {"rbac_cache_ttl": 1},
+            "secrets": {"oidc_client_secret": "stale-secret"},
+            "expected_revision": revision - 1,
+        },
+    )
+    assert stale.status_code == 409, stale.text
+    assert ConfigStore.instance().get_secret("oidc_client_secret") is None
+    listed = client.get("/api/admin/config").json()
+    assert next(e for e in listed["entries"] if e["key"] == "rbac_cache_ttl")["value"] == 60
+
+
 def test_long_secret_hint_fits_column(client: TestClient) -> None:
     """Long secrets must not overflow ``app_secrets.hint`` (varchar(64))."""
     bootstrap_and_login(client)

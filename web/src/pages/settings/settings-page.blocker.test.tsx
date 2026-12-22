@@ -27,7 +27,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../api/hooks", () => ({
   useConfig: () => mocks.config,
   useUpdateConfig: () => ({ mutateAsync: mocks.updateMutate, isPending: false }),
-  useClearConfigSecret: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useReloadConfig: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 

@@ -1,9 +1,7 @@
 import { Badge } from "@ui/ui/Badge";
-import { Button } from "@ui/ui/Button";
 import { Field, Input, Select } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import type { ConfigEntryOut } from "../../api/types";
-import { MaskedSecret } from "../ui/masked-secret";
 
 export function displayValue(value: unknown): string {
   if (value == null) return "";
@@ -224,56 +222,5 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
         }}
       />
     </Field>
-  );
-}
-
-interface SecretConfigRowProps {
-  entry: ConfigEntryOut;
-  onRotate: () => void;
-  onClear?: () => void;
-}
-
-/** Metadata-only row for a write-only secret — the value is never rendered. */
-export function SecretConfigRow({ entry, onRotate, onClear }: SecretConfigRowProps) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-default px-3 py-2">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-fg">{entry.label}</span>
-          <MaskedSecret
-            configured={entry.configured}
-            hint={entry.hint}
-            restartRequired={entry.restart_required}
-          />
-        </div>
-        <p className="mt-0.5 text-xs text-fg-muted">{entry.description}</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="xs"
-          type="button"
-          aria-label={
-            entry.configured ? `Rotate secret ${entry.label}` : `Set secret ${entry.label}`
-          }
-          onClick={onRotate}
-        >
-          <span className="text-accent-600 hover:text-accent-700">
-            {entry.configured ? "Rotate" : "Set"}
-          </span>
-        </Button>
-        {entry.configured && onClear ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            type="button"
-            aria-label={`Clear secret ${entry.label}`}
-            onClick={onClear}
-          >
-            <span className="text-danger-700">Clear</span>
-          </Button>
-        ) : null}
-      </div>
-    </div>
   );
 }
