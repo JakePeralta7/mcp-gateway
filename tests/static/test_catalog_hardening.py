@@ -79,12 +79,21 @@ _WRITE_PATHS = {
 }
 
 
-@pytest.mark.parametrize("network", ["host", "bridge", "arbitrary-net"])
-@pytest.mark.parametrize("write_path", _WRITE_PATHS)
-def test_every_catalog_write_path_rejects_disallowed_network(write_path: str, network: str) -> None:
-    validate, error = _WRITE_PATHS[write_path]
-    with pytest.raises(error, match="network"):
-        validate(_payload(network=network))
+_DISALLOWED_NETWORKS = ("host", "bridge", "arbitrary-net")
+
+
+def test_every_catalog_write_path_rejects_disallowed_network() -> None:
+    # One validator backs the model, the admin schema and the store: pin the
+    # same contract at every entry point, and name the failing case so a
+    # failure stays as diagnosable as the former parametrized matrix.
+    for write_path, (validate, error) in _WRITE_PATHS.items():
+        for network in _DISALLOWED_NETWORKS:
+            try:
+                validate(_payload(network=network))
+            except error as exc:
+                assert "network" in str(exc), f"{write_path}/{network}: {exc}"
+            else:
+                pytest.fail(f"{write_path} accepted disallowed network {network!r}")
 
 
 def test_shipped_yaml_with_host_network_is_skipped(tmp_path: Path) -> None:

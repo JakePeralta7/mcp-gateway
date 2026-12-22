@@ -220,16 +220,17 @@ _WRITE_PATHS = {
 }
 
 
-@pytest.mark.parametrize("write_path", _WRITE_PATHS)
-def test_every_catalog_write_path_accepts_egress_and_rejects_bogus(
-    write_path: str,
-) -> None:
+def test_every_catalog_write_path_accepts_egress_and_rejects_bogus() -> None:
     # One validator backs the model, the admin schema and the store: pin the
     # same contract at each entry point instead of one copy per path.
-    validate, error = _WRITE_PATHS[write_path]
-    assert validate(_payload(network="egress")).network == "egress"
-    with pytest.raises(error, match="network"):
-        validate(_payload(network="arbitrary-net"))
+    for write_path, (validate, error) in _WRITE_PATHS.items():
+        assert validate(_payload(network="egress")).network == "egress", write_path
+        try:
+            validate(_payload(network="arbitrary-net"))
+        except error as exc:
+            assert "network" in str(exc), f"{write_path}: {exc}"
+        else:
+            pytest.fail(f"{write_path} accepted bogus network 'arbitrary-net'")
 
 
 @pytest.mark.parametrize(
