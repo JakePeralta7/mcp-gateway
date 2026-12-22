@@ -7,8 +7,10 @@ order: 17
 # MCP catalog
 
 Catalog entries are stored in Postgres and managed through
-`/api/admin/mcp-catalog`. The admin UI lists available MCPs under **MCPs →
-Catalog** for adding to a workspace; the YAML files shipped in
+`/api/admin/mcp-catalog`. Under **MCPs → Catalog** everyone can browse the
+catalog; superadmins can also add an MCP to a workspace and manage entries
+(Create/Edit/Delete/Reload, with the catalog revision badge) right there,
+performing the same operations as the API. The YAML files shipped in
 `src/mcp_gateway/mcps/catalog_data/*.yaml` are presets: they seed a fresh
 database once on first boot. After that the database is the source of truth —
 editing a YAML file does not overwrite an existing entry. Deleting a seeded
@@ -258,8 +260,9 @@ do not move the promoted pointer by themselves.
 | `headers` | HTTP headers, with `${ENV_VAR}` interpolation |
 
 The admin API also returns `source` (`builtin` or `custom`), `seed_hash`,
-`drifted`, `revision`, `updated_at`, and `updated_by`. These are read-only; a GET
-response can be sent back to `PUT` unchanged.
+`drifted`, `revision`, `updated_at`, and `updated_by`. These are read-only (a GET
+response can be sent back to `PUT` unchanged) and are shown as builtin/custom,
+drift and seed badges in the catalog browser.
 
 ## Complete preset example
 
@@ -315,11 +318,12 @@ remove the local image or change `docker_default_pull_policy` in **Settings**.
 
 ## Adding an entry
 
-Catalog entries are managed through the admin API (see [API](#api)); the UI only
-lists available MCPs.
+Superadmins manage entries in **MCPs → Catalog** (**New entry**, **Edit**,
+**Delete**, **Reload**) or through the admin API (see [API](#api)). Header
+values can be literal credentials: the entry editor masks them by default, and
+they are never logged.
 
-1. `POST /api/admin/mcp-catalog` with a unique key, name, description, image,
-   and command.
+1. Create an entry with a unique key, name, description, image, and command.
 2. Declare every env var, marking credentials as `secret` with no `default`.
 3. Set `network` to the entry's tier: `proxied` for stdio MCPs with fixed
    enumerable HTTPS upstreams and a client **proven** in shipped source
@@ -330,7 +334,8 @@ lists available MCPs.
    unset/`none` for local-only stdio, and the gateway network name only
    when the app must reach the container (http) or the need is unknown.
 4. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
-5. In **MCPs → Catalog**, click **Add MCP** to create an MCP from it.
+5. As a superadmin, click **Add MCP** in **MCPs → Catalog** to create an MCP
+   from it.
 
 To add a shipped preset for a *new* key, add a YAML file under
 `catalog_data/` and rebuild/restart. Startup sync stages the resolved

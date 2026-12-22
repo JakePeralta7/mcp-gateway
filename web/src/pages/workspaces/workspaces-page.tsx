@@ -6,6 +6,7 @@ import { Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { useDeleteWorkspace, useMe, useWorkspacesForCurrentUser } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { countLabel, formatDateTime } from "../../lib/utils";
@@ -29,6 +30,44 @@ export function WorkspacesPage() {
   const [editing, setEditing] = useState<WorkspaceOut | null>(null);
   const [deleting, setDeleting] = useState<WorkspaceOut | null>(null);
   const [sharing, setSharing] = useState<WorkspaceOut | null>(null);
+
+  const rowActions = (w: WorkspaceOut) => (
+    <>
+      {canManageAccess(w.id) ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          title="Manage access"
+          aria-label={`Manage access for ${w.name}`}
+          onClick={() => setSharing(w)}
+        >
+          <Users className="h-4 w-4" />
+        </Button>
+      ) : null}
+      {isAdmin ? (
+        <>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Edit"
+            aria-label={`Edit ${w.name}`}
+            onClick={() => setEditing(w)}
+          >
+            <Pencil className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Delete"
+            aria-label={`Delete ${w.name}`}
+            onClick={() => setDeleting(w)}
+          >
+            <Trash2 className="h-4 w-4 text-danger-500" />
+          </Button>
+        </>
+      ) : null}
+    </>
+  );
 
   const columns: Column<WorkspaceOut>[] = [
     {
@@ -66,25 +105,7 @@ export function WorkspacesPage() {
       id: "actions",
       header: "Actions",
       className: "text-right",
-      cell: (w) => (
-        <div className="flex items-center justify-end gap-1">
-          {canManageAccess(w.id) ? (
-            <Button variant="ghost" size="icon" title="Manage access" onClick={() => setSharing(w)}>
-              <Users className="h-4 w-4" />
-            </Button>
-          ) : null}
-          {isAdmin ? (
-            <>
-              <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing(w)}>
-                <Pencil className="h-4 w-4" />
-              </Button>
-              <Button variant="ghost" size="icon" title="Delete" onClick={() => setDeleting(w)}>
-                <Trash2 className="h-4 w-4 text-danger-500" />
-              </Button>
-            </>
-          ) : null}
-        </div>
-      ),
+      cell: (w) => <div className="flex items-center justify-end gap-1">{rowActions(w)}</div>,
     },
   ];
 
@@ -114,6 +135,28 @@ export function WorkspacesPage() {
           loading={workspaces.isLoading}
           error={workspaces.error}
           onRetry={() => workspaces.refetch()}
+          globalSearch
+          globalSearchPlaceholder="Search workspaces…"
+          renderCard={(w) => (
+            <MobileRecordCard
+              title={w.name}
+              subtitle={
+                <span className="inline-flex items-center gap-2">
+                  <code className="text-xs">{w.slug}</code>
+                  {current?.id === w.id ? (
+                    <span className="rounded-md bg-accent-50 px-1.5 py-0.5 text-xs font-medium text-accent-700">
+                      current
+                    </span>
+                  ) : null}
+                </span>
+              }
+              meta={[
+                { label: "Description", value: w.description ?? "—" },
+                { label: "Created", value: formatDateTime(w.created_at) },
+              ]}
+              actions={rowActions(w)}
+            />
+          )}
           emptyState={
             <EmptyState
               icon={<Layers className="h-8 w-8" />}

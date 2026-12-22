@@ -241,6 +241,8 @@ export interface ContainerLogsResult {
  */
 export type AuditEntry = Schemas["AuditEntryOut"];
 export type AuditResponse = Schemas["AuditListResultOut"];
+/** Pending audit-spool backlog attached to list/query responses while degraded. */
+export type SpoolPendingMeta = Schemas["SpoolPendingMetaOut"];
 
 /** GET /api/health returns an untyped dict. */
 export interface McpStatus {

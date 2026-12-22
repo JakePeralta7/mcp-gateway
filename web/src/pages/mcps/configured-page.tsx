@@ -35,14 +35,17 @@ import {
 } from "../../components/ui/dropdown-menu";
 import { Icon } from "../../components/ui/icon";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
-import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
+import { ResourceCard } from "../../components/ui/resource";
+import { RoleNotice } from "../../components/ui/role-notice";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { getMcpIcon } from "../../lib/mcp-icons";
 import type { McpEnabledFilter, McpHealthFilter, McpSortKey } from "../../lib/route-search";
 import { countLabel, formatEpochSec, formatRelative } from "../../lib/utils";
 import { LogsDialog, McpDiagnosticsPanel } from "./configured-diagnostics";
+import { MCP_REFETCH_INTERVAL_MS } from "./configured-types";
+import { McpDeleteDialog } from "./mcp-delete-dialog";
 import { McpFormDialog } from "./mcp-form-dialog";
-import { effectiveStatus, healthSummary, isConnected, isRetrying } from "./mcp-health";
+import { effectiveStatus, healthSummary, isConnected, isRetrying, phaseHelp } from "./mcp-health";
 import { useConfiguredMcpActions } from "./use-configured-mcp-actions";
 import { useMcpFilters } from "./use-mcp-filters";
 
@@ -50,8 +53,8 @@ type SortKey = McpSortKey;
 type HealthFilter = McpHealthFilter;
 export function ConfiguredPage() {
   const { workspace } = useWorkspace();
-  const { isAdmin: canManageMcps } = useAuthRole();
-  const mcps = useMcps(workspace?.id ?? 0);
+  const { isAdmin: canManageMcps, ready: roleReady } = useAuthRole();
+  const mcps = useMcps(workspace?.id ?? 0, { refetchInterval: MCP_REFETCH_INTERVAL_MS });
   const {
     disableTarget,
     setDisableTarget,
@@ -131,6 +134,24 @@ export function ConfiguredPage() {
           </Button>
         ) : null}
         {canManageMcps ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Test connection"
+            aria-label={`Test connection for ${p.name}`}
+            onClick={() => {
+              void runTest(p);
+            }}
+            disabled={busyAny || isBusy(p.id, "test")}
+          >
+            {isBusy(p.id, "test") ? (
+              <RefreshCw className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4" />
+            )}
+          </Button>
+        ) : null}
+        {canManageMcps ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -157,15 +178,6 @@ export function ConfiguredPage() {
               >
                 <Activity className="h-4 w-4" />
                 {isBusy(p.id, "preflight") ? "Running preflight…" : "Run preflight"}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
-                  void runTest(p);
-                }}
-                disabled={isBusy(p.id, "test")}
-              >
-                <Play className="h-4 w-4" />
-                {isBusy(p.id, "test") ? "Testing connection…" : "Test connection"}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -204,6 +216,21 @@ export function ConfiguredPage() {
       </div>
     );
   };
+
+  const panelTestAction = (p: McpOut) => (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() => {
+        void runTest(p);
+      }}
+      disabled={isRowBusy(p.id)}
+      loading={isBusy(p.id, "test")}
+    >
+      <Play className="h-4 w-4" />
+      Test connection
+    </Button>
+  );
 
   const columns: Column<McpOut>[] = [
     {
@@ -274,9 +301,18 @@ export function ConfiguredPage() {
           <div className="flex min-w-44 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge status={effectiveStatus(p)} />
-              {!p.enabled ? <span className="text-xs text-fg-muted">intentional</span> : null}
+              {!p.enabled ? (
+                <span
+                  className="text-xs text-fg-muted"
+                  title="Disabled by an administrator; this MCP is not exposed to agents."
+                >
+                  disabled by admin
+                </span>
+              ) : null}
             </div>
-            <span className="text-xs text-fg-muted">Phase: {p.phase ?? "—"}</span>
+            <span className="text-xs text-fg-muted" title={phaseHelp(p.phase)}>
+              Phase: {p.phase ?? "—"}
+            </span>
             {p.diagnostic?.code ? (
               <span className="font-mono text-caption text-fg-faint" title={p.diagnostic.code}>
                 {p.diagnostic.code}
@@ -331,20 +367,29 @@ export function ConfiguredPage() {
     },
   ];
 
-  const headerActions = canManageMcps ? (
+  const headerActions = (
     <div className="flex items-center gap-2">
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          void mcps.refetch();
+        }}
+        title="Refresh MCP list"
+      >
+        <RefreshCw className="h-4 w-4" />
+        Refresh
+      </Button>
       <Button variant="secondary" size="sm" asChild>
         <Link to="/mcps/catalog">Browse catalog</Link>
       </Button>
-      <Button size="sm" onClick={() => setCreateOpen(true)}>
-        <Plus className="h-4 w-4" />
-        Add MCP
-      </Button>
+      {canManageMcps ? (
+        <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Plus className="h-4 w-4" />
+          Add MCP
+        </Button>
+      ) : null}
     </div>
-  ) : (
-    <Button variant="secondary" size="sm" asChild>
-      <Link to="/mcps/catalog">Browse catalog</Link>
-    </Button>
   );
 
   const emptyState = (
@@ -384,11 +429,11 @@ export function ConfiguredPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {!canManageMcps ? (
-        <div className="rounded-md border border-border-default bg-bg-muted/40 px-4 py-3 text-sm text-fg-muted">
-          You have read-only access to configured MCPs in this workspace. Creating, editing,
-          diagnostics, and lifecycle actions are available to superadmins.
-        </div>
+      {roleReady && !canManageMcps ? (
+        <RoleNotice title="Read-only access">
+          You can inspect configured MCPs in this workspace, but creating, editing, diagnostics and
+          lifecycle actions require the superadmin role. Ask a superadmin if you need a change.
+        </RoleNotice>
       ) : null}
 
       {showCollectionTools ? (
@@ -494,7 +539,7 @@ export function ConfiguredPage() {
 
       <ResourceCard
         title="Configured MCPs"
-        caption="Configured MCP servers in this workspace"
+        caption={`Configured MCP servers in this workspace. Refreshes automatically every ${MCP_REFETCH_INTERVAL_MS / 1000} seconds while this page is visible.`}
         countLabel={
           mcps.isError
             ? "—"
@@ -517,7 +562,11 @@ export function ConfiguredPage() {
           canManageMcps
             ? (p) => (
                 <div className="border-t border-border-default bg-bg-surface px-4 py-4">
-                  <McpDiagnosticsPanel mcp={p} lastOp={lastOps[p.id]} />
+                  <McpDiagnosticsPanel
+                    mcp={p}
+                    lastOp={lastOps[p.id]}
+                    actions={panelTestAction(p)}
+                  />
                 </div>
               )
             : undefined
@@ -548,7 +597,10 @@ export function ConfiguredPage() {
               status={<StatusBadge status={effectiveStatus(p)} />}
               meta={[
                 { label: "Tools", value: p.tool_count ?? 0 },
-                { label: "Phase", value: p.phase ?? "—" },
+                {
+                  label: "Phase",
+                  value: p.phase ? <span title={phaseHelp(p.phase)}>{p.phase}</span> : "—",
+                },
                 { label: "Last seen", value: formatEpochSec(p.last_seen) },
                 {
                   label: "Endpoint",
@@ -583,7 +635,11 @@ export function ConfiguredPage() {
               ) : null}
               {detailsId === p.id ? (
                 <div className="rounded-md border border-border-default bg-bg-surface p-3">
-                  <McpDiagnosticsPanel mcp={p} lastOp={lastOps[p.id]} />
+                  <McpDiagnosticsPanel
+                    mcp={p}
+                    lastOp={lastOps[p.id]}
+                    actions={panelTestAction(p)}
+                  />
                 </div>
               ) : null}
             </MobileRecordCard>
@@ -602,18 +658,14 @@ export function ConfiguredPage() {
 
       <McpFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={() => {}} />
 
-      <DeleteDialog
+      <McpDeleteDialog
+        key={deleting?.id ?? "none"}
         target={deleting}
         onClose={() => setDeleting(null)}
         mutation={{
           mutateAsync: runDelete,
           isPending: deleting ? isBusy(deleting.id, "delete") : false,
         }}
-        title={(p) => `Delete ${p.name}?`}
-        description={(p) =>
-          `The MCP "${p.name}" will be removed from this workspace and its runtime configuration deleted.`
-        }
-        successMessage="MCP deleted"
         onDeleted={() => {
           if (detailsId && deleting && detailsId === deleting.id) setDetailsId(null);
         }}

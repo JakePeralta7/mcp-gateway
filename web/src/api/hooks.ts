@@ -57,10 +57,10 @@ export function useOIDCConfig() {
   });
 }
 
-export function useUsers(enabled = true) {
+export function useUsers(enabled = true, accountEnabled?: boolean) {
   return useQuery({
-    queryKey: QUERY_KEYS.users,
-    queryFn: ({ signal }) => api.listUsers(signal),
+    queryKey: accountEnabled == null ? QUERY_KEYS.users : QUERY_KEYS.usersByEnabled(accountEnabled),
+    queryFn: ({ signal }) => api.listUsers(signal, accountEnabled),
     enabled,
   });
 }
@@ -147,7 +147,7 @@ export function useDeleteWorkspace() {
   });
 }
 
-export function useMcps(workspaceId: number) {
+export function useMcps(workspaceId: number, options: { refetchInterval?: number } = {}) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
   return useQuery({
@@ -156,6 +156,9 @@ export function useMcps(workspaceId: number) {
       isAdmin ? api.listMcps(workspaceId, signal) : api.listUserMcps(workspaceId, signal),
     enabled: workspaceId > 0 && me.data != null,
     retry: false,
+    refetchInterval: options.refetchInterval,
+    // Keep polling tied to a visible page; hidden tabs resume on focus.
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -338,13 +341,17 @@ export function useAudit(filter: AuditFilter, enabled = true) {
   });
 }
 
-/** Filtered audit rows for a single workspace (user-scoped, read-only). */
-export function useUserAudit(filter: AuditFilter, enabled = true) {
-  return useQuery({
-    queryKey: QUERY_KEYS.auditUser(filter),
-    queryFn: ({ signal }) => api.listUserAudit(filter, signal),
-    enabled: enabled && (filter.workspace_id ?? 0) > 0,
-    placeholderData: (prev) => prev,
+/** Paginated workspace audit list (user-scoped, read-only). */
+export function useUserAuditInfinite(filter: AuditFilter, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: QUERY_KEYS.auditUserInfinite(filter),
+    queryFn: ({ pageParam, signal }) => api.listUserAudit({ ...filter, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
+      return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined;
+    },
+    enabled,
   });
 }
 
@@ -458,10 +465,10 @@ export function usePullMcpImage(workspaceId: number | undefined) {
   });
 }
 
-export function useContainerLogs(id: number | null) {
+export function useContainerLogs(id: number | null, tail = 200) {
   return useQuery({
-    queryKey: QUERY_KEYS.mcpLogs(id),
-    queryFn: ({ signal }) => api.containerLogs(id as number, undefined, signal),
+    queryKey: QUERY_KEYS.mcpLogs(id, tail),
+    queryFn: ({ signal }) => api.containerLogs(id as number, tail, signal),
     enabled: id != null,
   });
 }
@@ -975,7 +982,12 @@ export function useTransferOwnership() {
     mutationFn: ({ workspaceId, newOwnerId }: { workspaceId: number; newOwnerId: number }) =>
       api.transferWorkspaceOwnership(workspaceId, newOwnerId),
     onSuccess: (_data, { workspaceId }) => {
+      // The old owner is demoted to admin and the target becomes owner: refresh
+      // the member table, both workspace lists and the cached /api/me identity.
       client.invalidateQueries({ queryKey: QUERY_KEYS.workspaceMembers(workspaceId) });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.workspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.myWorkspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.me });
     },
   });
 }

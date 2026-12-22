@@ -1,5 +1,8 @@
+import { Alert } from "@ui/ui/Alert";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
+import { Combobox } from "@ui/ui/Combobox";
+import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
 import { type Column, DataTable } from "@ui/ui/DataTable";
 import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
@@ -15,17 +18,21 @@ import {
   useInvitableUsers,
   useRemoveWorkspaceMember,
   useShareWorkspaceGroup,
+  useTransferOwnership,
   useUnshareWorkspaceGroup,
   useUpdateWorkspaceMemberRole,
   useWorkspaceGroups,
   useWorkspaceMembers,
   useWorkspaceRole,
 } from "../../api/hooks";
+import { useMe } from "../../api/me";
 import type { WorkspaceMemberOut, WorkspaceOut } from "../../api/types";
 import { AddMemberForm } from "../../components/ui/add-member-form";
+import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { errorDetail } from "../../lib/utils";
 
 type Tab = "members" | "groups";
+type WorkspaceRole = "owner" | "admin" | "member";
 
 export function WorkspaceSharingDialog({
   workspace,
@@ -65,15 +72,110 @@ export function WorkspaceSharingDialog({
 function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
   const members = useWorkspaceMembers(workspace.id);
   const users = useInvitableUsers(workspace.id);
+  const me = useMe();
   const { isAdmin, role: myRole } = useWorkspaceRole(workspace.id);
   const canGrantOwner = isAdmin || myRole === "owner";
+  // Backend: POST /api/workspaces/{id}/transfer requires the "owner"
+  // workspace role; superadmins bypass require_workspace_role. The hook
+  // treats superadmins as owners, so this mirrors the real permission.
+  const canTransferOwnership = isAdmin || myRole === "owner";
   const addMember = useAddWorkspaceMember();
   const updateRole = useUpdateWorkspaceMemberRole();
   const removeMember = useRemoveWorkspaceMember();
+  const transferOwnership = useTransferOwnership();
+
+  const [removing, setRemoving] = useState<WorkspaceMemberOut | null>(null);
+  const [transferTargetId, setTransferTargetId] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferError, setTransferError] = useState<unknown>(null);
 
   const availableUsers = (users.data ?? []).filter(
     (u) => !members.data?.some((m) => m.user_id === u.id),
   );
+  const ownerCount = (members.data ?? []).filter((m) => m.role === "owner").length;
+  // /api/me returns the Admin row id for superadmins, while WorkspaceMember
+  // rows reference User ids, so self-exclusion only applies to regular users.
+  const selfUserId = me.data?.role === "user" ? me.data.id : null;
+  // Group-sourced rows are accepted by the transfer endpoint, but group sync
+  // can later delete the row and orphan the workspace, so keep them out of the
+  // picker (direct API calls can still target them; see the slice report).
+  const transferCandidates = (members.data ?? []).filter(
+    (m) => !m.source_group_id && m.user_id !== selfUserId,
+  );
+  const transferTarget = transferCandidates.find((m) => String(m.user_id) === transferTargetId);
+
+  const changeRole = async (member: WorkspaceMemberOut, role: WorkspaceRole) => {
+    try {
+      await updateRole.mutateAsync({
+        workspaceId: workspace.id,
+        userId: member.user_id,
+        body: { role },
+      });
+      toast.success("Role updated");
+    } catch (err) {
+      toast.error("Failed to update role", { description: errorDetail(err) });
+    }
+  };
+
+  // The backend rejects demoting or removing the last owner with a 400, so
+  // those controls are disabled with the reason instead of offering a
+  // confirmed action that can only fail.
+  const isLastOwner = (m: WorkspaceMemberOut) => m.role === "owner" && ownerCount <= 1;
+
+  const roleControl = (m: WorkspaceMemberOut) => {
+    if (!canGrantOwner && m.role === "owner") {
+      return (
+        <Badge variant="success" title="Only a workspace owner can change an owner's role">
+          owner
+        </Badge>
+      );
+    }
+    const lastOwner = isLastOwner(m);
+    return (
+      <Select
+        aria-label={`Role for ${m.username}`}
+        className="h-7 w-auto px-2 text-xs"
+        value={m.role}
+        disabled={lastOwner}
+        title={
+          lastOwner
+            ? "The last owner's role can't be changed. Transfer ownership or grant the owner role to someone else first."
+            : undefined
+        }
+        onChange={(e) => void changeRole(m, e.target.value as WorkspaceRole)}
+      >
+        <option value="member">member</option>
+        <option value="admin">admin</option>
+        {canGrantOwner || m.role === "owner" ? (
+          <option value="owner" disabled={!canGrantOwner}>
+            owner
+          </option>
+        ) : null}
+      </Select>
+    );
+  };
+
+  const removeControl = (m: WorkspaceMemberOut) => {
+    const lastOwner = isLastOwner(m);
+    return (
+      <Button
+        variant="ghost"
+        size="icon"
+        disabled={lastOwner}
+        title={
+          lastOwner ? "The last owner can't be removed. Transfer ownership first." : "Remove member"
+        }
+        aria-label={
+          lastOwner
+            ? `Remove ${m.username} from ${workspace.name} (last owner can't be removed)`
+            : `Remove ${m.username} from ${workspace.name}`
+        }
+        onClick={() => setRemoving(m)}
+      >
+        <Trash2 className="h-4 w-4 text-danger-500" />
+      </Button>
+    );
+  };
 
   const columns: Column<WorkspaceMemberOut>[] = [
     {
@@ -114,54 +216,12 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
         <div className="flex items-center justify-end gap-1">
           {m.source_group_id ? (
             <span className="text-xs text-fg-faint">Managed by group</span>
-          ) : null}
-          {!m.source_group_id ? (
+          ) : (
             <>
-              <Select
-                aria-label={`Role for ${m.username}`}
-                className="h-7 w-auto px-2 text-xs"
-                value={m.role}
-                onChange={async (e) => {
-                  try {
-                    await updateRole.mutateAsync({
-                      workspaceId: workspace.id,
-                      userId: m.user_id,
-                      body: { role: e.target.value as "owner" | "admin" | "member" },
-                    });
-                    toast.success("Role updated");
-                  } catch (err) {
-                    toast.error("Failed to update role", { description: errorDetail(err) });
-                  }
-                }}
-              >
-                <option value="member">member</option>
-                <option value="admin">admin</option>
-                {canGrantOwner || m.role === "owner" ? (
-                  <option value="owner" disabled={!canGrantOwner}>
-                    owner
-                  </option>
-                ) : null}
-              </Select>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Remove member"
-                onClick={async () => {
-                  try {
-                    await removeMember.mutateAsync({
-                      workspaceId: workspace.id,
-                      userId: m.user_id,
-                    });
-                    toast.success("Member removed");
-                  } catch (err) {
-                    toast.error("Failed to remove member", { description: errorDetail(err) });
-                  }
-                }}
-              >
-                <Trash2 className="h-4 w-4 text-danger-500" />
-              </Button>
+              {roleControl(m)}
+              {removeControl(m)}
             </>
-          ) : null}
+          )}
         </div>
       ),
     },
@@ -169,7 +229,7 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <AddMemberForm<"owner" | "admin" | "member">
+      <AddMemberForm<WorkspaceRole>
         idPrefix="ws-member"
         members={availableUsers.map((u) => ({ id: u.id, label: u.username }))}
         roles={[
@@ -214,7 +274,142 @@ function MembersTab({ workspace }: { workspace: WorkspaceOut }) {
             description="Add users to grant them access to this workspace."
           />
         }
+        renderCard={(m) => (
+          <MobileRecordCard
+            title={m.username}
+            subtitle={m.email ?? undefined}
+            status={
+              <Badge
+                variant={
+                  m.role === "owner" ? "success" : m.role === "admin" ? "warning" : "neutral"
+                }
+              >
+                {m.role}
+              </Badge>
+            }
+            meta={
+              m.source_group_id
+                ? [
+                    {
+                      label: "Source",
+                      value: `via ${m.source_group_name ?? `group #${m.source_group_id}`}`,
+                    },
+                  ]
+                : undefined
+            }
+            actions={
+              m.source_group_id ? (
+                <span className="text-xs text-fg-faint">Managed by group</span>
+              ) : (
+                <>
+                  {roleControl(m)}
+                  {removeControl(m)}
+                </>
+              )
+            }
+          />
+        )}
       />
+
+      {canTransferOwnership && transferCandidates.length > 0 ? (
+        <div className="flex flex-col gap-2 rounded-md border border-border-default p-3">
+          <div>
+            <p className="text-sm font-medium text-fg">Transfer ownership</p>
+            <p className="text-xs text-fg-muted">
+              Make another member the owner. The new owner can manage access, sharing and member
+              roles; if you are an owner, your role becomes admin. Deleting the workspace stays with
+              superadmins.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <Combobox
+              className="w-full sm:flex-1"
+              label="New owner"
+              options={transferCandidates.map((m) => ({
+                value: String(m.user_id),
+                label: m.username,
+                description: m.email ?? undefined,
+              }))}
+              value={transferTargetId}
+              onChange={setTransferTargetId}
+              placeholder="Select a member…"
+              emptyMessage="No members match"
+            />
+            <Button
+              variant="secondary"
+              className="w-full sm:w-auto"
+              disabled={!transferTargetId}
+              onClick={() => {
+                setTransferError(null);
+                setTransferOpen(true);
+              }}
+            >
+              Transfer ownership
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {removing ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setRemoving(null)}
+          title={`Remove ${removing.username} from ${workspace.name}?`}
+          description={`${removing.username} loses access to this workspace and everything in it immediately. Their role is ${removing.role}. This does not delete their account.`}
+          confirmLabel={`Remove ${removing.username}`}
+          loading={removeMember.isPending}
+          onConfirm={async () => {
+            try {
+              await removeMember.mutateAsync({
+                workspaceId: workspace.id,
+                userId: removing.user_id,
+              });
+              toast.success("Member removed");
+              setRemoving(null);
+            } catch (err) {
+              toast.error("Failed to remove member", { description: errorDetail(err) });
+            }
+          }}
+        />
+      ) : null}
+
+      {transferOpen && transferTarget ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setTransferOpen(false);
+              setTransferError(null);
+            }
+          }}
+          title={`Transfer ownership of ${workspace.name}?`}
+          description={`${transferTarget.username} becomes the owner and can manage access, sharing and member roles. If you are an owner, your role changes to admin, so you can no longer transfer ownership or grant the owner role unless the new owner promotes you back.`}
+          confirmLabel={`Make ${transferTarget.username} owner`}
+          variant="primary"
+          loading={transferOwnership.isPending}
+          error={
+            transferError ? (
+              <Alert variant="error" role="alert">
+                <p className="font-medium">Ownership transfer failed</p>
+                <p>{errorDetail(transferError)}</p>
+              </Alert>
+            ) : undefined
+          }
+          onConfirm={async () => {
+            try {
+              await transferOwnership.mutateAsync({
+                workspaceId: workspace.id,
+                newOwnerId: transferTarget.user_id,
+              });
+              toast.success(`${transferTarget.username} is now the owner`);
+              setTransferOpen(false);
+              setTransferTargetId("");
+            } catch (err) {
+              setTransferError(err);
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -227,7 +422,7 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
   const share = useShareWorkspaceGroup();
   const unshare = useUnshareWorkspaceGroup();
   const [selectedGroup, setSelectedGroup] = useState("");
-  const [selectedRole, setSelectedRole] = useState<"owner" | "admin" | "member">("member");
+  const [selectedRole, setSelectedRole] = useState<WorkspaceRole>("member");
 
   const availableGroups = (groups.data ?? []).filter(
     (g) => !shared.data?.some((s) => s.id === g.id),
@@ -236,7 +431,7 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
   return (
     <div className="flex flex-col gap-4">
       <form
-        className="flex items-end gap-2"
+        className="flex flex-col gap-2 sm:flex-row sm:items-end"
         onSubmit={async (e) => {
           e.preventDefault();
           if (!selectedGroup) return;
@@ -253,7 +448,7 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
         }}
       >
         {groups.isError ? (
-          <div className="flex-1">
+          <div className="w-full sm:flex-1">
             <ApiErrorView
               error={groups.error}
               title="Could not load groups"
@@ -261,34 +456,34 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
             />
           </div>
         ) : (
-          <Field label="Share with group" htmlFor="ws-share-group" className="flex-1">
-            <Select
-              id="ws-share-group"
-              value={selectedGroup}
-              onChange={(e) => setSelectedGroup(e.target.value)}
-            >
-              <option value="">Select a group…</option>
-              {availableGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <Combobox
+            className="w-full sm:flex-1"
+            label="Share with group"
+            options={availableGroups.map((g) => ({ value: String(g.id), label: g.name }))}
+            value={selectedGroup}
+            onChange={setSelectedGroup}
+            placeholder="Select a group…"
+            emptyMessage="No groups match"
+          />
         )}
-        <Field label="Role" htmlFor="ws-share-role">
+        <Field label="Role" htmlFor="ws-share-role" className="w-full sm:w-auto">
           <Select
             id="ws-share-role"
-            className="h-9"
+            className="h-9 w-full sm:w-auto"
             value={selectedRole}
-            onChange={(e) => setSelectedRole(e.target.value as "owner" | "admin" | "member")}
+            onChange={(e) => setSelectedRole(e.target.value as WorkspaceRole)}
           >
             <option value="member">member</option>
             <option value="admin">admin</option>
             {canGrantOwner ? <option value="owner">owner</option> : null}
           </Select>
         </Field>
-        <Button type="submit" loading={share.isPending} disabled={!selectedGroup}>
+        <Button
+          type="submit"
+          className="w-full sm:w-auto"
+          loading={share.isPending}
+          disabled={!selectedGroup}
+        >
           Share
         </Button>
       </form>
@@ -314,6 +509,7 @@ function GroupsTab({ workspace }: { workspace: WorkspaceOut }) {
                 variant="ghost"
                 size="icon"
                 title="Stop sharing"
+                aria-label={`Stop sharing ${g.name} with ${workspace.name}`}
                 onClick={async () => {
                   try {
                     await unshare.mutateAsync({ workspaceId: workspace.id, groupId: g.id });
