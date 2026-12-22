@@ -33,13 +33,6 @@ export interface NavDef {
  */
 export const NAV_DEFS: NavDef[] = manifest.nav as NavDef[];
 
-/** Workspace prefixes derived from the route manifest, not a second list. */
-export const WORKSPACE_SCOPED_PATHS: string[] = ROUTE_MANIFEST.filter(
-  (route) => route.workspaceScoped && route.path,
-)
-  .map((route) => route.path as string)
-  .sort((a, b) => b.length - a.length);
-
 /** Filter admin-only branches while preserving manifest order. */
 export function visibleNavDefs(isAdmin: boolean): NavDef[] {
   const visible = (def: NavDef): NavDef | null => {

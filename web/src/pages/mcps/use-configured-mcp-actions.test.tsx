@@ -175,7 +175,7 @@ describe("useConfiguredMcpActions", () => {
     });
     expect(result.current.lastOps[1]?.summary).toBe("Test passed (3 tools)");
     expect(toast.success).toHaveBeenCalledWith("alpha: connection OK", {
-      description: "3 tools available",
+      description: "a, b, c",
     });
 
     mutations.pull.mutateAsync.mockResolvedValue({ id: 1, image: "img", status: "pulled" });

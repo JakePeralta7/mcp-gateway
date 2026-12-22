@@ -1,4 +1,5 @@
 import { Button } from "@ui/ui/Button";
+import { Combobox } from "@ui/ui/Combobox";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Field, Select } from "@ui/ui/FormField";
 import { useState } from "react";
@@ -53,7 +54,7 @@ export function AddMemberForm<TRole extends string>({
 
   return (
     <form
-      className="flex items-end gap-2"
+      className="flex flex-col gap-2 sm:flex-row sm:items-end"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!selectedMember) return;
@@ -62,29 +63,27 @@ export function AddMemberForm<TRole extends string>({
       }}
     >
       {loadError != null ? (
-        <div className="flex-1">
+        <div className="w-full sm:flex-1">
           <ApiErrorView error={loadError} title={errorTitle} onRetry={onRetry} />
         </div>
       ) : (
-        <Field label={memberLabel} htmlFor={`${idPrefix}-user`} className="flex-1">
-          <Select
-            id={`${idPrefix}-user`}
-            value={selectedMember}
-            onChange={(e) => setSelectedMember(e.target.value)}
-          >
-            <option value="">{memberPlaceholder}</option>
-            {members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <Combobox
+          className="w-full sm:flex-1"
+          label={memberLabel}
+          options={members.map((member) => ({
+            value: String(member.id),
+            label: member.label,
+          }))}
+          value={selectedMember}
+          onChange={setSelectedMember}
+          placeholder={memberPlaceholder}
+          emptyMessage="No matching users"
+        />
       )}
-      <Field label="Role" htmlFor={`${idPrefix}-role`}>
+      <Field label="Role" htmlFor={`${idPrefix}-role`} className="w-full sm:w-auto">
         <Select
           id={`${idPrefix}-role`}
-          className={roleSelectClassName}
+          className={`w-full sm:w-auto ${roleSelectClassName ?? ""}`}
           value={selectedRole}
           onChange={(e) => setSelectedRole(e.target.value as TRole)}
         >
@@ -95,7 +94,12 @@ export function AddMemberForm<TRole extends string>({
           ))}
         </Select>
       </Field>
-      <Button type="submit" loading={pending} disabled={!selectedMember}>
+      <Button
+        type="submit"
+        loading={pending}
+        disabled={!selectedMember}
+        className="w-full sm:w-auto"
+      >
         {submitLabel}
       </Button>
     </form>

@@ -12,6 +12,13 @@ import { useKeyedAsyncAction } from "../../components/ui/resource";
 import type { ActionKey, LastOp } from "./configured-types";
 import { isConnected, isRetrying } from "./mcp-health";
 
+/** Compact tool-name list for toasts; the diagnostics panel renders them all. */
+function toolNamesSummary(tools: string[]): string {
+  if (tools.length === 0) return "No tools returned";
+  if (tools.length <= 6) return tools.join(", ");
+  return `${tools.slice(0, 6).join(", ")} +${tools.length - 6} more`;
+}
+
 export function useConfiguredMcpActions(input: { workspaceId: number; canManage: boolean }): {
   disableTarget: McpOut | null;
   setDisableTarget: (mcp: McpOut | null) => void;
@@ -98,6 +105,7 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
           ? `Test passed (${res.tools.length} tool${res.tools.length === 1 ? "" : "s"})`
           : `Test failed${res.diagnostic?.code ? ` (${res.diagnostic.code})` : ""}`,
         detail: res.diagnostic?.message,
+        tools: res.tools,
       });
       return res;
     },
@@ -105,7 +113,7 @@ export function useConfiguredMcpActions(input: { workspaceId: number; canManage:
       res.ok
         ? {
             message: `${mcp.name}: connection OK`,
-            description: `${res.tools.length} tools available`,
+            description: toolNamesSummary(res.tools),
           }
         : {
             message: `${mcp.name}: test failed`,
