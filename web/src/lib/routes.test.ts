@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NAV_DEFS, visibleNavDefs, WORKSPACE_SCOPED_PATHS } from "./routes";
+import { NAV_DEFS, ROUTE_MANIFEST, visibleNavDefs } from "./routes";
 
 describe("visibleNavDefs", () => {
   it("shows every entry, in manifest order, to admins", () => {
@@ -56,21 +56,29 @@ describe("visibleNavDefs", () => {
   });
 });
 
-describe("WORKSPACE_SCOPED_PATHS", () => {
-  it("is derived from the workspaceScoped routes in the manifest", () => {
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/");
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/mcps");
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/agents");
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/policies");
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/cache");
-    expect(WORKSPACE_SCOPED_PATHS).toContain("/skills");
-    expect(WORKSPACE_SCOPED_PATHS).not.toContain("/audit");
-    expect(WORKSPACE_SCOPED_PATHS).not.toContain("/users");
-    expect(WORKSPACE_SCOPED_PATHS).not.toContain("/settings");
+describe("route manifest workspace declarations", () => {
+  const byName = new Map(ROUTE_MANIFEST.map((route) => [route.name, route] as const));
+
+  it("marks workspace-context pages as scoped", () => {
+    for (const name of [
+      "indexRoute",
+      "mcpsLayoutRoute",
+      "agentsRoute",
+      "policiesRoute",
+      "cacheRoute",
+      "skillsRoute",
+      "skillSourcesRoute",
+    ]) {
+      expect(byName.get(name)?.workspaceScoped, name).toBe(true);
+    }
   });
 
-  it("is sorted by descending path length so longer prefixes win", () => {
-    const lengths = WORKSPACE_SCOPED_PATHS.map((path) => path.length);
-    expect(lengths).toEqual([...lengths].sort((a, b) => b - a));
+  it("keeps global pages unscoped, including global children of scoped paths", () => {
+    for (const name of ["auditRoute", "workspacesRoute", "usersRoute", "settingsLayoutRoute"]) {
+      expect(byName.get(name)?.workspaceScoped, name).toBeUndefined();
+    }
+    // /mcps is scoped, but revisions live under the global admin layout.
+    expect(byName.get("catalogRevisionsRoute")?.parent).toBe("adminLayoutRoute");
+    expect(byName.get("catalogRevisionsRoute")?.workspaceScoped).toBeUndefined();
   });
 });

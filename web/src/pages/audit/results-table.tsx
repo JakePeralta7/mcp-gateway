@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardFooter, CardHeader } from "@ui/ui/Card";
@@ -392,7 +393,22 @@ function ExpandedRow({ entry, absoluteTime }: { entry: AuditEntry; absoluteTime:
           },
         ]
       : []),
-    ...(entry.mcp_name ? [{ label: "MCP", value: entry.mcp_name }] : []),
+    ...(entry.mcp_name
+      ? [
+          {
+            label: "MCP",
+            value: (
+              <Link
+                to="/mcps/configured"
+                search={{ q: entry.mcp_name }}
+                className="text-accent-600 underline underline-offset-2"
+              >
+                {entry.mcp_name}
+              </Link>
+            ),
+          },
+        ]
+      : []),
     ...(entry.tool ? [{ label: "Tool", value: entry.tool, mono: true }] : []),
     ...(entry.duration_ms != null
       ? [{ label: "Duration", value: `${entry.duration_ms} ms`, mono: true }]

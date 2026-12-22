@@ -33,6 +33,15 @@ describe("validateAuditSearch", () => {
     expect(validateAuditSearch({ range: ["7d"] })).toEqual({ range: "24h" });
   });
 
+  it("keeps the category filter alongside the other listUserAudit params", () => {
+    expect(validateAuditSearch({ category: "tool", status: "ok" })).toEqual({
+      range: "24h",
+      category: "tool",
+      status: "ok",
+    });
+    expect(validateAuditSearch({ category: "" }).category).toBeUndefined();
+  });
+
   it("drops unknown params from the validated output", () => {
     expect(validateAuditSearch({ range: "all", bogus: "x" })).toEqual({ range: "all" });
   });

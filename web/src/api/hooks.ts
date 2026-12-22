@@ -341,13 +341,17 @@ export function useAudit(filter: AuditFilter, enabled = true) {
   });
 }
 
-/** Filtered audit rows for a single workspace (user-scoped, read-only). */
-export function useUserAudit(filter: AuditFilter, enabled = true) {
-  return useQuery({
-    queryKey: QUERY_KEYS.auditUser(filter),
-    queryFn: ({ signal }) => api.listUserAudit(filter, signal),
-    enabled: enabled && (filter.workspace_id ?? 0) > 0,
-    placeholderData: (prev) => prev,
+/** Paginated workspace audit list (user-scoped, read-only). */
+export function useUserAuditInfinite(filter: AuditFilter, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: QUERY_KEYS.auditUserInfinite(filter),
+    queryFn: ({ pageParam, signal }) => api.listUserAudit({ ...filter, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
+      return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined;
+    },
+    enabled,
   });
 }
 
