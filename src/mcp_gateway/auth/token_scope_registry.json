@@ -41,6 +41,7 @@
     "GET /api/admin/mcps/{mcp_id}": "read",
     "GET /api/admin/mcps/{mcp_id}/container-logs": "read",
     "GET /api/admin/mcps/{mcp_id}/events": "read",
+    "GET /api/admin/mcps/{mcp_id}/tools": "read",
     "GET /api/admin/policies": "read",
     "GET /api/admin/policies/{policy_id}": "read",
     "GET /api/admin/settings": "read",

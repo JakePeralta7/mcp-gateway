@@ -319,6 +319,12 @@
       "tag": "admin-mcps"
     },
     {
+      "id": "list_mcp_tools_api_admin_mcps__mcp_id__tools_get",
+      "method": "GET",
+      "path": "/api/admin/mcps/{mcp_id}/tools",
+      "tag": "admin-mcps"
+    },
+    {
       "id": "list_policies_api_admin_policies_get",
       "method": "GET",
       "path": "/api/admin/policies",

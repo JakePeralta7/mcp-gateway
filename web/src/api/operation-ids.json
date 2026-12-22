@@ -64,6 +64,7 @@
   "list_invitable_groups_api_workspaces__workspace_id__invitable_groups_get",
   "list_invitable_users_api_workspaces__workspace_id__invitable_users_get",
   "list_mcp_events_api_admin_mcps__mcp_id__events_get",
+  "list_mcp_tools_api_admin_mcps__mcp_id__tools_get",
   "list_mcps_api_admin_mcps_get",
   "list_my_agents_api_user_agents_get",
   "list_my_workspaces_api_workspaces_get",

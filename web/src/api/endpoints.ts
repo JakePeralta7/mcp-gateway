@@ -37,6 +37,7 @@ import type {
   McpPreflightResult,
   McpReconnectResult,
   McpTestResult,
+  McpToolsOut,
   PolicyIn,
   PolicyOut,
   PullImageResult,
@@ -208,6 +209,27 @@ export async function listMcpEvents(
   signal?: AbortSignal,
 ): Promise<McpConnectionEventOut[]> {
   return apiFetch(`/api/admin/mcps/${id}/events?limit=${limit}`, { signal });
+}
+
+export interface McpToolsQuery {
+  includeSchema?: boolean;
+  tool?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Bounded, admin-only inventory of one MCP's downstream tools. */
+export async function listMcpTools(
+  mcpId: number,
+  options: McpToolsQuery = {},
+  signal?: AbortSignal,
+): Promise<McpToolsOut> {
+  const params = new URLSearchParams();
+  if (options.includeSchema) params.set("include_schema", "true");
+  if (options.tool) params.set("tool", options.tool);
+  if (options.limit != null) params.set("limit", String(options.limit));
+  if (options.offset != null) params.set("offset", String(options.offset));
+  return apiFetch(`/api/admin/mcps/${mcpId}/tools?${params.toString()}`, { signal });
 }
 
 export async function pullMcpImage(id: number): Promise<PullImageResult> {

@@ -3494,6 +3494,209 @@
         "title": "McpTestOut",
         "type": "object"
       },
+      "McpToolOut": {
+        "description": "One downstream tool's safe inventory row.\n\nDescriptions are bounded upstream text; hints are the four boolean\nannotations only (never the raw annotations object), and the input schema\nis an optional bounded slice of the tool's JSON Schema.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "destructive_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destructive Hint"
+          },
+          "idempotent_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotent Hint"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "input_schema_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema Bytes"
+          },
+          "input_schema_truncated": {
+            "default": false,
+            "title": "Input Schema Truncated",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_world_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open World Hint"
+          },
+          "read_only_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only Hint"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tool_class": {
+            "description": "D5 class: read, write or destructive.",
+            "title": "Tool Class",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tool_class"
+        ],
+        "title": "McpToolOut",
+        "type": "object"
+      },
+      "McpToolsOut": {
+        "description": "Bounded tool inventory for one configured MCP.\n\n``connected=false`` is a normal 200 answer with an honest ``reason`` (the\nMCP may be disabled, failed, or owned by another replica), so the UI can\nexplain the state instead of showing a transport error.",
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "mcp_id": {
+            "title": "Mcp Id",
+            "type": "integer"
+          },
+          "mcp_name": {
+            "title": "Mcp Name",
+            "type": "string"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "schema_included": {
+            "title": "Schema Included",
+            "type": "boolean"
+          },
+          "schema_truncated": {
+            "title": "Schema Truncated",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpToolOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "total": {
+            "description": "Tools matching the filter before pagination.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "integer"
+          },
+          "workspace_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Name"
+          }
+        },
+        "required": [
+          "mcp_id",
+          "mcp_name",
+          "workspace_id",
+          "status",
+          "connected",
+          "total",
+          "returned",
+          "offset",
+          "schema_included",
+          "schema_truncated"
+        ],
+        "title": "McpToolsOut",
+        "type": "object"
+      },
       "OIDCConfigOut": {
         "properties": {
           "enabled": {
@@ -8498,6 +8701,108 @@
           }
         ],
         "summary": "Test Mcp",
+        "tags": [
+          "admin-mcps"
+        ]
+      }
+    },
+    "/api/admin/mcps/{mcp_id}/tools": {
+      "get": {
+        "description": "Bounded, admin-only inventory of one MCP's downstream tools.\n\nReads only this replica's connected handle: never env, headers, container\nconfig or the downstream session. Descriptions and schemas are untrusted\nupstream text and are bounded before they cross the wire; a not-connected\nMCP is a normal 200 answer with an honest reason, not a transport error.",
+        "operationId": "list_mcp_tools_api_admin_mcps__mcp_id__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mcp_id",
+            "required": true,
+            "schema": {
+              "title": "Mcp Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_schema",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Schema",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List Mcp Tools",
         "tags": [
           "admin-mcps"
         ]

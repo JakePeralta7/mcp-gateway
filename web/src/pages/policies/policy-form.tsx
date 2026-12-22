@@ -19,6 +19,7 @@ import { z } from "zod";
 import { ApiError } from "../../api/client";
 import {
   useAgents,
+  useAuthRole,
   useCreatePolicy,
   useMcpCatalog,
   useMcps,
@@ -28,6 +29,7 @@ import type { McpOut, PolicyOut } from "../../api/types";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { errorDetail } from "../../lib/utils";
+import { McpToolsDialog } from "../mcps/mcp-tools-dialog";
 import {
   type IPDraft,
   isValidCidr,
@@ -255,6 +257,8 @@ export default function PolicyForm({
   const isEdit = policy !== undefined;
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const { isAdmin } = useAuthRole();
+  const [inspectMcp, setInspectMcp] = useState<McpOut | null>(null);
 
   // Live MCP names for the per-permission tool rule (the old code built this
   // map at submit time from the same query data).
@@ -577,6 +581,21 @@ export default function PolicyForm({
                         Tool class grants apply to every tool in a class, including tools added
                         later. They are separate from the whole-MCP wildcard above.
                       </p>
+                      <p className="px-1 text-xs text-fg-muted">
+                        read = readOnlyHint; write = default/unannotated; destructive =
+                        destructiveHint. Unannotated tools classify as write, never read.
+                      </p>
+                      {isAdmin && mcpById(perm.mcpId) ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="mx-1 self-start"
+                          onClick={() => setInspectMcp(mcpById(perm.mcpId) ?? null)}
+                        >
+                          Inspect this MCP&apos;s tools
+                        </Button>
+                      ) : null}
                       {TOOL_CLASSES.map((toolClass) => {
                         const grant = classGrants.find((item) => item.toolClass === toolClass);
                         return (
@@ -869,6 +888,10 @@ export default function PolicyForm({
           disabled={saving}
         />
       </FormSection>
+
+      {inspectMcp ? (
+        <McpToolsDialog key={inspectMcp.id} mcp={inspectMcp} onClose={() => setInspectMcp(null)} />
+      ) : null}
     </form>
   );
 }

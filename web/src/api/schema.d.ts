@@ -679,6 +679,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcps/{mcp_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Tools
+         * @description Bounded, admin-only inventory of one MCP's downstream tools.
+         *
+         *     Reads only this replica's connected handle: never env, headers, container
+         *     config or the downstream session. Descriptions and schemas are untrusted
+         *     upstream text and are bounded before they cross the wire; a not-connected
+         *     MCP is a normal 200 answer with an honest reason, not a transport error.
+         */
+        get: operations["list_mcp_tools_api_admin_mcps__mcp_id__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/policies": {
         parameters: {
             query?: never;
@@ -3126,6 +3151,85 @@ export interface components {
             /** Tools */
             tools?: string[];
         };
+        /**
+         * McpToolOut
+         * @description One downstream tool's safe inventory row.
+         *
+         *     Descriptions are bounded upstream text; hints are the four boolean
+         *     annotations only (never the raw annotations object), and the input schema
+         *     is an optional bounded slice of the tool's JSON Schema.
+         */
+        McpToolOut: {
+            /** Description */
+            description?: string | null;
+            /** Destructive Hint */
+            destructive_hint?: boolean | null;
+            /** Idempotent Hint */
+            idempotent_hint?: boolean | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Input Schema Bytes */
+            input_schema_bytes?: number | null;
+            /**
+             * Input Schema Truncated
+             * @default false
+             */
+            input_schema_truncated: boolean;
+            /** Name */
+            name: string;
+            /** Open World Hint */
+            open_world_hint?: boolean | null;
+            /** Read Only Hint */
+            read_only_hint?: boolean | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Tool Class
+             * @description D5 class: read, write or destructive.
+             */
+            tool_class: string;
+        };
+        /**
+         * McpToolsOut
+         * @description Bounded tool inventory for one configured MCP.
+         *
+         *     ``connected=false`` is a normal 200 answer with an honest ``reason`` (the
+         *     MCP may be disabled, failed, or owned by another replica), so the UI can
+         *     explain the state instead of showing a transport error.
+         */
+        McpToolsOut: {
+            /** Connected */
+            connected: boolean;
+            /** Mcp Id */
+            mcp_id: number;
+            /** Mcp Name */
+            mcp_name: string;
+            /** Offset */
+            offset: number;
+            /** Reason */
+            reason?: string | null;
+            /** Returned */
+            returned: number;
+            /** Schema Included */
+            schema_included: boolean;
+            /** Schema Truncated */
+            schema_truncated: boolean;
+            /** Status */
+            status: string;
+            /** Tools */
+            tools?: components["schemas"]["McpToolOut"][];
+            /**
+             * Total
+             * @description Tools matching the filter before pagination.
+             */
+            total: number;
+            /** Workspace Id */
+            workspace_id: number;
+            /** Workspace Name */
+            workspace_name?: string | null;
+        };
         /** OIDCConfigOut */
         OIDCConfigOut: {
             /** Enabled */
@@ -5569,6 +5673,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpTestOut"];
+                };
+            };
+            /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_mcp_tools_api_admin_mcps__mcp_id__tools_get: {
+        parameters: {
+            query?: {
+                include_schema?: boolean;
+                tool?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                mcp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpToolsOut"];
                 };
             };
             /** @description Canonical error envelope (RFC 9457-style fields). Served as `application/problem+json`; clients must also accept `application/json`. `detail` is always a string; structured information rides in `code`, `request_id`, `errors` and `blockers`. */
