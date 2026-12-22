@@ -637,6 +637,9 @@ describe("PolicyFormDialog (RHF pilot)", () => {
       ),
     ).toBeInTheDocument();
     expect(
+      screen.getByText(/destructive wins when both destructive and read-only hints are set/),
+    ).toBeInTheDocument();
+    expect(
       screen.queryByRole("button", { name: "Inspect this MCP's tools" }),
     ).not.toBeInTheDocument();
   });

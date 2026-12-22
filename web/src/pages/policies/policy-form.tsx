@@ -583,7 +583,8 @@ export default function PolicyForm({
                       </p>
                       <p className="px-1 text-xs text-fg-muted">
                         read = readOnlyHint; write = default/unannotated; destructive =
-                        destructiveHint. Unannotated tools classify as write, never read.
+                        destructiveHint (destructive wins when both destructive and read-only hints
+                        are set). Unannotated tools classify as write, never read.
                       </p>
                       {isAdmin && mcpById(perm.mcpId) ? (
                         <Button

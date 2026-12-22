@@ -330,7 +330,7 @@ export function useMcpTools(
 ) {
   const { tool = "", limit = 50, enabled = true } = filter;
   return useInfiniteQuery({
-    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, false, tool),
+    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, false, tool, limit),
     queryFn: ({ pageParam, signal }) =>
       api.listMcpTools(
         mcpId as number,
@@ -350,7 +350,7 @@ export function useMcpTools(
 /** One tool's bounded input schema, fetched only when its viewer expands. */
 export function useMcpToolSchema(mcpId: number | null, tool: string | null, enabled = true) {
   return useQuery({
-    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, true, tool ?? ""),
+    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, true, tool ?? "", 1),
     queryFn: ({ signal }) =>
       api.listMcpTools(
         mcpId as number,

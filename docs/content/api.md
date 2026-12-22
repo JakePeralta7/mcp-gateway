@@ -164,6 +164,7 @@ admin-session-only: API tokens are always refused.
 | `DELETE` | `/api/admin/mcp-catalog/{key}` | Delete (tombstone) an entry |
 | `POST` | `/api/admin/mcp-catalog/reload` | Reload the catalog snapshot |
 | `GET` | `/api/admin/mcps/{id}/events` | Connection history |
+| `GET` | `/api/admin/mcps/{id}/tools` | Bounded tool inventory (optional input schemas) |
 | `POST` | `/api/admin/mcps/{id}/preflight` | Validate config and image |
 | `POST` | `/api/admin/mcps/{id}/test` | Test-connect and list tools |
 | `POST` | `/api/admin/mcps/{id}/reconnect` | Force reconciliation |

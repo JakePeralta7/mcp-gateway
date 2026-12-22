@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -277,3 +278,27 @@ def inventory_entry(tool: Tool, *, schema_budget: int | None = None) -> ToolInve
         input_schema_bytes=bounded.serialized_bytes,
         input_schema_truncated=bounded.truncated,
     )
+
+
+def inventory_page(
+    tools: Iterable[Tool],
+    *,
+    include_schema: bool,
+    total_schema_budget: int = MAX_TOTAL_SCHEMA_BYTES,
+) -> list[ToolInventoryEntry]:
+    """Build one page of rows sharing a single response-wide byte budget.
+
+    Each row may use at most ``MAX_SCHEMA_BYTES`` and at most what remains
+    of ``total_schema_budget``. A row whose share is exhausted returns no
+    schema with ``input_schema_truncated=True`` instead of looking complete,
+    and the sum of returned ``input_schema_bytes`` never exceeds the total.
+    """
+    remaining = total_schema_budget
+    entries: list[ToolInventoryEntry] = []
+    for item in tools:
+        budget = min(MAX_SCHEMA_BYTES, remaining) if include_schema else None
+        entry = inventory_entry(item, schema_budget=budget)
+        if include_schema and entry.input_schema_bytes is not None:
+            remaining -= entry.input_schema_bytes
+        entries.append(entry)
+    return entries

@@ -19,9 +19,11 @@ from mcp_gateway.mcps.tool_inventory import (
     MAX_SCHEMA_CONTAINER_ITEMS,
     MAX_SCHEMA_DEPTH,
     MAX_TOOL_NAME_CHARS,
+    MAX_TOTAL_SCHEMA_BYTES,
     ToolInventoryEntry,
     bounded_input_schema,
     inventory_entry,
+    inventory_page,
 )
 
 
@@ -239,3 +241,38 @@ def test_output_schema_and_meta_are_never_copied() -> None:
     rendered = json.dumps(dataclasses.asdict(entry))
     assert "output-marker" not in rendered
     assert "meta-marker" not in rendered
+
+
+# -- page-wide total budget ------------------------------------------------
+
+
+def test_page_shares_one_total_schema_budget() -> None:
+    tools = [
+        _tool(name=f"tool{i}", schema={"type": "object", "description": "x" * 4000})
+        for i in range(4)
+    ]
+    entries = inventory_page(tools, include_schema=True, total_schema_budget=200)
+    sizes = [entry.input_schema_bytes or 0 for entry in entries]
+    assert sum(sizes) <= 200
+    # The first row may spend the budget; later rows see only the remainder
+    # and must report truncation rather than look complete.
+    assert entries[0].input_schema is not None
+    assert entries[-1].input_schema_truncated is True
+    assert entries[-1].input_schema_bytes is None or entries[-1].input_schema_bytes < 8192
+
+
+def test_page_defaults_to_the_response_cap() -> None:
+    tools = [
+        _tool(name=f"tool{i}", schema={"type": "object", "description": "x" * 4000})
+        for i in range(20)
+    ]
+    entries = inventory_page(tools, include_schema=True)
+    total = sum(entry.input_schema_bytes or 0 for entry in entries)
+    assert total <= MAX_TOTAL_SCHEMA_BYTES
+    assert any(entry.input_schema_truncated for entry in entries)
+
+
+def test_page_without_schemas_keeps_flags_clear() -> None:
+    entries = inventory_page([_tool(), _tool(name="second")], include_schema=False)
+    assert [entry.input_schema for entry in entries] == [None, None]
+    assert all(entry.input_schema_truncated is False for entry in entries)

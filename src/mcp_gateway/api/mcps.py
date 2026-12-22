@@ -45,11 +45,7 @@ from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import mcp_slug
-from mcp_gateway.mcps.tool_inventory import (
-    MAX_SCHEMA_BYTES,
-    MAX_TOTAL_SCHEMA_BYTES,
-    inventory_entry,
-)
+from mcp_gateway.mcps.tool_inventory import inventory_page
 
 router = APIRouter(
     prefix="/api/admin/mcps", tags=["admin-mcps"], dependencies=[Depends(require_admin)]
@@ -332,8 +328,24 @@ async def list_mcp_tools(
     if mcp is None:
         raise HTTPException(status_code=404, detail="mcp not found")
 
-    handle = get_manager(request).handle(mcp.id)
-    if handle is not None and handle.connected:
+    manager = get_manager(request)
+    handle = manager.handle(mcp.id)
+    # connected_handles() is lease-gated: a handle whose lease moved to
+    # another replica can still be connected here with an old tool list.
+    if handle is not None and handle.connected and handle not in manager.connected_handles():
+        # A replica that lost the lease keeps its old handle until the
+        # reconcile tail touches it: never report that stale session as
+        # current inventory.
+        connected = False
+        status = "disabled" if not mcp.enabled else "registered"
+        reason = (
+            "MCP is disabled by an admin."
+            if not mcp.enabled
+            else "MCP is owned by another gateway replica; this replica's "
+            "handle may be stale. Tool inventory is current only on the lease owner."
+        )
+        discovered = []
+    elif handle is not None and handle.connected:
         connected = True
         status = handle.status
         reason = None
@@ -358,16 +370,9 @@ async def list_mcp_tools(
     matching = [item for item in discovered if tool is None or item.name == tool]
     page = matching[offset : offset + limit]
 
-    remaining_schema_bytes = MAX_TOTAL_SCHEMA_BYTES
-    rows: list[McpToolOut] = []
-    for item in page:
-        budget = None
-        if include_schema:
-            budget = min(MAX_SCHEMA_BYTES, remaining_schema_bytes)
-        entry = inventory_entry(item, schema_budget=budget)
-        if include_schema and entry.input_schema_bytes is not None:
-            remaining_schema_bytes -= entry.input_schema_bytes
-        rows.append(McpToolOut(**asdict(entry)))
+    rows = [
+        McpToolOut(**asdict(entry)) for entry in inventory_page(page, include_schema=include_schema)
+    ]
 
     return McpToolsOut(
         mcp_id=mcp.id,

@@ -276,6 +276,62 @@ describe("McpToolsDialog", () => {
     expect(screen.getByRole("button", { name: /Try again/ })).toBeInTheDocument();
   });
 
+  it("renders explicit false hints as explicit negatives, not as unset", async () => {
+    server.use(
+      http.get(TOOLS_URL, () =>
+        HttpResponse.json(
+          toolsFixture({
+            total: 1,
+            returned: 1,
+            tools: [
+              toolFixture({
+                read_only_hint: false,
+                destructive_hint: false,
+                idempotent_hint: false,
+                open_world_hint: false,
+              }),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    renderDialog();
+    await screen.findByText("create_issue");
+
+    expect(screen.getByText("not read-only")).toBeInTheDocument();
+    expect(screen.getByText("not destructive")).toBeInTheDocument();
+    expect(screen.getByText("not idempotent")).toBeInTheDocument();
+    expect(screen.getByText("not open-world")).toBeInTheDocument();
+    expect(screen.queryByText("No hint annotations.")).not.toBeInTheDocument();
+  });
+
+  it("says no hint annotations only when every hint is unset", async () => {
+    server.use(
+      http.get(TOOLS_URL, () =>
+        HttpResponse.json(
+          toolsFixture({
+            total: 1,
+            returned: 1,
+            tools: [
+              toolFixture({
+                read_only_hint: null,
+                destructive_hint: null,
+                idempotent_hint: null,
+                open_world_hint: null,
+              }),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    renderDialog();
+    await screen.findByText("create_issue");
+
+    expect(screen.getByText("No hint annotations.")).toBeInTheDocument();
+  });
+
   it("has no serious axe violations with the dialog open", async () => {
     server.use(http.get(TOOLS_URL, () => HttpResponse.json(toolsFixture())));
     renderDialog();

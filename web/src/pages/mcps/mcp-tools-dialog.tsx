@@ -189,22 +189,28 @@ function ToolClassBadge({ toolClass }: { toolClass: string }) {
   return <Badge variant={known?.variant ?? "neutral"}>{known?.label ?? toolClass}</Badge>;
 }
 
+const HINT_CHIPS: Array<{
+  key: "read_only_hint" | "destructive_hint" | "idempotent_hint" | "open_world_hint";
+  label: string;
+  title: string;
+}> = [
+  { key: "read_only_hint", label: "read-only", title: "readOnlyHint" },
+  { key: "destructive_hint", label: "destructive", title: "destructiveHint" },
+  { key: "idempotent_hint", label: "idempotent", title: "idempotentHint" },
+  { key: "open_world_hint", label: "open-world", title: "openWorldHint" },
+];
+
 function HintChips({ tool }: { tool: McpToolOut }) {
-  const chips: Array<{ label: string; title: string }> = [];
-  if (tool.read_only_hint === true) {
-    chips.push({ label: "read-only", title: "readOnlyHint: true" });
-  }
-  if (tool.destructive_hint === true) {
-    chips.push({ label: "destructive", title: "destructiveHint: true" });
-  }
-  if (tool.idempotent_hint === true) {
-    chips.push({ label: "idempotent", title: "idempotentHint: true" });
-  }
-  if (tool.open_world_hint === true) {
-    chips.push({ label: "open-world", title: "openWorldHint: true" });
-  }
+  // An explicit false is meaningful ("not read-only"), not the same as an
+  // unset hint: render both states as text so nothing is colour- or
+  // absence-only.
+  const chips = HINT_CHIPS.flatMap(({ key, label, title }) => {
+    const value = tool[key];
+    if (value === null || value === undefined) return [];
+    return [{ label: value ? label : `not ${label}`, title: `${title}: ${value}` }];
+  });
   if (chips.length === 0) {
-    return <p className="mt-1 text-xs text-fg-faint">No hints declared.</p>;
+    return <p className="mt-1 text-xs text-fg-faint">No hint annotations.</p>;
   }
   return (
     <div className="mt-1 flex flex-wrap gap-1">
