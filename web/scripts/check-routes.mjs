@@ -141,6 +141,21 @@ if (!layoutSource.includes("visibleNavDefs")) {
 if (!workspaceSource.includes("ROUTE_MANIFEST")) {
   errors.push("workspace-routes.ts: workspace scope does not come from the route manifest");
 }
+if (!/from\s+["']\.\/routes["']/.test(workspaceSource)) {
+  errors.push("workspace-routes.ts: workspace scope must import the manifest from ./routes");
+}
+if (!workspaceSource.includes("workspaceScoped")) {
+  errors.push("workspace-routes.ts: workspace scope must read the manifest's workspaceScoped flag");
+}
+// The flat list this resolver replaced must not come back as a second source
+// of truth next to the manifest.
+if (
+  /WORKSPACE_SCOPED_PATHS|\[\s*(?:["']\/[^"']*["']\s*,\s*)+["']\/[^"']*["']\s*\]/.test(
+    workspaceSource,
+  )
+) {
+  errors.push("workspace-routes.ts: literal workspace path list must not be reintroduced");
+}
 
 if (errors.length) {
   console.error("Route check failed:");

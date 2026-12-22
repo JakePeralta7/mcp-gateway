@@ -64,7 +64,8 @@ const mocks = vi.hoisted(() => ({
   hasNextPage: false,
   fetchNextPage: vi.fn(),
   setWorkspace: vi.fn(),
-  workspace: { id: 1, name: "WS" } as { id: number; name: string },
+  workspacesLoading: false,
+  workspace: { id: 1, name: "WS" } as { id: number; name: string } | null,
   workspaces: [
     { id: 1, name: "WS" },
     { id: 2, name: "WS2" },
@@ -111,6 +112,7 @@ vi.mock("../../contexts/workspace-context", () => ({
     workspace: mocks.workspace,
     workspaces: mocks.workspaces,
     setWorkspace: mocks.setWorkspace,
+    isLoading: mocks.workspacesLoading,
   }),
 }));
 
@@ -178,6 +180,26 @@ function renderAt(initialPath: string) {
     search: { middlewares: [stripSearchParams({ range: AUDIT_DEFAULT_RANGE })] },
     component: AuditPage,
   });
+  const workspacesRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/workspaces",
+    component: Outlet,
+  });
+  const configuredRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/mcps/configured",
+    component: Outlet,
+  });
+  const docsLayoutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/docs",
+    component: Outlet,
+  });
+  const docsPageRoute = createRoute({
+    getParentRoute: () => docsLayoutRoute,
+    path: "$",
+    component: Outlet,
+  });
   const startRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -191,7 +213,11 @@ function renderAt(initialPath: string) {
     },
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([protectedRoute.addChildren([auditRoute]), startRoute]),
+    routeTree: rootRoute.addChildren([
+      docsLayoutRoute.addChildren([docsPageRoute]),
+      protectedRoute.addChildren([auditRoute, workspacesRoute, configuredRoute]),
+      startRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -219,7 +245,13 @@ beforeEach(() => {
   mocks.hasNextPage = false;
   mocks.fetchNextPage.mockClear();
   mocks.setWorkspace.mockClear();
+  mocks.workspacesLoading = false;
   mocks.workspace = { id: 1, name: "WS" };
+  mocks.workspaces = [
+    { id: 1, name: "WS" },
+    { id: 2, name: "WS2" },
+  ];
+  mocks.mcps = [];
   localStorage.clear();
 });
 
@@ -400,6 +432,18 @@ describe("AuditPage spool-pending visibility", () => {
       screen.queryByText("Some audit events are waiting to be written"),
     ).not.toBeInTheDocument();
   });
+
+  it("explains zero spool metadata as a degraded writer instead of hiding it", async () => {
+    // The backend returns metadata with pending_events: 0 when the writer is
+    // degraded and the spool is empty; that is a real unhealthy state, not a
+    // reason to render "0 events (0 B) ... oldest is 0s old".
+    mocks.sqlSpool = { pending_events: 0, pending_bytes: 0, oldest_age_seconds: 0 };
+    renderAt("/audit");
+    expect(await screen.findByText("Audit writer is degraded")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is buffered in the audit spool/)).toBeInTheDocument();
+    expect(screen.queryByText(/0 events/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0s old/)).not.toBeInTheDocument();
+  });
 });
 
 describe("AuditPage result rows", () => {
@@ -501,5 +545,59 @@ describe("AuditPage read-only user view (workspace, filters, paging)", () => {
     expect(
       screen.queryByText("Some audit events are waiting to be written"),
     ).not.toBeInTheDocument();
+  });
+
+  it("maps the category filter to listUserAudit", async () => {
+    renderAt("/audit?category=tool");
+    await screen.findByLabelText("Category");
+    expect(mocks.userAuditFilters.at(-1)).toMatchObject({
+      workspace_id: 1,
+      category: "tool",
+    });
+  });
+
+  it("keeps out-of-vocabulary URL filter values selectable", async () => {
+    mocks.mcps = [{ id: 3, name: "three" }];
+    renderAt("/audit?status=future&severity=critical&mcp=99");
+    const status = (await screen.findByLabelText("Status")) as HTMLSelectElement;
+    expect(status.value).toBe("future");
+    expect(screen.getByRole("option", { name: "future" })).toBeInTheDocument();
+    expect((screen.getByLabelText("Severity") as HTMLSelectElement).value).toBe("critical");
+    const mcp = screen.getByLabelText("MCP") as HTMLSelectElement;
+    expect(mcp.value).toBe("99");
+    expect(screen.getByRole("option", { name: "MCP #99" })).toBeInTheDocument();
+  });
+
+  it("clears a workspace-specific MCP filter when the workspace changes", async () => {
+    renderAt("/audit?mcp=3");
+    const workspace = await screen.findByLabelText("Workspace");
+    expect(locationText()).toContain("mcp=3");
+    fireEvent.change(workspace, { target: { value: "2" } });
+    expect(mocks.setWorkspace).toHaveBeenCalledWith(2);
+    await waitFor(() => expect(locationText()).not.toContain("mcp="));
+  });
+
+  it("disables the workspace select and links to Access when there is no membership", async () => {
+    mocks.workspaces = [];
+    mocks.workspace = null;
+    renderAt("/audit");
+    const select = await screen.findByLabelText("Workspace");
+    expect(select).toBeDisabled();
+    expect(screen.getByRole("option", { name: "No workspaces" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Manage workspaces" })).toHaveAttribute(
+      "href",
+      "/workspaces",
+    );
+    expect(screen.getByText("No workspaces available")).toBeInTheDocument();
+  });
+
+  it("shows a workspace loading state while the context resolves", async () => {
+    mocks.workspacesLoading = true;
+    mocks.workspaces = [];
+    mocks.workspace = null;
+    renderAt("/audit");
+    expect(await screen.findByRole("option", { name: "Loading workspaces…" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Workspace")).toBeDisabled();
+    expect(screen.getAllByText("Loading audit events…").length).toBeGreaterThan(0);
   });
 });

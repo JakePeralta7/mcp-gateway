@@ -8,7 +8,7 @@ import {
   RouterProvider,
   stripSearchParams,
 } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AuditEntry } from "../../api/types";
@@ -93,8 +93,31 @@ function renderAudit(initialPath = "/audit") {
     search: { middlewares: [stripSearchParams({ range: AUDIT_DEFAULT_RANGE })] },
     component: AuditPage,
   });
+  const workspacesRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/workspaces",
+    component: Outlet,
+  });
+  const configuredRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/mcps/configured",
+    component: Outlet,
+  });
+  const docsLayoutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/docs",
+    component: Outlet,
+  });
+  const docsPageRoute = createRoute({
+    getParentRoute: () => docsLayoutRoute,
+    path: "$",
+    component: Outlet,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([protectedRoute.addChildren([auditRoute])]),
+    routeTree: rootRoute.addChildren([
+      docsLayoutRoute.addChildren([docsPageRoute]),
+      protectedRoute.addChildren([auditRoute, workspacesRoute, configuredRoute]),
+    ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -162,10 +185,14 @@ describe("AuditPage read-only user view over MSW", () => {
     await waitFor(() => expect(auditUrls.at(-1)).toContain("operation=tool_call"));
     expect(auditUrls.at(-1)).toContain("status=error");
 
+    fireEvent.change(screen.getByLabelText("Category"), { target: { value: "tool" } });
+    await waitFor(() => expect(auditUrls.at(-1)).toContain("category=tool"));
+
     fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
     await waitFor(() => {
       expect(auditUrls.at(-1)).not.toContain("status=error");
       expect(auditUrls.at(-1)).not.toContain("operation=tool_call");
+      expect(auditUrls.at(-1)).not.toContain("category=tool");
     });
   });
 
@@ -195,5 +222,63 @@ describe("AuditPage read-only user view over MSW", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument(),
     );
+  });
+
+  it("drops the previous workspace's rows and export while the next page loads", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/workspaces/:id/audit", async ({ params }) => {
+        const id = Number(params.id);
+        if (id === 2) await gate;
+        return HttpResponse.json(
+          auditResponse([makeRow(`row-${id}`, id === 1 ? "op_one" : "op_two")], 1),
+        );
+      }),
+    );
+
+    renderAudit();
+    expect(await screen.findByText("op_one")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "2" } });
+    expect(await screen.findByText("Read-only audit events for WS Two")).toBeInTheDocument();
+
+    // No placeholder data: the old workspace's row must disappear at once,
+    // and export must stay disabled until the new first page lands.
+    await waitFor(() => expect(screen.queryByText("op_one")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Export 0 rows as CSV" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export 0 rows as JSON" })).toBeDisabled();
+
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByText("op_two")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export 1 rows as CSV" })).toBeEnabled();
+  });
+
+  it("coalesces keystrokes in a free-text filter into one request", async () => {
+    server.use(
+      http.get("/api/workspaces/:id/audit", ({ request }) => {
+        auditUrls.push(request.url);
+        return HttpResponse.json(auditResponse([], 0));
+      }),
+    );
+
+    renderAudit();
+    await screen.findByLabelText("Operation");
+    await waitFor(() => expect(auditUrls).toHaveLength(1));
+
+    const input = screen.getByLabelText("Operation");
+    fireEvent.change(input, { target: { value: "t" } });
+    fireEvent.change(input, { target: { value: "to" } });
+    fireEvent.change(input, { target: { value: "tool" } });
+
+    await waitFor(
+      () => expect(auditUrls.some((url) => url.includes("operation=tool"))).toBe(true),
+      { timeout: 2000 },
+    );
+    expect(auditUrls.filter((url) => url.includes("operation="))).toHaveLength(1);
   });
 });

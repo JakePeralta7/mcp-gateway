@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody } from "@ui/ui/Card";
@@ -264,7 +264,7 @@ function UserAuditView({
 }) {
   const navigate = useNavigate();
   const search = useSearch({ from: "/protected/audit" });
-  const { workspaces, workspace, setWorkspace } = useWorkspace();
+  const { workspaces, workspace, setWorkspace, isLoading: workspacesLoading } = useWorkspace();
   const workspaceId = workspace?.id;
   const preset: TimeRangeValue = search.range ?? "24h";
   const bounds = useMemo(() => rangeBounds(preset), [preset]);
@@ -281,6 +281,7 @@ function UserAuditView({
       severity: search.severity,
       mcp_id: search.mcp,
       dataset: search.dataset,
+      category: search.category,
       action: search.action,
       limit: USER_AUDIT_PAGE_SIZE,
       offset: 0,
@@ -313,8 +314,20 @@ function UserAuditView({
     search.severity,
     search.mcp != null ? String(search.mcp) : undefined,
     search.dataset,
+    search.category,
     search.action,
   ].filter((value) => value != null && value !== "").length;
+
+  // Fixed vocabularies can lag the backend (or a hand-edited URL): keep the
+  // current value selectable instead of showing a blank select that lies
+  // about the filter actually applied to the query.
+  const statusOptions: string[] = [...AUDIT_STATUS_OPTIONS];
+  if (search.status && !statusOptions.includes(search.status)) statusOptions.unshift(search.status);
+  const severityOptions: string[] = [...AUDIT_SEVERITY_OPTIONS];
+  if (search.severity && !severityOptions.includes(search.severity))
+    severityOptions.unshift(search.severity);
+  const mcpOptions = mcps.data ?? [];
+  const mcpValueMissing = search.mcp != null && !mcpOptions.some((mcp) => mcp.id === search.mcp);
 
   const setFilter = (key: keyof AuditSearch, value: string | number | undefined) => {
     void navigate({
@@ -349,10 +362,20 @@ function UserAuditView({
               <select
                 id="user-audit-workspace"
                 value={workspace?.id ?? ""}
-                onChange={(event) => setWorkspace(Number(event.target.value))}
+                onChange={(event) => {
+                  if (!event.target.value) return;
+                  setWorkspace(Number(event.target.value));
+                  // MCP ids are workspace-specific: never carry one across.
+                  if (search.mcp != null) setFilter("mcp", undefined);
+                }}
+                disabled={workspacesLoading || workspaces.length === 0}
                 className={SELECT_CLASS}
               >
-                {workspaces.length === 0 ? <option value="">No workspaces</option> : null}
+                {workspacesLoading ? (
+                  <option value="">Loading workspaces…</option>
+                ) : workspaces.length === 0 ? (
+                  <option value="">No workspaces</option>
+                ) : null}
                 {workspaces.map((ws) => (
                   <option key={ws.id} value={ws.id}>
                     {ws.name}
@@ -390,7 +413,7 @@ function UserAuditView({
                 className={SELECT_CLASS}
               >
                 <option value="">All statuses</option>
-                {AUDIT_STATUS_OPTIONS.map((status) => (
+                {statusOptions.map((status) => (
                   <option key={status} value={status}>
                     {status}
                   </option>
@@ -406,7 +429,7 @@ function UserAuditView({
                 className={SELECT_CLASS}
               >
                 <option value="">All severities</option>
-                {AUDIT_SEVERITY_OPTIONS.map((severity) => (
+                {severityOptions.map((severity) => (
                   <option key={severity} value={severity}>
                     {severity}
                   </option>
@@ -424,7 +447,8 @@ function UserAuditView({
                 className={SELECT_CLASS}
               >
                 <option value="">All MCPs</option>
-                {(mcps.data ?? []).map((mcp) => (
+                {mcpValueMissing ? <option value={search.mcp}>MCP #{search.mcp}</option> : null}
+                {mcpOptions.map((mcp) => (
                   <option key={mcp.id} value={mcp.id}>
                     {mcp.name}
                   </option>
@@ -433,37 +457,46 @@ function UserAuditView({
             </FilterField>
 
             <FilterField id="user-audit-operation" label="Operation">
-              <Input
+              <DebouncedFilterInput
                 id="user-audit-operation"
                 value={search.operation ?? ""}
-                onChange={(event) => setFilter("operation", event.target.value)}
+                onCommit={(value) => setFilter("operation", value)}
                 placeholder="e.g. tool_call"
               />
             </FilterField>
 
             <FilterField id="user-audit-tool" label="Tool">
-              <Input
+              <DebouncedFilterInput
                 id="user-audit-tool"
                 value={search.tool ?? ""}
-                onChange={(event) => setFilter("tool", event.target.value)}
+                onCommit={(value) => setFilter("tool", value)}
                 placeholder="e.g. search"
               />
             </FilterField>
 
             <FilterField id="user-audit-dataset" label="Dataset">
-              <Input
+              <DebouncedFilterInput
                 id="user-audit-dataset"
                 value={search.dataset ?? ""}
-                onChange={(event) => setFilter("dataset", event.target.value)}
+                onCommit={(value) => setFilter("dataset", value)}
                 placeholder="e.g. tool_activity"
               />
             </FilterField>
 
+            <FilterField id="user-audit-category" label="Category">
+              <DebouncedFilterInput
+                id="user-audit-category"
+                value={search.category ?? ""}
+                onCommit={(value) => setFilter("category", value)}
+                placeholder="e.g. tool"
+              />
+            </FilterField>
+
             <FilterField id="user-audit-action" label="Action">
-              <Input
+              <DebouncedFilterInput
                 id="user-audit-action"
                 value={search.action ?? ""}
-                onChange={(event) => setFilter("action", event.target.value)}
+                onCommit={(value) => setFilter("action", value)}
                 placeholder="e.g. call"
               />
             </FilterField>
@@ -494,24 +527,98 @@ function UserAuditView({
             mode="filters"
             items={rows}
             total={total}
-            isLoading={audit.isLoading}
+            isLoading={audit.isLoading || workspacesLoading}
             isFetchingMore={audit.isFetchingNextPage}
             hasNextPage={audit.hasNextPage}
             onLoadMore={() => void audit.fetchNextPage()}
             error={error}
             onRetry={() => audit.refetch()}
             onExport={onExport}
-            descriptionOverride={`Showing ${rows.length} of ${total} matching events.`}
-            emptyTitle={workspaceId == null ? "No workspace selected" : "No audit events"}
+            descriptionOverride={
+              audit.isLoading || workspacesLoading
+                ? "Loading audit events…"
+                : `Showing ${rows.length} of ${total} matching events.`
+            }
+            emptyTitle={
+              workspaceId == null
+                ? workspacesLoading
+                  ? "Loading workspaces"
+                  : workspaces.length === 0
+                    ? "No workspaces available"
+                    : "No workspace selected"
+                : "No audit events"
+            }
             emptyDescription={
               workspaceId == null
-                ? "Choose a workspace to view its audit events."
+                ? workspacesLoading
+                  ? "Resolving the workspaces you can read."
+                  : workspaces.length === 0
+                    ? "You are not a member of any workspace yet."
+                    : "Choose a workspace to view its audit events."
                 : "No events matched these filters. Widen the time range or reset filters."
+            }
+            emptyAction={
+              workspaceId == null && !workspacesLoading && workspaces.length === 0 ? (
+                <Link
+                  to="/workspaces"
+                  className="text-sm font-medium text-accent-600 hover:underline"
+                >
+                  Manage workspaces
+                </Link>
+              ) : undefined
             }
           />
         </CardBody>
       </Card>
     </PageLayout>
+  );
+}
+
+const FILTER_DEBOUNCE_MS = 300;
+
+/**
+ * Free-text filter input: the URL stays the source of truth, but edits are
+ * committed once the user pauses, so one filter change is one request
+ * instead of one per keystroke. External URL changes (Reset, Back/Forward)
+ * replace the draft.
+ */
+function DebouncedFilterInput({
+  id,
+  value,
+  onCommit,
+  placeholder,
+}: {
+  id: string;
+  value: string;
+  onCommit: (value: string) => void;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const externalValueRef = useRef(value);
+  const onCommitRef = useRef(onCommit);
+
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  });
+
+  useEffect(() => {
+    externalValueRef.current = value;
+    setDraft((current) => (current === value ? current : value));
+  }, [value]);
+
+  useEffect(() => {
+    if (draft === externalValueRef.current) return;
+    const timer = setTimeout(() => onCommitRef.current(draft), FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft]);
+
+  return (
+    <Input
+      id={id}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      placeholder={placeholder}
+    />
   );
 }
 

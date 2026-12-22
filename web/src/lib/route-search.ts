@@ -60,6 +60,7 @@ export interface AuditSearch {
   severity?: string;
   mcp?: number;
   dataset?: string;
+  category?: string;
   action?: string;
 }
 
@@ -82,6 +83,7 @@ export function validateAuditSearch(search: Record<string, unknown>): AuditSearc
     severity: nonEmptyStringParam(search.severity),
     mcp: positiveIntParam(search.mcp),
     dataset: nonEmptyStringParam(search.dataset),
+    category: nonEmptyStringParam(search.category),
     action: nonEmptyStringParam(search.action),
   };
 }

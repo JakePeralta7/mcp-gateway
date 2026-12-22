@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardFooter, CardHeader } from "@ui/ui/Card";
@@ -397,12 +398,13 @@ function ExpandedRow({ entry, absoluteTime }: { entry: AuditEntry; absoluteTime:
           {
             label: "MCP",
             value: (
-              <a
-                href={`/mcps/configured?q=${encodeURIComponent(entry.mcp_name)}`}
+              <Link
+                to="/mcps/configured"
+                search={{ q: entry.mcp_name }}
                 className="text-accent-600 underline underline-offset-2"
               >
                 {entry.mcp_name}
-              </a>
+              </Link>
             ),
           },
         ]
