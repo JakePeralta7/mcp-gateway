@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -147,6 +147,40 @@ beforeEach(() => {
 });
 
 describe("SkillSourcesPage", () => {
+  it("names the page Skill sources under a Skills breadcrumb", () => {
+    render(<SkillSourcesPage />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Skill sources" })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(breadcrumb).getByRole("link", { name: "Skills" })).toHaveAttribute(
+      "href",
+      "/skills",
+    );
+    expect(within(breadcrumb).getByText("Skill sources")).toBeInTheDocument();
+  });
+
+  it("filters sources with the table search and clears back to the full list", () => {
+    mocks.sourcesData = {
+      sources: [
+        source(),
+        source({ id: 8, label: "other-skills", repo_url: "https://github.com/acme/other.git" }),
+      ],
+    };
+    render(<SkillSourcesPage />);
+
+    const search = screen.getByRole("searchbox", { name: "Search skill sources" });
+    fireEvent.change(search, { target: { value: "hub" } });
+
+    expect(screen.getAllByText("hub-skills").length).toBeGreaterThan(0);
+    expect(screen.queryByText("other-skills")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "no-such-source" } });
+    expect(screen.getByText("No results match your filters")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0] as HTMLElement);
+    expect(screen.getAllByText("other-skills").length).toBeGreaterThan(0);
+  });
+
   it("lists scope, status, next sync, last error and the credential hint", () => {
     mocks.sourcesData = {
       sources: [

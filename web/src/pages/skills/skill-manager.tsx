@@ -452,6 +452,9 @@ export function SkillManager() {
               keyExtractor={(row) => row.id}
               loading={catalog.isLoading}
               caption="Skills"
+              globalSearch
+              globalSearchPlaceholder="Search skills…"
+              globalSearchLabel="Search skills"
               emptyState={<EmptyState title="No skills" />}
               renderCard={(row) => (
                 <MobileRecordCard

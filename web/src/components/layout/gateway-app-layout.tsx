@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { AppLayout } from "@ui/layout/AppLayout";
 import type { NavFooterLink, NavItem, NavSubItem } from "@ui/layout/Nav";
 import { Button } from "@ui/ui/Button";
+import type { PaletteItem } from "@ui/ui/CommandPalette";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
 import { type ComponentType, type ReactNode, useCallback, useEffect } from "react";
@@ -100,6 +101,39 @@ function toNavItem(def: NavLike, config: SettingsConfig): NavItem {
 
 function buildNavItems(isAdmin: boolean, config: SettingsConfig): NavItem[] {
   return visibleNavDefs(isAdmin).map((def) => toNavItem(def, config));
+}
+
+/**
+ * Palette entries: every nav leaf (including dynamic settings sections and
+ * their parent hubs), plus the footer Docs link that is not part of the nav
+ * tree. Parent routes with children are not leaves, so they are added
+ * explicitly to keep e.g. Settings itself reachable.
+ */
+function buildPaletteItems(items: NavItem[]): PaletteItem[] {
+  const entries: PaletteItem[] = items.flatMap((item) =>
+    item.sub
+      ? item.sub.map((sub) => ({
+          to: sub.path,
+          label: sub.label,
+          icon: sub.icon ?? item.icon,
+          parentLabel: item.label,
+        }))
+      : [{ to: item.path, label: item.label, icon: item.icon }],
+  );
+
+  const seen = new Set(entries.map((entry) => entry.to));
+  if (!seen.has("/settings") && items.some((item) => item.path === "/settings")) {
+    entries.push({
+      to: "/settings",
+      label: "Settings",
+      icon: Settings,
+      parentLabel: "Settings",
+    });
+  }
+  if (!seen.has("/docs")) {
+    entries.push({ to: "/docs", label: "Docs", icon: BookOpen, parentLabel: "Help" });
+  }
+  return entries;
 }
 
 function RepositoryIcon() {
@@ -205,6 +239,8 @@ export function GatewayAppLayout({ children }: { children: ReactNode }) {
         onLogout={() => void signOut()}
         storageKey="mcp-gateway:sidebar-collapsed"
         footerLinks={FOOTER_LINKS}
+        paletteItems={buildPaletteItems(items)}
+        showCommandPaletteTrigger
         header={<Header />}
       >
         {children}

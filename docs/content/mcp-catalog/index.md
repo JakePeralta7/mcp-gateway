@@ -330,7 +330,7 @@ lists available MCPs.
    unset/`none` for local-only stdio, and the gateway network name only
    when the app must reach the container (http) or the need is unknown.
 4. The entry is live in all replicas immediately over `LISTEN/NOTIFY`.
-5. In **MCPs → Catalog**, click **Add to workspace** to create an MCP from it.
+5. In **MCPs → Catalog**, click **Add MCP** to create an MCP from it.
 
 To add a shipped preset for a *new* key, add a YAML file under
 `catalog_data/` and rebuild/restart. Startup sync stages the resolved

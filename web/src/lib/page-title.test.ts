@@ -5,6 +5,8 @@ describe("pageTitleFor", () => {
   it("returns the fixed titles for known routes", () => {
     expect(pageTitleFor("/")).toBe("Dashboard");
     expect(pageTitleFor("/agents")).toBe("Agents");
+    expect(pageTitleFor("/api-access")).toBe("API access");
+    expect(pageTitleFor("/mcps/revisions")).toBe("MCPs · Revisions");
     expect(pageTitleFor("/settings")).toBe("Settings");
   });
 

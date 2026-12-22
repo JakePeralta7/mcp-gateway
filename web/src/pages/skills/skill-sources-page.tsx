@@ -1,5 +1,6 @@
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
+import { Breadcrumbs } from "@ui/ui/Breadcrumbs";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardHeader } from "@ui/ui/Card";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
@@ -140,7 +141,10 @@ function SourceActions({
 export function SkillSourcesPage() {
   return (
     <PageLayout
-      title="Skills"
+      title="Skill sources"
+      breadcrumbs={
+        <Breadcrumbs items={[{ label: "Skills", to: "/skills" }, { label: "Skill sources" }]} />
+      }
       subtitle="Manage git-backed sources that sync SKILL.md bundles into the hosted catalog"
     >
       <SkillSourceManager />
@@ -426,6 +430,9 @@ function SkillSourceManager() {
             keyExtractor={(row) => row.id}
             loading={sources.isLoading}
             caption="Git-backed skill sources"
+            globalSearch
+            globalSearchPlaceholder="Search sources…"
+            globalSearchLabel="Search skill sources"
             emptyState={
               <EmptyState
                 title="No git sources"
