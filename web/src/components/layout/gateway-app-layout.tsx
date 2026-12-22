@@ -14,7 +14,11 @@ import { WorkspaceProvider } from "../../contexts/workspace-context";
 import { REPOSITORY_ICON_DARK_URL, REPOSITORY_ICON_URL, type UiIconName } from "../../lib/icons";
 import { pageTitleFor } from "../../lib/page-title";
 import { type NavIcon, visibleNavDefs } from "../../lib/routes";
-import { settingsSectionLabel, settingsSectionPath } from "../../lib/settings-sections";
+import {
+  settingsSectionLabel,
+  settingsSectionPath,
+  stripUnsavedSuffix,
+} from "../../lib/settings-sections";
 import { useIsDark, useTheme } from "../../lib/theme";
 import { formatApiError } from "../../lib/utils";
 import { isWorkspaceScopedPath } from "../../lib/workspace-routes";
@@ -122,12 +126,13 @@ export function buildNavItems(
  * tree. Parent routes with children are not leaves, so they are added
  * explicitly to keep e.g. Settings itself reachable.
  */
-function buildPaletteItems(items: NavItem[]): PaletteItem[] {
+export function buildPaletteItems(items: NavItem[]): PaletteItem[] {
   const entries: PaletteItem[] = items.flatMap((item) =>
     item.sub
       ? item.sub.map((sub) => ({
           to: sub.path,
-          label: sub.label,
+          // Dirty markers belong to the sidebar, not to searchable labels.
+          label: stripUnsavedSuffix(sub.label),
           icon: sub.icon ?? item.icon,
           parentLabel: item.label,
         }))

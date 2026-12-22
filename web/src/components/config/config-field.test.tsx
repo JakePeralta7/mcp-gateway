@@ -16,6 +16,11 @@ function entry(overrides: Partial<ConfigEntryOut>): ConfigEntryOut {
     order: 1,
     wizard_group: null,
     visible_when: null,
+    ui_group: null,
+    ui_group_label: null,
+    ui_group_order: 0,
+    advanced: false,
+    default: null,
     secret: false,
     restart_required: false,
     ui_hidden: false,
@@ -219,6 +224,54 @@ describe("ConfigField effective hint placement", () => {
 
     expect(screen.getByLabelText("Port")).toHaveValue(9000);
     expect(screen.getByText(/Effective now:/)).toBeInTheDocument();
+  });
+});
+
+describe("ConfigField range hints", () => {
+  it("shows inclusive and exclusive numeric bounds as help text", () => {
+    const { unmount } = render(
+      <ConfigField
+        entry={entry({
+          key: "port",
+          label: "Port",
+          type: "int",
+          value: 8000,
+          minimum: 1,
+          maximum: 65535,
+        })}
+        value={8000}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Range: ≥ 1 and ≤ 65535.")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ConfigField
+        entry={entry({
+          key: "timeout",
+          label: "Timeout",
+          type: "float",
+          value: 5,
+          minimum: 0,
+          exclusive_minimum: true,
+        })}
+        value={5}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Range: > 0.")).toBeInTheDocument();
+  });
+
+  it("omits the range hint for non-numeric fields", () => {
+    render(
+      <ConfigField
+        entry={entry({ key: "name", label: "Name", type: "string", value: "gateway" })}
+        value="gateway"
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/^Range:/)).not.toBeInTheDocument();
   });
 });
 

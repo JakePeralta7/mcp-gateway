@@ -52,6 +52,8 @@ export interface ResourceManagerDescriptor<T extends { id: number }, TCreate, TD
     subtitle?: string;
     addLabel: string;
     addIcon?: ReactNode;
+    /** Optional trail rendered above the title (e.g. Settings > Trusted CAs). */
+    breadcrumbs?: ReactNode;
   };
   list: {
     useList: () => ResourceQuery<T>;
@@ -164,6 +166,7 @@ export function ResourceManagerPage<T extends { id: number }, TCreate, TDetail =
     <PageLayout
       title={descriptor.page.title}
       subtitle={descriptor.page.subtitle}
+      breadcrumbs={descriptor.page.breadcrumbs}
       actions={
         descriptor.create ? (
           <Button size="sm" onClick={() => setAddOpen(true)}>

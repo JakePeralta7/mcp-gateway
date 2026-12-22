@@ -160,6 +160,11 @@ class ConfigSpec:
     order: int = 0
     wizard_group: str | None = None
     visible_when: dict[str, str] | None = None
+    # Settings-page grouping metadata (see SECTION_UI_GROUPS).
+    ui_group: str | None = None
+    ui_group_label: str | None = None
+    ui_group_order: int = 0
+    advanced: bool = False
     # Single-field validators used by both DB writes and Settings construction.
     case_insensitive: bool = False
     allow_custom: bool = False
@@ -335,6 +340,205 @@ SECTION_LABELS: dict[str, str] = {
 def section_labels() -> dict[str, str]:
     """Labels for every visible Settings section, keyed by section slug."""
     return {section: SECTION_LABELS.get(section, section) for section in SECTION_ORDER}
+
+
+@dataclass(frozen=True)
+class UiGroupSpec:
+    """One titled Settings card inside a section.
+
+    ``advanced`` groups are collapsed behind a labelled disclosure in the UI;
+    they must never hold fields the active mode requires, i.e. keys enforced by
+    ``validate_config_snapshot``. A mere ``visible_when`` condition is not
+    mode-required: the UI keeps conditional fields discoverable with a note.
+    """
+
+    id: str
+    label: str
+    keys: tuple[str, ...]
+    advanced: bool = False
+
+
+# Settings is one flat navigation level: each section page is split into a few
+# titled groups instead of nested tabs. Every visible key belongs to exactly
+# one group here; the sidebar order and section routes are unaffected.
+SECTION_UI_GROUPS: dict[str, tuple[UiGroupSpec, ...]] = {
+    "general": (UiGroupSpec("basics", "Basics", ("app_name", "public_base_url", "log_level")),),
+    "authentication": (
+        UiGroupSpec(
+            "session",
+            "Session & sign-in",
+            ("agent_auth_mode", "session_ttl_hours", "session_cookie_secure"),
+        ),
+        UiGroupSpec(
+            "cookie-key",
+            "Cookie & key details",
+            ("session_cookie_name", "agent_key_prefix"),
+            advanced=True,
+        ),
+        UiGroupSpec("secrets", "Secrets", ("csrf_secret",)),
+    ),
+    "sso-oidc": (
+        UiGroupSpec(
+            "provider",
+            "Provider connection",
+            ("oidc_issuer_url", "oidc_client_id", "oidc_redirect_uri"),
+        ),
+        UiGroupSpec(
+            "access",
+            "Access control",
+            ("oidc_role_claim", "oidc_allowed_groups", "oidc_audience"),
+        ),
+        # Required in oauth2 mode, so it stays a conditional (auto-opening)
+        # group rather than an advanced disclosure.
+        UiGroupSpec("agent-facade", "Agent facade", ("oidc_agent_redirect_uri",)),
+        UiGroupSpec("tuning", "Tuning", ("oidc_jwks_cache_ttl", "oidc_ssl_verify"), advanced=True),
+        UiGroupSpec("secrets", "Secrets", ("oidc_client_secret",)),
+    ),
+    "tools-discovery": (
+        UiGroupSpec(
+            "search",
+            "Exposure & search",
+            (
+                "tool_exposure_mode",
+                "tool_search_strategy",
+                "tool_search_max_results",
+                "tool_search_result_format",
+            ),
+        ),
+        UiGroupSpec(
+            "search-tuning",
+            "Search tuning",
+            ("tool_search_min_tools", "tool_search_always_visible", "rbac_cache_ttl"),
+            advanced=True,
+        ),
+        UiGroupSpec(
+            "tool-cache",
+            "Tool result cache",
+            ("tool_cache_ttl_seconds", "tool_cache_max_entries"),
+            advanced=True,
+        ),
+    ),
+    "skills-sync": (
+        UiGroupSpec(
+            "sources",
+            "Sources & policy",
+            ("skills_sync_allowed_hosts", "skills_sync_auto_apply_default"),
+        ),
+        UiGroupSpec(
+            "schedule",
+            "Schedule",
+            (
+                "skills_sync_poll_seconds",
+                "skills_sync_default_interval",
+                "skills_sync_min_interval",
+            ),
+            advanced=True,
+        ),
+        UiGroupSpec(
+            "limits",
+            "Limits & retention",
+            (
+                "skills_sync_fetch_timeout_seconds",
+                "skills_sync_max_repo_bytes",
+                "skills_sync_max_skills",
+                "skills_sync_revision_retention",
+            ),
+            advanced=True,
+        ),
+    ),
+    "mcp-servers": (
+        UiGroupSpec("runtime", "Runtime", ("mcp_http_address_mode", "mcp_env_delivery")),
+        UiGroupSpec(
+            "http-timeouts",
+            "HTTP timeouts",
+            (
+                "mcp_http_connect_timeout_seconds",
+                "mcp_http_probe_interval_seconds",
+                "mcp_http_request_timeout_seconds",
+                "mcp_http_sse_read_timeout_seconds",
+            ),
+            advanced=True,
+        ),
+        UiGroupSpec(
+            "watchdog",
+            "Watchdog",
+            ("mcp_heartbeat_interval_seconds", "mcp_heartbeat_timeout_seconds"),
+            advanced=True,
+        ),
+        UiGroupSpec(
+            "retention",
+            "Retention",
+            ("connection_event_retention_days", "catalog_revision_retention"),
+            advanced=True,
+        ),
+    ),
+    "containers-resources": (
+        UiGroupSpec("runtime", "Runtime", ("container_runtime", "docker_default_pull_policy")),
+        UiGroupSpec("limits", "Per-MCP limits", ("mcp_memory_limit_mb", "mcp_cpus_limit")),
+        UiGroupSpec(
+            "advanced-limits",
+            "Advanced limits",
+            ("mcp_pids_limit", "mcp_container_stop_timeout_seconds", "docker_cli_timeout_seconds"),
+            advanced=True,
+        ),
+    ),
+    "database": (
+        UiGroupSpec(
+            "retry",
+            "Retry policy",
+            ("db_retry_max_attempts", "db_retry_base_delay_ms", "db_retry_max_delay_ms"),
+        ),
+    ),
+    "security-approvals": (
+        UiGroupSpec("approvals", "Approvals", ("hitl_timeout_seconds", "approval_retention_days")),
+        UiGroupSpec(
+            "request-limits",
+            "Request limits",
+            ("max_request_size_mb", "agent_tool_calls_per_minute"),
+        ),
+        UiGroupSpec(
+            "network-trust",
+            "Network trust",
+            ("allowed_origins", "allowed_hosts", "trusted_proxies"),
+            advanced=True,
+        ),
+        UiGroupSpec("secrets", "Secrets", ("approval_secret", "webhook_secret")),
+    ),
+    "monitoring-audit": (
+        UiGroupSpec(
+            "audit-storage",
+            "Audit storage",
+            ("clickhouse_url", "clickhouse_database", "clickhouse_user"),
+        ),
+        UiGroupSpec(
+            "audit-behaviour",
+            "Audit behaviour",
+            ("audit_retention_days", "audit_arguments_mode", "audit_spool_max_mb"),
+        ),
+        UiGroupSpec(
+            "clickhouse-access",
+            "ClickHouse access",
+            ("clickhouse_bootstrap_user", "clickhouse_writer_user", "clickhouse_reader_user"),
+            advanced=True,
+        ),
+        UiGroupSpec(
+            "clickhouse-secrets",
+            "ClickHouse secrets",
+            (
+                "clickhouse_password",
+                "clickhouse_bootstrap_password",
+                "clickhouse_writer_password",
+                "clickhouse_reader_password",
+            ),
+        ),
+        UiGroupSpec(
+            "observability",
+            "Observability",
+            ("environment", "otel_exporter_otlp_endpoint", "otel_exporter_otlp_protocol"),
+            advanced=True,
+        ),
+    ),
+}
 
 
 def _spec(
@@ -1119,6 +1323,20 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
 # outside the wizard, so adding a config key never needs a frontend edit.
 for _index, (_config_key, _config_spec) in enumerate(list(CONFIG_SPECS.items()), start=1):
     CONFIG_SPECS[_config_key] = replace(_config_spec, order=_index)
+
+# Resolve the Settings group table into per-key metadata. Declaration order in
+# SECTION_UI_GROUPS is the card order; nothing here changes a value, default,
+# validation rule, section, route or sidebar order.
+for _ui_section, _ui_groups in SECTION_UI_GROUPS.items():
+    for _ui_group_order, _ui_group in enumerate(_ui_groups):
+        for _ui_key in _ui_group.keys:
+            CONFIG_SPECS[_ui_key] = replace(
+                CONFIG_SPECS[_ui_key],
+                ui_group=_ui_group.id,
+                ui_group_label=_ui_group.label,
+                ui_group_order=_ui_group_order,
+                advanced=_ui_group.advanced,
+            )
 
 WIZARD_GROUP_ORDER: tuple[str, ...] = (
     "general",

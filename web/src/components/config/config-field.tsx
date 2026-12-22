@@ -98,6 +98,18 @@ function EffectiveValueHint({ entry, value }: { entry: ConfigEntryOut; value: un
   );
 }
 
+/** Human range hint for numeric fields, e.g. "Range: ≥ 1 and ≤ 65535.". */
+export function formatRangeHint(entry: ConfigEntryOut): string | null {
+  if (entry.type !== "int" && entry.type !== "float") return null;
+  const parts: string[] = [];
+  if (entry.minimum != null) {
+    parts.push(`${entry.exclusive_minimum ? ">" : "≥"} ${entry.minimum}`);
+  }
+  if (entry.maximum != null) parts.push(`≤ ${entry.maximum}`);
+  if (parts.length === 0) return null;
+  return `Range: ${parts.join(" and ")}.`;
+}
+
 /** Local validation so invalid numeric drafts never reach the API as `""`. */
 export function validateConfigValue(entry: ConfigEntryOut, value: unknown): string | null {
   if (entry.type !== "int" && entry.type !== "float") return null;
@@ -127,6 +139,7 @@ interface ConfigFieldProps {
 export function ConfigField({ entry, value, onChange, error, compact = false }: ConfigFieldProps) {
   const id = `config-${entry.key}`;
   const hint = compact ? undefined : entry.description;
+  const rangeHint = compact ? null : formatRangeHint(entry);
   const restartBadge = entry.restart_required ? (
     <Badge variant={entry.pending_restart ? "warning" : "neutral"} className="mt-1">
       {entry.pending_restart ? "Restart pending" : "Restart required"}
@@ -136,9 +149,10 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
   // Hints render below the control inside Field, not inside its <label>, so they
   // become the input's description rather than part of its accessible name.
   const fieldHint =
-    hint || restartBadge || effectiveHint ? (
+    hint || rangeHint || restartBadge || effectiveHint ? (
       <>
         {hint ? <span className="block">{hint}</span> : null}
+        {rangeHint ? <span className="block">{rangeHint}</span> : null}
         {restartBadge}
         {effectiveHint ? (
           <span className="block">

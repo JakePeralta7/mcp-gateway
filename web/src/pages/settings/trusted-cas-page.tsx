@@ -1,3 +1,4 @@
+import { Breadcrumbs } from "@ui/ui/Breadcrumbs";
 import { Button } from "@ui/ui/Button";
 import type { Column } from "@ui/ui/DataTable";
 import { EmptyState } from "@ui/ui/EmptyState";
@@ -34,6 +35,11 @@ export function TrustedCAsPage() {
           subtitle: "Custom certificate authorities used for TLS verification.",
           addLabel: "Add CA",
           addIcon: <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />,
+          breadcrumbs: (
+            <Breadcrumbs
+              items={[{ label: "Settings", to: "/settings" }, { label: "Trusted CAs" }]}
+            />
+          ),
         },
         list: {
           useList: useTrustedCAs,

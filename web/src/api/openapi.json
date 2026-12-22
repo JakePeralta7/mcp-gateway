@@ -2014,6 +2014,11 @@
       },
       "ConfigEntryOut": {
         "properties": {
+          "advanced": {
+            "default": false,
+            "title": "Advanced",
+            "type": "boolean"
+          },
           "choices": {
             "anyOf": [
               {
@@ -2032,6 +2037,15 @@
             "default": true,
             "title": "Configured",
             "type": "boolean"
+          },
+          "default": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
           },
           "description": {
             "title": "Description",
@@ -2129,6 +2143,33 @@
           "type": {
             "title": "Type",
             "type": "string"
+          },
+          "ui_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Group"
+          },
+          "ui_group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Group Label"
+          },
+          "ui_group_order": {
+            "default": 0,
+            "title": "Ui Group Order",
+            "type": "integer"
           },
           "ui_hidden": {
             "default": false,
