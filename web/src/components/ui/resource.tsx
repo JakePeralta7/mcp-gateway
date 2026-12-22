@@ -154,6 +154,8 @@ export function ResourceCard<T>({
   isRowExpanded,
   renderExpandedRow,
   renderCard,
+  globalSearch,
+  globalSearchPlaceholder,
   density,
   containerClassName,
 }: {
@@ -172,6 +174,8 @@ export function ResourceCard<T>({
   isRowExpanded?: (row: T) => boolean;
   renderExpandedRow?: (row: T) => ReactNode;
   renderCard?: (row: T) => ReactNode;
+  globalSearch?: boolean;
+  globalSearchPlaceholder?: string;
   density?: "comfortable" | "compact";
   containerClassName?: string;
 }) {
@@ -191,6 +195,8 @@ export function ResourceCard<T>({
           isRowExpanded={isRowExpanded}
           renderExpandedRow={renderExpandedRow}
           renderCard={renderCard}
+          globalSearch={globalSearch}
+          globalSearchPlaceholder={globalSearchPlaceholder}
           density={density}
           containerClassName={containerClassName}
         />

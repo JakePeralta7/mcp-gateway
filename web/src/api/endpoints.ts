@@ -354,8 +354,9 @@ export async function deleteTrustedCA(id: number): Promise<void> {
   return apiFetch(`/api/admin/settings/trusted-cas/${id}`, { method: "DELETE" });
 }
 
-export async function listUsers(signal?: AbortSignal): Promise<UserOut[]> {
-  return apiFetch("/api/admin/users", { signal });
+export async function listUsers(signal?: AbortSignal, enabled?: boolean): Promise<UserOut[]> {
+  if (enabled == null) return apiFetch("/api/admin/users", { signal });
+  return apiFetch(`/api/admin/users?enabled=${enabled}`, { signal });
 }
 
 export async function getUser(id: number, signal?: AbortSignal): Promise<UserDetailOut> {

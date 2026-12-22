@@ -57,10 +57,10 @@ export function useOIDCConfig() {
   });
 }
 
-export function useUsers(enabled = true) {
+export function useUsers(enabled = true, accountEnabled?: boolean) {
   return useQuery({
-    queryKey: QUERY_KEYS.users,
-    queryFn: ({ signal }) => api.listUsers(signal),
+    queryKey: accountEnabled == null ? QUERY_KEYS.users : QUERY_KEYS.usersByEnabled(accountEnabled),
+    queryFn: ({ signal }) => api.listUsers(signal, accountEnabled),
     enabled,
   });
 }
@@ -975,7 +975,12 @@ export function useTransferOwnership() {
     mutationFn: ({ workspaceId, newOwnerId }: { workspaceId: number; newOwnerId: number }) =>
       api.transferWorkspaceOwnership(workspaceId, newOwnerId),
     onSuccess: (_data, { workspaceId }) => {
+      // The old owner is demoted to admin and the target becomes owner: refresh
+      // the member table, both workspace lists and the cached /api/me identity.
       client.invalidateQueries({ queryKey: QUERY_KEYS.workspaceMembers(workspaceId) });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.workspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.myWorkspaces });
+      client.invalidateQueries({ queryKey: QUERY_KEYS.me });
     },
   });
 }
