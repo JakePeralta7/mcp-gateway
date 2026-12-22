@@ -3,7 +3,6 @@ import { cn } from "@ui/lib/cn";
 import { Input } from "@ui/ui/FormField";
 import { Search } from "lucide-react";
 import { type KeyboardEvent, useId, useMemo, useState } from "react";
-import { DocsLink } from "../../docs/link";
 import { searchDocs } from "../../docs/search";
 
 /**
@@ -19,6 +18,7 @@ export function DocsSearch({ className }: { className?: string }) {
   const results = useMemo(() => searchDocs(query), [query]);
   const trimmed = query.trim();
   const expanded = trimmed.length > 0;
+  const showListbox = expanded && results.length > 0;
   const safeIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
   const optionId = (index: number) => `${listboxId}-option-${index}`;
   const activeOptionId = safeIndex >= 0 ? optionId(safeIndex) : undefined;
@@ -36,6 +36,14 @@ export function DocsSearch({ className }: { className?: string }) {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      if (query) {
+        event.preventDefault();
+        setQuery("");
+        setActiveIndex(0);
+      }
+      return;
+    }
     if (!expanded || results.length === 0) return;
     const last = results.length - 1;
     switch (event.key) {
@@ -82,10 +90,10 @@ export function DocsSearch({ className }: { className?: string }) {
           onKeyDown={handleKeyDown}
           placeholder="Search docs"
           aria-label="Search documentation"
-          aria-expanded={expanded}
-          aria-controls={expanded ? listboxId : undefined}
+          aria-expanded={showListbox}
+          aria-controls={showListbox ? listboxId : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={expanded ? activeOptionId : undefined}
+          aria-activedescendant={showListbox ? activeOptionId : undefined}
           autoComplete="off"
           className="h-9 pl-8"
         />
@@ -95,42 +103,36 @@ export function DocsSearch({ className }: { className?: string }) {
         {expanded ? `${results.length} ${results.length === 1 ? "result" : "results"}` : ""}
       </div>
 
-      {expanded ? (
+      {expanded && results.length === 0 ? (
+        <p className="px-2 py-1 text-sm text-fg-faint">No matches</p>
+      ) : null}
+
+      {showListbox ? (
         <div
           id={listboxId}
           role="listbox"
           aria-label="Documentation search results"
           className="space-y-1"
         >
-          {results.length === 0 ? (
-            <p className="px-2 py-1 text-sm text-fg-faint">No matches</p>
-          ) : (
-            results.map((result, index) => (
-              <div
-                key={result.slug || "index"}
-                id={optionId(index)}
-                role="option"
-                tabIndex={-1}
-                aria-selected={index === safeIndex}
-                onMouseEnter={() => setActiveIndex(index)}
-              >
-                <DocsLink
-                  slug={result.slug}
-                  onClick={() => {
-                    setQuery("");
-                    setActiveIndex(0);
-                  }}
-                  className={cn(
-                    "block rounded-md px-2 py-1.5 hover:bg-bg-muted",
-                    index === safeIndex && "bg-bg-muted",
-                  )}
-                >
-                  <span className="block text-sm font-medium text-fg">{result.title}</span>
-                  <span className="block truncate text-xs text-fg-faint">{result.snippet}</span>
-                </DocsLink>
-              </div>
-            ))
-          )}
+          {results.map((result, index) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox input owns keyboard interaction (arrows move, Enter opens the active option).
+            <div
+              key={result.slug || "index"}
+              id={optionId(index)}
+              role="option"
+              tabIndex={-1}
+              aria-selected={index === safeIndex}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => openResult(index)}
+              className={cn(
+                "cursor-pointer rounded-md px-2 py-1.5 hover:bg-bg-muted",
+                index === safeIndex && "bg-bg-muted",
+              )}
+            >
+              <span className="block text-sm font-medium text-fg">{result.title}</span>
+              <span className="block truncate text-xs text-fg-faint">{result.snippet}</span>
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

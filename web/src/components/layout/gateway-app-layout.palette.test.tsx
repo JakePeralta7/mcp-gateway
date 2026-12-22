@@ -35,6 +35,10 @@ vi.mock("./workspace-selector", () => ({
 
 // Keep the nav tree small: the real manifest needs every route registered in
 // the test router, while this test only cares about the palette composition.
+vi.mock("../../lib/workspace-routes", () => ({
+  isWorkspaceScopedPath: () => true,
+}));
+
 vi.mock("../../lib/routes", () => ({
   WORKSPACE_SCOPED_PATHS: ["/"],
   visibleNavDefs: () => [

@@ -44,7 +44,11 @@ beforeEach(() => {
     data: {
       revision: 3,
       catalogs: [],
-      entries: [entry(), entry({ id: 2, name: "beta-skill", description: "Second skill" })],
+      entries: [
+        entry(),
+        entry({ id: 2, name: "beta-skill", description: "Second skill" }),
+        entry({ id: 3, name: "gamma-skill", description: "Third skill", enabled: false }),
+      ],
     },
     isLoading: false,
     isError: false,
@@ -68,5 +72,18 @@ describe("SkillsPage", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0] as HTMLElement);
     expect(screen.getAllByText("alpha-skill").length).toBeGreaterThan(0);
+  });
+
+  it("matches displayed descriptions and enabled/disabled status labels", () => {
+    render(<SkillsPage />);
+
+    const search = screen.getByRole("searchbox", { name: "Search skills" });
+    fireEvent.change(search, { target: { value: "Second skill" } });
+    expect(screen.getAllByText("beta-skill").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("alpha-skill")).toHaveLength(0);
+
+    fireEvent.change(search, { target: { value: "disabled" } });
+    expect(screen.getAllByText("gamma-skill").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("beta-skill")).toHaveLength(0);
   });
 });

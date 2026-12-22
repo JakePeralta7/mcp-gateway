@@ -81,13 +81,42 @@ describe("DocsSearch", () => {
     expect(input).toHaveValue("");
   });
 
-  it("shows a no-matches message and clears the active descendant", () => {
+  it("shows a no-matches message outside a collapsed listbox", () => {
     render(<DocsSearch />);
     const input = typeQuery("zzzzzz-not-a-doc");
 
     expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     expect(input).not.toHaveAttribute("aria-activedescendant");
-    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).not.toHaveAttribute("aria-controls");
+    expect(input).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("clears the query and closes the results on Escape", () => {
+    render(<DocsSearch />);
+    const input = typeQuery("quick");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("renders options without nested interactive elements and opens one on click", () => {
+    render(<DocsSearch />);
+    typeQuery("quick");
+    const expected = searchDocs("quick");
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+
+    const options = screen.getAllByRole("option");
+    fireEvent.click(options[1] as HTMLElement);
+
+    const target = expected[1];
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      target?.slug ? { to: "/docs/$", params: { _splat: target.slug } } : { to: "/docs" },
+    );
   });
 });

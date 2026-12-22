@@ -310,6 +310,7 @@ function SkillSourceManager() {
       header: "Source",
       sortable: true,
       sortValue: (row) => row.label,
+      filterValue: (row) => `${row.label} ${row.repo_url}`,
       cell: (row) => (
         <div className="min-w-0 max-w-96">
           <p className="truncate font-medium text-fg" title={row.label}>
@@ -346,6 +347,8 @@ function SkillSourceManager() {
       header: "Status",
       sortable: true,
       sortValue: (row) => row.last_status,
+      filterValue: (row) =>
+        `${row.last_status}${row.enabled ? "" : " disabled"}${row.failure_count > 0 ? ` ${row.failure_count} failures` : ""}`,
       cell: (row) => (
         <div className="flex flex-col items-start gap-1">
           <StatusBadge status={row.last_status} />

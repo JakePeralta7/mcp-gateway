@@ -169,16 +169,41 @@ describe("SkillSourcesPage", () => {
     render(<SkillSourcesPage />);
 
     const search = screen.getByRole("searchbox", { name: "Search skill sources" });
-    fireEvent.change(search, { target: { value: "hub" } });
+    fireEvent.change(search, { target: { value: "hub-skills" } });
 
     expect(screen.getAllByText("hub-skills").length).toBeGreaterThan(0);
-    expect(screen.queryByText("other-skills")).not.toBeInTheDocument();
+    expect(screen.queryAllByText("other-skills")).toHaveLength(0);
 
     fireEvent.change(search, { target: { value: "no-such-source" } });
     expect(screen.getByText("No results match your filters")).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0] as HTMLElement);
     expect(screen.getAllByText("other-skills").length).toBeGreaterThan(0);
+  });
+
+  it("matches the displayed repository URL and disabled label", () => {
+    mocks.sourcesData = {
+      sources: [
+        source(),
+        source({ id: 8, label: "other-skills", repo_url: "https://github.com/acme/other.git" }),
+        source({
+          id: 9,
+          label: "off-skills",
+          repo_url: "https://github.com/acme/off.git",
+          enabled: false,
+        }),
+      ],
+    };
+    render(<SkillSourcesPage />);
+
+    const search = screen.getByRole("searchbox", { name: "Search skill sources" });
+    fireEvent.change(search, { target: { value: "acme/other" } });
+    expect(screen.getAllByText("other-skills").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("hub-skills")).toHaveLength(0);
+
+    fireEvent.change(search, { target: { value: "disabled" } });
+    expect(screen.getAllByText("off-skills").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("other-skills")).toHaveLength(0);
   });
 
   it("lists scope, status, next sync, last error and the credential hint", () => {
