@@ -206,8 +206,17 @@ export function SettingsPage() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
-  const previousActive = useRef(active);
+  // Only a switch between two known sections drops the hash target. The first
+  // resolution from undefined (config data still loading) must keep it: on a
+  // hard load `active` is undefined until /api/admin/config resolves, and
+  // clearing there would collapse the deep-linked group after one render.
+  const previousActive = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!active) return;
+    if (previousActive.current === undefined) {
+      previousActive.current = active;
+      return;
+    }
     if (previousActive.current === active) return;
     previousActive.current = active;
     setHashTarget("");
@@ -429,9 +438,17 @@ export function SettingsPage() {
     if (hashTarget.startsWith("config-")) (element as HTMLElement).focus?.();
   }, [hashTarget, active, config.data?.revision]);
 
-  // Stale or unknown section in the URL: normalize it to the first section.
+  // Stale or unknown section in the URL (including legacy aliases): normalize
+  // it to the first section, keeping a group hash so the deep link survives.
   if (firstSection && requestedSection !== active) {
-    return <Navigate to="/settings/$section" params={{ section: active }} replace />;
+    return (
+      <Navigate
+        to="/settings/$section"
+        params={{ section: active }}
+        hash={hashTarget || undefined}
+        replace
+      />
+    );
   }
 
   const warnings = crossFieldWarnings(draft, entryByKey).filter((warning) =>

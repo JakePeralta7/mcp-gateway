@@ -57,15 +57,19 @@ export function groupSectionEntries(entries: ConfigEntryOut[]): SettingsGroupDat
 }
 
 /**
- * The condition a group is gated on, when every conditional entry agrees.
- * Groups with mixed conditions stay unconditional rather than hiding fields
- * behind the wrong note.
+ * The condition a group is gated on, only when every entry in it is conditional
+ * and they all agree. A group that mixes conditional and unconditional entries
+ * stays unconditional: collapsing the whole card behind one field's note would
+ * overstate the gate for its always-relevant fields.
  */
 export function groupCondition(group: SettingsGroupData): SettingsGroupCondition | null {
-  const conditions = [...group.entries, ...group.secrets]
-    .map((entry) => entry.visible_when)
-    .filter((condition): condition is SettingsGroupCondition => Boolean(condition));
-  if (conditions.length === 0) return null;
+  const all = [...group.entries, ...group.secrets];
+  if (all.length === 0) return null;
+  const conditions: SettingsGroupCondition[] = [];
+  for (const entry of all) {
+    if (!entry.visible_when) return null;
+    conditions.push(entry.visible_when);
+  }
   const [first] = conditions;
   return conditions.every((item) => item.key === first.key && item.equals === first.equals)
     ? { key: first.key, equals: first.equals }
@@ -93,9 +97,15 @@ export interface GroupExpansion {
 }
 
 /**
- * Expansion policy: problems and deep links always win over a manual collapse,
- * inactive conditional groups stay closed with a note, advanced groups start
- * collapsed, and a fully configured secrets group starts collapsed.
+ * Expansion policy: an explicit user choice wins once made; otherwise problems
+ * and deep links auto-open a group, inactive conditional groups stay closed
+ * with a note, advanced groups start collapsed, and a fully configured secrets
+ * group starts collapsed.
+ *
+ * Manual state starts undefined, so the first render still auto-opens on
+ * errors, unsaved edits, pending restarts, unconfigured secrets or a hash
+ * target. Collapsing such a group afterwards is allowed and remembered; the
+ * error summary and field links keep the problems discoverable.
  */
 export function shouldExpandGroup({
   group,
@@ -105,11 +115,11 @@ export function shouldExpandGroup({
   manual,
   counts,
 }: GroupExpansion): boolean {
+  if (manual !== undefined) return manual;
   if (hashTarget === group.id) return true;
   if (counts.unsaved > 0 || counts.errors > 0 || counts.restartPending > 0) return true;
   if (counts.unconfiguredSecrets > 0) return true;
-  if (condition) return conditionActive ? true : manual === true;
-  if (manual !== undefined) return manual;
+  if (condition) return conditionActive;
   if (group.entries.length === 0 && group.secrets.length > 0) return false;
   return !group.advanced;
 }

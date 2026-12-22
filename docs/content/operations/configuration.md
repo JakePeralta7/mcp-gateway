@@ -65,8 +65,10 @@ only) and wizard visibility come from `/api/admin/config`; the UI does not keep 
 second metadata list. Each section renders its groups as titled cards, keeps
 advanced groups collapsed behind a labelled `Advanced: …` disclosure, and
 deep-links a group as `/settings/<section>#<group-id>`. Groups gated by
-`visible_when` stay available with an explanatory note when inactive and open
-automatically when active; unconfigured secrets are never collapsed. Saving is
+`visible_when` (when every field in the group shares it) stay available with an
+explanatory note when inactive and open automatically when active;
+unconfigured secrets start expanded, and any group can still be collapsed
+manually. Saving is
 per section, Discard resets only the active section, and discarding every
 section is confirmed in the leave dialog. Old section URLs such as
 `/settings/auth`, `/settings/cache`, and `/settings/observability` still redirect

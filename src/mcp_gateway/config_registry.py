@@ -347,7 +347,9 @@ class UiGroupSpec:
     """One titled Settings card inside a section.
 
     ``advanced`` groups are collapsed behind a labelled disclosure in the UI;
-    they must never hold mode-required fields (a key with ``visible_when``).
+    they must never hold fields the active mode requires, i.e. keys enforced by
+    ``validate_config_snapshot``. A mere ``visible_when`` condition is not
+    mode-required: the UI keeps conditional fields discoverable with a note.
     """
 
     id: str

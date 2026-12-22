@@ -46,7 +46,9 @@ vi.mock("../../api/hooks", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Navigate: ({ to }: { to: string }) => <span data-testid="navigate">{to}</span>,
+  Navigate: ({ to, hash }: { to: string; hash?: string }) => (
+    <span data-testid="navigate">{hash ? `${to}#${hash.replace(/^#/, "")}` : to}</span>
+  ),
   useParams: () => ({ section: mocks.section }),
   useNavigate: () => mocks.navigate,
   useBlocker: (options: NonNullable<typeof mocks.blockerOptions>) => {
@@ -622,6 +624,70 @@ describe("SettingsPage grouped sections", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+
+  it("keeps a hash deep link when config data resolves asynchronously", async () => {
+    const scrollSpy = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+    window.location.hash = "#tuning";
+    // jsdom queues a hashchange for the assignment above; let it settle before
+    // mount so it cannot re-seed the target and mask the bug.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    mocks.section = "sso-oidc";
+    // Hard load: Settings mounts before /api/admin/config resolves, so the
+    // section is unknown on the first render.
+    mocks.config.data = undefined;
+    try {
+      const { rerender } = render(<SettingsPage />);
+      mocks.config.data = groupedConfig();
+      rerender(<SettingsPage />);
+
+      const tuning = await screen.findByRole("button", { name: "Advanced: Tuning" });
+      expect(tuning).toHaveAttribute("aria-expanded", "true");
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("keeps a group hash when normalizing a legacy alias URL", async () => {
+    mocks.section = "oidc";
+    mocks.config.data = groupedConfig();
+    window.location.hash = "#tuning";
+    render(<SettingsPage />);
+    expect(await screen.findByTestId("navigate")).toHaveTextContent("/settings/$section#tuning");
+  });
+
+  it("lets the user collapse and re-expand a force-opened group", async () => {
+    renderGrouped({ authMode: "oauth2" });
+    const provider = await screen.findByRole("button", { name: "Provider connection" });
+    expect(provider).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(provider);
+    expect(provider).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(provider);
+    expect(provider).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps a manual collapse of an Advanced group after an edit", async () => {
+    renderGrouped();
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    fireEvent.change(screen.getByLabelText("OIDC JWKS cache TTL"), { target: { value: "120" } });
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(tuning);
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("lets the user collapse a hash-targeted group", async () => {
+    window.location.hash = "#tuning";
+    renderGrouped();
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(tuning);
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
   });
 
   it("toggles the disclosure with the keyboard and keeps focus on the toggle", async () => {

@@ -109,6 +109,11 @@ describe("groupCondition", () => {
     expect(groupCondition(firstGroup([provider, other]))).toBeNull();
     expect(groupCondition(firstGroup([tuning]))).toBeNull();
   });
+
+  it("stays unconditional when only some entries are conditional", () => {
+    const plain = entry({ key: "plain", ui_group: "provider" });
+    expect(groupCondition(firstGroup([provider, plain]))).toBeNull();
+  });
 });
 
 function firstGroup(entries: ConfigEntryOut[]) {
@@ -153,6 +158,25 @@ describe("shouldExpandGroup", () => {
   it("respects a manual choice when nothing forces the group open", () => {
     expect(shouldExpandGroup(expansion({ manual: true }))).toBe(true);
     expect(shouldExpandGroup(expansion({ manual: false }))).toBe(false);
+  });
+
+  it("lets a manual choice override every forced-open reason", () => {
+    const forced = [
+      expansion({ hashTarget: "tuning" }),
+      expansion({ counts: { ...expansion().counts, unsaved: 1 } }),
+      expansion({ counts: { ...expansion().counts, errors: 1 } }),
+      expansion({ counts: { ...expansion().counts, restartPending: 1 } }),
+      expansion({ counts: { ...expansion().counts, unconfiguredSecrets: 1 } }),
+      expansion({
+        group: firstGroup([provider]),
+        condition: { key: "agent_auth_mode", equals: "oauth2" },
+        conditionActive: true,
+      }),
+    ];
+    for (const item of forced) {
+      expect(shouldExpandGroup(item)).toBe(true);
+      expect(shouldExpandGroup({ ...item, manual: false })).toBe(false);
+    }
   });
 
   it("opens basic groups by default and collapses configured secrets", () => {
