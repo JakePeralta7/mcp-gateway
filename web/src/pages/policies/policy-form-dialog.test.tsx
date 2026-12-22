@@ -19,6 +19,7 @@ globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserv
 const mocks = vi.hoisted(() => ({
   createMutate: vi.fn(),
   updateMutate: vi.fn(),
+  isAdmin: false,
   mcpsData: [
     { id: 5, name: "filesystem", catalog_key: "filesystem", tools: ["read_file", "write_file"] },
     { id: 6, name: "database", catalog_key: "database", tools: ["query"] },
@@ -37,6 +38,7 @@ vi.mock("../../contexts/workspace-context", () => ({
 }));
 
 vi.mock("../../api/hooks", () => ({
+  useAuthRole: () => ({ isAdmin: mocks.isAdmin, ready: true }),
   useMcps: () => ({
     data: mocks.mcpsData,
     isLoading: false,
@@ -106,6 +108,7 @@ async function findEnabledSubmit(label: string): Promise<HTMLButtonElement> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isAdmin = false;
   mocks.catalogLoading = false;
   mocks.catalogError = null;
   mocks.createMutate.mockReset();
@@ -610,6 +613,55 @@ describe("PolicyFormDialog (RHF pilot)", () => {
     expect(mocks.updateMutate.mock.calls[0]?.[0]?.body?.permissions).toEqual([
       { mcp_id: 5, tool_name: null, tool_class: "write", requires_hitl: false },
     ]);
+  });
+
+  it("explains class semantics and hides the admin inventory action from non-admins", async () => {
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(
+      screen.getByText(
+        /read = readOnlyHint; write = default\/unannotated; destructive =\s*destructiveHint/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/destructive wins when both destructive and read-only hints are set/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Inspect this MCP's tools" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the admin tool inventory action to superadmins", async () => {
+    mocks.isAdmin = true;
+    const policy = policyFixture({
+      permissions: [
+        {
+          id: 1,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: false,
+        } as PolicyOut["permissions"][number],
+      ],
+    });
+    renderDialog({ policy });
+    await findRealNameInput();
+
+    expect(screen.getByRole("button", { name: "Inspect this MCP's tools" })).toBeInTheDocument();
   });
 
   it("preserves existing class grants when only the name changes", async () => {

@@ -20,6 +20,8 @@ export const QUERY_KEYS = {
   mcpEvents: (id: number) => ["mcps", id, "events"] as const,
   mcpEventsNone: ["mcps", "events", "none"] as const,
   mcpLogs: (id: number | null, tail: number) => ["mcps", id, "logs", tail] as const,
+  mcpTools: (id: number, includeSchema: boolean, tool: string, limit: number) =>
+    ["mcps", id, "tools", includeSchema, tool, limit] as const,
   mcpCatalog: ["mcp", "catalog"] as const,
   adminCatalog: ["mcp", "catalog", "admin"] as const,
   catalogRevisions: ["mcp", "catalog", "revisions"] as const,

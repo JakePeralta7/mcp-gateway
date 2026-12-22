@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useContainerLogs, useMcpEvents } from "../../api/hooks";
+import { useAuthRole, useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
 import { LogsDialog, McpDiagnosticsPanel } from "./configured-diagnostics";
 
 vi.mock("../../api/hooks", () => ({
+  useAuthRole: vi.fn(),
   useContainerLogs: vi.fn(),
   useMcpEvents: vi.fn(),
 }));
@@ -60,6 +61,7 @@ const events: McpConnectionEventOut[] = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(useAuthRole).mockReturnValue({ isAdmin: true, ready: true });
   vi.mocked(useMcpEvents).mockReturnValue({
     data: events,
     isLoading: false,
@@ -124,6 +126,16 @@ describe("McpDiagnosticsPanel", () => {
     const row = screen.getByText("list_tools").closest("tr");
     expect(row).not.toBeNull();
     expect(row).toHaveTextContent("—");
+  });
+
+  it("offers the admin tool inventory to admins only", () => {
+    const { unmount } = render(<McpDiagnosticsPanel mcp={mcp()} />);
+    expect(screen.getByRole("button", { name: "Inspect tools" })).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(useAuthRole).mockReturnValue({ isAdmin: false, ready: true });
+    render(<McpDiagnosticsPanel mcp={mcp()} />);
+    expect(screen.queryByRole("button", { name: "Inspect tools" })).not.toBeInTheDocument();
   });
 
   it("explains that tools appear only after a connection", () => {

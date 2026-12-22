@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,6 +20,8 @@ from mcp_gateway.api.schemas.mcps import (
     McpOut,
     McpPreflightOut,
     McpTestOut,
+    McpToolOut,
+    McpToolsOut,
 )
 from mcp_gateway.api.services import (
     catalog_entry_out,
@@ -43,6 +45,7 @@ from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
 from mcp_gateway.mcps.handle import mcp_slug
+from mcp_gateway.mcps.tool_inventory import inventory_page
 
 router = APIRouter(
     prefix="/api/admin/mcps", tags=["admin-mcps"], dependencies=[Depends(require_admin)]
@@ -302,6 +305,90 @@ async def list_mcp_events(
         .all()
     )
     return [McpConnectionEventOut.model_validate(e) for e in events]
+
+
+@router.get("/{mcp_id}/tools", response_model=McpToolsOut)
+async def list_mcp_tools(
+    mcp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    include_schema: bool = Query(False),
+    tool: str | None = Query(None, min_length=1, max_length=200),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> McpToolsOut:
+    """Bounded, admin-only inventory of one MCP's downstream tools.
+
+    Reads only this replica's connected handle: never env, headers, container
+    config or the downstream session. Descriptions and schemas are untrusted
+    upstream text and are bounded before they cross the wire; a not-connected
+    MCP is a normal 200 answer with an honest reason, not a transport error.
+    """
+    mcp = await _load_mcp(db, mcp_id)
+    if mcp is None:
+        raise HTTPException(status_code=404, detail="mcp not found")
+
+    manager = get_manager(request)
+    handle = manager.handle(mcp.id)
+    # connected_handles() is lease-gated: a handle whose lease moved to
+    # another replica can still be connected here with an old tool list.
+    if handle is not None and handle.connected and handle not in manager.connected_handles():
+        # A replica that lost the lease keeps its old handle until the
+        # reconcile tail touches it: never report that stale session as
+        # current inventory.
+        connected = False
+        status = "disabled" if not mcp.enabled else "registered"
+        reason = (
+            "MCP is disabled by an admin."
+            if not mcp.enabled
+            else "MCP is owned by another gateway replica; this replica's "
+            "handle may be stale. Tool inventory is current only on the lease owner."
+        )
+        discovered = []
+    elif handle is not None and handle.connected:
+        connected = True
+        status = handle.status
+        reason = None
+        discovered = sorted(handle.tools, key=lambda item: item.name)
+    elif handle is None:
+        connected = False
+        status = "disabled" if not mcp.enabled else "registered"
+        reason = (
+            "MCP is disabled by an admin."
+            if not mcp.enabled
+            else "no running handle on this replica "
+            "(MCP not launched here or owned by another replica)"
+        )
+        discovered = []
+    else:
+        connected = False
+        status = handle.status
+        detail = handle.error or handle.diagnostic_message or handle.status
+        reason = f"handle not connected (status={handle.status}: {detail})"
+        discovered = []
+
+    matching = [item for item in discovered if tool is None or item.name == tool]
+    page = matching[offset : offset + limit]
+
+    rows = [
+        McpToolOut(**asdict(entry)) for entry in inventory_page(page, include_schema=include_schema)
+    ]
+
+    return McpToolsOut(
+        mcp_id=mcp.id,
+        mcp_name=mcp.name,
+        workspace_id=mcp.workspace_id,
+        workspace_name=mcp.workspace.name if mcp.workspace else None,
+        status=status,
+        connected=connected,
+        reason=reason,
+        total=len(matching),
+        returned=len(rows),
+        offset=offset,
+        schema_included=include_schema,
+        schema_truncated=include_schema and any(row.input_schema_truncated for row in rows),
+        tools=rows,
+    )
 
 
 @router.put("/{mcp_id}", response_model=McpOut)

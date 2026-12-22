@@ -114,6 +114,50 @@ class McpTestOut(BaseModel):
     diagnostic: McpDiagnosticOut
 
 
+class McpToolOut(BaseModel):
+    """One downstream tool's safe inventory row.
+
+    Descriptions are bounded upstream text; hints are the four boolean
+    annotations only (never the raw annotations object), and the input schema
+    is an optional bounded slice of the tool's JSON Schema.
+    """
+
+    name: str
+    title: str | None = None
+    description: str | None = None
+    tool_class: str = Field(description="D5 class: read, write or destructive.")
+    read_only_hint: bool | None = None
+    destructive_hint: bool | None = None
+    idempotent_hint: bool | None = None
+    open_world_hint: bool | None = None
+    input_schema: dict[str, Any] | None = None
+    input_schema_bytes: int | None = None
+    input_schema_truncated: bool = False
+
+
+class McpToolsOut(BaseModel):
+    """Bounded tool inventory for one configured MCP.
+
+    ``connected=false`` is a normal 200 answer with an honest ``reason`` (the
+    MCP may be disabled, failed, or owned by another replica), so the UI can
+    explain the state instead of showing a transport error.
+    """
+
+    mcp_id: int
+    mcp_name: str
+    workspace_id: int
+    workspace_name: str | None = None
+    status: str
+    connected: bool
+    reason: str | None = None
+    total: int = Field(description="Tools matching the filter before pagination.")
+    returned: int
+    offset: int
+    schema_included: bool
+    schema_truncated: bool
+    tools: list[McpToolOut] = Field(default_factory=list)
+
+
 class McpConnectionEventOut(BaseModel):
     id: int
     mcp_id: int

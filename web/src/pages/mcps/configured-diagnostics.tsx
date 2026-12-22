@@ -6,11 +6,12 @@ import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Select } from "@ui/ui/FormField";
 import { Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { useContainerLogs, useMcpEvents } from "../../api/hooks";
+import { useAuthRole, useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
 import { countLabel, formatEpochSec } from "../../lib/utils";
 import type { LastOp } from "./configured-types";
 import { effectiveStatus, phaseHelp } from "./mcp-health";
+import { McpToolsDialog } from "./mcp-tools-dialog";
 
 const LOG_TAIL_OPTIONS = [200, 1000, 5000] as const;
 type LogTail = (typeof LOG_TAIL_OPTIONS)[number];
@@ -120,6 +121,8 @@ export function McpDiagnosticsPanel({
   actions?: ReactNode;
 }) {
   const events = useMcpEvents(mcp.id);
+  const { isAdmin } = useAuthRole();
+  const [toolsFor, setToolsFor] = useState<McpOut | null>(null);
   const envCount = Object.keys(mcp.container.env ?? {}).length + (mcp.redacted_env?.length ?? 0);
   const endpoint =
     mcp.endpoint ??
@@ -241,9 +244,16 @@ export function McpDiagnosticsPanel({
       </div>
 
       <div className="rounded border border-border-default px-3 py-3">
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-muted">
-          Exposed tools{typeof mcp.tool_count === "number" ? ` (${mcp.tool_count})` : ""}
-        </p>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+            Exposed tools{typeof mcp.tool_count === "number" ? ` (${mcp.tool_count})` : ""}
+          </p>
+          {isAdmin ? (
+            <Button variant="secondary" size="sm" onClick={() => setToolsFor(mcp)}>
+              Inspect tools
+            </Button>
+          ) : null}
+        </div>
         <ToolChipList
           tools={tools}
           emptyMessage={
@@ -264,6 +274,10 @@ export function McpDiagnosticsPanel({
             <p className="mt-1 font-mono text-xs text-fg-muted">Code: {mcp.diagnostic.code}</p>
           ) : null}
         </div>
+      ) : null}
+
+      {toolsFor ? (
+        <McpToolsDialog key={toolsFor.id} mcp={toolsFor} onClose={() => setToolsFor(null)} />
       ) : null}
 
       <div>

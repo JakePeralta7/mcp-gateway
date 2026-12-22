@@ -134,6 +134,9 @@ export interface HitlRecheckReport {
   };
 }
 export type McpConnectionEventOut = Schemas["McpConnectionEventOut"];
+export type McpToolOut = Schemas["McpToolOut"];
+/** The server always serializes `tools` (default empty list). */
+export type McpToolsOut = Omit<Schemas["McpToolsOut"], "tools"> & { tools: McpToolOut[] };
 export type PolicyPermissionIn = Schemas["PolicyPermissionIn"];
 export type PolicyIn = Schemas["PolicyIn"];
 export type PolicyPermissionOut = Schemas["PolicyPermissionOut"];

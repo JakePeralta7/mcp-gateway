@@ -319,6 +319,49 @@ export function useMcpEvents(id: number | null) {
   });
 }
 
+/**
+ * Bounded admin tool inventory for one MCP (infinite: "Load more" pages by
+ * offset). ``tool`` is the server-side exact-name filter, so callers debounce
+ * before passing it.
+ */
+export function useMcpTools(
+  mcpId: number | null,
+  filter: { tool?: string; limit?: number; enabled?: boolean } = {},
+) {
+  const { tool = "", limit = 50, enabled = true } = filter;
+  return useInfiniteQuery({
+    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, false, tool, limit),
+    queryFn: ({ pageParam, signal }) =>
+      api.listMcpTools(
+        mcpId as number,
+        { tool: tool || undefined, limit, offset: pageParam },
+        signal,
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => {
+      const next = lastPage.offset + lastPage.returned;
+      return lastPage.returned > 0 && next < lastPage.total ? next : undefined;
+    },
+    enabled: mcpId != null && enabled,
+    retry: false,
+  });
+}
+
+/** One tool's bounded input schema, fetched only when its viewer expands. */
+export function useMcpToolSchema(mcpId: number | null, tool: string | null, enabled = true) {
+  return useQuery({
+    queryKey: QUERY_KEYS.mcpTools(mcpId ?? 0, true, tool ?? "", 1),
+    queryFn: ({ signal }) =>
+      api.listMcpTools(
+        mcpId as number,
+        { includeSchema: true, tool: tool as string, limit: 1 },
+        signal,
+      ),
+    enabled: mcpId != null && tool != null && enabled,
+    retry: false,
+  });
+}
+
 export function usePolicies(workspaceId: number) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";

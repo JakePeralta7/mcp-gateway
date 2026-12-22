@@ -287,6 +287,16 @@ annotations the MCP server emits. If an overlay flips an explicit downstream
 the gateway logs a warning and records an `annotation_override` connection
 event instead of flipping silently.
 
+## Admin tool inventory
+
+`GET /api/admin/mcps/{id}/tools` is the admin inventory of one MCP, not an
+exposure path: it lists every tool the MCP reports (bounded descriptions and
+optional bounded input schemas, page-limited) regardless of agent grants. An
+agent's `tools/list` preview is different by design: it is filtered by that
+agent's policy and tool-class grants and returns only namespaced, callable
+tools. Use the inventory to inspect what an MCP offers; use the agent preview
+to see what an agent can actually call.
+
 ## See also
 
 - [Architecture overview](index.md)
