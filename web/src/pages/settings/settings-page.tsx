@@ -11,7 +11,7 @@ import { Field, Input } from "@ui/ui/FormField";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   useClearConfigSecret,
@@ -23,6 +23,7 @@ import {
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import {
   ConfigField,
+  configValuesEqual,
   SecretConfigRow,
   validateConfigValue,
   valuesEqual,
@@ -130,13 +131,20 @@ export function SettingsPage() {
   useEffect(() => () => reportDirtySections(new Set()), [reportDirtySections]);
 
   // Leaving /settings unmounts the draft; switching sections does not. Block
-  // only the former, and let the browser guard reloads/tab closes.
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => {
-      if (dirty.size === 0) return false;
+  // only the former, and let the browser guard reloads/tab closes. The callbacks
+  // are memoized because useBlocker re-registers its blocker whenever they
+  // change identity.
+  const dirtyCount = dirty.size;
+  const shouldBlockFn = useCallback(
+    ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) => {
+      if (dirtyCount === 0) return false;
       return !(isSettingsSectionPath(current.pathname) && isSettingsSectionPath(next.pathname));
     },
-    enableBeforeUnload: () => dirty.size > 0,
+    [dirtyCount],
+  );
+  const blocker = useBlocker({
+    shouldBlockFn,
+    enableBeforeUnload: dirtyCount > 0,
     withResolver: true,
   });
 
@@ -155,11 +163,16 @@ export function SettingsPage() {
   );
 
   const change = (key: string, value: unknown) => {
+    const entry = allEntries.find((item) => item.key === key);
     setDraft((prev) => ({ ...prev, [key]: value }));
     setDirty((prev) => {
       const next = new Set(prev);
-      // Editing back to the saved value is not a dirty change.
-      if (valuesEqual(value, baseline[key])) next.delete(key);
+      // Editing back to the saved value is not a dirty change. List drafts are
+      // comma-separated text, so compare them with their baseline normalized.
+      const unchanged = entry
+        ? configValuesEqual(entry, value, baseline[key])
+        : valuesEqual(value, baseline[key]);
+      if (unchanged) next.delete(key);
       else next.add(key);
       return next;
     });
@@ -215,12 +228,22 @@ export function SettingsPage() {
       return false;
     }
 
+    const savedKeys = [...sectionDirty];
     const changes: Record<string, unknown> = {};
-    for (const key of sectionDirty) changes[key] = draft[key];
+    for (const key of savedKeys) changes[key] = draft[key];
     try {
       const result = await update.mutateAsync({ changes, expected_revision: revision });
       setRevision(result.revision);
-      setDirty(new Set());
+      // Only the saved section becomes clean: edits in other sections keep
+      // their drafts and "(unsaved)" markers. Their baseline moves to the
+      // accepted values so editing them back compares against the new server
+      // state instead of the stale seed.
+      setDirty((prev) => {
+        const next = new Set(prev);
+        for (const key of savedKeys) next.delete(key);
+        return next;
+      });
+      setBaseline((prev) => ({ ...prev, ...changes }));
       await config.refetch();
       setRestartNotice(result.restart_required ?? []);
       toast.success("Settings saved");
@@ -430,6 +453,11 @@ export function SettingsPage() {
                   .join(", ")}
                 .
               </p>
+              {saveError ? (
+                <p role="alert" className="text-xs text-danger-700">
+                  {saveError}
+                </p>
+              ) : null}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="secondary" onClick={() => blocker.reset?.()}>
                   Keep editing

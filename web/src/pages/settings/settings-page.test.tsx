@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
+import { SettingsDraftProvider, useSettingsDraft } from "../../contexts/settings-draft-context";
 import { SettingsPage } from "./settings-page";
 
 const mocks = vi.hoisted(() => ({
@@ -137,6 +138,11 @@ function configData(overrides: Partial<ConfigListOut> = {}): ConfigListOut {
   };
 }
 
+function DirtyProbe() {
+  const { dirtySections } = useSettingsDraft();
+  return <span data-testid="dirty-sections">{[...dirtySections].sort().join(",")}</span>;
+}
+
 function shouldBlock(nextPath: string, currentPath = "/settings/database"): boolean {
   if (!mocks.blockerOptions) throw new Error("useBlocker was not called");
   return mocks.blockerOptions.shouldBlockFn({
@@ -160,7 +166,13 @@ beforeEach(() => {
   mocks.config.data = configData();
   mocks.config.isError = false;
   mocks.config.isLoading = false;
-  mocks.config.refetch.mockResolvedValue({ data: configData({ revision: 8 }) });
+  mocks.config.refetch.mockImplementation(async () => {
+    // A real refetch returns fresh server data with a new revision.
+    mocks.config.data = mocks.config.data
+      ? { ...mocks.config.data, revision: (mocks.config.data.revision ?? 0) + 1 }
+      : undefined;
+    return { data: mocks.config.data };
+  });
   mocks.updateMutate.mockResolvedValue({
     revision: 8,
     applied: [],
@@ -208,6 +220,30 @@ describe("SettingsPage runtime tuning fields", () => {
         changes: { rbac_cache_ttl: 45 },
         expected_revision: 7,
       }),
+    );
+  });
+
+  it("does not flag a string_list edited back to its baseline text", async () => {
+    mocks.config.data = configData({
+      entries: [
+        entry({
+          key: "allowed_origins",
+          label: "Allowed origins",
+          type: "string_list",
+          value: ["a.example", "b.example"],
+          section: "database",
+          section_label: "Database",
+        }),
+      ],
+    });
+    render(<SettingsPage />);
+
+    const input = await screen.findByLabelText("Allowed origins");
+    expect(input).toHaveValue("a.example, b.example");
+    fireEvent.change(input, { target: { value: "a.example,b.example" } });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save section" })).toBeDisabled(),
     );
   });
 
@@ -280,6 +316,62 @@ describe("SettingsPage unsaved-changes guard", () => {
     expect(await screen.findByLabelText("RBAC cache TTL")).toBeInTheDocument();
     await waitFor(() => expect(shouldBlock("/agents")).toBe(true));
     expect(screen.queryByLabelText("DB retry max attempts")).not.toBeInTheDocument();
+
+    // The draft survives switching back, not just the dirty flag.
+    mocks.section = "database";
+    rerender(<SettingsPage />);
+    expect(await screen.findByLabelText("DB retry max attempts")).toHaveValue(5);
+  });
+
+  it("keeps another section's draft and marker when one section is saved", async () => {
+    const view = (section: string) => {
+      mocks.section = section;
+      return (
+        <SettingsDraftProvider>
+          <SettingsPage />
+          <DirtyProbe />
+        </SettingsDraftProvider>
+      );
+    };
+    const { rerender } = render(view("database"));
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    rerender(view("tools-discovery"));
+    fireEvent.change(await screen.findByLabelText("RBAC cache TTL"), { target: { value: "45" } });
+    expect(screen.getByTestId("dirty-sections").textContent).toBe("database,tools-discovery");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+    await waitFor(() =>
+      expect(mocks.updateMutate).toHaveBeenCalledWith({
+        changes: { rbac_cache_ttl: 45 },
+        expected_revision: 7,
+      }),
+    );
+    await waitFor(() => expect(mocks.config.refetch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("dirty-sections").textContent).toBe("database"));
+    expect(screen.getByRole("button", { name: "Save section" })).toBeDisabled();
+
+    rerender(view("database"));
+    expect(await screen.findByLabelText("DB retry max attempts")).toHaveValue(5);
+    expect(shouldBlock("/agents")).toBe(true);
+  });
+
+  it("does not leave when save-and-leave validation fails", async () => {
+    mocks.blocker.status = "blocked";
+    render(<SettingsPage />);
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "0" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section and leave" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      await within(dialog).findByText("Fix the highlighted fields before saving."),
+    ).toBeInTheDocument();
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+    expect(mocks.blocker.proceed).not.toHaveBeenCalled();
   });
 
   it("clears the guard after a successful save", async () => {

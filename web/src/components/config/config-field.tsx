@@ -25,6 +25,28 @@ export function valuesEqual(a: unknown, b: unknown): boolean {
   }
 }
 
+/** Normalize a `string_list` value to trimmed strings for comparison. */
+function listValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim());
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Compare a draft against a baseline/effective value. `string_list` drafts are
+ * edited as comma-separated text while the baseline is an array, so both sides
+ * are normalized before comparing; every other type uses structural equality.
+ */
+export function configValuesEqual(entry: ConfigEntryOut, a: unknown, b: unknown): boolean {
+  if (entry.type === "string_list") return valuesEqual(listValues(a), listValues(b));
+  return valuesEqual(a, b);
+}
+
 const EFFECTIVE_VALUE_MAX_LENGTH = 120;
 
 function truncateValue(text: string): string {
@@ -54,14 +76,20 @@ export function formatEffectiveValue(entry: ConfigEntryOut, value: unknown): str
 }
 
 /**
- * "Effective now" hint for restart-pending entries: the value still applied to
- * this process differs from the draft. Secret values are never rendered.
+ * Text of the "Effective now" hint for restart-pending entries: the value still
+ * applied to this process differs from the draft. Secret values are never
+ * returned.
  */
-function EffectiveValueHint({ entry, value }: { entry: ConfigEntryOut; value: unknown }) {
+function effectiveValueHint(entry: ConfigEntryOut, value: unknown): string | null {
   if (!entry.pending_restart || entry.secret) return null;
   const effective = entry.effective_value;
-  if (effective == null || valuesEqual(effective, value)) return null;
-  const formatted = formatEffectiveValue(entry, effective);
+  if (effective == null || configValuesEqual(entry, effective, value)) return null;
+  return formatEffectiveValue(entry, effective);
+}
+
+/** "Effective now" hint rendered as a sibling of the control (bool branch). */
+function EffectiveValueHint({ entry, value }: { entry: ConfigEntryOut; value: unknown }) {
+  const formatted = effectiveValueHint(entry, value);
   if (formatted == null) return null;
   return (
     <span className="block text-xs font-normal text-fg-muted">
@@ -104,6 +132,21 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
       {entry.pending_restart ? "Restart pending" : "Restart required"}
     </Badge>
   ) : null;
+  const effectiveHint = effectiveValueHint(entry, value);
+  // Hints render below the control inside Field, not inside its <label>, so they
+  // become the input's description rather than part of its accessible name.
+  const fieldHint =
+    hint || restartBadge || effectiveHint ? (
+      <>
+        {hint ? <span className="block">{hint}</span> : null}
+        {restartBadge}
+        {effectiveHint ? (
+          <span className="block">
+            Effective now: <span className="font-medium text-fg">{effectiveHint}</span>
+          </span>
+        ) : null}
+      </>
+    ) : undefined;
 
   if (entry.type === "bool") {
     return (
@@ -128,17 +171,7 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
 
   if (entry.type === "enum") {
     return (
-      <Field
-        label={
-          <span className="inline-flex items-center gap-2">
-            {entry.label}
-            {restartBadge}
-          </span>
-        }
-        htmlFor={id}
-        hint={hint}
-        error={error}
-      >
+      <Field label={entry.label} htmlFor={id} hint={fieldHint} error={error}>
         <Select id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
           {(entry.choices ?? []).map((choice) => (
             <option key={choice} value={choice}>
@@ -152,20 +185,7 @@ export function ConfigField({ entry, value, onChange, error, compact = false }: 
 
   const inputType = entry.type === "int" || entry.type === "float" ? "number" : "text";
   return (
-    <Field
-      label={
-        <span className="flex flex-col gap-1">
-          <span className="inline-flex items-center gap-2">
-            {entry.label}
-            {restartBadge}
-          </span>
-          <EffectiveValueHint entry={entry} value={value} />
-        </span>
-      }
-      htmlFor={id}
-      hint={hint}
-      error={error}
-    >
+    <Field label={entry.label} htmlFor={id} hint={fieldHint} error={error}>
       <Input
         id={id}
         type={inputType}

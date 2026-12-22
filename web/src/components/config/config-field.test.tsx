@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ConfigEntryOut } from "../../api/types";
-import { ConfigField, formatEffectiveValue } from "./config-field";
+import { ConfigField, configValuesEqual, formatEffectiveValue } from "./config-field";
 
 function entry(overrides: Partial<ConfigEntryOut>): ConfigEntryOut {
   return {
@@ -175,6 +175,68 @@ describe("ConfigField effective value hint", () => {
     expect(screen.getByText(/Effective now:/)).toHaveTextContent(
       "Effective now: a.example, b.example",
     );
+  });
+});
+
+describe("ConfigField effective hint placement", () => {
+  it("renders the effective hint for enum fields too", () => {
+    render(
+      <ConfigField
+        entry={entry({
+          key: "log_level",
+          label: "Log level",
+          type: "enum",
+          choices: ["info", "debug"],
+          value: "info",
+          effective_value: "debug",
+          pending_restart: true,
+          restart_required: true,
+        })}
+        value="info"
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Effective now:/)).toHaveTextContent("Effective now: debug");
+  });
+
+  it("keeps the hint and restart badge out of the control's accessible name", () => {
+    render(
+      <ConfigField
+        entry={entry({
+          key: "port",
+          label: "Port",
+          type: "int",
+          value: 9000,
+          effective_value: 8000,
+          pending_restart: true,
+          restart_required: true,
+        })}
+        value={9000}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText("Port")).toHaveValue(9000);
+    expect(screen.getByText(/Effective now:/)).toBeInTheDocument();
+  });
+});
+
+describe("configValuesEqual", () => {
+  const listEntry = entry({ type: "string_list" });
+
+  it("normalizes string_list drafts against array baselines", () => {
+    expect(configValuesEqual(listEntry, "a, b", ["a", "b"])).toBe(true);
+    expect(configValuesEqual(listEntry, " a ,b ", ["a", "b"])).toBe(true);
+    expect(configValuesEqual(listEntry, "", [])).toBe(true);
+    expect(configValuesEqual(listEntry, "a,b", ["b", "a"])).toBe(false);
+    expect(configValuesEqual(listEntry, "a", ["a", "b"])).toBe(false);
+  });
+
+  it("uses structural equality for other types", () => {
+    expect(configValuesEqual(entry({ type: "int" }), 8000, 8000)).toBe(true);
+    expect(configValuesEqual(entry({ type: "int" }), "8000", 8000)).toBe(false);
+    expect(configValuesEqual(entry({ type: "string" }), "", [])).toBe(false);
   });
 });
 

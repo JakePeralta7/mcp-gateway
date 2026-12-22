@@ -58,9 +58,7 @@ describe("ApiAccessPage", () => {
     render(<ApiAccessPage />);
 
     expect(screen.getAllByText("ci token").length).toBeGreaterThan(0);
-    const cards = document.querySelector("ul");
-    expect(cards).not.toBeNull();
-    const card = within(cards as HTMLElement);
+    const card = within(screen.getByRole("list"));
     expect(card.getByText("ci token")).toBeInTheDocument();
     expect(card.getByText("active")).toBeInTheDocument();
     expect(card.getByText("read, write")).toBeInTheDocument();
@@ -71,7 +69,7 @@ describe("ApiAccessPage", () => {
   it("rotates from the card and reveals the new token once", async () => {
     const user = userEvent.setup();
     render(<ApiAccessPage />);
-    const card = within(document.querySelector("ul") as HTMLElement);
+    const card = within(screen.getByRole("list"));
 
     await user.click(card.getByRole("button", { name: "Rotate ci token" }));
     const confirm = await screen.findByRole("dialog", { name: "Rotate ci token?" });
@@ -86,7 +84,7 @@ describe("ApiAccessPage", () => {
   it("revokes from the card after confirmation", async () => {
     const user = userEvent.setup();
     render(<ApiAccessPage />);
-    const card = within(document.querySelector("ul") as HTMLElement);
+    const card = within(screen.getByRole("list"));
 
     await user.click(card.getByRole("button", { name: "Revoke ci token" }));
     const confirm = await screen.findByRole("dialog", { name: "Revoke ci token?" });
@@ -99,7 +97,7 @@ describe("ApiAccessPage", () => {
     mocks.tokens = [{ ...TOKEN, revoked_at: "2026-02-02T00:00:00Z" }];
     render(<ApiAccessPage />);
 
-    const card = within(document.querySelector("ul") as HTMLElement);
+    const card = within(screen.getByRole("list"));
     expect(card.getByText("revoked")).toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Rotate ci token" })).not.toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Revoke ci token" })).not.toBeInTheDocument();

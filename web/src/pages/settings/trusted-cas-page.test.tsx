@@ -51,9 +51,7 @@ describe("TrustedCAsPage", () => {
   it("renders a mobile card with identity and the same actions", () => {
     render(<TrustedCAsPage />);
 
-    const cards = document.querySelector("ul");
-    expect(cards).not.toBeNull();
-    const card = within(cards as HTMLElement);
+    const card = within(screen.getByRole("list"));
     expect(card.getByText("Test CA")).toBeInTheDocument();
     expect(card.getByText(/abcdef0123456789…/)).toBeInTheDocument();
     expect(card.getByRole("button", { name: "View Test CA certificate" })).toBeInTheDocument();
