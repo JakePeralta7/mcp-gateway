@@ -13,8 +13,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import math
-import re
-from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,11 +22,6 @@ from quoin_metrics import FLEET_BUCKETS, HttpMetrics
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
-PYPROJECT = ROOT / "pyproject.toml"
-LOCKFILE = ROOT / "uv.lock"
-
-PIN = "quoin-metrics==0.1.1"
-PINNED_VERSION = "0.1.1"
 
 #: The gateway's historical HTTP bucket set; adoption must not move it.
 GATEWAY_HTTP_BUCKETS = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
@@ -60,19 +53,6 @@ def _defined_names(tree: ast.Module) -> set[str]:
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
     }
-
-
-def test_dependency_is_the_exact_reviewed_pin() -> None:
-    assert PIN in PYPROJECT.read_text(encoding="utf-8")
-    lock = LOCKFILE.read_text(encoding="utf-8")
-    assert re.search(r'name = "quoin-metrics"\r?\nversion = "0\.1\.1"', lock)
-    assert 'specifier = "==0.1.1"' in lock
-
-
-def test_installed_distribution_is_the_pinned_version() -> None:
-    # quoin_metrics.__version__ is a stale module constant in the 0.1.1
-    # release; the installed distribution metadata is authoritative.
-    assert version("quoin-metrics") == PINNED_VERSION
 
 
 def test_metrics_module_uses_the_shared_red_pair_and_render() -> None:

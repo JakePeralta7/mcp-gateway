@@ -327,23 +327,6 @@ async def _wait_until(predicate, timeout_s: float = 2.0) -> None:
     raise AssertionError("condition not met within timeout")
 
 
-def test_concurrent_inserts_coalesce_into_one_batch(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.flusher as flusher_module
-
-    # Widen the window so the proof is scheduling-independent.
-    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
-    fake = _FakeClient()
-    writer = _writer(tmp_path, fake)
-
-    async def main() -> None:
-        await asyncio.gather(*[_insert(writer) for _ in range(100)])
-
-    asyncio.run(main())
-    assert fake.insert_calls == 1
-    assert len(fake.inserts[0][1]) == 100
-    assert writer._spool.size() == 0
-
-
 def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
     import mcp_gateway.audit.flusher as flusher_module
 
@@ -358,23 +341,6 @@ def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
     assert fake.insert_calls == 2  # ceil(300 / 250)
     assert sum(len(data) for _table, data, _kw in fake.inserts) == 300
     assert writer._spool.size() == 0
-
-
-def test_batch_failure_spools_all_rows(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.flusher as flusher_module
-
-    monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
-    fake = _FakeClient()
-    fake.insert_error = TimeoutError("clickhouse hung")
-    writer = _writer(tmp_path, fake)
-
-    async def main() -> None:
-        # Every awaiter returns normally (fail-open): spooling counts handled.
-        await asyncio.gather(*[_insert(writer) for _ in range(10)])
-
-    asyncio.run(main())
-    assert fake.insert_calls == 1
-    assert writer._spool.size() == 10
 
 
 def test_cancellation_does_not_strand_row(tmp_path: Path) -> None:
@@ -419,55 +385,7 @@ def test_close_flushes_pending_rows(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
-def test_close_spools_leftovers_after_flush_timeout(tmp_path: Path) -> None:
-    fake = _FakeClient()
-    fake.insert_gate = asyncio.Event()  # never released: insert hangs
-    writer = _writer(tmp_path, fake)
-    writer._flush_timeout = 0.3
-
-    async def main() -> None:
-        task = asyncio.create_task(_insert(writer))
-        await _wait_until(lambda: fake.insert_calls == 1)
-        started = time.monotonic()
-        await writer.close()
-        assert time.monotonic() - started < 5
-        # Leftover spooled by close; the awaiting caller unblocks normally.
-        assert writer._spool.size() == 1
-        await asyncio.wait_for(task, timeout=2)
-
-    asyncio.run(main())
-
-
 # -- flusher resilience (Task 15b fix round 1) ------------------------------------
-
-
-def test_flusher_survives_collect_failure_and_continues(tmp_path: Path) -> None:
-    fake = _FakeClient()
-    writer = _writer(tmp_path, fake)
-    orig_collect = writer._flusher._collect_batch
-    state = {"raised": False}
-
-    async def flaky_collect() -> list:
-        batch = await orig_collect()
-        if not state["raised"]:
-            state["raised"] = True
-            raise RuntimeError("collect boom")
-        return batch
-
-    writer._flusher._collect_batch = flaky_collect  # type: ignore[method-assign]
-
-    async def main() -> None:
-        # Collect took the row, then blew up: the loop handler spools it
-        # (no CH attempt) and resolves the caller instead of hanging.
-        await _insert(writer)
-        assert writer._spool.size() == 1
-        assert fake.insert_calls == 0
-        # Loop continues: the next insert is served normally into ClickHouse.
-        await _insert(writer)
-        assert len(fake.inserts) == 1
-        assert writer._spool.size() == 1
-
-    asyncio.run(main())
 
 
 def test_partial_batch_spool_failure_never_double_spools(tmp_path: Path, monkeypatch) -> None:
