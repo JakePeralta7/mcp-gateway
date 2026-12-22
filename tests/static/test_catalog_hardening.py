@@ -71,17 +71,29 @@ def test_catalog_rejects_disallowed_networks(network: str) -> None:
         CatalogEntryModel.model_validate(_payload(network=network))
 
 
-@pytest.mark.parametrize("network", ["host", "arbitrary-net"])
-def test_catalog_store_validator_rejects_disallowed_network(network: str) -> None:
-    # DB CRUD path: validate_and_build shares CatalogEntryModel.
-    with pytest.raises(CatalogError, match="network"):
-        validate_and_build(_payload(network=network))
+_WRITE_PATHS = {
+    # The admin schema subclasses CatalogEntryModel and the store shares it.
+    "catalog_model": (CatalogEntryModel.model_validate, ValidationError),
+    "admin_api_schema": (CatalogEntryIn.model_validate, ValidationError),
+    "catalog_store": (validate_and_build, CatalogError),
+}
 
 
-@pytest.mark.parametrize("network", ["host", "bridge"])
-def test_admin_api_schema_rejects_disallowed_network(network: str) -> None:
-    with pytest.raises(ValidationError, match="network"):
-        CatalogEntryIn.model_validate(_payload(network=network))
+_DISALLOWED_NETWORKS = ("host", "bridge", "arbitrary-net")
+
+
+def test_every_catalog_write_path_rejects_disallowed_network() -> None:
+    # One validator backs the model, the admin schema and the store: pin the
+    # same contract at every entry point, and name the failing case so a
+    # failure stays as diagnosable as the former parametrized matrix.
+    for write_path, (validate, error) in _WRITE_PATHS.items():
+        for network in _DISALLOWED_NETWORKS:
+            try:
+                validate(_payload(network=network))
+            except error as exc:
+                assert "network" in str(exc), f"{write_path}/{network}: {exc}"
+            else:
+                pytest.fail(f"{write_path} accepted disallowed network {network!r}")
 
 
 def test_shipped_yaml_with_host_network_is_skipped(tmp_path: Path) -> None:
