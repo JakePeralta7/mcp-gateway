@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import { SettingsDraftProvider, useSettingsDraft } from "../../contexts/settings-draft-context";
@@ -15,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   },
   updateMutate: vi.fn(),
   clearSecretMutate: vi.fn(),
+  setSecretMutate: vi.fn(),
   reloadMutate: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -23,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     proceed: vi.fn(),
     reset: vi.fn(),
   },
+  navigate: vi.fn(),
   blockerOptions: null as null | {
     shouldBlockFn: (args: {
       current: { pathname: string };
@@ -37,12 +41,14 @@ vi.mock("../../api/hooks", () => ({
   useConfig: () => mocks.config,
   useUpdateConfig: () => ({ mutateAsync: mocks.updateMutate, isPending: false }),
   useClearConfigSecret: () => ({ mutateAsync: mocks.clearSecretMutate, isPending: false }),
+  useSetConfigSecret: () => ({ mutateAsync: mocks.setSecretMutate, isPending: false }),
   useReloadConfig: () => ({ mutateAsync: mocks.reloadMutate, isPending: false }),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
   Navigate: ({ to }: { to: string }) => <span data-testid="navigate">{to}</span>,
   useParams: () => ({ section: mocks.section }),
+  useNavigate: () => mocks.navigate,
   useBlocker: (options: NonNullable<typeof mocks.blockerOptions>) => {
     mocks.blockerOptions = options;
     return mocks.blocker;
@@ -66,6 +72,11 @@ function entry(overrides: Partial<ConfigEntryOut>): ConfigEntryOut {
     order: 1,
     wizard_group: null,
     visible_when: null,
+    ui_group: null,
+    ui_group_label: null,
+    ui_group_order: 0,
+    advanced: false,
+    default: null,
     secret: false,
     restart_required: false,
     ui_hidden: false,
@@ -158,6 +169,10 @@ function beforeUnloadEnabled(): boolean {
 }
 
 beforeEach(() => {
+  mocks.navigate.mockReset();
+  mocks.setSecretMutate.mockReset();
+  mocks.setSecretMutate.mockResolvedValue({ revision: 8 });
+  window.location.hash = "";
   mocks.blocker.status = "idle";
   mocks.blocker.proceed.mockReset();
   mocks.blocker.reset.mockReset();
@@ -390,7 +405,7 @@ describe("SettingsPage unsaved-changes guard", () => {
     fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
       target: { value: "5" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard section" }));
     await waitFor(() => expect(shouldBlock("/agents")).toBe(false));
   });
 
@@ -431,7 +446,307 @@ describe("SettingsPage unsaved-changes guard", () => {
     expect(
       screen.queryByRole("button", { name: "Save section and leave" }),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Discard and leave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard all and leave" }));
     expect(mocks.blocker.proceed).toHaveBeenCalled();
+  });
+});
+
+interface GroupedOptions {
+  authMode?: string;
+  tuningValue?: number;
+  tuningPendingRestart?: boolean;
+  secretConfigured?: boolean;
+}
+
+function groupedConfig({
+  authMode = "api_key",
+  tuningValue = 3600,
+  tuningPendingRestart = false,
+  secretConfigured = false,
+}: GroupedOptions = {}): ConfigListOut {
+  return {
+    revision: authMode === "oauth2" ? 8 : 7,
+    sections: ["authentication", "sso-oidc"],
+    section_labels: { authentication: "Authentication", "sso-oidc": "SSO / OIDC" },
+    wizard_groups: [],
+    entries: [
+      entry({
+        key: "agent_auth_mode",
+        label: "Agent auth mode",
+        value: authMode,
+        type: "enum",
+        choices: ["api_key", "oauth2"],
+        section: "authentication",
+        section_label: "Authentication",
+        order: 1,
+      }),
+      entry({
+        key: "oidc_issuer_url",
+        label: "OIDC issuer URL",
+        value: "",
+        section: "sso-oidc",
+        section_label: "SSO / OIDC",
+        ui_group: "provider",
+        ui_group_label: "Provider connection",
+        ui_group_order: 0,
+        visible_when: { key: "agent_auth_mode", equals: "oauth2" },
+        default: "",
+        order: 2,
+      }),
+      entry({
+        key: "oidc_jwks_cache_ttl",
+        label: "OIDC JWKS cache TTL",
+        value: tuningValue,
+        type: "int",
+        minimum: 1,
+        section: "sso-oidc",
+        section_label: "SSO / OIDC",
+        ui_group: "tuning",
+        ui_group_label: "Tuning",
+        ui_group_order: 1,
+        advanced: true,
+        default: 3600,
+        pending_restart: tuningPendingRestart,
+        restart_required: true,
+        order: 3,
+      }),
+      entry({
+        key: "oidc_client_secret",
+        label: "OIDC client secret",
+        secret: true,
+        configured: secretConfigured,
+        section: "sso-oidc",
+        section_label: "SSO / OIDC",
+        ui_group: "secrets",
+        ui_group_label: "Secrets",
+        ui_group_order: 2,
+        order: 4,
+      }),
+    ],
+  };
+}
+
+describe("SettingsPage grouped sections", () => {
+  function renderGrouped(options: GroupedOptions = {}) {
+    mocks.section = "sso-oidc";
+    mocks.config.data = groupedConfig(options);
+    return render(<SettingsPage />);
+  }
+
+  it("renders groups in registry order with basic groups open and Advanced collapsed", async () => {
+    renderGrouped({ authMode: "oauth2" });
+
+    const provider = await screen.findByRole("button", { name: "Provider connection" });
+    expect(provider).toHaveAttribute("aria-expanded", "true");
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(tuning.getAttribute("aria-controls") ?? "")).toHaveAttribute(
+      "hidden",
+    );
+
+    const headings = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(headings).toEqual(["Provider connection", "Advanced: Tuning", "Secrets"]);
+  });
+
+  it("collapses an inactive conditional group with a note and auto-opens it when active", async () => {
+    const { rerender } = renderGrouped({ authMode: "api_key" });
+
+    expect(await screen.findByRole("button", { name: "Provider connection" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByText(/Used when Agent auth mode is oauth2/)).toBeInTheDocument();
+
+    mocks.config.data = groupedConfig({ authMode: "oauth2" });
+    rerender(<SettingsPage />);
+    expect(screen.getByRole("button", { name: "Provider connection" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("auto-expands Advanced on unsaved edits and shows group counts", async () => {
+    renderGrouped();
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.change(screen.getByLabelText("OIDC JWKS cache TTL"), { target: { value: "120" } });
+
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("1 unsaved")).toBeInTheDocument();
+    expect(screen.getByText("1 customised")).toBeInTheDocument();
+  });
+
+  it("auto-expands Advanced when a field is invalid and focuses the first error", async () => {
+    renderGrouped();
+    const input = screen.getByLabelText("OIDC JWKS cache TTL");
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+
+    const summary = (await screen.findByText("There is a problem")).closest(
+      "[role='alert']",
+    ) as HTMLElement;
+    expect(within(summary).getByRole("link", { name: /OIDC JWKS cache TTL/ })).toHaveAttribute(
+      "href",
+      "#config-oidc_jwks_cache_ttl",
+    );
+    expect(input).toHaveFocus();
+    expect(screen.getByText("1 error")).toBeInTheDocument();
+  });
+
+  it("auto-expands Advanced while a restart is pending", async () => {
+    renderGrouped({ tuningPendingRestart: true });
+    expect(screen.getByRole("button", { name: "Advanced: Tuning" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("1 restart pending")).toBeInTheDocument();
+  });
+
+  it("expands and scrolls to a group targeted by the URL hash", async () => {
+    const scrollSpy = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+    window.location.hash = "#tuning";
+    try {
+      renderGrouped();
+      expect(screen.getByRole("button", { name: "Advanced: Tuning" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      await waitFor(() =>
+        expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "smooth" }),
+      );
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("toggles the disclosure with the keyboard and keeps focus on the toggle", async () => {
+    const user = userEvent.setup();
+    renderGrouped();
+    const tuning = screen.getByRole("button", { name: "Advanced: Tuning" });
+    tuning.focus();
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+
+    await user.keyboard("{Enter}");
+    expect(tuning).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard(" ");
+    expect(tuning).toHaveAttribute("aria-expanded", "false");
+    expect(tuning).toHaveFocus();
+  });
+
+  it("keeps the secrets card open while unset and collapses it once configured", async () => {
+    const { unmount } = renderGrouped();
+    const secrets = screen.getByRole("button", { name: "Secrets" });
+    expect(secrets).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("0 of 1 secret configured")).toBeInTheDocument();
+    unmount();
+
+    renderGrouped({ secretConfigured: true });
+    const configured = screen.getByRole("button", { name: "Secrets" });
+    expect(configured).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("1 of 1 secret configured")).toBeInTheDocument();
+    fireEvent.click(configured);
+    expect(configured).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps secret rotate and clear flows labelled and immediate", async () => {
+    renderGrouped({ secretConfigured: true });
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Rotate secret OIDC client secret" }));
+    const rotate = await screen.findByRole("dialog", { name: "Set OIDC client secret" });
+    expect(rotate).toHaveTextContent("applies immediately");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear secret OIDC client secret" }));
+    const confirm = await screen.findByRole("dialog", { name: "Clear oidc_client_secret?" });
+    expect(confirm).toHaveTextContent('stored value for "OIDC client secret" will be removed');
+  });
+
+  it("scopes Discard to the active section and moves Discard all behind a confirmation", async () => {
+    const view = (section: string) => {
+      mocks.section = section;
+      return (
+        <SettingsDraftProvider>
+          <SettingsPage />
+          <DirtyProbe />
+        </SettingsDraftProvider>
+      );
+    };
+    const { rerender } = render(view("database"));
+    fireEvent.change(await screen.findByLabelText("DB retry max attempts"), {
+      target: { value: "5" },
+    });
+    rerender(view("tools-discovery"));
+    fireEvent.change(await screen.findByLabelText("RBAC cache TTL"), { target: { value: "45" } });
+    expect(screen.getByTestId("dirty-sections").textContent).toBe("database,tools-discovery");
+
+    rerender(view("database"));
+    fireEvent.click(screen.getByRole("button", { name: "Discard section" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("dirty-sections").textContent).toBe("tools-discovery"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Discard all changes/ }));
+    const confirm = await screen.findByRole("dialog", { name: "Discard all unsaved changes?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Discard all" }));
+    await waitFor(() => expect(screen.getByTestId("dirty-sections").textContent).toBe(""));
+  });
+
+  it("navigates from the mobile section selector and reflects the route", async () => {
+    const { unmount } = render(<SettingsPage />);
+    const select = await screen.findByLabelText("Section");
+    expect(select).toHaveValue("database");
+
+    fireEvent.change(select, { target: { value: "tools-discovery" } });
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/settings/$section",
+      params: { section: "tools-discovery" },
+    });
+    unmount();
+
+    mocks.section = "tools-discovery";
+    render(<SettingsPage />);
+    expect(await screen.findByLabelText("Section")).toHaveValue("tools-discovery");
+  });
+
+  it("warns about cross-field combinations the backend rejects or that disable a feature", async () => {
+    mocks.section = "general";
+    mocks.config.data = configData({
+      sections: ["general"],
+      section_labels: { general: "General" },
+      entries: [
+        entry({
+          key: "public_base_url",
+          label: "Public base URL",
+          value: "https://mcp.example.test",
+          section: "general",
+          section_label: "General",
+        }),
+        entry({
+          key: "session_cookie_secure",
+          label: "Session cookie secure",
+          type: "bool",
+          value: false,
+          section: "general",
+          section_label: "General",
+        }),
+      ],
+    });
+    render(<SettingsPage />);
+
+    expect(
+      await screen.findByText(/public_base_url uses HTTPS but the session cookie is not Secure/),
+    ).toBeInTheDocument();
+  });
+
+  it("has no serious axe violations", async () => {
+    renderGrouped({ authMode: "oauth2", secretConfigured: true });
+    await screen.findByRole("button", { name: "Provider connection" });
+    await expectNoSeriousAxeViolations(document.body);
   });
 });

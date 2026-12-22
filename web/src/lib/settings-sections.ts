@@ -40,6 +40,8 @@ export function settingsSectionPath(section: string): string {
   return `/settings/${section}`;
 }
 
+export const UNSAVED_SUFFIX = " (unsaved)";
+
 /** Sidebar label for a config section, marked while it holds unsaved edits. */
 export function settingsSectionLabel(
   section: string,
@@ -47,5 +49,10 @@ export function settingsSectionLabel(
   dirty = false,
 ): string {
   const label = formatSectionLabel(section, labels);
-  return dirty ? `${label} (unsaved)` : label;
+  return dirty ? `${label}${UNSAVED_SUFFIX}` : label;
+}
+
+/** Drop the sidebar-only dirty marker before reusing a label (command palette). */
+export function stripUnsavedSuffix(label: string): string {
+  return label.endsWith(UNSAVED_SUFFIX) ? label.slice(0, -UNSAVED_SUFFIX.length) : label;
 }

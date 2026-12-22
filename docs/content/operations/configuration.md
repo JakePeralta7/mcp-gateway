@@ -58,11 +58,19 @@ applied on the next app start; other keys are hot-reloaded across replicas over
 Postgres `LISTEN/NOTIFY`. Secrets are write-only: the UI shows a masked hint,
 never the stored value.
 
-Settings uses task-oriented sub-tabs in the admin sidebar. Section titles, field
-labels, ordering, and wizard visibility come from `/api/admin/config`; the UI does
-not keep a second metadata list. Old section URLs such as `/settings/auth`,
-`/settings/cache`, and `/settings/observability` still redirect to their new
-equivalents. Deployment wiring is intentionally **not** shown in the Settings UI;
+Settings uses one flat, task-oriented sidebar level (no in-page tabs). Section
+titles, field labels, ordering, group cards (`ui_group` / `ui_group_label`),
+advanced disclosures (`advanced`), the registry seed `default` (non-secret keys
+only) and wizard visibility come from `/api/admin/config`; the UI does not keep a
+second metadata list. Each section renders its groups as titled cards, keeps
+advanced groups collapsed behind a labelled `Advanced: …` disclosure, and
+deep-links a group as `/settings/<section>#<group-id>`. Groups gated by
+`visible_when` stay available with an explanatory note when inactive and open
+automatically when active; unconfigured secrets are never collapsed. Saving is
+per section, Discard resets only the active section, and discarding every
+section is confirmed in the leave dialog. Old section URLs such as
+`/settings/auth`, `/settings/cache`, and `/settings/observability` still redirect
+to their new equivalents. Deployment wiring is intentionally **not** shown in the Settings UI;
 see [Deployment-only keys](#deployment-only-keys-hidden-from-settings).
 
 ## Settings → General

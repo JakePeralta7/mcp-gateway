@@ -2593,6 +2593,11 @@ export interface components {
         };
         /** ConfigEntryOut */
         ConfigEntryOut: {
+            /**
+             * Advanced
+             * @default false
+             */
+            advanced: boolean;
             /** Choices */
             choices?: string[] | null;
             /**
@@ -2600,6 +2605,8 @@ export interface components {
              * @default true
              */
             configured: boolean;
+            /** Default */
+            default?: unknown | null;
             /** Description */
             description: string;
             /** Effective Value */
@@ -2643,6 +2650,15 @@ export interface components {
             section_label: string;
             /** Type */
             type: string;
+            /** Ui Group */
+            ui_group?: string | null;
+            /** Ui Group Label */
+            ui_group_label?: string | null;
+            /**
+             * Ui Group Order
+             * @default 0
+             */
+            ui_group_order: number;
             /**
              * Ui Hidden
              * @default false

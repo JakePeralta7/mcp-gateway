@@ -26,6 +26,13 @@ class ConfigEntryOut(BaseModel):
     order: int
     wizard_group: str | None = None
     visible_when: ConfigVisibility | None = None
+    # Settings-page grouping metadata; advanced groups render collapsed.
+    ui_group: str | None = None
+    ui_group_label: str | None = None
+    ui_group_order: int = 0
+    advanced: bool = False
+    # Registry seed default for non-secret keys; omitted for write-only secrets.
+    default: Any | None = None
     secret: bool
     restart_required: bool
     optional: bool = False

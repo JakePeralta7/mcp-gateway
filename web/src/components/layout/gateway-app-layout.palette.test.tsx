@@ -8,7 +8,7 @@ import {
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { GatewayAppLayout } from "./gateway-app-layout";
+import { buildNavItems, buildPaletteItems, GatewayAppLayout } from "./gateway-app-layout";
 import { UiRouterBridge } from "./ui-router-bridge";
 
 const mocks = vi.hoisted(() => ({ logout: vi.fn() }));
@@ -81,6 +81,19 @@ describe("GatewayAppLayout command palette", () => {
     renderLayout();
 
     expect(await openPalette()).toBeInTheDocument();
+  });
+
+  it("strips the sidebar's (unsaved) marker from palette labels", () => {
+    const items = buildNavItems(
+      true,
+      { sections: ["general"], section_labels: { general: "General" } },
+      new Set(["general"]),
+    );
+    const settings = items.find((item) => item.path === "/settings");
+    expect(settings?.sub?.[0]?.label).toBe("General (unsaved)");
+    expect(buildPaletteItems(items).find((item) => item.to === "/settings/general")?.label).toBe(
+      "General",
+    );
   });
 
   it("includes Docs and dynamic Settings sections in the palette entries", async () => {

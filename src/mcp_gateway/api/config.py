@@ -99,6 +99,13 @@ def _entry_out(
         order=spec.order,
         wizard_group=spec.wizard_group,
         visible_when=ConfigVisibility(**visible_when) if visible_when else None,
+        ui_group=spec.ui_group,
+        ui_group_label=spec.ui_group_label,
+        ui_group_order=spec.ui_group_order,
+        advanced=spec.advanced,
+        # The seed default is not secret material, but keep secret metadata
+        # minimal: secrets report configured/hint only.
+        default=None if spec.secret else spec.default,
         secret=spec.secret,
         restart_required=spec.restart_required,
         ui_hidden=spec.ui_hidden,
