@@ -40,6 +40,22 @@ export function effectiveStatus(mcp: McpOut): string {
   return mcp.status ?? "unknown";
 }
 
+const PHASE_HELP: Record<string, string> = {
+  preflight: "Checking runtime prerequisites before launch.",
+  image_pull: "Pulling the MCP container image.",
+  run: "Starting the MCP container.",
+  initialize: "Opening the MCP protocol session.",
+  list_tools: "Discovering the tools this MCP exposes.",
+  connected: "Connected and serving tools.",
+  disconnected: "Stopped or lost its connection; check events and logs.",
+};
+
+/** Plain-language explanation of a lifecycle phase value. */
+export function phaseHelp(phase: string | null | undefined): string {
+  if (!phase) return "No lifecycle phase reported yet.";
+  return PHASE_HELP[phase.toLowerCase()] ?? `Lifecycle phase reported by the gateway: ${phase}.`;
+}
+
 export function attentionRank(mcp: McpOut): number {
   if (needsAttention(mcp)) return 0;
   if (isRetrying(mcp)) return 1;

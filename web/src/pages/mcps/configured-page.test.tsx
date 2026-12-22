@@ -43,7 +43,16 @@ function mcp(overrides: Partial<McpOut>): McpOut {
 
 const mocks = vi.hoisted(() => ({
   mcps: [] as McpOut[],
+  isAdmin: false,
+  refetch: vi.fn(),
+  testMutate: vi.fn(async () => ({
+    ok: true,
+    tools: ["alpha__one"],
+    diagnostic: { message: "" },
+  })),
 }));
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock("../../contexts/workspace-context", () => ({
   useWorkspace: () => ({ workspace: { id: 1, name: "WS" } }),
@@ -55,13 +64,14 @@ vi.mock("../../api/hooks", () => {
     isPending: false,
   });
   return {
-    useAuthRole: () => ({ isAdmin: false }),
+    useAuthRole: () => ({ isAdmin: mocks.isAdmin }),
     useMcps: () => ({
       data: mocks.mcps,
       isLoading: false,
+      isFetching: false,
       isError: false,
       error: null,
-      refetch: vi.fn(),
+      refetch: mocks.refetch,
     }),
     useUpdateMcp: mutation,
     useDeleteMcp: mutation,
@@ -74,7 +84,7 @@ vi.mock("../../api/hooks", () => {
       refetch: vi.fn(),
     }),
     usePreflightMcp: mutation,
-    useTestMcp: mutation,
+    useTestMcp: () => ({ mutateAsync: mocks.testMutate, isPending: false }),
     useReconnectMcp: mutation,
     usePullMcpImage: mutation,
   };
@@ -165,6 +175,7 @@ function bodyRowNames(): string[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isAdmin = false;
   mocks.mcps = [
     mcp({ id: 3, name: "gamma", catalog_key: "gamma", enabled: false, status: "disabled" }),
     mcp({ id: 2, name: "beta", catalog_key: "beta", status: "error", error: "boom" }),
@@ -257,5 +268,30 @@ describe("ConfiguredPage URL state", () => {
     fireEvent.click(await screen.findByRole("button", { name: "go-configured" }));
     await screen.findByText("3 MCPs");
     expect(locationText()).toBe("/mcps/configured");
+  });
+
+  it("?q= cross-link prefilters the list and fills the search box", async () => {
+    renderAt("/mcps/configured?q=gamma");
+    expect(await screen.findByText("1 of 3 MCPs")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search configured MCPs")).toHaveValue("gamma");
+    const names = bodyRowNames().join(" ");
+    expect(names).toContain("gamma");
+    expect(names).not.toContain("alpha");
+    expect(names).not.toContain("beta");
+  });
+
+  it("Refresh refetches the configured MCP list", async () => {
+    renderAt("/mcps/configured");
+    await screen.findByText("3 MCPs");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(mocks.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("admins can run Test connection from the row", async () => {
+    mocks.isAdmin = true;
+    renderAt("/mcps/configured");
+    await screen.findByText("3 MCPs");
+    fireEvent.click(screen.getAllByRole("button", { name: "Test connection for alpha" })[0]);
+    await waitFor(() => expect(mocks.testMutate).toHaveBeenCalledWith(1));
   });
 });

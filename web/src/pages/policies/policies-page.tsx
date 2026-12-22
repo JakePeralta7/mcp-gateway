@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
@@ -240,7 +240,16 @@ export function PoliciesPage() {
                               key={mcpName}
                               className="rounded-md border border-border-default bg-bg-muted p-3"
                             >
-                              <p className="mb-2 font-medium text-fg">{mcpName}</p>
+                              <p className="mb-2 font-medium text-fg">
+                                <Link
+                                  to="/mcps/configured"
+                                  search={{ q: mcpName }}
+                                  className="hover:text-accent-700 hover:underline"
+                                  title={`Open ${mcpName} in Configured MCPs`}
+                                >
+                                  {mcpName}
+                                </Link>
+                              </p>
                               <div className="space-y-1">
                                 {perms.map((perm) => (
                                   <div key={perm.id} className="flex items-center gap-2 text-sm">

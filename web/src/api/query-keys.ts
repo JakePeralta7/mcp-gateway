@@ -18,7 +18,7 @@ export const QUERY_KEYS = {
   adminMcps: (workspaceId: number) => ["mcps", workspaceId, "admin"] as const,
   mcpEvents: (id: number) => ["mcps", id, "events"] as const,
   mcpEventsNone: ["mcps", "events", "none"] as const,
-  mcpLogs: (id: number | null) => ["mcps", id, "logs"] as const,
+  mcpLogs: (id: number | null, tail: number) => ["mcps", id, "logs", tail] as const,
   mcpCatalog: ["mcp", "catalog"] as const,
   adminCatalog: ["mcp", "catalog", "admin"] as const,
   catalogRevisions: ["mcp", "catalog", "revisions"] as const,
