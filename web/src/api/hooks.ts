@@ -71,11 +71,25 @@ export function useAuthRole() {
   return { isAdmin: me.data?.role === "admin", ready: me.data != null };
 }
 
-export function useHealth(refetchInterval = 30_000) {
+export function useHealth(refetchInterval = 30_000, enabled = true) {
   return useQuery({
     queryKey: QUERY_KEYS.health,
     queryFn: ({ signal }) => api.health(signal),
     refetchInterval,
+    // Polling pauses while the tab is hidden; the interval resumes on focus.
+    refetchIntervalInBackground: false,
+    retry: false,
+    enabled,
+  });
+}
+
+/** Gateway readiness (/readyz, public probe); same visible-only polling. */
+export function useReadyz(refetchInterval = 30_000) {
+  return useQuery({
+    queryKey: QUERY_KEYS.readyz,
+    queryFn: ({ signal }) => api.readyz(signal),
+    refetchInterval,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 }
@@ -562,6 +576,19 @@ export function useRotateAgentKey(workspaceId: number | undefined) {
       if (workspaceId != null)
         client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
     },
+  });
+}
+
+/**
+ * Effective tools for one agent (superadmin preview). The admin-only route is
+ * fetched lazily: the query stays idle until a dialog supplies an id.
+ */
+export function useAgentTools(agentId: number | null) {
+  return useQuery({
+    queryKey: agentId == null ? QUERY_KEYS.agentToolsNone : QUERY_KEYS.agentTools(agentId),
+    queryFn: ({ signal }) => api.previewAgentTools(agentId as number, signal),
+    enabled: agentId != null,
+    retry: false,
   });
 }
 

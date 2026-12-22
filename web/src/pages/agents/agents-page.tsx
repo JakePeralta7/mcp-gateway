@@ -1,4 +1,6 @@
+import { Link } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
+import { Alert } from "@ui/ui/Alert";
 import { Badge } from "@ui/ui/Badge";
 import { Button } from "@ui/ui/Button";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
@@ -8,7 +10,7 @@ import { Dialog } from "@ui/ui/Dialog";
 import { EmptyState } from "@ui/ui/EmptyState";
 import { StatusBadge } from "@ui/ui/StatusBadge";
 import { Switch } from "@ui/ui/Switch";
-import { Bot, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Bot, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import {
   useAgents,
@@ -25,6 +27,7 @@ import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/
 import { useWorkspace } from "../../contexts/workspace-context";
 import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
 import { AgentFormDialog } from "./agent-form-dialog";
+import { AgentToolsPreviewDialog } from "./agent-tools-preview-dialog";
 import { rotationReminderLabel } from "./rotation-reminder";
 
 export function AgentsPage() {
@@ -66,7 +69,9 @@ export function AgentsPage() {
   const [editing, setEditing] = useState<AgentOut | null>(null);
   const [deleting, setDeleting] = useState<AgentOut | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [createdAgent, setCreatedAgent] = useState<{ name: string } | null>(null);
   const [rotateTarget, setRotateTarget] = useState<AgentOut | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<AgentOut | null>(null);
 
   // Workspace admins/owners self-service their own agents; superadmins may
   // manage any agent. The read-only listing still shows all workspace agents.
@@ -95,6 +100,19 @@ export function AgentsPage() {
 
   const agentActions = (agent: AgentOut) => (
     <div className="flex items-center justify-end gap-1">
+      {/* The tools-preview route is admin-only on the backend, so the action
+          is superadmin-only here too (workspace admins use /api/user). */}
+      {isAdmin ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Preview tools for ${agent.name}`}
+          title="Preview tools"
+          onClick={() => setPreviewTarget(agent)}
+        >
+          <Wrench className="h-4 w-4" />
+        </Button>
+      ) : null}
       {canManageAgent(agent) ? (
         <>
           {agent.auth_type !== "oidc" ? (
@@ -183,12 +201,16 @@ export function AgentsPage() {
         a.policies.length > 0 ? (
           <div className="flex max-w-xs flex-wrap gap-1">
             {a.policies.map((p) => (
-              <span
+              <Link
                 key={p.id}
-                className="rounded-md border border-border-default bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted"
+                to="/policies"
+                search={{ policy: p.id }}
+                title={`Open policy ${p.name}`}
+                aria-label={`Open policy ${p.name}`}
+                className="rounded-md border border-border-default bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted hover:border-accent-400 hover:text-accent-700"
               >
                 {truncate(p.name, 18)}
-              </span>
+              </Link>
             ))}
           </div>
         ) : (
@@ -216,7 +238,25 @@ export function AgentsPage() {
   return (
     <PageLayout
       title="Agents"
-      subtitle="MCP clients granted access to gateway tools"
+      subtitle={
+        <>
+          MCP clients granted access to gateway tools
+          {workspace ? (
+            <>
+              {" in "}
+              <Link
+                to="/workspaces"
+                aria-label={`Manage ${workspace.name}`}
+                className="inline-flex align-middle"
+              >
+                <Badge variant="neutral" className="hover:border-accent-400 hover:text-accent-700">
+                  {workspace.name}
+                </Badge>
+              </Link>
+            </>
+          ) : null}
+        </>
+      }
       actions={
         canManage ? (
           <Button onClick={() => setCreateOpen(true)}>
@@ -272,9 +312,22 @@ export function AgentsPage() {
                   {
                     label: "Policies",
                     value:
-                      agent.policies.length > 0
-                        ? agent.policies.map((policy) => policy.name).join(", ")
-                        : "None",
+                      agent.policies.length > 0 ? (
+                        <span className="flex flex-wrap gap-1">
+                          {agent.policies.map((policy) => (
+                            <Link
+                              key={policy.id}
+                              to="/policies"
+                              search={{ policy: policy.id }}
+                              className="underline decoration-dotted underline-offset-2"
+                            >
+                              {policy.name}
+                            </Link>
+                          ))}
+                        </span>
+                      ) : (
+                        "None"
+                      ),
                   },
                   { label: "Last seen", value: formatDateTime(agent.last_seen_at) },
                 ]}
@@ -302,8 +355,11 @@ export function AgentsPage() {
         <AgentFormDialog
           open={createOpen}
           onOpenChange={setCreateOpen}
-          onSaved={(apiKey) => {
-            if (apiKey) setNewKey(apiKey);
+          onSaved={(apiKey, agent) => {
+            if (apiKey) {
+              setCreatedAgent(agent ? { name: agent.name } : null);
+              setNewKey(apiKey);
+            }
           }}
         />
 
@@ -346,7 +402,12 @@ export function AgentsPage() {
         {newKey ? (
           <Dialog
             open
-            onOpenChange={(open) => !open && setNewKey(null)}
+            onOpenChange={(open) => {
+              if (!open) {
+                setNewKey(null);
+                setCreatedAgent(null);
+              }
+            }}
             title="API key"
             description="Copy this key now. It will not be shown again."
             footer={<CopyButton value={newKey} label="API key" showLabel />}
@@ -354,8 +415,36 @@ export function AgentsPage() {
             <div className="rounded-md border border-border-default bg-bg-inset p-3">
               <code className="block break-all font-mono text-xs text-fg">{newKey}</code>
             </div>
+            {createdAgent ? (
+              <Alert variant="info" className="mt-3">
+                <p className="font-medium">Next step: give {createdAgent.name} access</p>
+                <p className="mt-1">
+                  A new agent has no tool access until a policy is assigned.{" "}
+                  {isAdmin ? (
+                    <>
+                      Open a policy in{" "}
+                      <Link to="/policies" className="font-medium underline">
+                        Policies
+                      </Link>{" "}
+                      and use its assigned-agents section, then check the result with{" "}
+                      <span className="font-medium">Preview tools</span> on this page.
+                    </>
+                  ) : (
+                    <>
+                      Ask a superadmin to assign a policy from the{" "}
+                      <Link to="/policies" className="font-medium underline">
+                        Policies
+                      </Link>{" "}
+                      page; policy editing is limited to superadmins.
+                    </>
+                  )}
+                </p>
+              </Alert>
+            ) : null}
           </Dialog>
         ) : null}
+
+        <AgentToolsPreviewDialog agent={previewTarget} onClose={() => setPreviewTarget(null)} />
       </div>
     </PageLayout>
   );

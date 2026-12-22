@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Button } from "@ui/ui/Button";
 import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input } from "@ui/ui/FormField";
@@ -18,7 +19,7 @@ export function AgentFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agent?: AgentOut;
-  onSaved: (apiKey?: string) => void;
+  onSaved: (apiKey?: string, agent?: AgentOut) => void;
 }) {
   const { workspace } = useWorkspace();
   const createAgent = useCreateAgent(workspace?.id);
@@ -87,7 +88,7 @@ export function AgentFormDialog({
         toast.success("Agent created", {
           description: "Store the API key — it will not be shown again.",
         });
-        onSaved(created.api_key);
+        onSaved(created.api_key, created);
       }
       onOpenChange(false);
     } catch (err) {
@@ -166,6 +167,39 @@ export function AgentFormDialog({
             You will be the owner. The OIDC JWT &lsquo;preferred_username&rsquo; must match your
             username.
           </p>
+        ) : null}
+        {isEdit && agent ? (
+          <div className="flex flex-col gap-2 rounded-md border border-border-default bg-bg-muted p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-fg">Policies</span>
+              <Link to="/policies" className="text-xs font-medium text-accent-600 hover:underline">
+                Manage policies
+              </Link>
+            </div>
+            {agent.policies.length === 0 ? (
+              <p className="text-xs text-fg-muted">
+                No policies assigned. This agent cannot call tools until a policy grants access.
+              </p>
+            ) : (
+              <ul className="flex flex-wrap gap-1">
+                {agent.policies.map((policy) => (
+                  <li key={policy.id}>
+                    <Link
+                      to="/policies"
+                      search={{ policy: policy.id }}
+                      title={`Open policy ${policy.name}`}
+                      className="inline-flex rounded-md border border-border-default bg-bg-surface px-2 py-0.5 text-xs text-fg hover:border-accent-400 hover:text-accent-700"
+                    >
+                      {policy.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-xs text-fg-muted">
+              Read-only here: tool grants and agent assignment are edited from the policy editor.
+            </p>
+          </div>
         ) : null}
         <div className="flex flex-col gap-2">
           <label htmlFor="agent-tool-exposure" className="text-sm font-medium text-fg">

@@ -244,7 +244,7 @@ export type AuditResponse = Schemas["AuditListResultOut"];
 /** Pending audit-spool backlog attached to list/query responses while degraded. */
 export type SpoolPendingMeta = Schemas["SpoolPendingMetaOut"];
 
-/** GET /api/health returns an untyped dict. */
+/** GET /api/health returns an untyped dict (manager.status_all()). */
 export interface McpStatus {
   id: number;
   name: string;
@@ -252,11 +252,35 @@ export interface McpStatus {
   error: string | null;
   tools: number;
   last_seen: number | null;
+  workspace_id?: number;
+  era?: string | null;
+  protocol_version?: string | null;
+  phase?: string | null;
+  diagnostic_code?: string | null;
+  container_status?: string | null;
 }
 
 export interface HealthOut {
   status: string;
   mcps: McpStatus[];
+}
+
+/** One leg of GET /readyz: ok, unavailable, or not_configured (does not fail). */
+export type ReadinessLeg = "ok" | "unavailable" | "not_configured";
+
+/**
+ * GET /readyz readiness payload (untyped dict in OpenAPI). The same shape is
+ * returned with a 503 when a dependency is down; `reason` names the failing
+ * leg (database_unavailable, manager_not_started, audit_unavailable).
+ */
+export interface ReadyzOut {
+  status: "ready" | "not_ready";
+  reason?: string;
+  checks: {
+    database: ReadinessLeg;
+    manager: ReadinessLeg;
+    audit: ReadinessLeg;
+  };
 }
 
 /** Cache stats endpoints return untyped dicts. */

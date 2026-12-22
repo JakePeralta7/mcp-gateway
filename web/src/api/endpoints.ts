@@ -1,9 +1,10 @@
-import { apiFetch } from "./client";
+import { ApiError, apiFetch } from "./client";
 import type {
   AdminUserOut,
   AgentCreateOut,
   AgentIn,
   AgentOut,
+  AgentPermissionPreview,
   ApiTokenCreatedOut,
   ApiTokenCreateIn,
   ApiTokenOut,
@@ -39,6 +40,8 @@ import type {
   PolicyIn,
   PolicyOut,
   PullImageResult,
+  ReadinessLeg,
+  ReadyzOut,
   SessionUserOut,
   SettingIn,
   SettingOut,
@@ -103,6 +106,56 @@ export async function oidcConfig(signal?: AbortSignal): Promise<{ enabled: boole
 
 export async function health(signal?: AbortSignal): Promise<HealthOut> {
   return apiFetch("/api/health", { signal });
+}
+
+const READINESS_LEGS: ReadonlySet<string> = new Set(["ok", "unavailable", "not_configured"]);
+
+function isReadinessLeg(value: unknown): value is ReadinessLeg {
+  return typeof value === "string" && READINESS_LEGS.has(value);
+}
+
+/**
+ * /readyz has no response model in OpenAPI, so the 503 payload is validated
+ * field by field before it is treated as data. An intermediary (proxy, auth
+ * gateway) can answer 503 with an unrelated body; that must stay an error
+ * instead of reaching the renderer as a half-shaped ReadyzOut.
+ */
+function parseReadyzPayload(body: unknown): ReadyzOut | null {
+  if (typeof body !== "object" || body === null) return null;
+  const record = body as Record<string, unknown>;
+  const checks = record.checks;
+  if (typeof checks !== "object" || checks === null) return null;
+  const legs = checks as Record<string, unknown>;
+  if (
+    !isReadinessLeg(legs.database) ||
+    !isReadinessLeg(legs.manager) ||
+    !isReadinessLeg(legs.audit)
+  ) {
+    return null;
+  }
+  if (record.status !== "ready" && record.status !== "not_ready") return null;
+  return {
+    status: record.status,
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    checks: { database: legs.database, manager: legs.manager, audit: legs.audit },
+  };
+}
+
+/**
+ * Gateway readiness probe. A 503 is a normal reportable outcome (the probe
+ * answers with the same {status, reason, checks} payload as a 200), so it is
+ * resolved as data; any other failure still rejects.
+ */
+export async function readyz(signal?: AbortSignal): Promise<ReadyzOut> {
+  try {
+    return await apiFetch("/readyz", { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      const payload = parseReadyzPayload(error.body);
+      if (payload) return payload;
+    }
+    throw error;
+  }
 }
 
 export async function listWorkspaces(signal?: AbortSignal): Promise<WorkspaceOut[]> {
@@ -294,6 +347,14 @@ export async function deleteAgent(id: number): Promise<void> {
 
 export async function rotateAgentKey(id: number): Promise<AgentCreateOut> {
   return apiFetch(`/api/admin/agents/${id}/rotate-key`, { method: "POST" });
+}
+
+/** Superadmin-only effective tool grants for one agent, grouped by MCP. */
+export async function previewAgentTools(
+  id: number,
+  signal?: AbortSignal,
+): Promise<AgentPermissionPreview[]> {
+  return apiFetch(`/api/admin/agents/${id}/tools`, { signal });
 }
 
 export async function listAudit(filter: AuditFilter, signal?: AbortSignal): Promise<AuditResponse> {
