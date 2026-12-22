@@ -53,9 +53,9 @@ or exhausted token (10-attempt budget) returns `403`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/admin/config` | All keys with values, effective values, metadata, and revision |
-| PUT | `/api/admin/config` | Update typed values; requires `expected_revision` |
+| PUT | `/api/admin/config` | Update typed `changes` and draft `secrets` (string sets, `null` clears) atomically; requires `expected_revision` |
 | POST | `/api/admin/config/reload` | Re-read DB snapshot and apply hot-reloadable settings |
-| PUT/DELETE | `/api/admin/config/secrets/{key}` | Write-only rotation, clear (no GET; metadata rides on `GET /api/admin/config`) |
+| PUT/DELETE | `/api/admin/config/secrets/{key}` | Deprecated immediate write-only rotation/clear; prefer `PUT /api/admin/config` (no GET; metadata rides on `GET /api/admin/config`) |
 
 Important response fields:
 

@@ -230,9 +230,9 @@ include secrets/PII, now bounded by that 90-day retention (see
 | `GET` | `/api/admin/cache?workspace_id=` | Cache stats (entries, hits, misses) |
 | `DELETE` | `/api/admin/cache?workspace_id=` | Flush a workspace cache |
 | `GET` | `/api/admin/config` | List typed config entries, sections and global revision (secrets masked) |
-| `PUT` | `/api/admin/config` | Atomically update one or more non-secret keys |
-| `PUT` | `/api/admin/config/secrets/{key}` | Set/rotate an encrypted secret (write-only) |
-| `DELETE` | `/api/admin/config/secrets/{key}` | Clear a secret |
+| `PUT` | `/api/admin/config` | Atomically save non-secret `changes` and draft `secrets` (set/replace with a string, clear with `null`); requires `expected_revision` |
+| `PUT` | `/api/admin/config/secrets/{key}` | Deprecated: set/rotate an encrypted secret immediately (write-only; prefer the draft save) |
+| `DELETE` | `/api/admin/config/secrets/{key}` | Deprecated: clear a secret immediately (prefer the draft save) |
 | `POST` | `/api/admin/config/reload` | Force this replica to reload from the database |
 | `GET` | `/api/admin/settings` | Compatibility view of four legacy runtime keys |
 | `PUT` | `/api/admin/settings/{key}` | Compatibility write to the shared config store |

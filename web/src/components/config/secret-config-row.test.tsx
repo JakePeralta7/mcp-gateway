@@ -46,7 +46,7 @@ function renderRow(draft = KEEP_SECRET, overrides: Partial<ConfigEntryOut> = {})
 }
 
 describe("SecretConfigRow draft states", () => {
-  it("shows configured state and immediate actions when nothing is pending", () => {
+  it("shows configured state and draft actions when nothing is pending", () => {
     const handlers = renderRow();
     expect(screen.getByText("Configured")).toBeInTheDocument();
     expect(screen.getByText("ends in abcd")).toBeInTheDocument();

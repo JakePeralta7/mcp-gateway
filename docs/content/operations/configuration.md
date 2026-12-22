@@ -70,9 +70,10 @@ Settings uses one flat, task-oriented sidebar level (no in-page tabs). Section
 titles, field labels, ordering, group cards (`ui_group` / `ui_group_label`),
 advanced disclosures (`advanced`), the registry seed `default` (non-secret keys
 only) and wizard visibility come from `/api/admin/config`; the UI does not keep a
-second metadata list. Each section renders its groups as titled cards, keeps
-advanced groups collapsed behind a labelled `Advanced: …` disclosure, and
-deep-links a group as `/settings/<section>#<group-id>`. Groups gated by
+second metadata list. Each section renders its groups as collapsible cards: every group, basic
+or advanced, has a disclosure toggle, with basic groups starting expanded
+and advanced groups collapsed behind a labelled `Advanced: …` disclosure.
+A group deep-links as `/settings/<section>#<group-id>`. Groups gated by
 `visible_when` (when every field in the group shares it) stay available with an
 explanatory note when inactive and open automatically when active;
 unconfigured secrets start expanded, every group can still be collapsed

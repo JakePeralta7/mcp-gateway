@@ -459,6 +459,10 @@ export function SettingsPage() {
         formatted.detail ? `${formatted.message} ${formatted.detail}` : formatted.message,
       );
       return false;
+    } finally {
+      // Drop the mutation variables so saved secret plaintext does not linger
+      // in the React Query cache until garbage collection.
+      update.reset();
     }
   };
 

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   updateMutate: vi.fn(),
+  updateReset: vi.fn(),
   reloadMutate: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -37,7 +38,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../api/hooks", () => ({
   useConfig: () => mocks.config,
-  useUpdateConfig: () => ({ mutateAsync: mocks.updateMutate, isPending: false }),
+  useUpdateConfig: () => ({
+    mutateAsync: mocks.updateMutate,
+    reset: mocks.updateReset,
+    isPending: false,
+  }),
   useReloadConfig: () => ({ mutateAsync: mocks.reloadMutate, isPending: false }),
 }));
 
@@ -184,6 +189,7 @@ beforeEach(() => {
       : undefined;
     return { data: mocks.config.data };
   });
+  mocks.updateReset.mockReset();
   mocks.updateMutate.mockResolvedValue({
     revision: 8,
     applied: [],
@@ -787,6 +793,28 @@ describe("SettingsPage grouped sections", () => {
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByText("Configured")).toBeInTheDocument();
+  });
+
+  it("saves a cleared secret as null and drops the mutation variables", async () => {
+    renderGrouped({ secretConfigured: true });
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear secret OIDC client secret" }));
+    const confirm = await screen.findByRole("dialog", { name: "Clear OIDC client secret?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Clear on save" }));
+
+    await screen.findByText("Will be cleared when this section is saved.");
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save section" }));
+    await waitFor(() =>
+      expect(mocks.updateMutate).toHaveBeenCalledWith({
+        changes: {},
+        secrets: { oidc_client_secret: null },
+        expected_revision: 7,
+      }),
+    );
+    await waitFor(() => expect(mocks.updateReset).toHaveBeenCalled());
   });
 
   it("keeps a draft secret change inside the leave guard", async () => {

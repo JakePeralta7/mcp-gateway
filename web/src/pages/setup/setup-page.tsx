@@ -351,6 +351,10 @@ export function SetupPage() {
       } else {
         setConfigError(formatApiError(err).message);
       }
+    } finally {
+      // Drop the mutation variables so submitted secret plaintext does not
+      // linger in the React Query cache until garbage collection.
+      update.reset();
     }
   };
 
