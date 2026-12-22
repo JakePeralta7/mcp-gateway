@@ -491,12 +491,15 @@ export function CatalogRevisionsPage() {
                   <Button
                     variant="secondary"
                     title="Download this revision's snapshot as JSON with header values masked"
+                    aria-describedby="catalog-snapshot-masking-caption"
                     onClick={onDownloadSnapshot}
                   >
                     <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
                     Download snapshot
                   </Button>
-                  <span className="text-xs text-fg-muted">JSON with header values masked.</span>
+                  <span id="catalog-snapshot-masking-caption" className="text-xs text-fg-muted">
+                    JSON with header values masked.
+                  </span>
                   {promoteDisabledReason ? (
                     <span className="text-xs text-fg-muted">{promoteDisabledReason}</span>
                   ) : null}

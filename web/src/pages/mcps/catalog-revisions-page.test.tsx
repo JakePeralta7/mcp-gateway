@@ -333,7 +333,13 @@ describe("CatalogRevisionsPage", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     renderAt("/mcps/revisions?revision=2");
-    fireEvent.click(await screen.findByRole("button", { name: /Download snapshot/ }));
+    const downloadButton = await screen.findByRole("button", { name: /Download snapshot/ });
+    const describedBy = downloadButton.getAttribute("aria-describedby");
+    expect(describedBy).toBe("catalog-snapshot-masking-caption");
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      "JSON with header values masked.",
+    );
+    fireEvent.click(downloadButton);
 
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     const blob = createObjectURL.mock.calls[0][0] as Blob;
@@ -350,6 +356,31 @@ describe("CatalogRevisionsPage", () => {
 
     expect(screen.queryByRole("button", { name: /full values/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/unmasked|full values/i)).not.toBeInTheDocument();
+  });
+
+  it("downloads an empty snapshot as a valid payload with entry_count 0", async () => {
+    mocks.detailData = { ...stagedDetail, snapshot: [] } as unknown as CatalogRevisionDetailOut;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    renderAt("/mcps/revisions?revision=2");
+    fireEvent.click(await screen.findByRole("button", { name: /Download snapshot/ }));
+
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const payload = JSON.parse(await blob.text()) as {
+      entry_count: number;
+      entries: unknown[];
+      headers_masked: boolean;
+      revision_id: number;
+    };
+    expect(payload.entry_count).toBe(0);
+    expect(payload.entries).toEqual([]);
+    expect(payload.headers_masked).toBe(true);
+    expect(payload.revision_id).toBe(2);
+
+    const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+    expect(anchor.download).toBe("mcp-catalog-revision-2-bbbbbbbbbbbb.json");
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:snapshot"));
   });
 
   it("has no serious axe violations on the revision detail", async () => {

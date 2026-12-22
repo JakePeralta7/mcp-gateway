@@ -115,6 +115,17 @@ describe("snapshotExportPayload", () => {
     expect(payload.entry_count).toBe(0);
     expect(payload.entries).toEqual([]);
   });
+
+  it("fails closed when the snapshot is not a list", () => {
+    const malformed = {
+      ...detail(),
+      snapshot: { headers: { Authorization: "Bearer real-secret" } },
+    } as unknown as CatalogRevisionDetailOut;
+    const payload = snapshotExportPayload(malformed, new Date("2026-12-22T12:00:00Z"));
+    expect(payload.entry_count).toBe(0);
+    expect(payload.entries).toEqual([]);
+    expect(JSON.stringify(payload)).not.toContain("real-secret");
+  });
 });
 
 describe("snapshotFilename", () => {

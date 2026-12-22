@@ -61,7 +61,10 @@ export function snapshotExportPayload(
   detail: CatalogRevisionDetailOut,
   exportedAt: Date = new Date(),
 ): CatalogSnapshotExport {
-  const entries = maskSnapshotHeaders(detail.snapshot ?? []);
+  // Fail closed: the generated type guarantees a list, but a malformed
+  // response must not throw in the click handler or export raw entries.
+  const snapshot = Array.isArray(detail.snapshot) ? detail.snapshot : [];
+  const entries = maskSnapshotHeaders(snapshot);
   return {
     format_version: 1,
     exported_at: exportedAt.toISOString(),
