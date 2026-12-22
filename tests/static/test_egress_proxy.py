@@ -391,14 +391,6 @@ def test_proxied_network_setting_defaults_are_locked_together() -> None:
     assert CONFIG_SPECS["mcp_proxied_network"].ui_hidden is True
 
 
-@pytest.mark.parametrize(
-    "network", ["bridge", "host", "none", "default", "Bridge", "egress", "proxied"]
-)
-def test_proxied_network_rejects_builtin_and_keyword_names(network: str) -> None:
-    with pytest.raises(ValueError, match="mcp_proxied_network"):
-        validate_config_snapshot({"mcp_proxied_network": network})
-
-
 def test_proxied_network_must_differ_from_gateway_and_egress() -> None:
     with pytest.raises(ValueError, match="mcp_proxied_network"):
         validate_config_snapshot({"mcp_proxied_network": "mcp-gateway-net"})
@@ -409,6 +401,11 @@ def test_proxied_network_must_differ_from_gateway_and_egress() -> None:
         validate_config_snapshot({"mcp_gateway_network": "proxied"})
     with pytest.raises(ValueError, match="mcp_egress_network"):
         validate_config_snapshot({"mcp_egress_network": "proxied"})
+    # The proxied setting itself rejects both tier keywords.
+    with pytest.raises(ValueError, match="mcp_proxied_network"):
+        validate_config_snapshot({"mcp_proxied_network": "egress"})
+    with pytest.raises(ValueError, match="mcp_proxied_network"):
+        validate_config_snapshot({"mcp_proxied_network": "proxied"})
 
 
 def test_proxied_network_accepts_distinct_user_defined_names() -> None:

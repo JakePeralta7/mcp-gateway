@@ -171,12 +171,6 @@ def test_docker_default_network_setting_removed() -> None:
 # -- gateway network name must not be a built-in --------------------------------
 
 
-@pytest.mark.parametrize("network", ["bridge", "host", "none", "default", "Bridge"])
-def test_gateway_network_rejects_builtin_names(network: str) -> None:
-    with pytest.raises(ValueError, match="mcp_gateway_network"):
-        validate_config_snapshot({"mcp_gateway_network": network})
-
-
 def test_gateway_network_accepts_user_defined_name() -> None:
     validate_config_snapshot({"mcp_gateway_network": "mcp-gateway-net"})
     validate_config_snapshot({"mcp_gateway_network": "gw-custom-net"})

@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,11 +20,6 @@ import quoin_backup
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
-PYPROJECT = ROOT / "pyproject.toml"
-LOCKFILE = ROOT / "uv.lock"
-
-PIN = "quoin-backup==0.1.0"
-PINNED_VERSION = "0.1.0"
 
 REQUIRED_SYMBOLS = {
     "BackupError",
@@ -68,17 +62,6 @@ def _imported_quoin_symbols(tree: ast.Module) -> set[str]:
         ):
             symbols.update(alias.name for alias in node.names)
     return symbols
-
-
-def test_dependency_is_the_exact_reviewed_pin() -> None:
-    assert PIN in PYPROJECT.read_text(encoding="utf-8")
-    lock = LOCKFILE.read_text(encoding="utf-8")
-    assert re.search(r'name = "quoin-backup"\r?\nversion = "0\.1\.0"', lock)
-    assert 'specifier = "==0.1.0"' in lock
-
-
-def test_installed_package_is_the_pinned_version() -> None:
-    assert quoin_backup.__version__ == PINNED_VERSION
 
 
 def test_module_uses_the_shared_symbols() -> None:

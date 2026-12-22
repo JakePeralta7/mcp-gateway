@@ -405,12 +405,19 @@ def test_egress_network_setting_defaults_are_locked_together() -> None:
     assert CONFIG_SPECS["mcp_egress_network"].ui_hidden is True
 
 
-@pytest.mark.parametrize("network", ["bridge", "host", "none", "default", "Bridge"])
-def test_egress_network_rejects_builtin_names(network: str) -> None:
-    with pytest.raises(ValueError, match="mcp_egress_network"):
-        validate_config_snapshot({"mcp_egress_network": network})
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, mcp_egress_network=network)
+TIER_NETWORK_SETTINGS = ("mcp_gateway_network", "mcp_egress_network", "mcp_proxied_network")
+
+
+@pytest.mark.parametrize("setting", TIER_NETWORK_SETTINGS)
+def test_tier_networks_reject_builtin_names(setting: str) -> None:
+    # One validator backs every tier network setting, in both the config
+    # snapshot and the Settings model: exercise each setting name against
+    # the builtin set (including the case-folding "Bridge" entry).
+    for network in ("bridge", "host", "none", "default", "Bridge"):
+        with pytest.raises(ValueError, match=setting):
+            validate_config_snapshot({setting: network})
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{setting: network})
 
 
 def test_egress_network_must_differ_from_gateway_network() -> None:

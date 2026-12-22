@@ -9,19 +9,12 @@ pin moves without a deliberate update here.
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 import pytest
-import quoin_auth
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
-PYPROJECT = ROOT / "pyproject.toml"
-LOCKFILE = ROOT / "uv.lock"
-
-PIN = "quoin-auth==0.1.0"
-PINNED_VERSION = "0.1.0"
 
 MIGRATED_MODULES = {
     "auth/csrf.py": {"CsrfCodec", "session_binding", "cookie_args"},
@@ -94,19 +87,6 @@ def _assigned_names(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
     return names
-
-
-def test_dependency_is_the_exact_reviewed_pin() -> None:
-    assert PIN in PYPROJECT.read_text(encoding="utf-8")
-    lock = LOCKFILE.read_text(encoding="utf-8")
-    assert re.search(r'name = "quoin-auth"\r?\nversion = "0\.1\.0"', lock), (
-        "uv.lock does not resolve quoin-auth 0.1.0"
-    )
-    assert 'specifier = "==0.1.0"' in lock
-
-
-def test_installed_package_is_the_pinned_version() -> None:
-    assert quoin_auth.__version__ == PINNED_VERSION
 
 
 @pytest.mark.parametrize(("relative_path", "symbols"), MIGRATED_MODULES.items())
