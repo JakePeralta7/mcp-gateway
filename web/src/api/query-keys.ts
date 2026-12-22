@@ -31,6 +31,7 @@ export const QUERY_KEYS = {
   audit: (filter: AuditFilter) => ["audit", filter] as const,
   adminAudit: (filter: AuditFilter) => ["audit", filter, "admin"] as const,
   auditUser: (filter: AuditFilter) => ["audit", "user", filter] as const,
+  auditUserInfinite: (filter: AuditFilter) => ["audit", "user", "infinite", filter] as const,
   auditInfinite: (filter: AuditFilter) => ["audit", "infinite", filter] as const,
   auditColumns: ["audit", "columns"] as const,
   cache: (workspaceId: number) => ["cache", "stats", workspaceId] as const,

@@ -138,10 +138,7 @@ checkNav(manifest.nav);
 if (!layoutSource.includes("visibleNavDefs")) {
   errors.push("gateway-app-layout.tsx: sidebar does not consume the route manifest");
 }
-if (
-  !workspaceSource.includes("WORKSPACE_SCOPED_PATHS") ||
-  workspaceSource.includes("const WORKSPACE_SCOPED_PATHS =")
-) {
+if (!workspaceSource.includes("ROUTE_MANIFEST")) {
   errors.push("workspace-routes.ts: workspace scope does not come from the route manifest");
 }
 

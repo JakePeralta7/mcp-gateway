@@ -53,6 +53,14 @@ export interface AuditSearch {
   range?: TimeRangeValue;
   /** Admin SQL text. Absent = derive the seeded query from `range`. */
   q?: string;
+  /** Read-only user audit filters (listUserAudit parameters). */
+  operation?: string;
+  tool?: string;
+  status?: string;
+  severity?: string;
+  mcp?: number;
+  dataset?: string;
+  action?: string;
 }
 
 export const AUDIT_DEFAULT_RANGE: TimeRangeValue = "24h";
@@ -68,6 +76,13 @@ export function validateAuditSearch(search: Record<string, unknown>): AuditSearc
   return {
     range: validRange ?? AUDIT_DEFAULT_RANGE,
     q: typeof search.q === "string" ? search.q : undefined,
+    operation: nonEmptyStringParam(search.operation),
+    tool: nonEmptyStringParam(search.tool),
+    status: nonEmptyStringParam(search.status),
+    severity: nonEmptyStringParam(search.severity),
+    mcp: positiveIntParam(search.mcp),
+    dataset: nonEmptyStringParam(search.dataset),
+    action: nonEmptyStringParam(search.action),
   };
 }
 

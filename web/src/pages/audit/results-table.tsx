@@ -392,7 +392,21 @@ function ExpandedRow({ entry, absoluteTime }: { entry: AuditEntry; absoluteTime:
           },
         ]
       : []),
-    ...(entry.mcp_name ? [{ label: "MCP", value: entry.mcp_name }] : []),
+    ...(entry.mcp_name
+      ? [
+          {
+            label: "MCP",
+            value: (
+              <a
+                href={`/mcps/configured?q=${encodeURIComponent(entry.mcp_name)}`}
+                className="text-accent-600 underline underline-offset-2"
+              >
+                {entry.mcp_name}
+              </a>
+            ),
+          },
+        ]
+      : []),
     ...(entry.tool ? [{ label: "Tool", value: entry.tool, mono: true }] : []),
     ...(entry.duration_ms != null
       ? [{ label: "Duration", value: `${entry.duration_ms} ms`, mono: true }]

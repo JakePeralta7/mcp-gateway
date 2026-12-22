@@ -2,10 +2,12 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody } from "@ui/ui/Card";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAuditQuery, useUserAudit, useWorkspaceRole } from "../../api/hooks";
-import type { AuditEntry } from "../../api/types";
+import { Input } from "@ui/ui/FormField";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuditQuery, useMcps, useUserAuditInfinite, useWorkspaceRole } from "../../api/hooks";
+import type { AuditEntry, AuditResponse } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
+import type { AuditSearch } from "../../lib/route-search";
 import { countLabel, errorDetail } from "../../lib/utils";
 import {
   applyTimeBounds,
@@ -19,6 +21,7 @@ import {
 import { FieldDiscovery } from "./filter-sidebar";
 import { QueryEditor } from "./query-editor";
 import { ResultsTable } from "./results-table";
+import { SpoolPendingBanner } from "./spool-pending-banner";
 
 export function AuditPage() {
   const { workspace } = useWorkspace();
@@ -32,6 +35,7 @@ export function AuditPage() {
   const query = search.q ?? seededQuery;
   const [sqlRows, setSqlRows] = useState<AuditEntry[]>([]);
   const [sqlError, setSqlError] = useState<string | null>(null);
+  const [sqlSpool, setSqlSpool] = useState<AuditResponse["spool_pending"]>(null);
   const [sqlExecuted, setSqlExecuted] = useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
 
@@ -42,16 +46,19 @@ export function AuditPage() {
       const trimmed = text.trim();
       if (!trimmed) return;
       setSqlError(null);
+      setSqlSpool(null);
       // Strip LIMIT/OFFSET as a safety measure for user-saved queries
       const safeQuery = stripLimitOffset(trimmed);
       sqlMutation.mutate(safeQuery, {
         onSuccess: (response) => {
           setSqlRows(response.rows ?? []);
+          setSqlSpool(response.spool_pending ?? null);
           setVisibleCount(100);
           setSqlExecuted(true);
         },
         onError: (err) => {
           setSqlRows([]);
+          setSqlSpool(null);
           setSqlExecuted(true);
           setSqlError(errorDetail(err));
         },
@@ -164,19 +171,13 @@ export function AuditPage() {
   };
 
   if (!isAdmin) {
-    return (
-      <UserAuditView
-        workspaceId={workspace?.id}
-        workspaceName={workspace?.name}
-        onExport={handleExport}
-      />
-    );
+    return <UserAuditView onExport={handleExport} />;
   }
 
   return (
     <PageLayout
       title="Audit Logs"
-      subtitle="Explore tool calls and admin actions with SQL"
+      subtitle="Global SQL explorer across all workspaces - tool calls and admin actions"
       maxWidth="xl"
     >
       <div className="flex flex-col gap-6">
@@ -191,6 +192,8 @@ export function AuditPage() {
           onCustomRangeChange={handleCustomRange}
           onApplySavedQuery={handleApplySavedQuery}
         />
+
+        <SpoolPendingBanner spool={sqlSpool} />
 
         {/* Results region: field discovery (derived from results) + results table */}
         <div className="flex flex-col-reverse gap-4 lg:flex-row lg:items-start">
@@ -237,80 +240,274 @@ export function AuditPage() {
   );
 }
 
+const AUDIT_STATUS_OPTIONS = ["ok", "error", "denied", "unavailable"] as const;
+const AUDIT_SEVERITY_OPTIONS = ["info", "warning", "error"] as const;
+const USER_AUDIT_PAGE_SIZE = 100;
+const SELECT_CLASS =
+  "rounded-md border border-border-default bg-bg-surface px-2 py-1 text-sm text-fg";
+
+function FilterField({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <label htmlFor={id} className="text-fg-muted">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
 function UserAuditView({
-  workspaceId,
-  workspaceName,
   onExport,
 }: {
-  workspaceId: number | undefined;
-  workspaceName: string | undefined;
   onExport: (format: "csv" | "json", rows: AuditEntry[]) => void;
 }) {
   const navigate = useNavigate();
   const search = useSearch({ from: "/protected/audit" });
+  const { workspaces, workspace, setWorkspace } = useWorkspace();
+  const workspaceId = workspace?.id;
   const preset: TimeRangeValue = search.range ?? "24h";
   const bounds = useMemo(() => rangeBounds(preset), [preset]);
-  const audit = useUserAudit(
+  const mcps = useMcps(workspaceId ?? 0);
+
+  const audit = useUserAuditInfinite(
     {
       workspace_id: workspaceId ?? 0,
       ts_from: bounds.from,
       ts_to: bounds.to,
-      limit: 100,
+      operation: search.operation,
+      tool: search.tool,
+      status: search.status,
+      severity: search.severity,
+      mcp_id: search.mcp,
+      dataset: search.dataset,
+      action: search.action,
+      limit: USER_AUDIT_PAGE_SIZE,
       offset: 0,
     },
     workspaceId != null,
   );
-  const rows = audit.data?.items ?? [];
+
+  // Offset pagination can overlap when new events arrive between pages; the
+  // table shows each audit id once while total stays the server's count.
+  const rows = useMemo(() => {
+    const seen = new Set<string>();
+    const items: AuditEntry[] = [];
+    for (const page of audit.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    return items;
+  }, [audit.data]);
+
+  const lastPage = audit.data?.pages[audit.data.pages.length - 1];
+  const total = lastPage?.total ?? 0;
+  const error = audit.error ? errorDetail(audit.error) : null;
+  const activeFilters = [
+    search.operation,
+    search.tool,
+    search.status,
+    search.severity,
+    search.mcp != null ? String(search.mcp) : undefined,
+    search.dataset,
+    search.action,
+  ].filter((value) => value != null && value !== "").length;
+
+  const setFilter = (key: keyof AuditSearch, value: string | number | undefined) => {
+    void navigate({
+      to: "/audit",
+      replace: true,
+      search: (prev) => ({ ...prev, [key]: value === "" ? undefined : value }),
+    });
+  };
+
+  const resetFilters = () => {
+    void navigate({
+      to: "/audit",
+      replace: true,
+      search: (prev) => ({ range: prev.range }),
+    });
+  };
 
   return (
     <PageLayout
       title="Audit Logs"
       subtitle={
-        workspaceName
-          ? `Read-only audit events for ${workspaceName}`
+        workspace
+          ? `Read-only audit events for ${workspace.name}`
           : "Read-only audit events for this workspace"
       }
       maxWidth="xl"
     >
       <Card>
         <CardBody className="flex flex-col gap-4">
-          <div className="flex items-center gap-2">
-            <label htmlFor="user-audit-range" className="text-sm text-fg-muted">
-              Time range
-            </label>
-            <select
-              id="user-audit-range"
-              value={preset}
-              onChange={(event) => {
-                const value = event.target.value as TimeRangeValue;
-                void navigate({
-                  to: "/audit",
-                  search: (prev) => ({ ...prev, range: value }),
-                });
-              }}
-              className="rounded-md border border-border-default bg-bg-surface px-2 py-1 text-sm text-fg"
-            >
-              {TIME_RANGES.map((range) => (
-                <option key={range.value} value={range.value}>
-                  {range.label}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <FilterField id="user-audit-workspace" label="Workspace">
+              <select
+                id="user-audit-workspace"
+                value={workspace?.id ?? ""}
+                onChange={(event) => setWorkspace(Number(event.target.value))}
+                className={SELECT_CLASS}
+              >
+                {workspaces.length === 0 ? <option value="">No workspaces</option> : null}
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+
+            <FilterField id="user-audit-range" label="Time range">
+              <select
+                id="user-audit-range"
+                value={preset}
+                onChange={(event) => {
+                  const value = event.target.value as TimeRangeValue;
+                  void navigate({
+                    to: "/audit",
+                    search: (prev) => ({ ...prev, range: value }),
+                  });
+                }}
+                className={SELECT_CLASS}
+              >
+                {TIME_RANGES.map((range) => (
+                  <option key={range.value} value={range.value}>
+                    {range.label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+
+            <FilterField id="user-audit-status" label="Status">
+              <select
+                id="user-audit-status"
+                value={search.status ?? ""}
+                onChange={(event) => setFilter("status", event.target.value)}
+                className={SELECT_CLASS}
+              >
+                <option value="">All statuses</option>
+                {AUDIT_STATUS_OPTIONS.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+
+            <FilterField id="user-audit-severity" label="Severity">
+              <select
+                id="user-audit-severity"
+                value={search.severity ?? ""}
+                onChange={(event) => setFilter("severity", event.target.value)}
+                className={SELECT_CLASS}
+              >
+                <option value="">All severities</option>
+                {AUDIT_SEVERITY_OPTIONS.map((severity) => (
+                  <option key={severity} value={severity}>
+                    {severity}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+
+            <FilterField id="user-audit-mcp" label="MCP">
+              <select
+                id="user-audit-mcp"
+                value={search.mcp ?? ""}
+                onChange={(event) =>
+                  setFilter("mcp", event.target.value ? Number(event.target.value) : undefined)
+                }
+                className={SELECT_CLASS}
+              >
+                <option value="">All MCPs</option>
+                {(mcps.data ?? []).map((mcp) => (
+                  <option key={mcp.id} value={mcp.id}>
+                    {mcp.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+
+            <FilterField id="user-audit-operation" label="Operation">
+              <Input
+                id="user-audit-operation"
+                value={search.operation ?? ""}
+                onChange={(event) => setFilter("operation", event.target.value)}
+                placeholder="e.g. tool_call"
+              />
+            </FilterField>
+
+            <FilterField id="user-audit-tool" label="Tool">
+              <Input
+                id="user-audit-tool"
+                value={search.tool ?? ""}
+                onChange={(event) => setFilter("tool", event.target.value)}
+                placeholder="e.g. search"
+              />
+            </FilterField>
+
+            <FilterField id="user-audit-dataset" label="Dataset">
+              <Input
+                id="user-audit-dataset"
+                value={search.dataset ?? ""}
+                onChange={(event) => setFilter("dataset", event.target.value)}
+                placeholder="e.g. tool_activity"
+              />
+            </FilterField>
+
+            <FilterField id="user-audit-action" label="Action">
+              <Input
+                id="user-audit-action"
+                value={search.action ?? ""}
+                onChange={(event) => setFilter("action", event.target.value)}
+                placeholder="e.g. call"
+              />
+            </FilterField>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" onClick={() => audit.refetch()}>
               Refresh
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={resetFilters}
+              disabled={activeFilters === 0}
+            >
+              Reset filters
+            </Button>
+            <span className="text-xs text-fg-muted">
+              {activeFilters === 0
+                ? "No filters applied"
+                : `${activeFilters} filter${activeFilters === 1 ? "" : "s"} applied`}
+            </span>
           </div>
+
+          {error ? null : <SpoolPendingBanner spool={lastPage?.spool_pending} />}
+
           <ResultsTable
             mode="filters"
             items={rows}
-            total={audit.data?.total ?? 0}
+            total={total}
             isLoading={audit.isLoading}
-            error={audit.error ? errorDetail(audit.error) : null}
+            isFetchingMore={audit.isFetchingNextPage}
+            hasNextPage={audit.hasNextPage}
+            onLoadMore={() => void audit.fetchNextPage()}
+            error={error}
             onRetry={() => audit.refetch()}
             onExport={onExport}
-            descriptionOverride={`Showing up to 100 most recent events in this workspace.`}
-            emptyTitle="No audit events"
-            emptyDescription="No events matched this time range."
+            descriptionOverride={`Showing ${rows.length} of ${total} matching events.`}
+            emptyTitle={workspaceId == null ? "No workspace selected" : "No audit events"}
+            emptyDescription={
+              workspaceId == null
+                ? "Choose a workspace to view its audit events."
+                : "No events matched these filters. Widen the time range or reset filters."
+            }
           />
         </CardBody>
       </Card>
