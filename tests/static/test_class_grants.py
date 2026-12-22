@@ -8,6 +8,7 @@ catalog high_privilege flags, and the 0004 migration shape.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,9 +19,14 @@ import pytest
 from fastapi import HTTPException
 from mcp.types import CallToolResult, TextContent
 
+from mcp_gateway.api import mcps as mcps_api
 from mcp_gateway.api import policies as policies_api
 from mcp_gateway.api.schemas.policies import PolicyPermissionIn
-from mcp_gateway.mcps.catalog import load_catalog
+from mcp_gateway.mcps.catalog import (
+    effective_high_privilege,
+    load_catalog,
+    shipped_high_privilege_keys,
+)
 from mcp_gateway.mcps.tool_annotations import classify_tool_class
 from mcp_gateway.proxy import gatekeeper as gatekeeper_module
 from mcp_gateway.proxy.cache import TTLCache
@@ -359,6 +365,31 @@ def test_catalog_high_privilege_flags() -> None:
         assert catalog[key].high_privilege is True, key
     for key in ("fetch", "everything", "memory"):
         assert catalog[key].high_privilege is False, key
+
+
+def test_effective_high_privilege_uses_shipped_floor() -> None:
+    # Upgraded deployments: migration 0004 left pre-existing rows at the
+    # column default (false), so the shipped YAML flag is the floor the
+    # write-time guard and the catalog read API both apply.
+    assert effective_high_privilege("github", False) is True
+    assert effective_high_privilege("github", True) is True
+    assert effective_high_privilege("everything", False) is False
+    assert effective_high_privilege("unknown-key", False) is False
+    assert "github" in shipped_high_privilege_keys()
+
+
+def test_catalog_read_api_reports_effective_high_privilege() -> None:
+    shipped = load_catalog()
+    # A pre-0004 (or not-yet-resaved) row stores false for a shipped-high key;
+    # the admin catalog read the UI consumes must still report true so its
+    # pre-save wildcard warning matches the server's write-time rejection.
+    assert (
+        mcps_api._catalog_entry_out(
+            dataclasses.replace(shipped["github"], high_privilege=False)
+        ).high_privilege
+        is True
+    )
+    assert mcps_api._catalog_entry_out(shipped["everything"]).high_privilege is False
 
 
 # -- (f) migration 0004 shape ------------------------------------------------

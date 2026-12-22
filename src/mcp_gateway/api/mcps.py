@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -32,7 +33,12 @@ from mcp_gateway.config_store import ConfigStore
 from mcp_gateway.db.models import Mcp, McpConnectionEvent, Workspace
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.catalog import entry_config, get_catalog
+from mcp_gateway.mcps.catalog import (
+    McpCatalogEntry,
+    effective_high_privilege,
+    entry_config,
+    get_catalog,
+)
 from mcp_gateway.mcps.catalog_store import entry_from_row
 from mcp_gateway.mcps.env_secrets import encrypt_env_for_storage
 from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
@@ -136,6 +142,23 @@ def _snapshot(cfg) -> dict:
 # -- builtin catalog -----------------------------------------------------
 
 
+def _catalog_entry_out(entry: McpCatalogEntry) -> McpCatalogEntryOut:
+    """Serialize a catalog row with the server-authoritative privilege flag.
+
+    high_privilege is a floor, not just the stored column: rows seeded before
+    migration 0004 carry the default (false), and the policy write-time guard
+    enforces DB OR shipped (see mcps.catalog.effective_high_privilege). The UI
+    derives its pre-save wildcard warning from this read, so it must report the
+    same value the server will enforce.
+    """
+    return catalog_entry_out(
+        replace(
+            entry,
+            high_privilege=effective_high_privilege(entry.key, entry.high_privilege),
+        )
+    )
+
+
 @router.get("/catalog", response_model=list[McpCatalogEntryOut])
 async def list_catalog_entries(
     db: AsyncSession = Depends(get_session),
@@ -149,7 +172,7 @@ async def list_catalog_entries(
         .scalars()
         .all()
     )
-    return [catalog_entry_out(entry_from_row(row)) for row in sorted(rows, key=lambda r: r.key)]
+    return [_catalog_entry_out(entry_from_row(row)) for row in sorted(rows, key=lambda r: r.key)]
 
 
 @router.get("/catalog/{key}", response_model=McpCatalogEntryOut)
@@ -165,7 +188,7 @@ async def get_catalog_entry(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="catalog entry not found")
-    return catalog_entry_out(entry_from_row(row))
+    return _catalog_entry_out(entry_from_row(row))
 
 
 # -- CRUD ----------------------------------------------------------------

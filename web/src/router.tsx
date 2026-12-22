@@ -10,6 +10,7 @@ import { ErrorState } from "@ui/ui/ErrorState";
 import { AdminLayout } from "./components/layout/admin-layout";
 import { ProtectedLayout } from "./components/layout/protected-layout";
 import { RootGate } from "./components/layout/root-gate";
+import { RouteNotFound, RoutePending } from "./components/layout/route-fallbacks";
 import {
   AUDIT_DEFAULT_RANGE,
   validateAuditSearch,
@@ -295,10 +296,12 @@ export const router = createRouter({
   routeTree,
   defaultPreload: false,
   defaultStaleTime: 0,
-  // Router-level default (the API location in current TanStack Router): any
-  // route without its own errorComponent renders this in place, keeping the
+  // Router-level defaults (the API location in current TanStack Router): any
+  // route without its own component renders these in place, keeping the
   // surrounding layout mounted.
   defaultErrorComponent: RouteErrorComponent,
+  defaultPendingComponent: RoutePending,
+  defaultNotFoundComponent: RouteNotFound,
 });
 
 declare module "@tanstack/react-router" {

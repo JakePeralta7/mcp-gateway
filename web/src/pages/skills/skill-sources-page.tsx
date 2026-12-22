@@ -1,5 +1,6 @@
 import { PageLayout } from "@ui/layout/PageLayout";
 import { Badge } from "@ui/ui/Badge";
+import { Breadcrumbs } from "@ui/ui/Breadcrumbs";
 import { Button } from "@ui/ui/Button";
 import { Card, CardBody, CardHeader } from "@ui/ui/Card";
 import { ConfirmDialog } from "@ui/ui/ConfirmDialog";
@@ -140,7 +141,10 @@ function SourceActions({
 export function SkillSourcesPage() {
   return (
     <PageLayout
-      title="Skills"
+      title="Skill sources"
+      breadcrumbs={
+        <Breadcrumbs items={[{ label: "Skills", to: "/skills" }, { label: "Skill sources" }]} />
+      }
       subtitle="Manage git-backed sources that sync SKILL.md bundles into the hosted catalog"
     >
       <SkillSourceManager />
@@ -306,6 +310,7 @@ function SkillSourceManager() {
       header: "Source",
       sortable: true,
       sortValue: (row) => row.label,
+      filterValue: (row) => `${row.label} ${row.repo_url}`,
       cell: (row) => (
         <div className="min-w-0 max-w-96">
           <p className="truncate font-medium text-fg" title={row.label}>
@@ -342,6 +347,8 @@ function SkillSourceManager() {
       header: "Status",
       sortable: true,
       sortValue: (row) => row.last_status,
+      filterValue: (row) =>
+        `${row.last_status}${row.enabled ? "" : " disabled"}${row.failure_count > 0 ? ` ${row.failure_count} failures` : ""}`,
       cell: (row) => (
         <div className="flex flex-col items-start gap-1">
           <StatusBadge status={row.last_status} />
@@ -426,6 +433,9 @@ function SkillSourceManager() {
             keyExtractor={(row) => row.id}
             loading={sources.isLoading}
             caption="Git-backed skill sources"
+            globalSearch
+            globalSearchPlaceholder="Search sources…"
+            globalSearchLabel="Search skill sources"
             emptyState={
               <EmptyState
                 title="No git sources"

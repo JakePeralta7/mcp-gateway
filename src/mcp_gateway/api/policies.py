@@ -23,7 +23,7 @@ from mcp_gateway.auth.dependencies import require_admin
 from mcp_gateway.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
 from mcp_gateway.db.models import McpCatalogEntry as CatalogEntryRow
 from mcp_gateway.db.session import get_session
-from mcp_gateway.mcps.catalog import load_catalog
+from mcp_gateway.mcps.catalog import shipped_high_privilege_keys
 from mcp_gateway.mcps.tool_annotations import TOOL_CLASSES
 from mcp_gateway.proxy.rbac import (
     invalidate_grant_cache_for_agents,
@@ -186,7 +186,7 @@ async def _validate_permissions(db: AsyncSession, workspace_id: int, perms: list
                 .scalars()
                 .all()
             )
-        high_keys = db_high | set(_shipped_high_privilege_keys_cached())
+        high_keys = db_high | set(shipped_high_privilege_keys())
         high_privilege_mcp_ids = {mcp_id for mcp_id, key in keys.items() if key in high_keys}
         _reject_high_privilege_wildcards(perms, high_privilege_mcp_ids)
 
@@ -210,7 +210,6 @@ def _validate_allowed_ips(ips: list[dict]) -> None:
 
 
 _VALID_TOOL_CLASSES = frozenset(TOOL_CLASSES)
-_shipped_high_privilege_keys: frozenset[str] | None = None
 
 
 def _validate_tool_classes(perms: list[dict]) -> None:
@@ -263,19 +262,6 @@ def _reject_high_privilege_wildcards(perms: list[dict], high_privilege_mcp_ids: 
                     "or tool_class (read|write|destructive) for a class grant"
                 ),
             )
-
-
-def _shipped_high_privilege_keys_cached() -> frozenset[str]:
-    # Shipped YAML flags act as a floor: rows seeded before the
-    # high_privilege column existed carry the migration default (false),
-    # so the DB row alone would miss github/clickhouse/truenas/s3 until
-    # the catalog row is re-saved.
-    global _shipped_high_privilege_keys
-    if _shipped_high_privilege_keys is None:
-        _shipped_high_privilege_keys = frozenset(
-            key for key, entry in load_catalog().items() if entry.high_privilege
-        )
-    return _shipped_high_privilege_keys
 
 
 @router.get("", response_model=list[PolicyOut])
