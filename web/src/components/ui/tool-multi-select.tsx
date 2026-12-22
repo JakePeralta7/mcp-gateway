@@ -11,6 +11,12 @@ export interface ToolMultiSelectProps {
   onChange: (tools: string[], allTools: boolean) => void;
   disabled?: boolean;
   className?: string;
+  /**
+   * Why "All tools (*)" cannot be newly selected (e.g. a high-privilege MCP
+   * rejects whole-MCP wildcards). An already-selected wildcard stays
+   * clickable so it can be removed instead of trapping the edit.
+   */
+  allToolsDisabledReason?: string;
   "aria-label"?: string;
 }
 
@@ -21,6 +27,7 @@ export function ToolMultiSelect({
   onChange,
   disabled,
   className,
+  allToolsDisabledReason,
   "aria-label": ariaLabel,
 }: ToolMultiSelectProps) {
   const toggleTool = (tool: string) => {
@@ -38,6 +45,15 @@ export function ToolMultiSelect({
 
   const toggleAll = () => onChange(value, !allTools);
   const checkboxId = useId();
+  // Disable only the transition 0 -> 1: a legacy wildcard must stay
+  // interactive so a policy saved before the guard can still be repaired.
+  const allToolsBlocked = Boolean(allToolsDisabledReason) && !allTools;
+  // The hint owns the explanation: CheckboxField wires it to the input's
+  // aria-describedby, so a keyboard/SR user tabbing to the checkbox hears why
+  // it is disabled (a fieldset is not focusable).
+  const allToolsHint =
+    allToolsDisabledReason ??
+    (allTools ? "Grants every tool, including tools added to this MCP later." : undefined);
 
   let label: ReactNode;
   if (allTools) {
@@ -69,19 +85,15 @@ export function ToolMultiSelect({
           sideOffset={6}
           className="z-modal min-w-56 rounded-lg border border-border-default bg-bg-surface p-1 shadow-lg"
         >
-          <div className="rounded-md px-2.5 py-2 hover:bg-bg-muted">
+          <fieldset disabled={allToolsBlocked} className="rounded-md px-2.5 py-2 hover:bg-bg-muted">
             <CheckboxField
               id={`${checkboxId}-all`}
               label="All tools (*)"
               checked={allTools}
               onChange={toggleAll}
+              hint={allToolsHint}
             />
-          </div>
-          {allTools ? (
-            <p className="px-2.5 pb-2 text-xs text-fg-muted">
-              Grants every tool, including tools added to this MCP later.
-            </p>
-          ) : null}
+          </fieldset>
           {tools.length > 0 ? (
             <div className="max-h-56 overflow-y-auto border-t border-border-default pt-1">
               {tools.map((tool) => (

@@ -402,6 +402,36 @@ def load_catalog(directory: Path | str | None = None) -> dict[str, McpCatalogEnt
     return catalog
 
 
+_shipped_high_privilege_keys: frozenset[str] | None = None
+
+
+def shipped_high_privilege_keys() -> frozenset[str]:
+    """Catalog keys flagged high privilege by the shipped YAML presets.
+
+    The shipped flag is a floor for the write-time D5 guard: rows seeded
+    before the ``high_privilege`` column existed carry the migration default
+    (false), so the DB row alone would miss github/clickhouse/truenas/s3
+    until an admin re-saves the entry. Cached once per process because the
+    shipped presets do not change at runtime.
+    """
+    global _shipped_high_privilege_keys
+    if _shipped_high_privilege_keys is None:
+        _shipped_high_privilege_keys = frozenset(
+            key for key, entry in load_catalog().items() if entry.high_privilege
+        )
+    return _shipped_high_privilege_keys
+
+
+def effective_high_privilege(key: str, stored: bool) -> bool:
+    """Effective high-privilege flag: the stored value OR the shipped floor.
+
+    Single definition shared by the policy write-time guard and the catalog
+    read API the UI derives its pre-save warning from, so both sides can
+    never disagree about which MCPs are protected.
+    """
+    return stored or key in shipped_high_privilege_keys()
+
+
 def _load_entry_file(path: Path) -> McpCatalogEntry:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):

@@ -1,3 +1,4 @@
+import { expectNoSeriousAxeViolations } from "@jakeperalta7/ui-components/test/axe";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -5,6 +6,7 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  stripSearchParams,
   useLocation,
   useNavigate,
   useRouter,
@@ -12,7 +14,7 @@ import {
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PolicyOut } from "../../api/types";
-import { validatePolicySearch } from "../../lib/route-search";
+import { validateConfiguredMcpSearch, validatePolicySearch } from "../../lib/route-search";
 import { PoliciesPage } from "./policies-page";
 
 function policy(overrides: Partial<PolicyOut>): PolicyOut {
@@ -103,8 +105,25 @@ function renderAt(initialPath: string) {
       );
     },
   });
+  const configuredRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/mcps/configured",
+    validateSearch: validateConfiguredMcpSearch,
+    search: {
+      middlewares: [stripSearchParams({ health: "all", enabled: "all", sort: "attention" })],
+    },
+    component: () => <div>configured-stub</div>,
+  });
+  const agentsRoute = createRoute({
+    getParentRoute: () => protectedRoute,
+    path: "/agents",
+    component: () => <div>agents-stub</div>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([protectedRoute.addChildren([policiesRoute]), startRoute]),
+    routeTree: rootRoute.addChildren([
+      protectedRoute.addChildren([policiesRoute, configuredRoute, agentsRoute]),
+      startRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   return render(<RouterProvider router={router} />);
@@ -117,7 +136,22 @@ function locationText(): string {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.policies = [
-    policy({ id: 1, name: "allow-reads", description: "Read only access" }),
+    policy({
+      id: 1,
+      name: "allow-reads",
+      description: "Read only access",
+      permissions: [
+        {
+          id: 11,
+          mcp_id: 5,
+          mcp_name: "filesystem",
+          tool_name: null,
+          tool_class: "read",
+          requires_hitl: true,
+        },
+      ],
+      agents: [{ id: 3, name: "agent-1", enabled: true }],
+    }),
     policy({ id: 2, name: "allow-writes", description: "Write access with HITL" }),
   ];
 });
@@ -158,7 +192,7 @@ describe("PoliciesPage URL state", () => {
     renderAt("/policies");
     await screen.findByText("Select a policy");
 
-    fireEvent.click(screen.getByRole("button", { name: "allow-writes" }));
+    fireEvent.click(screen.getByRole("button", { name: /allow-writes/ }));
     await waitFor(() => expect(locationText()).toContain("policy=2"));
     expect(await screen.findByText("Tool Permissions")).toBeInTheDocument();
 
@@ -176,5 +210,23 @@ describe("PoliciesPage URL state", () => {
     fireEvent.click(await screen.findByRole("button", { name: "go-policies" }));
     expect(await screen.findByText("Select a policy")).toBeInTheDocument();
     expect(locationText()).toBe("/policies");
+  });
+
+  it("links an MCP name to the configured MCP view with a q prefilter", async () => {
+    renderAt("/policies?policy=1");
+    fireEvent.click(await screen.findByRole("link", { name: "filesystem" }));
+    await waitFor(() => expect(locationText()).toBe("/mcps/configured?q=filesystem"));
+  });
+
+  it("links assigned agent chips to the agents page", async () => {
+    renderAt("/policies?policy=1");
+    fireEvent.click(await screen.findByRole("link", { name: /agent-1/ }));
+    await waitFor(() => expect(locationText()).toBe("/agents"));
+  });
+
+  it("has no serious axe violations on the list and an open detail", async () => {
+    renderAt("/policies?policy=1");
+    await screen.findByText("Tool Permissions");
+    await expectNoSeriousAxeViolations(document.body);
   });
 });

@@ -195,6 +195,29 @@ async def test_builtin_catalog_reads_db_rows_not_snapshot(client: TestClient) ->
     assert all(entry["key"] != "builtin-db-read" for entry in remaining)
 
 
+async def test_builtin_catalog_read_applies_shipped_high_privilege_floor(
+    client: TestClient,
+) -> None:
+    bootstrap_and_login(client)
+    # Simulate a row seeded before migration 0004: the column keeps its
+    # migration default even though the shipped YAML marks the MCP high
+    # privilege. The policy write guard already enforces DB OR shipped; the
+    # catalog read the UI consumes must report the same effective value.
+    assert db_session.session_factory is not None
+    async with db_session.session_factory() as db:
+        row = (
+            await db.execute(select(McpCatalogEntry).where(McpCatalogEntry.key == "github"))
+        ).scalar_one()
+        row.high_privilege = False
+        await db.commit()
+
+    listed = client.get("/api/admin/mcps/catalog").json()
+    assert next(e for e in listed if e["key"] == "github")["high_privilege"] is True
+    assert client.get("/api/admin/mcps/catalog/github").json()["high_privilege"] is True
+    # Non-high shipped entries keep their stored (false) value.
+    assert next(e for e in listed if e["key"] == "everything")["high_privilege"] is False
+
+
 def test_catalog_delete_blocked_while_mcp_uses_it(client: TestClient) -> None:
     bootstrap_and_login(client)
     workspace = get_workspace(client)
