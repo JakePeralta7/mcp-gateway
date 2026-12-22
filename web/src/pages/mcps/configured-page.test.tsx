@@ -33,6 +33,7 @@ function mcp(overrides: Partial<McpOut>): McpOut {
     error: null,
     image: "example/alpha:latest",
     command: [],
+    container: { image: "example/alpha", tag: "latest", env: {}, mounts: [], volumes: [] },
     persistent: false,
     data_path: null,
     env: [],
@@ -44,6 +45,7 @@ function mcp(overrides: Partial<McpOut>): McpOut {
 const mocks = vi.hoisted(() => ({
   mcps: [] as McpOut[],
   isAdmin: false,
+  roleReady: true,
   refetch: vi.fn(),
   testMutate: vi.fn(async () => ({
     ok: true,
@@ -64,7 +66,7 @@ vi.mock("../../api/hooks", () => {
     isPending: false,
   });
   return {
-    useAuthRole: () => ({ isAdmin: mocks.isAdmin }),
+    useAuthRole: () => ({ isAdmin: mocks.isAdmin, ready: mocks.roleReady }),
     useMcps: () => ({
       data: mocks.mcps,
       isLoading: false,
@@ -85,6 +87,21 @@ vi.mock("../../api/hooks", () => {
     }),
     usePreflightMcp: mutation,
     useTestMcp: () => ({ mutateAsync: mocks.testMutate, isPending: false }),
+    useMcpEvents: () => ({
+      data: [],
+      isLoading: false,
+      error: null,
+      isFetching: false,
+      refetch: vi.fn(),
+    }),
+    useContainerLogs: () => ({
+      data: { logs: "" },
+      isLoading: false,
+      isError: false,
+      error: null,
+      isFetching: false,
+      refetch: vi.fn(),
+    }),
     useReconnectMcp: mutation,
     usePullMcpImage: mutation,
   };
@@ -176,6 +193,7 @@ function bodyRowNames(): string[] {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.isAdmin = false;
+  mocks.roleReady = true;
   mocks.mcps = [
     mcp({ id: 3, name: "gamma", catalog_key: "gamma", enabled: false, status: "disabled" }),
     mcp({ id: 2, name: "beta", catalog_key: "beta", status: "error", error: "boom" }),
@@ -293,5 +311,37 @@ describe("ConfiguredPage URL state", () => {
     await screen.findByText("3 MCPs");
     fireEvent.click(screen.getAllByRole("button", { name: "Test connection for alpha" })[0]);
     await waitFor(() => expect(mocks.testMutate).toHaveBeenCalledWith(1));
+  });
+
+  it("admins can run Test connection from the expanded diagnostics panel", async () => {
+    mocks.isAdmin = true;
+    renderAt("/mcps/configured");
+    await screen.findByText("3 MCPs");
+    fireEvent.click(screen.getAllByRole("button", { name: "Show details for alpha" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Test connection" })[0]);
+    await waitFor(() => expect(mocks.testMutate).toHaveBeenCalledWith(1));
+  });
+
+  it("does not flash the read-only notice before the role resolves", async () => {
+    mocks.isAdmin = false;
+    mocks.roleReady = false;
+    renderAt("/mcps/configured");
+    await screen.findByText("3 MCPs");
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("explains read-only access once the role resolves", async () => {
+    mocks.isAdmin = false;
+    mocks.roleReady = true;
+    renderAt("/mcps/configured");
+    await screen.findByText("3 MCPs");
+    expect(screen.getByRole("note")).toHaveTextContent("Read-only access");
+  });
+
+  it("shows phase help on the table row and the mobile card", async () => {
+    mocks.mcps = [mcp({ id: 1, name: "alpha", phase: "connected" })];
+    renderAt("/mcps/configured");
+    await screen.findByText("1 MCP");
+    expect(screen.getAllByTitle("Connected and serving tools.")).toHaveLength(2);
   });
 });

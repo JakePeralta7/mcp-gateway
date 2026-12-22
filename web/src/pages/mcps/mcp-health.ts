@@ -48,6 +48,8 @@ const PHASE_HELP: Record<string, string> = {
   list_tools: "Discovering the tools this MCP exposes.",
   connected: "Connected and serving tools.",
   disconnected: "Stopped or lost its connection; check events and logs.",
+  registered: "Registered with the gateway but not connected yet.",
+  disabled: "Disabled by an administrator; this MCP is not exposed to agents.",
 };
 
 /** Plain-language explanation of a lifecycle phase value. */

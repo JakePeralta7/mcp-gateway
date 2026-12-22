@@ -56,6 +56,8 @@ describe("McpDeleteDialog", () => {
     expect(screen.getByText(/Persistent MCP data will be destroyed/i)).toBeInTheDocument();
     expect(screen.getByText(/persistent data volume attached to this MCP/i)).toBeInTheDocument();
     expect(screen.getByText("/var/lib/mcp-gateway/alpha")).toBeInTheDocument();
+    expect(screen.getByText(/mounted at/i)).toHaveTextContent(/inside the container/i);
+    expect(screen.getByText(/not a host path/i)).toBeInTheDocument();
     expect(screen.getAllByText(/cannot be undone/i).length).toBeGreaterThan(0);
 
     const confirm = screen.getByRole("button", { name: "Delete MCP and data" });

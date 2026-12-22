@@ -53,7 +53,7 @@ type SortKey = McpSortKey;
 type HealthFilter = McpHealthFilter;
 export function ConfiguredPage() {
   const { workspace } = useWorkspace();
-  const { isAdmin: canManageMcps } = useAuthRole();
+  const { isAdmin: canManageMcps, ready: roleReady } = useAuthRole();
   const mcps = useMcps(workspace?.id ?? 0, { refetchInterval: MCP_REFETCH_INTERVAL_MS });
   const {
     disableTarget,
@@ -181,15 +181,6 @@ export function ConfiguredPage() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
-                  void runTest(p);
-                }}
-                disabled={isBusy(p.id, "test")}
-              >
-                <Play className="h-4 w-4" />
-                {isBusy(p.id, "test") ? "Testing connection…" : "Test connection"}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
                   void runPull(p);
                 }}
                 disabled={isBusy(p.id, "pull")}
@@ -225,6 +216,21 @@ export function ConfiguredPage() {
       </div>
     );
   };
+
+  const panelTestAction = (p: McpOut) => (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() => {
+        void runTest(p);
+      }}
+      disabled={isRowBusy(p.id)}
+      loading={isBusy(p.id, "test")}
+    >
+      <Play className="h-4 w-4" />
+      Test connection
+    </Button>
+  );
 
   const columns: Column<McpOut>[] = [
     {
@@ -423,7 +429,7 @@ export function ConfiguredPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      {!canManageMcps ? (
+      {roleReady && !canManageMcps ? (
         <RoleNotice title="Read-only access">
           You can inspect configured MCPs in this workspace, but creating, editing, diagnostics and
           lifecycle actions require the superadmin role. Ask a superadmin if you need a change.
@@ -533,7 +539,7 @@ export function ConfiguredPage() {
 
       <ResourceCard
         title="Configured MCPs"
-        caption="Configured MCP servers in this workspace. Refreshes automatically every 20 seconds while this page is visible."
+        caption={`Configured MCP servers in this workspace. Refreshes automatically every ${MCP_REFETCH_INTERVAL_MS / 1000} seconds while this page is visible.`}
         countLabel={
           mcps.isError
             ? "—"
@@ -556,7 +562,11 @@ export function ConfiguredPage() {
           canManageMcps
             ? (p) => (
                 <div className="border-t border-border-default bg-bg-surface px-4 py-4">
-                  <McpDiagnosticsPanel mcp={p} lastOp={lastOps[p.id]} />
+                  <McpDiagnosticsPanel
+                    mcp={p}
+                    lastOp={lastOps[p.id]}
+                    actions={panelTestAction(p)}
+                  />
                 </div>
               )
             : undefined
@@ -587,7 +597,10 @@ export function ConfiguredPage() {
               status={<StatusBadge status={effectiveStatus(p)} />}
               meta={[
                 { label: "Tools", value: p.tool_count ?? 0 },
-                { label: "Phase", value: p.phase ?? "—" },
+                {
+                  label: "Phase",
+                  value: p.phase ? <span title={phaseHelp(p.phase)}>{p.phase}</span> : "—",
+                },
                 { label: "Last seen", value: formatEpochSec(p.last_seen) },
                 {
                   label: "Endpoint",
@@ -622,7 +635,11 @@ export function ConfiguredPage() {
               ) : null}
               {detailsId === p.id ? (
                 <div className="rounded-md border border-border-default bg-bg-surface p-3">
-                  <McpDiagnosticsPanel mcp={p} lastOp={lastOps[p.id]} />
+                  <McpDiagnosticsPanel
+                    mcp={p}
+                    lastOp={lastOps[p.id]}
+                    actions={panelTestAction(p)}
+                  />
                 </div>
               ) : null}
             </MobileRecordCard>

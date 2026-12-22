@@ -5,7 +5,7 @@ import { Dialog } from "@ui/ui/Dialog";
 import { ApiErrorView } from "@ui/ui/ErrorState";
 import { Select } from "@ui/ui/FormField";
 import { Download, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
 import { countLabel, formatEpochSec } from "../../lib/utils";
@@ -29,7 +29,9 @@ export function LogsDialog({ mcp, onClose }: { mcp: McpOut; onClose: () => void 
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    // Revoke after the click's default action has been queued: revoking in the
+    // same tick can cancel the download in some browsers.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   return (
@@ -107,7 +109,16 @@ export function LogsDialog({ mcp, onClose }: { mcp: McpOut; onClose: () => void 
   );
 }
 
-export function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: LastOp }) {
+export function McpDiagnosticsPanel({
+  mcp,
+  lastOp,
+  actions,
+}: {
+  mcp: McpOut;
+  lastOp?: LastOp;
+  /** Optional page-level actions (for example Test connection) shown in the header. */
+  actions?: ReactNode;
+}) {
   const events = useMcpEvents(mcp.id);
   const envCount = Object.keys(mcp.container.env ?? {}).length + (mcp.redacted_env?.length ?? 0);
   const endpoint =
@@ -129,17 +140,20 @@ export function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: Las
             Runtime state, container configuration, recent operations, and connection events.
           </p>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            void events.refetch();
-          }}
-          loading={events.isFetching}
-        >
-          <RefreshCw className="h-4 w-4" />
-          Refresh events
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              void events.refetch();
+            }}
+            loading={events.isFetching}
+          >
+            <RefreshCw className="h-4 w-4" />
+            Refresh events
+          </Button>
+        </div>
       </div>
 
       {lastOp ? (
@@ -189,11 +203,11 @@ export function McpDiagnosticsPanel({ mcp, lastOp }: { mcp: McpOut; lastOp?: Las
           ) : null}
           {mcp.data_path ? (
             <code className="block break-all font-mono text-xs text-fg-muted">
-              data: {mcp.data_path}
+              data volume mounted at {mcp.data_path} inside the container
             </code>
           ) : mcp.persistent ? (
             <code className="block break-all font-mono text-xs text-fg-muted">
-              data: persistent volume (path not reported)
+              data: persistent volume (mount path not reported)
             </code>
           ) : null}
         </div>

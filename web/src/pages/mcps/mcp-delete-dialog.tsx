@@ -96,8 +96,9 @@ export function McpDeleteDialog({
                 <li>The persistent data volume attached to this MCP.</li>
                 {target.data_path ? (
                   <li>
-                    Data at{" "}
-                    <code className="break-all font-mono text-xs text-fg">{target.data_path}</code>.
+                    The persistent data volume, mounted at{" "}
+                    <code className="break-all font-mono text-xs text-fg">{target.data_path}</code>{" "}
+                    inside the container.
                   </li>
                 ) : null}
               </ul>
@@ -115,7 +116,8 @@ export function McpDeleteDialog({
               aria-describedby={`${confirmId}-hint`}
             />
             <p id={`${confirmId}-hint`} className="mt-1 text-xs text-fg-muted">
-              The name must match exactly. The data volume cannot be recovered after deletion.
+              The name must match exactly. The data volume cannot be recovered after deletion. The
+              path above is the mount target inside the container, not a host path.
             </p>
           </div>
         </div>

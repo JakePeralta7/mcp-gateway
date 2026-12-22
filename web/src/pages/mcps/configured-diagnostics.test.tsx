@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
@@ -106,7 +106,24 @@ describe("McpDiagnosticsPanel", () => {
     expect(screen.getByText("list_tools")).toBeInTheDocument();
     expect(screen.getByText("120 ms")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByText(new Date("2026-12-22T10:01:00Z").toLocaleString())).toBeInTheDocument();
     expect(screen.getByText("run_failed")).toBeInTheDocument();
+  });
+
+  it("renders a dash in the retry column when no retry is scheduled", () => {
+    vi.mocked(useMcpEvents).mockReturnValue({
+      data: [{ ...events[0], retry_at: null }],
+      isLoading: false,
+      error: null,
+      isFetching: false,
+      refetch: vi.fn(),
+    } as never);
+
+    render(<McpDiagnosticsPanel mcp={mcp()} />);
+
+    const row = screen.getByText("list_tools").closest("tr");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("—");
   });
 
   it("explains that tools appear only after a connection", () => {
@@ -143,7 +160,7 @@ describe("LogsDialog", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
-  it("downloads the loaded log text as a file", () => {
+  it("downloads the loaded log text and revokes the blob URL after the click", async () => {
     const createObjectURL = vi.fn(() => "blob:logs");
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
@@ -154,8 +171,8 @@ describe("LogsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
 
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:logs");
     expect(click).toHaveBeenCalled();
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:logs"));
     click.mockRestore();
   });
 });
