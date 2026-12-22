@@ -206,6 +206,7 @@ export function AgentsPage() {
                 to="/policies"
                 search={{ policy: p.id }}
                 title={`Open policy ${p.name}`}
+                aria-label={`Open policy ${p.name}`}
                 className="rounded-md border border-border-default bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted hover:border-accent-400 hover:text-accent-700"
               >
                 {truncate(p.name, 18)}
@@ -418,12 +419,25 @@ export function AgentsPage() {
               <Alert variant="info" className="mt-3">
                 <p className="font-medium">Next step: give {createdAgent.name} access</p>
                 <p className="mt-1">
-                  A new agent has no tool access until a policy is assigned. Open a policy in{" "}
-                  <Link to="/policies" className="font-medium underline">
-                    Policies
-                  </Link>{" "}
-                  and use its assigned-agents section, then check the result with{" "}
-                  <span className="font-medium">Preview tools</span> on this page.
+                  A new agent has no tool access until a policy is assigned.{" "}
+                  {isAdmin ? (
+                    <>
+                      Open a policy in{" "}
+                      <Link to="/policies" className="font-medium underline">
+                        Policies
+                      </Link>{" "}
+                      and use its assigned-agents section, then check the result with{" "}
+                      <span className="font-medium">Preview tools</span> on this page.
+                    </>
+                  ) : (
+                    <>
+                      Ask a superadmin to assign a policy from the{" "}
+                      <Link to="/policies" className="font-medium underline">
+                        Policies
+                      </Link>{" "}
+                      page; policy editing is limited to superadmins.
+                    </>
+                  )}
                 </p>
               </Alert>
             ) : null}

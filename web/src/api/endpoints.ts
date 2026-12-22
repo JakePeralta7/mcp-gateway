@@ -40,6 +40,7 @@ import type {
   PolicyIn,
   PolicyOut,
   PullImageResult,
+  ReadinessLeg,
   ReadyzOut,
   SessionUserOut,
   SettingIn,
@@ -107,6 +108,39 @@ export async function health(signal?: AbortSignal): Promise<HealthOut> {
   return apiFetch("/api/health", { signal });
 }
 
+const READINESS_LEGS: ReadonlySet<string> = new Set(["ok", "unavailable", "not_configured"]);
+
+function isReadinessLeg(value: unknown): value is ReadinessLeg {
+  return typeof value === "string" && READINESS_LEGS.has(value);
+}
+
+/**
+ * /readyz has no response model in OpenAPI, so the 503 payload is validated
+ * field by field before it is treated as data. An intermediary (proxy, auth
+ * gateway) can answer 503 with an unrelated body; that must stay an error
+ * instead of reaching the renderer as a half-shaped ReadyzOut.
+ */
+function parseReadyzPayload(body: unknown): ReadyzOut | null {
+  if (typeof body !== "object" || body === null) return null;
+  const record = body as Record<string, unknown>;
+  const checks = record.checks;
+  if (typeof checks !== "object" || checks === null) return null;
+  const legs = checks as Record<string, unknown>;
+  if (
+    !isReadinessLeg(legs.database) ||
+    !isReadinessLeg(legs.manager) ||
+    !isReadinessLeg(legs.audit)
+  ) {
+    return null;
+  }
+  if (record.status !== "ready" && record.status !== "not_ready") return null;
+  return {
+    status: record.status,
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    checks: { database: legs.database, manager: legs.manager, audit: legs.audit },
+  };
+}
+
 /**
  * Gateway readiness probe. A 503 is a normal reportable outcome (the probe
  * answers with the same {status, reason, checks} payload as a 200), so it is
@@ -117,10 +151,8 @@ export async function readyz(signal?: AbortSignal): Promise<ReadyzOut> {
     return await apiFetch("/readyz", { signal });
   } catch (error) {
     if (error instanceof ApiError && error.status === 503) {
-      const body = error.body;
-      if (typeof body === "object" && body !== null && "checks" in body) {
-        return body as ReadyzOut;
-      }
+      const payload = parseReadyzPayload(error.body);
+      if (payload) return payload;
     }
     throw error;
   }

@@ -181,4 +181,53 @@ describe("SystemStatusCard", () => {
     expect(screen.queryByText(/MCP runtime/)).toBeNull();
     expect(healthCalls).toBe(0);
   });
+
+  it("shows a health error with retry while the readiness legs stay rendered", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(ADMIN)),
+      http.get("/readyz", () => HttpResponse.json(READY)),
+      http.get("/api/health", () => {
+        calls += 1;
+        if (calls === 1) return HttpResponse.json({ detail: "boom" }, { status: 500 });
+        return HttpResponse.json({
+          status: "ok",
+          mcps: [
+            { id: 1, name: "alpha", status: "connected", error: null, tools: 3, last_seen: null },
+          ],
+        });
+      }),
+    );
+
+    renderCard();
+
+    expect(await screen.findByText("Could not load MCP runtime state.")).toBeInTheDocument();
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(screen.getByText("Database")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("1 of 1")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["non-object checks", { status: "not_ready", checks: null }],
+    ["a missing leg", { status: "not_ready", checks: { database: "ok", manager: "ok" } }],
+    [
+      "an unknown leg value",
+      { status: "not_ready", checks: { database: "ok", manager: "ok", audit: "bogus" } },
+    ],
+    ["no status", { checks: { database: "ok", manager: "ok", audit: "ok" } }],
+  ])("treats a 503 with %s as an error instead of rendering it", async (_label, payload) => {
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(ADMIN)),
+      http.get("/readyz", () => HttpResponse.json(payload, { status: 503 })),
+      http.get("/api/health", () => HttpResponse.json({ status: "ok", mcps: [] })),
+    );
+
+    renderCard();
+
+    expect(
+      await screen.findByText("Could not reach the gateway readiness probe."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Degraded")).toBeNull();
+  });
 });

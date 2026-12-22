@@ -157,7 +157,7 @@ describe("AgentsPage effective-tools preview", () => {
 
     renderAgents();
 
-    const [policyLink] = await screen.findAllByRole("link", { name: "allow-reads" });
+    const [policyLink] = await screen.findAllByRole("link", { name: "Open policy allow-reads" });
     expect(policyLink).toHaveAttribute("href", "/policies?policy=2");
 
     fireEvent.click(
@@ -247,6 +247,71 @@ describe("AgentsPage effective-tools preview", () => {
     );
 
     expect(await screen.findByText("Could not load effective tools")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("tool-a")).toBeInTheDocument();
+  });
+
+  it("keeps the full policy name as the chip's accessible name when the label truncates", async () => {
+    const longPolicy = { ...POLICY, id: 9, name: "allow-reads-and-writes-to-everything" };
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(ADMIN)),
+      http.get("/api/admin/workspaces", () => HttpResponse.json([WORKSPACE])),
+      http.get("/api/admin/agents", () =>
+        HttpResponse.json([{ ...AGENT, policies: [longPolicy] }]),
+      ),
+    );
+
+    renderAgents();
+
+    const [chip] = await screen.findAllByRole("link", {
+      name: `Open policy ${longPolicy.name}`,
+    });
+    expect(chip).toHaveAttribute("href", "/policies?policy=9");
+    expect(chip.textContent).toBe("allow-reads-and-wr...");
+  });
+
+  it("tells workspace admins to ask a superadmin instead of the policy editor", async () => {
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(MEMBER)),
+      http.get("/api/workspaces", () => HttpResponse.json([WORKSPACE])),
+      http.get("/api/workspaces/:id/agents", () => HttpResponse.json([])),
+      http.post("/api/user/agents", () =>
+        HttpResponse.json({ ...AGENT, name: "new-agent", api_key: "mcpk_new" }),
+      ),
+    );
+
+    renderAgents();
+    fireEvent.click(await screen.findByRole("button", { name: "Add agent" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "new-agent" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+
+    expect(await screen.findByText("Next step: give new-agent access")).toBeInTheDocument();
+    expect(screen.getByText(/Ask a superadmin to assign a policy/)).toBeInTheDocument();
+    expect(screen.queryByText("Preview tools")).toBeNull();
+  });
+
+  it("shows a 403 in the preview dialog and recovers on retry", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(ADMIN)),
+      http.get("/api/admin/workspaces", () => HttpResponse.json([WORKSPACE])),
+      http.get("/api/admin/agents", () => HttpResponse.json([AGENT])),
+      http.get("/api/admin/agents/:id/tools", () => {
+        calls += 1;
+        if (calls === 1) {
+          return HttpResponse.json({ detail: "Admin access required" }, { status: 403 });
+        }
+        return HttpResponse.json([{ mcp_id: 5, mcp_name: "everything", tools: ["tool-a"] }]);
+      }),
+    );
+
+    renderAgents();
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "Preview tools for my-agent" }))[0],
+    );
+
+    expect(await screen.findByText("Could not load effective tools")).toBeInTheDocument();
+    expect(screen.getByText("You don't have permission to do that.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("tool-a")).toBeInTheDocument();
   });
