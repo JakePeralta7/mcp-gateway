@@ -1,3 +1,4 @@
+import { expectNoSeriousAxeViolations } from "@jakeperalta7/ui-components/test/axe";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -61,7 +62,14 @@ const stagedDetail = {
       ],
     },
   }),
-  snapshot: [],
+  snapshot: [
+    {
+      key: "everything",
+      image: "example/test:v2",
+      headers: { Authorization: "Bearer real-secret", "X-Api-Key": "planted-raw-key" },
+      env: [{ name: "TOKEN", default: null, secret: true }],
+    },
+  ],
   current_promoted_revision_id: 1,
   diff: {
     added: [],
@@ -224,6 +232,17 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const createObjectURL = vi.fn((_blob: Blob) => "blob:snapshot");
+const revokeObjectURL = vi.fn();
+
+beforeEach(() => {
+  createObjectURL.mockClear();
+  revokeObjectURL.mockClear();
+  Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+  Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
 });
 
 describe("CatalogRevisionsPage", () => {
@@ -308,6 +327,66 @@ describe("CatalogRevisionsPage", () => {
     const promoteButton = await screen.findByRole("button", { name: /Promote revision/ });
     expect(promoteButton).toBeEnabled();
     expect(screen.getByTestId("location")).toHaveTextContent("revision=2");
+  });
+
+  it("downloads a masked snapshot and offers no full-values export", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    renderAt("/mcps/revisions?revision=2");
+    const downloadButton = await screen.findByRole("button", { name: /Download snapshot/ });
+    const describedBy = downloadButton.getAttribute("aria-describedby");
+    expect(describedBy).toBe("catalog-snapshot-masking-caption");
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      "JSON with header values masked.",
+    );
+    fireEvent.click(downloadButton);
+
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const text = await blob.text();
+    expect(text).toContain('"Authorization": "***"');
+    expect(text).toContain('"X-Api-Key": "***"');
+    expect(text).not.toContain("real-secret");
+    expect(text).not.toContain("planted-raw-key");
+
+    expect(click).toHaveBeenCalled();
+    const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+    expect(anchor.download).toBe("mcp-catalog-revision-2-bbbbbbbbbbbb.json");
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:snapshot"));
+
+    expect(screen.queryByRole("button", { name: /full values/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/unmasked|full values/i)).not.toBeInTheDocument();
+  });
+
+  it("downloads an empty snapshot as a valid payload with entry_count 0", async () => {
+    mocks.detailData = { ...stagedDetail, snapshot: [] } as unknown as CatalogRevisionDetailOut;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    renderAt("/mcps/revisions?revision=2");
+    fireEvent.click(await screen.findByRole("button", { name: /Download snapshot/ }));
+
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const payload = JSON.parse(await blob.text()) as {
+      entry_count: number;
+      entries: unknown[];
+      headers_masked: boolean;
+      revision_id: number;
+    };
+    expect(payload.entry_count).toBe(0);
+    expect(payload.entries).toEqual([]);
+    expect(payload.headers_masked).toBe(true);
+    expect(payload.revision_id).toBe(2);
+
+    const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+    expect(anchor.download).toBe("mcp-catalog-revision-2-bbbbbbbbbbbb.json");
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:snapshot"));
+  });
+
+  it("has no serious axe violations on the revision detail", async () => {
+    renderAt("/mcps/revisions?revision=2");
+    expect(await screen.findByText("Diff vs current promoted")).toBeInTheDocument();
+    await expectNoSeriousAxeViolations(document.body);
   });
 
   it("unknown ?revision=999 falls back to the promoted revision", async () => {
