@@ -35,6 +35,9 @@ order: 12
 | `401 Missing bearer token` | No `Authorization` header | Include `Bearer <token>` |
 | `401 Invalid credentials` | Wrong API key / expired OIDC token | Rotate key (`POST /api/admin/agents/{id}/rotate-key`) or re-login |
 | `401 Invalid credentials` (OIDC) | JWT `sub` does not match the agent/owner subject | Check `oidc_subject` on the agent and its owner; re-login if needed |
+| `401 Invalid credentials (audience_mismatch)` | Token `aud` is neither `oidc_audience` nor `oidc_client_id` | Set `oidc_audience` to the value the IdP issues; check the `OIDC configuration self-check` startup warnings |
+| `401 Invalid credentials (resource_mismatch)` | A gateway token minted for another agent/resource was used | Obtain the token for this agent's `/mcp/{agent_guid}` resource |
+| `400 invalid_target` | `resource` names something this gateway does not serve | Use `<public_base_url>/mcp` or `<public_base_url>/mcp/{agent_guid}`; send one distinct value |
 | OIDC metadata returns HTML / `JSON Parse error` | `agent_auth_mode` is still `api_key`, so PRM/facade routes are absent | Set `agent_auth_mode=oauth2` and restart the gateway |
 | `redirect_uri is not allowed` | MCP client callback differs from `oidc_agent_redirect_uri` | Use the same loopback URI and port in the provider, gateway and client |
 | `404` on `/mcp/{guid}` | Agent GUID wrong / agent disabled | Verify GUID in UI; check `enabled=true` |

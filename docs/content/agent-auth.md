@@ -48,6 +48,50 @@ keys remain the default in the shipped stack.
   `S256`, never reflects a client-supplied redirect URI, and rate-limits
   `/oauth/register` and `/oauth/token`.
 
+### Audience, resource and per-agent binding
+
+**Audience.** The agent edge accepts a token when its `aud` contains either
+`oidc_audience` or, in facade mode, the pre-registered `oidc_client_id`.
+Providers differ in which value they stamp, so both are accepted and the
+documented 401 loop no longer depends on a restart-required audience edit. On
+startup the gateway fetches discovery (when OIDC is configured) and logs
+`OIDC configuration self-check` warnings for an issuer mismatch, a legacy
+default audience, a scope the issuer does not advertise, or a token endpoint
+that does not support the facade's `client_secret_post`.
+
+**Resource (RFC 8707).** At `/oauth/authorize` and `/oauth/token` the facade
+validates every `resource` value against what this gateway serves:
+`<public_base_url>/mcp` (the PRM `resource`) or
+`<public_base_url>/mcp/{agent_guid}`. A mismatch, a relative URI, another
+origin, or a query/fragment is rejected with `invalid_target`; several
+*distinct* values are also rejected (exact duplicates collapse to one). An
+absent `resource` stays allowed for older clients. Resource indicators are
+consumed at the facade and never forwarded to the provider.
+
+**Per-agent token binding.** When a token request carries a valid `resource`
+and the upstream access token validates, the facade returns a short-lived
+gateway-signed token (prefix `mcpgt_`, HS256 key derived from the deployment
+master key) with the upstream `sub`, `aud` = the requested resource, and an
+`agent` claim for per-agent URLs. The agent edge accepts such a token only on
+the agent its claims name: a token minted for agent A is rejected on agent B
+with `resource_mismatch`, even when both belong to the same user. Tokens bound
+to the PRM root keep the owner-level contract because no agent was named. If
+minting is not possible (opaque upstream token, failed validation, refresh
+without `resource`) the upstream token is returned unchanged.
+
+Back-compat and migration: plain upstream IdP tokens (no `resource` was sent)
+keep working with the existing owner/`oidc_subject` rules, and minted tokens
+are additive. For strict per-agent isolation, point the MCP client at the
+per-agent URL (`/mcp/{agent_guid}`) so it sends that URL as `resource`; a
+client that only ever sees `/mcp` cannot be bound to one agent. Setting
+`Agent.oidc_subject` (unique per agent in the database) remains the way to
+isolate agents when the client speaks directly to the provider.
+
+Authentication failures now carry a bounded reason in the 401 body and the
+`gateway_agent_auth_total{status=...}` metric, for example
+`audience_mismatch`, `issuer_mismatch`, `token_expired`, `subject_mismatch`,
+`resource_mismatch` or `agent_token_invalid`.
+
 There are two user-facing callback URIs plus one facade callback to register:
 
 | Setting | Used by |
@@ -79,7 +123,7 @@ both redirect URIs are required — the configuration is rejected without them):
 | --- | --- |
 | `agent_auth_mode` | `api_key` or `oauth2` |
 | `oidc_issuer_url` | Provider issuer URL; also where discovery is fetched |
-| `oidc_audience` | Expected token audience |
+| `oidc_audience` | Expected token audience; in facade mode `oidc_client_id` is accepted too |
 | `oidc_role_claim` | OIDC claim carrying group memberships for the human-login gate (default `groups`) |
 | `oidc_allowed_groups` | Issuer groups allowed to sign in via OIDC; unset/empty fails human OIDC login closed |
 | `oidc_client_id` | *Required in oauth2 mode.* Pre-registered provider client; enables the AS facade |

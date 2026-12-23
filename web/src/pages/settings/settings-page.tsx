@@ -119,10 +119,11 @@ export function crossFieldWarnings(
         message: "OAuth2 agent auth is selected but the OIDC issuer URL is empty.",
       });
     }
-    if (!String(values.oidc_audience ?? "").trim()) {
+    if (!String(values.oidc_audience ?? "").trim() && !String(values.oidc_client_id ?? "").trim()) {
       warnings.push({
         keys: ["agent_auth_mode", "oidc_audience"],
-        message: "OAuth2 agent auth is selected but the OIDC audience is empty.",
+        message:
+          "OAuth2 agent auth is selected but both the OIDC audience and client ID are empty.",
       });
     }
   }

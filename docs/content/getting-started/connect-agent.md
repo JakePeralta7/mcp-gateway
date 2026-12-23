@@ -89,7 +89,10 @@ API keys are the shipped compose default. To use OIDC:
 3. Restart the gateway.
 
 Agents have `auth_type=oidc` and bind to the owner's immutable provider `sub`
-claim.
+claim. The gateway accepts the token's `aud` when it contains either
+`oidc_audience` or (with the facade enabled) `oidc_client_id`, so leave
+`oidc_audience` at the value your IdP actually issues. A startup self-check
+logs warnings for a suspicious issuer/audience/scope configuration.
 
 The gateway publishes [RFC 9728 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728.html)
 at `/.well-known/oauth-protected-resource`, so compliant MCP clients can
@@ -110,6 +113,12 @@ Server facade**:
 - Authorization requests require `response_type=code`, `state` and PKCE `S256`;
   the token exchange requires a matching `code_verifier` and redirect URI
 - `/oauth/register` and `/oauth/token` are rate-limited (5 requests / 60s)
+- `resource` values (RFC 8707) must name `<public_base_url>/mcp` or
+  `<public_base_url>/mcp/{agent_guid}`; anything else is `invalid_target`
+- When a token request carries a valid per-agent `resource`, the facade
+  returns a short-lived gateway token bound to that agent, so a token for one
+  agent is rejected on another agent of the same owner. Clients that never
+  send `resource` keep the legacy owner-level binding.
 
 Register both user-facing callbacks plus `<public_base_url>/oauth/callback`
 (the facade's upstream callback) with the provider client. The facade rewrites
@@ -161,6 +170,9 @@ prevents the facade from becoming an open redirect or confused deputy.
 | `401 Invalid credentials` | Wrong key / expired token | Rotate the API key or re-authenticate |
 | `404` | Wrong agent GUID | Check the agent GUID in the UI |
 | `401 Invalid credentials` (OIDC) | JWT `sub` does not match the agent/owner subject | Check `oidc_subject` on the agent and owner; re-login if needed |
+| `401 Invalid credentials (audience_mismatch)` | Token `aud` is neither `oidc_audience` nor `oidc_client_id` | Set `oidc_audience` to the value the IdP issues (often `oidc_client_id`); check the startup self-check warnings |
+| `401 Invalid credentials (resource_mismatch)` | Gateway token was minted for a different agent or resource | Use the token issued for this agent's `/mcp/{agent_guid}` URL |
+| `400 invalid_target` | `resource` is not this gateway's PRM root or an agent URL | Send `<public_base_url>/mcp` or `<public_base_url>/mcp/{agent_guid}` |
 | OAuth setup fails with an HTML parse error | PRM/metadata route missing — `oauth2` mode not enabled | Set `agent_auth_mode=oauth2` and restart |
 | `redirect_uri is not allowed` | MCP client callback differs from `oidc_agent_redirect_uri` | Match the URI and port in both the gateway and MCP client |
 

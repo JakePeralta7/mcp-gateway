@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
     from mcp_gateway.auth.jwt_validator import JWTValidator
     from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+    from mcp_gateway.auth.resource_binding import AgentTokenIssuer
     from mcp_gateway.mcps.manager import McpManager
     from mcp_gateway.proxy.gateway_server import GatewayServer
 
@@ -199,6 +200,7 @@ def build_mcp_starlette_app(
     prm_url: str,
     public_base_url: str,
     owner_hint: Callable[[int, str | None], Awaitable[str | None]],
+    agent_token_issuer: AgentTokenIssuer | None = None,
 ) -> Starlette:
     """Build the agent-facing MCP sub-app (mounted at ``/mcp`` by main)."""
     # Create FastMCP server and replace its internal server with gateway's server
@@ -234,6 +236,7 @@ def build_mcp_starlette_app(
         prm_url=prm_url,
         public_base_url=public_base_url,
         owner_hint=owner_hint,
+        agent_token_issuer=agent_token_issuer,
     )
     return mcp_starlette_app
 
@@ -372,6 +375,7 @@ def build_lifespan(
     session_factory: Any,
     engine: Any,
     init_db: Callable[[], Awaitable[None]],
+    oidc_self_check: Callable[[], Awaitable[None]] | None = None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """Build the gateway lifespan (startup/shutdown sequence lives here).
 
@@ -481,6 +485,14 @@ def build_lifespan(
             if jwt_validator is not None and ca_bundle_path:
                 jwt_validator.set_ssl_verify(ca_bundle_path)
             manager.set_ca_bundle_path(ca_bundle_path)
+        # Best-effort diagnostics after the CA bundle is available: warn about
+        # audience/issuer/scope configuration that will produce 401 loops.
+        # Never blocks startup.
+        if oidc_self_check is not None:
+            try:
+                await oidc_self_check()
+            except Exception:  # noqa: BLE001 - diagnostics must never stop the app
+                logger.exception("OIDC configuration self-check failed")
         logger.info("About to call manager.start()")
         await manager.start()
         logger.info("manager.start() completed")

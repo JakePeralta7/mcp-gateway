@@ -49,7 +49,7 @@ endpoint is always available, even while ClickHouse or an MCP is down.
 | `gateway_audit_schema_drift_issues` | gauge | — | `audit_logs` schema drift issues at last schema ensure (0 = in sync); > 0 with a type mismatch means writes spool until the column type is fixed and the gateway is restarted (drift rechecks only at startup ensure) |
 | `gateway_hitl_approval_total` | counter | `workspace`, `status` | HITL decisions |
 | `gateway_hitl_approval_duration_seconds` | histogram | `workspace`, `status` | Approver wait time |
-| `gateway_agent_auth_total` | counter | `mode`, `status` | Agent authentication |
+| `gateway_agent_auth_total` | counter | `mode`, `status` | Agent authentication; `status` is `ok`, `missing_token`, `unknown_agent`, or a bounded validator reason (`audience_mismatch`, `issuer_mismatch`, `token_expired`, `subject_mismatch`, `resource_mismatch`, `agent_token_invalid`, ...) |
 | `gateway_http_requests_total` | counter | `method`, `endpoint`, `status` | HTTP requests |
 | `gateway_http_request_duration_seconds` | histogram | `method`, `endpoint` | HTTP latency (time to first byte) |
 

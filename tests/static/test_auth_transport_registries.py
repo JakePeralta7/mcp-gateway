@@ -77,7 +77,7 @@ def test_fake_third_auth_strategy_needs_no_core_edit(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(
         auth_registry.AUTH_STRATEGIES,
         "fake_third",
-        lambda jwt_validator, db_factory: _FakeAuthStrategy(),
+        lambda context: _FakeAuthStrategy(),
     )
     factory = AuthStrategyFactory(None, object())  # type: ignore[arg-type]
     strategy = factory.get_strategy("fake_third")
@@ -90,7 +90,7 @@ async def test_fake_third_auth_strategy_authenticates(
     monkeypatch.setitem(
         auth_registry.AUTH_STRATEGIES,
         "fake_third",
-        lambda jwt_validator, db_factory: _FakeAuthStrategy(),
+        lambda context: _FakeAuthStrategy(),
     )
     factory = AuthStrategyFactory(None, object())  # type: ignore[arg-type]
     assert await factory.get_strategy("fake_third").authenticate(object(), "sekret")  # type: ignore[arg-type]

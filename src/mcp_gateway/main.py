@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI
 from starlette.types import Receive, Scope, Send
@@ -32,8 +33,11 @@ from mcp_gateway.app_factory import (
     make_owner_hint,
     preload_runtime_config,
 )
-from mcp_gateway.auth.jwt_validator import JWTValidator
+from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
 from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+from mcp_gateway.auth.oidc_selfcheck import run_oidc_self_check
+from mcp_gateway.auth.registry import effective_oidc_audiences
+from mcp_gateway.auth.resource_binding import AgentTokenIssuer, ResourcePolicy
 from mcp_gateway.auth.runtime import AuthRuntime
 from mcp_gateway.composition import include_features
 from mcp_gateway.config import bootstrap, settings
@@ -141,7 +145,17 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
     # Build the JWT validator if OAuth2 mode is configured.
     jwt_validator: JWTValidator | None = None
     oidc_discovery: OidcDiscovery | None = None
+    agent_token_issuer: AgentTokenIssuer | None = None
+    token_exchanger: Callable[[str, str], Awaitable[str | None]] | None = None
     prm_url = "/.well-known/oauth-protected-resource"
+    facade_enabled = bool(settings.oidc_client_id)
+    resource_policy = ResourcePolicy(resource_base)
+    # The AS facade may receive tokens whose ``aud`` is the pre-registered
+    # client id instead of ``oidc_audience``; accept both in facade mode so a
+    # legacy audience default no longer causes the documented 401 loop.
+    oidc_audiences = effective_oidc_audiences(
+        settings.oidc_audience, settings.oidc_client_id, facade_enabled=facade_enabled
+    )
     if settings.agent_auth_mode == "oauth2" and settings.oidc_issuer_url:
         oidc_discovery = OidcDiscovery(
             settings.oidc_issuer_url,
@@ -151,11 +165,63 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         )
         jwt_validator = JWTValidator(
             issuer_url=settings.oidc_issuer_url,
-            audience=settings.oidc_audience,
+            audience=oidc_audiences or settings.oidc_audience,
             jwks_cache_ttl=settings.oidc_jwks_cache_ttl,
             ssl_verify=settings.oidc_ssl_verify,
             ssl_verify_default=settings.oidc_ssl_verify,
             discovery=oidc_discovery,
+        )
+    if jwt_validator is not None and facade_enabled:
+        agent_token_issuer = AgentTokenIssuer.from_master_key(
+            bootstrap.master_key, issuer=resource_base
+        )
+
+        async def token_exchanger(upstream_token: str, resource: str) -> str | None:
+            """Bind a validated upstream token to one MCP resource.
+
+            The upstream token is validated with the same validator the agent
+            edge uses; only its subject/expiry are copied into the minted
+            token. Never logs token material.
+            """
+            issuer = agent_token_issuer
+            validator = jwt_validator
+            if issuer is None or validator is None:
+                return None
+            try:
+                claims = await validator.validate(upstream_token)
+            except InvalidTokenError as exc:
+                logger.warning(
+                    "Not minting a resource-bound agent token: upstream token "
+                    "failed validation (%s)",
+                    exc.reason,
+                )
+                return None
+            subject = claims.get("sub")
+            if not isinstance(subject, str) or not subject:
+                return None
+            return issuer.mint(
+                subject=subject,
+                resource=resource,
+                agent_guid=resource_policy.agent_guid(resource),
+                upstream_expires_at=claims.get("exp"),
+            )
+
+    async def oidc_self_check() -> None:
+        """Best-effort startup diagnostics for the OIDC/facade configuration."""
+        if oidc_discovery is None:
+            return
+        await run_oidc_self_check(
+            discovery=oidc_discovery,
+            issuer_url=settings.oidc_issuer_url,
+            client_id=settings.oidc_client_id,
+            audiences=effective_oidc_audiences(
+                settings.oidc_audience,
+                settings.oidc_client_id,
+                facade_enabled=bool(settings.oidc_client_id),
+            ),
+            requested_scopes=("openid", "profile", "email"),
+            facade_enabled=bool(settings.oidc_client_id),
+            client_secret_configured=bool(settings.oidc_client_secret),
         )
 
     owner_hint = make_owner_hint(manager, session_factory)
@@ -166,12 +232,14 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
         prm_url=prm_url,
         public_base_url=resource_base,
         owner_hint=owner_hint,
+        agent_token_issuer=agent_token_issuer,
     )
     lifespan = build_lifespan(
         manager=manager,
         mcp_starlette_app=mcp_starlette_app,
         jwt_validator=jwt_validator,
         oidc_discovery=oidc_discovery,
+        oidc_self_check=oidc_self_check,
         session_factory=session_factory,
         engine=engine,
         init_db=init_db,
@@ -222,6 +290,7 @@ def create_app(container_runtime: ContainerRuntime | None = None) -> FastAPI:
             resource_base=resource_base,
             prm_url=prm_url,
             oidc_discovery=oidc_discovery,
+            token_exchanger=token_exchanger,
         ),
     )
 

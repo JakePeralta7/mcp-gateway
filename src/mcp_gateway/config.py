@@ -322,7 +322,11 @@ class Settings(BaseSettings):
 
     # OIDC settings (only needed when agent_auth_mode == "oauth2")
     oidc_issuer_url: str = ""  # e.g. https://idp.example.com (discovery document URL)
-    oidc_audience: str = "mcp-gateway"  # expected aud claim in JWT
+    # Expected `aud` claim in agent JWTs. In AS-facade mode the pre-registered
+    # `oidc_client_id` is accepted as an audience too (the provider may stamp
+    # either), so setting this to the client id -- or leaving the legacy value
+    # -- no longer causes the documented 401 loop.
+    oidc_audience: str = "mcp-gateway"
     oidc_role_claim: str = (
         "groups"  # OIDC claim carrying group memberships for the human-login gate
     )

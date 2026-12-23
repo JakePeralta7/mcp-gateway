@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from mcp_gateway.auth.oauth_metadata import prm_endpoint
 from mcp_gateway.auth.oidc_proxy import (
+    TokenExchanger,
     as_metadata_endpoint,
     authorize_endpoint,
     callback_endpoint,
@@ -22,6 +23,7 @@ from mcp_gateway.auth.oidc_proxy import (
     token_endpoint,
 )
 from mcp_gateway.auth.registry import as_facade_enabled, oauth_routes_enabled
+from mcp_gateway.auth.resource_binding import ResourcePolicy
 from mcp_gateway.metrics import metrics_endpoint
 
 if TYPE_CHECKING:
@@ -43,6 +45,8 @@ class HttpRouteContext:
     resource_base: str
     prm_url: str
     oidc_discovery: OidcDiscovery | None = None
+    #: Optional per-agent binding hook for the facade token endpoint.
+    token_exchanger: TokenExchanger | None = None
 
 
 def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
@@ -59,6 +63,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
         return
 
     resource_base = context.resource_base
+    resource_policy = ResourcePolicy(resource_base)
     # When the AS facade is active, point authorization_servers at the
     # gateway so MCP clients talk to us for discovery/DCR/authorize.
     as_servers = [resource_base] if as_facade_enabled(auth_context) else [context.oidc_issuer_url]
@@ -66,7 +71,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
     app.add_route(
         context.prm_url,
         prm_endpoint(
-            resource_url=resource_base + "/mcp",
+            resource_url=resource_policy.prm_resource,
             authorization_servers=as_servers,
             scopes_supported=["openid", "profile", "email"],
         ),
@@ -107,6 +112,7 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
             client_id=context.oidc_client_id,
             redirect_uri=context.oidc_agent_redirect_uri,
             upstream_redirect_uri=upstream_redirect_uri,
+            resource_policy=resource_policy,
             ssl_verify_default=context.oidc_ssl_verify,
             discovery=context.oidc_discovery,
         ),
@@ -130,6 +136,8 @@ def register_http_routes(app: FastAPI, context: HttpRouteContext) -> None:
             client_secret=context.oidc_client_secret,
             redirect_uri=context.oidc_agent_redirect_uri,
             upstream_redirect_uri=upstream_redirect_uri,
+            resource_policy=resource_policy,
+            exchange_token=context.token_exchanger,
             ssl_verify_default=context.oidc_ssl_verify,
             discovery=context.oidc_discovery,
         ),

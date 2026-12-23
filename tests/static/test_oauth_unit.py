@@ -407,7 +407,7 @@ class TestJWTValidator:
     """Fail-closed claim validation (RFC 8725) for the resource-server JWT path."""
 
     @staticmethod
-    def _validator(audience: str = "mcp-gateway"):
+    def _validator(audience: str | tuple[str, ...] = "mcp-gateway"):
         """Validator with the JWKS pre-populated so no network is needed."""
         from mcp_gateway.auth.jwt_validator import JWTValidator
 
@@ -571,6 +571,21 @@ class TestJWTValidator:
         with pytest.raises(InvalidTokenError, match="No audience configured"):
             self._validate(self._validator(audience=""), _mint_jwt())
 
+    def test_either_accepted_audience_validates(self) -> None:
+        """AS-facade mode accepts oidc_audience and the pre-registered client id."""
+        validator = self._validator(audience=("mcp-gateway", "gateway-client"))
+        assert self._validate(validator, _mint_jwt(aud="mcp-gateway"))["sub"] == "user-1"
+        validator = self._validator(audience=("mcp-gateway", "gateway-client"))
+        assert self._validate(validator, _mint_jwt(aud="gateway-client"))["sub"] == "user-1"
+
+    def test_audience_mismatch_carries_specific_reason(self) -> None:
+        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+
+        validator = self._validator(audience=("mcp-gateway", "gateway-client"))
+        with pytest.raises(InvalidTokenError) as info:
+            self._validate(validator, _mint_jwt(aud="other-api"))
+        assert info.value.reason == "audience_mismatch"
+
 
 # ---------------------------------------------------------------------------
 # AS facade handlers
@@ -588,16 +603,16 @@ _CHALLENGE = "c" * 43
 
 def _request(
     *,
-    query: dict[str, str] | None = None,
+    query: dict[str, str | list[str]] | None = None,
     json_body: dict | None = None,
-    form_body: dict[str, str] | None = None,
+    form_body: dict[str, str | list[str]] | None = None,
     method: str = "GET",
 ) -> Request:
     if json_body is not None:
         body = json.dumps(json_body).encode()
         content_type = "application/json"
     elif form_body is not None:
-        body = urlencode(form_body).encode()
+        body = urlencode(form_body, doseq=True).encode()
         content_type = "application/x-www-form-urlencoded"
     else:
         body = b""
@@ -607,7 +622,7 @@ def _request(
         "type": "http",
         "method": method,
         "path": "/oauth/test",
-        "query_string": urlencode(query or {}).encode(),
+        "query_string": urlencode(query or {}, doseq=True).encode(),
         "headers": [(b"content-type", content_type.encode())],
         "scheme": "https",
         "server": ("testserver", 443),
@@ -658,11 +673,14 @@ async def test_dcr_never_reflects_client_redirects() -> None:
 
 
 async def test_authorize_requires_exact_redirect_state_and_pkce() -> None:
+    from mcp_gateway.auth.resource_binding import ResourcePolicy
+
     handler = authorize_endpoint(
         _FACADE_ISSUER,
         _CLIENT,
         _REDIRECT,
         upstream_redirect_uri=_UPSTREAM_REDIRECT,
+        resource_policy=ResourcePolicy(_GATEWAY_BASE),
         discovery=_StaticDiscovery(),
     )
     valid = {
@@ -837,3 +855,184 @@ async def test_gateway_callback_rewrites_issuer_to_facade() -> None:
     error = await handler(_request(query={"error": "access_denied", "state": "s"}))
     assert error.status_code == 302
     assert parse_qs(urlparse(error.headers["location"]).query)["error"] == ["access_denied"]
+
+
+# ---------------------------------------------------------------------------
+# RFC 8707 resource validation at the facade
+# ---------------------------------------------------------------------------
+
+_AGENT_RESOURCE = f"{_GATEWAY_BASE}/mcp/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+def _authorize_handler():
+    from mcp_gateway.auth.resource_binding import ResourcePolicy
+
+    return authorize_endpoint(
+        _FACADE_ISSUER,
+        _CLIENT,
+        _REDIRECT,
+        upstream_redirect_uri=_UPSTREAM_REDIRECT,
+        resource_policy=ResourcePolicy(_GATEWAY_BASE),
+        discovery=_StaticDiscovery(),
+    )
+
+
+def _authorize_params(**extra: str) -> dict[str, str]:
+    return {
+        "response_type": "code",
+        "redirect_uri": _REDIRECT,
+        "state": "browser-state",
+        "code_challenge": _CHALLENGE,
+        "code_challenge_method": "S256",
+        **extra,
+    }
+
+
+async def test_authorize_accepts_prm_and_agent_resource() -> None:
+    handler = _authorize_handler()
+    for resource in (f"{_GATEWAY_BASE}/mcp", _AGENT_RESOURCE, _AGENT_RESOURCE + "/"):
+        response = await handler(_request(query=_authorize_params(resource=resource)))
+        assert response.status_code == 302, resource
+        forwarded = parse_qs(urlparse(response.headers["location"]).query)
+        assert "resource" not in forwarded
+
+
+async def test_authorize_rejects_mismatched_resource() -> None:
+    handler = _authorize_handler()
+    response = await handler(
+        _request(query=_authorize_params(resource="https://evil.example.com/mcp"))
+    )
+    assert response.status_code == 400
+    assert json.loads(response.body)["error"] == "invalid_target"
+
+
+async def test_authorize_absent_resource_is_allowed() -> None:
+    response = await _authorize_handler()(_request(query=_authorize_params()))
+    assert response.status_code == 302
+
+
+async def test_authorize_rejects_multiple_distinct_resources() -> None:
+    handler = _authorize_handler()
+    response = await handler(
+        _request(query=_authorize_params(resource=[f"{_GATEWAY_BASE}/mcp", _AGENT_RESOURCE]))
+    )
+    assert response.status_code == 400
+    assert json.loads(response.body)["error"] == "invalid_target"
+
+
+async def test_authorize_accepts_duplicate_resource_values() -> None:
+    handler = _authorize_handler()
+    response = await handler(
+        _request(query=_authorize_params(resource=[_AGENT_RESOURCE, _AGENT_RESOURCE]))
+    )
+    assert response.status_code == 302
+
+
+def _token_handler(*, exchange_token=None):
+    from mcp_gateway.auth.resource_binding import ResourcePolicy
+
+    return token_endpoint(
+        _FACADE_ISSUER,
+        _GATEWAY_BASE,
+        client_id=_CLIENT,
+        client_secret="secret",
+        redirect_uri=_REDIRECT,
+        resource_policy=ResourcePolicy(_GATEWAY_BASE),
+        exchange_token=exchange_token,
+        ssl_verify=False,
+        discovery=_StaticDiscovery(),
+        upstream_redirect_uri=_UPSTREAM_REDIRECT,
+    )
+
+
+def _token_form(resource: str | list[str] | None = None) -> dict[str, str | list[str]]:
+    form: dict[str, str | list[str]] = {
+        "grant_type": "authorization_code",
+        "code": "code",
+        "redirect_uri": _REDIRECT,
+        "code_verifier": _VERIFIER,
+    }
+    if resource is not None:
+        form["resource"] = resource
+    return form
+
+
+async def test_token_rejects_mismatched_resource_before_upstream() -> None:
+    response = await _token_handler()(
+        _request(method="POST", form_body=_token_form("https://evil.example.com/mcp"))
+    )
+    assert response.status_code == 400
+    assert json.loads(response.body)["error"] == "invalid_target"
+
+
+def _patch_token_client(monkeypatch: pytest.MonkeyPatch, captured: dict) -> None:
+    class _Response:
+        content = b'{"access_token":"upstream-token","token_type":"Bearer"}'
+        status_code = 200
+        headers = {"content-type": "application/json"}
+
+    class _Client:
+        def __init__(self, **kwargs: object) -> None:
+            captured["kwargs"] = kwargs
+
+        async def __aenter__(self) -> _Client:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, *, content: bytes, headers: dict) -> _Response:
+            captured["url"] = url
+            captured["content"] = content
+            return _Response()
+
+    monkeypatch.setattr("mcp_gateway.auth.oidc_proxy.httpx.AsyncClient", _Client)
+
+
+async def test_token_mints_resource_bound_bearer(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+    _patch_token_client(monkeypatch, captured)
+    exchanged: list[tuple[str, str]] = []
+
+    async def exchange(token: str, resource: str) -> str:
+        exchanged.append((token, resource))
+        return "minted-agent-token"
+
+    response = await _token_handler(exchange_token=exchange)(
+        _request(method="POST", form_body=_token_form(_AGENT_RESOURCE))
+    )
+    assert response.status_code == 200
+    assert json.loads(response.body)["access_token"] == "minted-agent-token"
+    assert exchanged == [("upstream-token", _AGENT_RESOURCE)]
+    # The resource indicator never reaches the provider.
+    assert "resource" not in parse_qs(captured["content"].decode())
+
+
+async def test_token_without_resource_keeps_upstream_bearer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+    _patch_token_client(monkeypatch, captured)
+
+    async def exchange(token: str, resource: str) -> str:  # pragma: no cover - must not run
+        raise AssertionError("exchange must not run without a resource")
+
+    response = await _token_handler(exchange_token=exchange)(
+        _request(method="POST", form_body=_token_form())
+    )
+    assert json.loads(response.body)["access_token"] == "upstream-token"
+
+
+async def test_token_keeps_upstream_bearer_when_exchange_declines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+    _patch_token_client(monkeypatch, captured)
+
+    async def exchange(token: str, resource: str) -> None:
+        return None
+
+    response = await _token_handler(exchange_token=exchange)(
+        _request(method="POST", form_body=_token_form(_AGENT_RESOURCE))
+    )
+    assert json.loads(response.body)["access_token"] == "upstream-token"

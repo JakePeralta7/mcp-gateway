@@ -166,8 +166,8 @@ async def test_aged_due_token_still_authenticates() -> None:
     agent.api_key_hash = hash_token(raw_key)
     reminder = rotation_reminder(agent.created_at, None, datetime.now(UTC))
     assert reminder.rotation_due is True
-    assert await ApiKeyStrategy().authenticate(agent, raw_key) is True
-    assert await ApiKeyStrategy().authenticate(agent, "mcpk_wrong") is False
+    assert (await ApiKeyStrategy().authenticate(agent, raw_key)).ok is True
+    assert (await ApiKeyStrategy().authenticate(agent, "mcpk_wrong")).ok is False
 
 
 @pytest.mark.parametrize("age_days", [0, 89, 90, 365])
@@ -175,7 +175,7 @@ async def test_auth_ignores_key_age(age_days: int) -> None:
     raw_key = "mcpk_age-independent-secret"
     agent = _agent(datetime.now(UTC) - timedelta(days=age_days))
     agent.api_key_hash = hash_token(raw_key)
-    assert await ApiKeyStrategy().authenticate(agent, raw_key) is True
+    assert (await ApiKeyStrategy().authenticate(agent, raw_key)).ok is True
 
 
 # -- key_issued_at: rotation resets the reminder clock (fix round 1) --------

@@ -642,7 +642,10 @@ CONFIG_SPECS: dict[str, ConfigSpec] = {
         "oidc_issuer_url", "string", "sso-oidc", "OIDC issuer URL (required in oauth2 mode)."
     ),
     "oidc_audience": _spec(
-        "oidc_audience", "string", "sso-oidc", "Expected audience of agent JWTs."
+        "oidc_audience",
+        "string",
+        "sso-oidc",
+        "Expected audience of agent JWTs. In AS-facade mode the client id is accepted too.",
     ),
     "oidc_role_claim": _spec(
         "oidc_role_claim",

@@ -28,10 +28,11 @@ from starlette.types import Receive, Scope, Send
 
 from mcp_gateway.audit.record import bind_audit_identity
 from mcp_gateway.auth.jwt_validator import JWTValidator
+from mcp_gateway.auth.resource_binding import AgentTokenIssuer
 from mcp_gateway.config import settings
 from mcp_gateway.db.models import Agent
 from mcp_gateway.metrics import record_agent_auth, record_non_owner_response
-from mcp_gateway.proxy.auth_strategies import AuthStrategyFactory
+from mcp_gateway.proxy.auth_strategies import AuthOutcome, AuthStrategyFactory
 from mcp_gateway.proxy.gateway_server import current_principal
 from mcp_gateway.proxy.rbac import AgentPrincipal
 from mcp_gateway.proxy.tool_search import GATEWAY_CALL_TOOL
@@ -139,13 +140,19 @@ class AgentAuthMiddleware:
         prm_url: str | None = None,
         public_base_url: str | None = None,
         owner_hint: Callable[[int, str | None], Awaitable[str | None]] | None = None,
+        agent_token_issuer: AgentTokenIssuer | None = None,
     ) -> None:
         self.app = app
         self.db_factory = db_factory
         self.jwt_validator = jwt_validator
         self.prm_url = prm_url or _PRM_PATH
         self.public_base_url = (public_base_url or "").rstrip("/")
-        self.strategy_factory = AuthStrategyFactory(jwt_validator, db_factory)
+        self.strategy_factory = AuthStrategyFactory(
+            jwt_validator,
+            db_factory,
+            gateway_base_url=self.public_base_url,
+            agent_token_issuer=agent_token_issuer,
+        )
         self.owner_hint = owner_hint
 
     # -- Agent lookup ----------------------------------------------------
@@ -240,11 +247,19 @@ class AgentAuthMiddleware:
 
         # Use strategy pattern for authentication
         strategy = self.strategy_factory.get_strategy(agent.auth_type)
-        ok = await strategy.authenticate(agent, token)
+        result = await strategy.authenticate(agent, token)
+        # AuthOutcome carries a bounded reason; legacy third-party strategies
+        # may still return a plain bool.
+        if isinstance(result, AuthOutcome):
+            ok, reason = result.ok, result.reason
+        else:
+            ok, reason = bool(result), "invalid_credentials"
         if not ok:
-            logger.warning(f"Invalid credentials for agent: {agent_guid}")
-            record_agent_auth(agent.auth_type, "invalid_credentials")
-            response = self._unauthorized("Invalid credentials")
+            logger.warning("Invalid credentials for agent %s (%s)", agent_guid, reason)
+            record_agent_auth(agent.auth_type, reason or "invalid_credentials")
+            response = self._unauthorized(
+                f"Invalid credentials ({reason})" if reason else "Invalid credentials"
+            )
             await response(scope, receive, send)
             return
 

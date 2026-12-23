@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -46,7 +47,16 @@ def _cache_control_max_age(headers: httpx.Headers) -> int | None:
 
 
 class InvalidTokenError(Exception):
-    """Raised when a JWT fails validation."""
+    """Raised when a JWT fails validation.
+
+    ``reason`` is a small, bounded machine-readable code (never token content)
+    used by the agent-auth metric and 401 body so an operator can tell an
+    audience mismatch from an expired or badly signed token.
+    """
+
+    def __init__(self, message: str, *, reason: str = "invalid_token") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class JWTValidator:
@@ -65,7 +75,7 @@ class JWTValidator:
     def __init__(
         self,
         issuer_url: str,
-        audience: str,
+        audience: str | Sequence[str],
         jwks_cache_ttl: int = 3600,
         ssl_verify: bool | str | None = True,
         ssl_verify_default: bool = True,
@@ -73,7 +83,16 @@ class JWTValidator:
         discovery: OidcDiscovery | None = None,
     ) -> None:
         self.issuer_url = issuer_url.rstrip("/")
-        self.audience = audience
+        # Several accepted audiences matter in AS-facade mode: the upstream
+        # provider may put either the gateway's configured audience or the
+        # pre-registered client id in ``aud`` depending on its mappers. An
+        # empty configured audience still rejects every token (fail closed).
+        if isinstance(audience, str):
+            self.audiences: tuple[str, ...] = (audience,) if audience else ()
+        else:
+            self.audiences = tuple(value for value in audience if value)
+        # Kept for callers that inspect the primary configured audience.
+        self.audience = self.audiences[0] if self.audiences else ""
         self.jwks_cache_ttl = jwks_cache_ttl
         self.ssl_verify = ssl_verify
         # Configured fallback injected by the composition root for the
@@ -222,17 +241,22 @@ class JWTValidator:
             # which case there is nothing new to retry against.
             refreshed = await self._fetch_jwks(force=True)
             if refreshed is key_set:
-                raise InvalidTokenError(f"JWT signature verification failed: {exc}") from exc
+                raise InvalidTokenError(
+                    f"JWT signature verification failed: {exc}", reason="signature_invalid"
+                ) from exc
             try:
                 decoded = decode(token, refreshed)
             except (BadSignatureError, InvalidKeyIdError) as retry_exc:
                 raise InvalidTokenError(
-                    f"JWT signature verification failed: {retry_exc}"
+                    f"JWT signature verification failed: {retry_exc}",
+                    reason="signature_invalid",
                 ) from retry_exc
             except Exception as retry_exc:
-                raise InvalidTokenError(f"Malformed JWT: {retry_exc}") from retry_exc
+                raise InvalidTokenError(
+                    f"Malformed JWT: {retry_exc}", reason="malformed_token"
+                ) from retry_exc
         except Exception as exc:
-            raise InvalidTokenError(f"Malformed JWT: {exc}") from exc
+            raise InvalidTokenError(f"Malformed JWT: {exc}", reason="malformed_token") from exc
 
         claims = dict(decoded.claims)
         now = time.time()
@@ -241,48 +265,57 @@ class JWTValidator:
         iss = claims.get("iss")
         if iss != self.issuer_url:
             raise InvalidTokenError(
-                f"Token issuer mismatch: expected {self.issuer_url!r}, got {iss!r}"
+                f"Token issuer mismatch: expected {self.issuer_url!r}, got {iss!r}",
+                reason="issuer_mismatch",
             )
 
         # Audience check — required. A token without aud cannot be shown to be
         # meant for this resource server, so it is rejected rather than trusted
         # (RFC 8725 §3.1.1); an empty configured audience means the validator
-        # cannot check anything and must not pass tokens either.
-        if not self.audience:
-            raise InvalidTokenError("No audience configured for JWT validation")
+        # cannot check anything and must not pass tokens either. Any one of the
+        # accepted audiences satisfies the check (AS-facade mode accepts the
+        # configured audience and the pre-registered client id).
+        if not self.audiences:
+            raise InvalidTokenError(
+                "No audience configured for JWT validation", reason="no_audience_configured"
+            )
         aud = claims.get("aud")
         if aud is None:
-            raise InvalidTokenError("Token has no audience claim (aud)")
+            raise InvalidTokenError("Token has no audience claim (aud)", reason="audience_mismatch")
         if isinstance(aud, str):
             aud_list = [aud]
         elif isinstance(aud, list):
             aud_list = aud
         else:
             aud_list = []
-        if self.audience not in aud_list:
+        if not any(expected in aud_list for expected in self.audiences):
             raise InvalidTokenError(
-                f"Token audience mismatch: expected {self.audience!r}, got {aud_list!r}"
+                f"Token audience mismatch: expected one of {list(self.audiences)!r}, "
+                f"got {aud_list!r}",
+                reason="audience_mismatch",
             )
 
         # Expiration check — exp is required.
         exp = claims.get("exp")
         if exp is None:
-            raise InvalidTokenError("Token has no expiration claim (exp)")
+            raise InvalidTokenError("Token has no expiration claim (exp)", reason="token_expired")
         if not isinstance(exp, int | float) or exp < now - _CLAIM_LEEWAY:
-            raise InvalidTokenError("Token has expired")
+            raise InvalidTokenError("Token has expired", reason="token_expired")
 
         # Not-before / issued-at, when present (clock skew tolerated).
         nbf = claims.get("nbf")
         if nbf is not None and (not isinstance(nbf, int | float) or nbf > now + _CLAIM_LEEWAY):
-            raise InvalidTokenError("Token is not yet valid (nbf)")
+            raise InvalidTokenError("Token is not yet valid (nbf)", reason="token_not_yet_valid")
         iat = claims.get("iat")
         if iat is not None and (not isinstance(iat, int | float) or iat > now + _CLAIM_LEEWAY):
-            raise InvalidTokenError("Token issued in the future (iat)")
+            raise InvalidTokenError(
+                "Token issued in the future (iat)", reason="token_not_yet_valid"
+            )
 
         # Subject is the identity anchor for agent/user binding.
         sub = claims.get("sub")
         if not isinstance(sub, str) or not sub:
-            raise InvalidTokenError("Token has no subject claim (sub)")
+            raise InvalidTokenError("Token has no subject claim (sub)", reason="missing_subject")
 
         return claims
 

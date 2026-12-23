@@ -16,7 +16,9 @@ The gateway serves:
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
@@ -25,10 +27,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from mcp_gateway.auth.oidc_discovery import DiscoveryError, OidcDiscovery
+from mcp_gateway.auth.resource_binding import ResourceError, ResourcePolicy
 from mcp_gateway.config import validate_config_snapshot
 from mcp_gateway.security.tls import oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
+
+#: Re-binds a validated upstream access token to a resource (agent URL or the
+#: PRM root) and returns the replacement bearer, or None to keep the upstream
+#: token. Implemented at the composition root; never receives logging.
+TokenExchanger = Callable[[str, str], Awaitable[str | None]]
 
 
 def _verify(ssl_verify: bool | str | None, configured: bool) -> bool | str:
@@ -41,12 +49,26 @@ def _verify(ssl_verify: bool | str | None, configured: bool) -> bool | str:
 # ---------------------------------------------------------------------------
 
 
-def _oauth_error(description: str, status_code: int = 400) -> JSONResponse:
+def _oauth_error(
+    description: str, status_code: int = 400, *, error: str = "invalid_request"
+) -> JSONResponse:
     """Return a standards-shaped OAuth error instead of an HTML redirect."""
     return JSONResponse(
-        {"error": "invalid_request", "error_description": description},
+        {"error": error, "error_description": description},
         status_code=status_code,
     )
+
+
+def _validated_resource(
+    values: list[str], policy: ResourcePolicy | None
+) -> tuple[str | None, JSONResponse | None]:
+    """Validate ``resource`` parameters, returning the target or an error."""
+    if policy is None:
+        return None, None
+    try:
+        return policy.select(values), None
+    except ResourceError as exc:
+        return None, _oauth_error(str(exc), error=exc.error)
 
 
 def _is_loopback_uri(uri: str) -> bool:
@@ -230,6 +252,7 @@ def authorize_endpoint(
     redirect_uri: str,
     *,
     upstream_redirect_uri: str | None = None,
+    resource_policy: ResourcePolicy | None = None,
     ssl_verify: bool | str | None = None,
     ssl_verify_default: bool = True,
     discovery: OidcDiscovery | None = None,
@@ -260,6 +283,15 @@ def authorize_endpoint(
             return _oauth_error("PKCE code_challenge is required")
         if params.get("code_challenge_method", "S256") != "S256":
             return _oauth_error("code_challenge_method must be S256")
+
+        # RFC 8707: resource indicators must name this gateway's protected
+        # resource (PRM root) or one of its agent endpoints. They are still
+        # consumed at the facade and never forwarded to the provider.
+        _resource, resource_error = _validated_resource(
+            request.query_params.getlist("resource"), resource_policy
+        )
+        if resource_error is not None:
+            return resource_error
 
         try:
             authorization_endpoint = (await loader.get()).authorization_endpoint
@@ -372,6 +404,8 @@ def token_endpoint(
     client_id: str,
     client_secret: str,
     redirect_uri: str,
+    resource_policy: ResourcePolicy | None = None,
+    exchange_token: TokenExchanger | None = None,
     ssl_verify: bool | str | None = None,
     ssl_verify_default: bool = True,
     discovery: OidcDiscovery | None = None,
@@ -385,6 +419,11 @@ def token_endpoint(
     The MCP client never sees the secret. ``redirect_uri`` is validated against
     the configured client callback; the provider sees ``upstream_redirect_uri``
     so it matches the authorize request that reached the gateway callback.
+
+    ``resource`` values are validated against the gateway's resource policy.
+    When one is present and ``exchange_token`` is supplied, a successful
+    upstream response has its ``access_token`` replaced by a gateway-minted
+    token bound to that resource (per-agent binding).
     """
     loader = discovery or OidcDiscovery(
         issuer_url, ssl_verify=ssl_verify, ssl_verify_default=ssl_verify_default
@@ -408,6 +447,10 @@ def token_endpoint(
         supplied_client_id = first("client_id")
         if supplied_client_id and supplied_client_id != client_id:
             return _oauth_error("unknown client_id", status_code=401)
+
+        resource, resource_error = _validated_resource(params.get("resource", []), resource_policy)
+        if resource_error is not None:
+            return resource_error
 
         grant_type = first("grant_type")
         if grant_type == "authorization_code":
@@ -439,7 +482,7 @@ def token_endpoint(
         # (including nonce) goes upstream unchanged. RFC 8707 `resource`
         # indicators name the gateway resource and are consumed at the facade:
         # OIDC providers may reject unknown resource values at the token
-        # endpoint, so never forward them.
+        # endpoint, so never forward them (they were validated above).
         params["client_id"] = [client_id]
         params["client_secret"] = [client_secret]
         if upstream_redirect_uri and "redirect_uri" in params:
@@ -458,15 +501,45 @@ def token_endpoint(
                 headers={**fwd_headers, "Content-Type": content_type},
             )
 
+        content = resp.content
+        if resource is not None and exchange_token is not None and 200 <= resp.status_code < 300:
+            content = await _rebind_access_token(resp.content, resource, exchange_token)
+
         # Filter hop-by-hop headers
         skip = {"transfer-encoding", "connection", "content-encoding", "content-length"}
         resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in skip}
 
         return Response(
-            content=resp.content,
+            content=content,
             status_code=resp.status_code,
             headers=resp_headers,
             media_type=resp.headers.get("content-type", "application/json"),
         )
 
     return handler
+
+
+async def _rebind_access_token(
+    content: bytes, resource: str, exchange_token: TokenExchanger
+) -> bytes:
+    """Replace a successful token response's bearer with a resource-bound one.
+
+    Any failure (non-JSON body, no access token, exchange error) returns the
+    upstream body unchanged: minting is a hardening layer, never a reason to
+    break a working token exchange. Tokens are never logged.
+    """
+    try:
+        payload = json.loads(content)
+    except ValueError:
+        return content
+    if not isinstance(payload, dict) or not isinstance(payload.get("access_token"), str):
+        return content
+    try:
+        minted = await exchange_token(payload["access_token"], resource)
+    except Exception:  # noqa: BLE001 - keep the upstream token on any mint failure
+        logger.warning("Resource-bound token exchange failed; returning upstream token")
+        return content
+    if not minted:
+        return content
+    payload["access_token"] = minted
+    return json.dumps(payload).encode()

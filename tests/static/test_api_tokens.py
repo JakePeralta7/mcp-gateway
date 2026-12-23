@@ -376,11 +376,11 @@ async def test_agent_mcp_accepts_agent_keys_and_rejects_rest_tokens() -> None:
         key_prefix="mcpk_abcd1234",
     )
     strategy = ApiKeyStrategy()
-    assert await strategy.authenticate(agent, agent_key) is True
+    assert (await strategy.authenticate(agent, agent_key)).ok is True
 
     rest_token = generate_api_token()
     assert rest_token.startswith(TOKEN_PREFIX)
-    assert await strategy.authenticate(agent, rest_token) is False
+    assert (await strategy.authenticate(agent, rest_token)).ok is False
 
     scope = {"headers": [(b"authorization", f"Bearer {agent_key}".encode())]}
     assert _bearer_token(scope) == agent_key
