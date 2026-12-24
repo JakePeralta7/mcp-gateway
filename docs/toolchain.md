@@ -13,7 +13,7 @@ Dockerfile, compose or package value and this document in the same commit.
 | `Python floor` | `>=3.14` | `pyproject.toml` `requires-python` |
 | `Node runtime` | `26` | `.github/workflows/frontend.yml`, `Dockerfile` |
 | `pnpm` | `12.21.0` | `.github/workflows/frontend.yml`, `web/package.json`, `Dockerfile` |
-| `PostgreSQL image` | `postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b` | `.github/workflows/backend.yml`, `compose.yaml` |
+| `PostgreSQL image` | `postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8` | `.github/workflows/backend.yml`, `compose.yaml` |
 | `setup-uv action` | `v10.4.2@36300bab3f61b84e19f32b6bd26b7897f3c7e951` | `.github/workflows/backend.yml` |
 | `setup-node action` | `v7.2.0@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | `.github/workflows/frontend.yml` |
 | `uv image (Dockerfile)` | `0.13.7` | `Dockerfile` |

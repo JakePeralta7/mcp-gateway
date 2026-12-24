@@ -148,6 +148,14 @@ def test_documented_postgres_image_matches_ci_service_and_compose() -> None:
     assert f"image: {documented}" in compose
 
 
+def test_postgres_image_is_pg19_digest_pinned_with_versioned_pgdata_mount() -> None:
+    image = _baseline()["PostgreSQL image"]
+    assert re.fullmatch(r"postgres:19-alpine@sha256:[0-9a-f]{64}", image), image
+    compose = (REPO_ROOT / "compose.yaml").read_text(encoding="utf-8")
+    assert "- pgdata:/var/lib/postgresql" in compose
+    assert "/var/lib/postgresql/data" not in compose
+
+
 def test_documented_setup_uv_pin_matches_ci_or_is_an_exception() -> None:
     _assert_action_pin("setup-uv action", "backend.yml", "astral-sh/setup-uv")
 

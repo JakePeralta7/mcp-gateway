@@ -123,7 +123,7 @@ def _install_stub_pg_dump(monkeypatch) -> None:
     def fake_run(argv, env=None, capture_output=None, text=None, check=None, stdin=None):  # noqa: A002
         if len(argv) > 1 and argv[1] == "--version":
             return subprocess.CompletedProcess(
-                argv, 0, stdout="pg_dump (PostgreSQL) 18.1\n", stderr=""
+                argv, 0, stdout="pg_dump (PostgreSQL) 19.1\n", stderr=""
             )
         target = Path(argv[argv.index("-f") + 1])
         target.write_bytes(b"PGDMP-parity-payload")
@@ -141,7 +141,7 @@ def _stub_facts(monkeypatch) -> None:
     monkeypatch.setattr(
         backup_mod,
         "_read_database_facts",
-        lambda _url, **_kw: ("0007_test_head", 180004),
+        lambda _url, **_kw: ("0007_test_head", 190004),
     )
 
 

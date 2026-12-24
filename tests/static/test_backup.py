@@ -33,7 +33,7 @@ _MASTER_KEY_SENTINEL = "MASTER-KEY-SENTINEL-DO-NOT-LEAK"
 _CONFIG_SECRET_SENTINEL = "CONFIG-SECRET-SENTINEL-DO-NOT-LEAK"
 _PAYLOAD = b"PGDMP-stub-dump-bytes"
 _STAMP = "0007_test_head"
-_SERVER_VERSION_NUM = 180004
+_SERVER_VERSION_NUM = 190004
 
 
 def _database_url() -> str:
@@ -45,7 +45,7 @@ def _database_url() -> str:
 
 
 def _install_stub_pg_dump(
-    monkeypatch, *, fail: bool = False, stderr_text: str | None = None, version_major: int = 18
+    monkeypatch, *, fail: bool = False, stderr_text: str | None = None, version_major: int = 19
 ) -> dict:
     """Stub pg_dump: records argv/env; --version reports version_major;
     dump mode writes the payload (or junk + failure) to the -f path."""
@@ -108,7 +108,7 @@ def test_success_manifest_hash_password_plumbing_and_custody_names(tmp_path, mon
     assert manifest["database"]["name"] == "gwtest"
     assert manifest["database"]["alembic_version"] == _STAMP
     assert manifest["database"]["server_version_num"] == _SERVER_VERSION_NUM
-    assert manifest["database"]["pg_dump_major"] == 18
+    assert manifest["database"]["pg_dump_major"] == 19
     assert manifest["dump"]["file"] == result.dump_file_name
     # Manifest hash is over the final published bytes.
     assert manifest["dump"]["sha256"] == hashlib.sha256(dump_path.read_bytes()).hexdigest()
@@ -215,10 +215,10 @@ def test_pg_dump_failure_redacts_password_forms_and_leaves_no_set(tmp_path, monk
 
 
 def test_major_version_mismatch_fails_before_output_creation(tmp_path, monkeypatch):
-    _install_stub_pg_dump(monkeypatch, version_major=17)
-    _stub_facts(monkeypatch, server_version_num=180004)
+    _install_stub_pg_dump(monkeypatch, version_major=18)
+    _stub_facts(monkeypatch, server_version_num=190004)
     out_dir = tmp_path / "out"
-    with pytest.raises(BackupError, match="cannot dump server major 18"):
+    with pytest.raises(BackupError, match="cannot dump server major 19"):
         _run_producer(tmp_path, out_dir)
     assert not out_dir.exists()
 
