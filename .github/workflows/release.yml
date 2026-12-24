@@ -31,9 +31,9 @@ jobs:
     name: Gate on frontend CI
     uses: ./.github/workflows/frontend.yml
 
-  # One application image: the Dockerfile's frontend stage builds web/dist
-  # and the runtime stage copies it in, so the single mcp-gateway container
-  # serves both the API and the admin UI (no separate frontend image).
+  # One application image: docker/app.Dockerfile's frontend stage builds
+  # web/dist and the runtime stage copies it in, so the single mcp-gateway
+  # container serves both the API and the admin UI (no separate frontend image).
   build-and-push:
     name: Build & push Docker image
     needs: [backend, frontend]
@@ -52,7 +52,7 @@ jobs:
           python-version: "3.14"
 
       - name: Verify version files agree
-        run: python bump_version.py check
+        run: python tools/bump_version.py check
 
       - name: Verify tag matches project version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -92,6 +92,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          file: docker/app.Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

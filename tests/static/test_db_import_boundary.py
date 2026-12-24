@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SRC = _REPO_ROOT / "src"
+_SRC = _REPO_ROOT
 _BOOTSTRAP_VARS = ("MCP_GATEWAY_DATABASE_URL", "MCP_GATEWAY_MASTER_KEY")
 _DUMMY_ENV = {
     "MCP_GATEWAY_DATABASE_URL": "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway",
@@ -42,9 +42,9 @@ def _run(code: str, *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
 
 def test_db_models_import_is_service_free_and_config_free() -> None:
     result = _run(
-        "import sys; import mcp_gateway.db.models; "
-        "print('config' if 'mcp_gateway.config' in sys.modules else 'clean', "
-        "'session' if 'mcp_gateway.db.session' in sys.modules else 'no-session')",
+        "import sys; import app.db.models; "
+        "print('config' if 'app.config' in sys.modules else 'clean', "
+        "'session' if 'app.db.session' in sys.modules else 'no-session')",
         env=_env(),
     )
     assert result.returncode == 0, result.stderr
@@ -53,7 +53,7 @@ def test_db_models_import_is_service_free_and_config_free() -> None:
 
 def test_session_import_does_not_build_the_engine() -> None:
     result = _run(
-        "from mcp_gateway.db import session; "
+        "from app.db import session; "
         "print(session.engine is None, session.session_factory is None)",
         env=_env(**_DUMMY_ENV),
     )
@@ -62,7 +62,7 @@ def test_session_import_does_not_build_the_engine() -> None:
 
 
 def test_db_package_keeps_only_the_model_base() -> None:
-    import mcp_gateway.db as db
+    import app.db as db
 
     assert db.__all__ == ["Base"]
     assert not hasattr(db, "engine")
@@ -71,7 +71,7 @@ def test_db_package_keeps_only_the_model_base() -> None:
 
 
 def test_ensure_engine_configured_builds_only_when_missing(monkeypatch) -> None:
-    from mcp_gateway.db import session as db_session
+    from app.db import session as db_session
 
     calls: list[None] = []
 

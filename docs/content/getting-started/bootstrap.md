@@ -25,7 +25,7 @@ database password.
 ## Generate the master key
 
 ```bash
-uv run python -m mcp_gateway.bootstrap --generate
+uv run python -m app.bootstrap --generate
 ```
 
 The command prints a ready-to-export assignment:
@@ -45,8 +45,8 @@ line arguments, which would leak into process lists:
 
 ```bash
 # Current key stays in MCP_GATEWAY_MASTER_KEY; export the new key separately.
-export MCP_GATEWAY_NEW_MASTER_KEY="$(uv run python -m mcp_gateway.bootstrap --generate | cut -d= -f2-)"
-uv run python -m mcp_gateway.bootstrap --rewrap
+export MCP_GATEWAY_NEW_MASTER_KEY="$(uv run python -m app.bootstrap --generate | cut -d= -f2-)"
+uv run python -m app.bootstrap --rewrap
 ```
 
 `--rewrap` re-wraps every stored secret (including encrypted MCP env values)
@@ -124,7 +124,7 @@ with shell access to the gateway host can create the first admin directly —
 host access is the authorization, so the command bypasses the setup token:
 
 ```bash
-python -m mcp_gateway.cli create-admin --username <name> --password <password>
+python -m app.cli create-admin --username <name> --password <password>
 ```
 
 (Omit the flags to be prompted.) The command refuses when an admin already

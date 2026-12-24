@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.mcps import connection as connection_module
-from mcp_gateway.mcps.connection import McpConnection, _ClosingReadStream
-from mcp_gateway.mcps.primitives import PrimitivesCapture
-from mcp_gateway.mcps.runtime import ContainerConfig
+from app.mcps import connection as connection_module
+from app.mcps.connection import McpConnection, _ClosingReadStream
+from app.mcps.primitives import PrimitivesCapture
+from app.mcps.runtime import ContainerConfig
 
 
 class _Stream:

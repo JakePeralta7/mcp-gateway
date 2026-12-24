@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.auth.oidc_discovery import OidcDiscoveryDoc
-from mcp_gateway.auth.oidc_selfcheck import collect_oidc_warnings
-from mcp_gateway.auth.registry import effective_oidc_audiences
-from mcp_gateway.auth.resource_binding import (
+from app.auth.oidc_discovery import OidcDiscoveryDoc
+from app.auth.oidc_selfcheck import collect_oidc_warnings
+from app.auth.registry import effective_oidc_audiences
+from app.auth.resource_binding import (
     AGENT_TOKEN_PREFIX,
     AgentTokenError,
     AgentTokenIssuer,

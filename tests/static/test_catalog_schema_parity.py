@@ -17,13 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.api import services as api_services
-from mcp_gateway.api.schemas import catalog as catalog_schemas
-from mcp_gateway.api.schemas.catalog import CatalogEntryOut
-from mcp_gateway.api.schemas.mcps import McpCatalogEntryOut
-from mcp_gateway.mcps.catalog import EnvVarSpec, McpCatalogEntry
+from app.api import services as api_services
+from app.api.schemas import catalog as catalog_schemas
+from app.api.schemas.catalog import CatalogEntryOut
+from app.api.schemas.mcps import McpCatalogEntryOut
+from app.mcps.catalog import EnvVarSpec, McpCatalogEntry
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
 METADATA_FIELDS = {"source", "seed_hash", "drifted", "revision", "updated_at", "updated_by"}
 
@@ -141,7 +141,7 @@ def test_serializer_populates_every_declared_field() -> None:
 
 
 def _catalog_entry_out_implementations() -> list[tuple[Path, ast.FunctionDef]]:
-    """Every non-overload ``catalog_entry_out`` function definition under src/."""
+    """Every non-overload ``catalog_entry_out`` function definition under app/."""
     implementations: list[tuple[Path, ast.FunctionDef]] = []
     for path in sorted(SOURCE_ROOT.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -159,7 +159,7 @@ def _catalog_entry_out_implementations() -> list[tuple[Path, ast.FunctionDef]]:
 
 
 def test_there_is_exactly_one_catalog_serializer_definition() -> None:
-    # AST scan: exactly one FunctionDef named catalog_entry_out under src/mcp_gateway.
+    # AST scan: exactly one FunctionDef named catalog_entry_out under app.
     # It lives in api/schemas/catalog.py; api.services re-exports the same object.
     implementations = _catalog_entry_out_implementations()
     assert [path.relative_to(SOURCE_ROOT).as_posix() for path, _ in implementations] == [

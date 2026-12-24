@@ -9,21 +9,21 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps import leases
-from mcp_gateway.mcps.handle import (
+from app.db.models import Mcp, Workspace
+from app.mcps import leases
+from app.mcps.handle import (
     McpHandle,
     McpStatus,
     container_name,
     data_volume_name,
     mcp_slug,
 )
-from mcp_gateway.mcps.lifecycle import McpLifecycle
-from mcp_gateway.runtime_identity import REPLICA_ID
+from app.mcps.lifecycle import McpLifecycle
+from app.runtime_identity import REPLICA_ID
 
 ROOT = Path(__file__).resolve().parents[2]
-LIFECYCLE_PATH = ROOT / "src" / "mcp_gateway" / "mcps" / "lifecycle.py"
-MANAGER_PATH = ROOT / "src" / "mcp_gateway" / "mcps" / "manager.py"
+LIFECYCLE_PATH = ROOT / "app" / "mcps" / "lifecycle.py"
+MANAGER_PATH = ROOT / "app" / "mcps" / "manager.py"
 
 PRIVATE_MOVED = {"_sweep_orphans", "_tick_loop"}
 PUBLIC_DELEGATES = {"reconcile", "tick", "start", "sweep_containers", "shutdown"}

@@ -15,11 +15,11 @@ from typing import Any
 import mcp.types as types
 import pytest
 
-from mcp_gateway.mcps import connection as connection_module
-from mcp_gateway.mcps.connection import McpConnection, StdioMcpConnection
-from mcp_gateway.mcps.handle import McpHandle
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.primitives import (
+from app.mcps import connection as connection_module
+from app.mcps.connection import McpConnection, StdioMcpConnection
+from app.mcps.handle import McpHandle
+from app.mcps.manager import McpManager
+from app.mcps.primitives import (
     PRIMITIVES_CAPTURE_MAX_ITEMS_PER_LIST,
     PRIMITIVES_CAPTURE_MAX_PAGES,
     InvalidPromptNameError,
@@ -36,13 +36,13 @@ from mcp_gateway.mcps.primitives import (
     template_matches,
     uri_matches_inventory,
 )
-from mcp_gateway.mcps.runtime import ContainerConfig
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy.gatekeeper import Gatekeeper
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
-from mcp_gateway.proxy.settings import ProxySettings
-from mcp_gateway.proxy.tools_list import (
+from app.mcps.runtime import ContainerConfig
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy.gatekeeper import Gatekeeper
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.rbac import AgentPrincipal, Grant
+from app.proxy.settings import ProxySettings
+from app.proxy.tools_list import (
     CursorCodec,
     InvalidCursorError,
     paginate_prompts,

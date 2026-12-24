@@ -16,10 +16,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-import mcp_gateway.audit.spool as spool_module
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.audit.spool import SpoolRelay
-from mcp_gateway.metrics import registry
+import app.audit.spool as spool_module
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.spool import SpoolRelay
+from app.metrics import registry
 
 _BASE = 1_700_000_000.0
 
@@ -280,7 +280,7 @@ class _FakeAuditWriter:
 def test_audit_api_meta_present_when_pending_and_absent_when_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import mcp_gateway.api.audit_log as audit_api
+    import app.api.audit_log as audit_api
 
     pending = {"pending_events": 7, "pending_bytes": 1234, "oldest_age_seconds": 42.0}
     monkeypatch.setattr(audit_api, "get_writer", lambda: _FakeAuditWriter(pending))
@@ -294,7 +294,7 @@ def test_audit_api_meta_present_when_pending_and_absent_when_clean(
 
 
 def test_audit_api_meta_fallback_via_spool_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mcp_gateway.api.audit_log as audit_api
+    import app.api.audit_log as audit_api
 
     snapshot = SimpleNamespace(pending_events=2, pending_bytes=99, oldest_age_seconds=5.0)
     fake = SimpleNamespace(
@@ -322,7 +322,7 @@ def test_audit_api_meta_fallback_via_spool_snapshot(monkeypatch: pytest.MonkeyPa
 
 
 def test_audit_api_degraded_still_503(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mcp_gateway.api.audit_log as audit_api
+    import app.api.audit_log as audit_api
 
     monkeypatch.setattr(audit_api, "get_writer", lambda: _FakeAuditWriter(None, fail=True))
     with pytest.raises(HTTPException) as excinfo:

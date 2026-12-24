@@ -24,7 +24,7 @@ DOC = REPO_ROOT / "docs" / "toolchain.md"
 
 
 def _dockerfile_versions() -> dict[str, tuple[int, ...]]:
-    text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     versions: dict[str, tuple[int, ...]] = {}
     for match in re.finditer(r"^FROM\s+(python|node):([0-9]+(?:\.[0-9]+)*)", text, re.MULTILINE):
         versions[match.group(1)] = tuple(int(part) for part in match.group(2).split("."))
@@ -93,21 +93,21 @@ def _assert_action_pin(tool: str, workflow: str, action: str) -> None:
 
 def test_ci_python_matches_dockerfile_python_major_minor() -> None:
     docker_versions = _dockerfile_versions()
-    assert "python" in docker_versions, "Dockerfile has no python FROM line"
+    assert "python" in docker_versions, "docker/app.Dockerfile has no python FROM line"
     ci_python = _workflow_version("backend.yml", "python-version")
     docker_python = docker_versions["python"]
     assert ci_python[:2] == docker_python[:2], (
-        f"backend.yml python {ci_python} drifts from Dockerfile python {docker_python}"
+        f"backend.yml python {ci_python} drifts from docker/app.Dockerfile python {docker_python}"
     )
 
 
 def test_ci_node_matches_dockerfile_node_major() -> None:
     docker_versions = _dockerfile_versions()
-    assert "node" in docker_versions, "Dockerfile has no node FROM line"
+    assert "node" in docker_versions, "docker/app.Dockerfile has no node FROM line"
     ci_node = _workflow_version("frontend.yml", "node-version")
     docker_node = docker_versions["node"]
     assert ci_node[0] == docker_node[0], (
-        f"frontend.yml node {ci_node} drifts from Dockerfile node {docker_node}"
+        f"frontend.yml node {ci_node} drifts from docker/app.Dockerfile node {docker_node}"
     )
 
 
@@ -136,7 +136,7 @@ def test_documented_pnpm_matches_ci_package_json_and_dockerfile() -> None:
     assert re.search(rf"version:\s*{re.escape(documented)}\b", workflow)
     package = (REPO_ROOT / "web" / "package.json").read_text(encoding="utf-8")
     assert f'"packageManager": "pnpm@{documented}"' in package
-    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (REPO_ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     assert f"pnpm@{documented}" in dockerfile
 
 
@@ -165,7 +165,7 @@ def test_documented_setup_node_pin_matches_ci() -> None:
 
 
 def test_documented_uv_image_matches_dockerfile() -> None:
-    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (REPO_ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     assert f"uv:{_baseline()['uv image (Dockerfile)']}@" in dockerfile
 
 

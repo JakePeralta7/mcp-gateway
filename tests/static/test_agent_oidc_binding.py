@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from mcp_gateway.auth.jwt_validator import InvalidTokenError
-from mcp_gateway.auth.resource_binding import AgentTokenIssuer, derive_agent_token_key
-from mcp_gateway.db.models import Agent, User
-from mcp_gateway.proxy.auth_strategies import OidcStrategy
+from app.auth.jwt_validator import InvalidTokenError
+from app.auth.resource_binding import AgentTokenIssuer, derive_agent_token_key
+from app.db.models import Agent, User
+from app.proxy.auth_strategies import OidcStrategy
 
 _OWNER_SUB = "sub-owner"
 _AGENT_A_GUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

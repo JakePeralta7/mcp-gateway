@@ -17,20 +17,24 @@ from pathlib import Path
 
 import yaml
 
-from mcp_gateway.config import Settings
-from mcp_gateway.config_registry import STATIC_DEFAULTS
+from app.config import Settings
+from app.config_registry import STATIC_DEFAULTS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _runtime_stage() -> str:
-    text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     return text.split("AS runtime", 1)[1]
 
 
 def _app_service() -> dict:
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text(encoding="utf-8"))
     return compose["services"]["app"]
+
+
+def test_compose_build_uses_explicit_dockerfile() -> None:
+    assert _app_service()["build"] == {"context": ".", "dockerfile": "docker/app.Dockerfile"}
 
 
 # -- Dockerfile: non-root runtime user ---------------------------------------

@@ -17,17 +17,17 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mcp_gateway import bootstrap as bootstrap_mod
-from mcp_gateway.bootstrap import (
+from app import bootstrap as bootstrap_mod
+from app.bootstrap import (
     DATABASE_URL_ENV,
     Bootstrap,
     load_bootstrap,
     load_database_url,
 )
-from mcp_gateway.config import Settings
-from mcp_gateway.env_scrub import scrub_gateway_env
-from mcp_gateway.logging_config import redact_text, redact_value
-from mcp_gateway.secrets import (
+from app.config import Settings
+from app.env_scrub import scrub_gateway_env
+from app.logging_config import redact_text, redact_value
+from app.secrets import (
     MASTER_KEY_ENV,
     NEW_MASTER_KEY_ENV,
     SecretsError,
@@ -275,8 +275,8 @@ def test_rewrap_uses_env_keys_never_argv(monkeypatch, capsys) -> None:
     monkeypatch.setenv(MASTER_KEY_ENV, _VALID_KEY)
     monkeypatch.setenv(NEW_MASTER_KEY_ENV, new_key)
 
-    from mcp_gateway import config_store as config_store_mod
-    from mcp_gateway.db import session as session_mod
+    from app import config_store as config_store_mod
+    from app.db import session as session_mod
 
     calls: dict[str, object] = {}
     factory = object()

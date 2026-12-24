@@ -19,8 +19,8 @@ from joserfc.jwk import KeySet, OctKey, RSAKey
 from joserfc.jwt import encode
 from starlette.requests import Request
 
-from mcp_gateway.auth.oidc_discovery import OidcDiscoveryDoc
-from mcp_gateway.auth.oidc_proxy import (
+from app.auth.oidc_discovery import OidcDiscoveryDoc
+from app.auth.oidc_proxy import (
     authorize_endpoint,
     callback_endpoint,
     dcr_endpoint,
@@ -125,7 +125,7 @@ class TestOidcDiscovery:
     }
 
     async def test_loads_well_known_document_and_caches(self) -> None:
-        from mcp_gateway.auth.oidc_discovery import OidcDiscovery
+        from app.auth.oidc_discovery import OidcDiscovery
 
         calls: list[str] = []
 
@@ -154,7 +154,7 @@ class TestJwtValidatorDiscovery:
     _JWKS_URL = f"{_ISSUER}/.well-known/jwks.json"
 
     async def test_uses_discovered_jwks_uri(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mcp_gateway.auth.jwt_validator import JWTValidator
+        from app.auth.jwt_validator import JWTValidator
 
         public = _RSA_PRIVATE.as_dict(is_private=False)
         public.update({"kid": "test-key", "use": "sig", "alg": "RS256"})
@@ -182,8 +182,8 @@ class TestJwtValidatorDiscovery:
         await validator.close()
 
     async def test_discovery_failure_is_reported(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
-        from mcp_gateway.auth.oidc_discovery import DiscoveryError
+        from app.auth.jwt_validator import InvalidTokenError, JWTValidator
+        from app.auth.oidc_discovery import DiscoveryError
 
         class FailingDiscovery:
             async def get(self):
@@ -208,7 +208,7 @@ class TestJwtValidatorDiscovery:
         The OIDC callback catches only InvalidTokenError (mapping it to 502);
         a raw ``json.JSONDecodeError`` escaping ``resp.json()`` would 500.
         """
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError, JWTValidator
+        from app.auth.jwt_validator import InvalidTokenError, JWTValidator
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, content=b"{not json")
@@ -251,7 +251,7 @@ class TestJwtValidatorKeyRotation:
 
     def _rotating_validator(self, monkeypatch: pytest.MonkeyPatch):
         """Validator whose JWKS endpoint serves ``served['keys']`` (mutable)."""
-        from mcp_gateway.auth.jwt_validator import JWTValidator
+        from app.auth.jwt_validator import JWTValidator
 
         served: dict[str, list[dict]] = {"keys": [_public_jwk(_RSA_PRIVATE, "key-old")]}
         calls: list[str] = []
@@ -312,7 +312,7 @@ class TestJwtValidatorKeyRotation:
     async def test_unknown_kid_spray_causes_at_most_one_refetch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         validator, _served, calls = self._rotating_validator(monkeypatch)
         try:
@@ -356,7 +356,7 @@ class TestJwtValidatorKeyRotation:
     async def test_cache_control_max_age_shortens_effective_ttl(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from mcp_gateway.auth.jwt_validator import JWTValidator
+        from app.auth.jwt_validator import JWTValidator
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
@@ -398,7 +398,7 @@ class TestJwtValidatorKeyRotation:
     ],
 )
 def test_cache_control_max_age_parsing(header: str, expected: int | None) -> None:
-    from mcp_gateway.auth.jwt_validator import _cache_control_max_age
+    from app.auth.jwt_validator import _cache_control_max_age
 
     assert _cache_control_max_age(httpx.Headers({"Cache-Control": header})) == expected
 
@@ -409,7 +409,7 @@ class TestJWTValidator:
     @staticmethod
     def _validator(audience: str | tuple[str, ...] = "mcp-gateway"):
         """Validator with the JWKS pre-populated so no network is needed."""
-        from mcp_gateway.auth.jwt_validator import JWTValidator
+        from app.auth.jwt_validator import JWTValidator
 
         validator = JWTValidator(issuer_url="https://keycloak.test/realms/test", audience=audience)
         public = _RSA_PRIVATE.as_dict(is_private=False)
@@ -443,7 +443,7 @@ class TestJWTValidator:
 
     @staticmethod
     def _networked_validator(monkeypatch: pytest.MonkeyPatch):
-        from mcp_gateway.auth.jwt_validator import JWTValidator
+        from app.auth.jwt_validator import JWTValidator
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"keys": [_public_jwk(_RSA_PRIVATE, "test-key")]})
@@ -482,7 +482,7 @@ class TestJWTValidator:
         assert claims["sub"] == "user-1"
 
     def test_alg_none_token_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = (
             _b64u_json({"alg": "none", "typ": "JWT"}) + "." + _b64u_json(self._alg_claims()) + "."
@@ -491,7 +491,7 @@ class TestJWTValidator:
             self._validate(self._networked_validator(monkeypatch), token)
 
     def test_hs256_confusion_token_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         # Classic RS256->HS256 confusion: HMAC keyed with the RSA public JWK.
         public_bytes = json.dumps(
@@ -506,7 +506,7 @@ class TestJWTValidator:
             self._validate(self._networked_validator(monkeypatch), token)
 
     def test_tampered_payload_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         valid = _mint_jwt(iss=self._ALG_ISSUER, kid="test-key")
         header, _payload, signature = valid.split(".")
@@ -517,56 +517,56 @@ class TestJWTValidator:
 
     @pytest.mark.parametrize("aud", [None, "some-other-service"])
     def test_audience_is_rejected(self, aud: str | None) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(aud=aud)
         with pytest.raises(InvalidTokenError, match="audience"):
             self._validate(self._validator(), token)
 
     def test_missing_exp_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(omit=("exp",))
         with pytest.raises(InvalidTokenError, match="expiration"):
             self._validate(self._validator(), token)
 
     def test_expired_token_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(exp=int(time.time()) - 3600)
         with pytest.raises(InvalidTokenError):
             self._validate(self._validator(), token)
 
     def test_missing_sub_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(omit=("sub",))
         with pytest.raises(InvalidTokenError, match="subject"):
             self._validate(self._validator(), token)
 
     def test_wrong_issuer_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(iss="https://evil.test/realms/test")
         with pytest.raises(InvalidTokenError, match="issuer"):
             self._validate(self._validator(), token)
 
     def test_future_nbf_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(nbf=int(time.time()) + 3600)
         with pytest.raises(InvalidTokenError, match="not yet valid"):
             self._validate(self._validator(), token)
 
     def test_future_iat_is_rejected(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         token = _mint_jwt(extra={"iat": int(time.time()) + 3600})
         with pytest.raises(InvalidTokenError, match="future"):
             self._validate(self._validator(), token)
 
     def test_unconfigured_audience_rejects_everything(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         with pytest.raises(InvalidTokenError, match="No audience configured"):
             self._validate(self._validator(audience=""), _mint_jwt())
@@ -579,7 +579,7 @@ class TestJWTValidator:
         assert self._validate(validator, _mint_jwt(aud="gateway-client"))["sub"] == "user-1"
 
     def test_audience_mismatch_carries_specific_reason(self) -> None:
-        from mcp_gateway.auth.jwt_validator import InvalidTokenError
+        from app.auth.jwt_validator import InvalidTokenError
 
         validator = self._validator(audience=("mcp-gateway", "gateway-client"))
         with pytest.raises(InvalidTokenError) as info:
@@ -673,7 +673,7 @@ async def test_dcr_never_reflects_client_redirects() -> None:
 
 
 async def test_authorize_requires_exact_redirect_state_and_pkce() -> None:
-    from mcp_gateway.auth.resource_binding import ResourcePolicy
+    from app.auth.resource_binding import ResourcePolicy
 
     handler = authorize_endpoint(
         _FACADE_ISSUER,
@@ -779,7 +779,7 @@ async def test_token_proxy_forwards_valid_pkce_exchange(
             captured["headers"] = headers
             return _Response()
 
-    monkeypatch.setattr("mcp_gateway.auth.oidc_proxy.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.auth.oidc_proxy.httpx.AsyncClient", _Client)
     handler = token_endpoint(
         _FACADE_ISSUER,
         _REDIRECT,
@@ -814,7 +814,7 @@ async def test_token_proxy_forwards_valid_pkce_exchange(
 
 
 async def test_as_metadata_rewrites_discovered_document() -> None:
-    from mcp_gateway.auth.oidc_proxy import as_metadata_endpoint
+    from app.auth.oidc_proxy import as_metadata_endpoint
 
     handler = as_metadata_endpoint(
         _FACADE_ISSUER, "https://gateway.example.com", discovery=_StaticDiscovery()
@@ -865,7 +865,7 @@ _AGENT_RESOURCE = f"{_GATEWAY_BASE}/mcp/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 
 def _authorize_handler():
-    from mcp_gateway.auth.resource_binding import ResourcePolicy
+    from app.auth.resource_binding import ResourcePolicy
 
     return authorize_endpoint(
         _FACADE_ISSUER,
@@ -929,7 +929,7 @@ async def test_authorize_accepts_duplicate_resource_values() -> None:
 
 
 def _token_handler(*, exchange_token=None):
-    from mcp_gateway.auth.resource_binding import ResourcePolicy
+    from app.auth.resource_binding import ResourcePolicy
 
     return token_endpoint(
         _FACADE_ISSUER,
@@ -986,7 +986,7 @@ def _patch_token_client(monkeypatch: pytest.MonkeyPatch, captured: dict) -> None
             captured["content"] = content
             return _Response()
 
-    monkeypatch.setattr("mcp_gateway.auth.oidc_proxy.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.auth.oidc_proxy.httpx.AsyncClient", _Client)
 
 
 async def test_token_mints_resource_bound_bearer(monkeypatch: pytest.MonkeyPatch) -> None:

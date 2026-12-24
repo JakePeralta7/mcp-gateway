@@ -2,7 +2,7 @@
 
 The admin UI checks its wrappers against the committed snapshot; this check
 proves the snapshot itself still matches the routers declared in
-:mod:`mcp_gateway.composition`. It never starts the application or connects to
+:mod:`app.composition`. It never starts the application or connects to
 a service.
 """
 
@@ -17,8 +17,8 @@ _DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
 def _repo_root(root: Path | None) -> Path:
     root = root or _DEFAULT_ROOT
-    if root.name == "mcp_gateway" and root.parent.name == "src":
-        return root.parent.parent
+    if root.name == "app":
+        return root.parent
     return root
 
 
@@ -32,7 +32,7 @@ def check_api(root: Path | None = None) -> list[str]:
     with exporter._temporary_bootstrap():
         schema = exporter.build_schema()
         violations = exporter.snapshot_drift(openapi_path, schema)
-        violations.extend(export_public_api.contract_drift(repo / "api" / "openapi-v1.json"))
+        violations.extend(export_public_api.contract_drift(repo / "contracts" / "openapi-v1.json"))
 
     descriptor = exporter.build_operations(schema)["operations"]
     if not isinstance(descriptor, list):

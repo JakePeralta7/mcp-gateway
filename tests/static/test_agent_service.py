@@ -13,8 +13,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
-import mcp_gateway.api.agent_service as agent_service
-from mcp_gateway.api.agent_service import (
+import app.api.agent_service as agent_service
+from app.api.agent_service import (
     AgentWrite,
     admin_scope,
     agent_list_stmt,
@@ -30,10 +30,10 @@ from mcp_gateway.api.agent_service import (
     update_agent,
     user_scope,
 )
-from mcp_gateway.api.services import agent_out
-from mcp_gateway.auth.dependencies import AuthenticatedUser
-from mcp_gateway.auth.keys import hash_token, key_prefix
-from mcp_gateway.db.models import AdminUser, Agent, Policy, User, Workspace, WorkspaceMember
+from app.api.services import agent_out
+from app.auth.dependencies import AuthenticatedUser
+from app.auth.keys import hash_token, key_prefix
+from app.db.models import AdminUser, Agent, Policy, User, Workspace, WorkspaceMember
 
 
 def _workspace(workspace_id: int = 1) -> Workspace:

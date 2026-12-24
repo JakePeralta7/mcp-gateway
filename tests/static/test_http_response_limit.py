@@ -12,8 +12,8 @@ import gzip
 import httpx
 import pytest
 
-from mcp_gateway.proxy import webhook
-from mcp_gateway.security.http_response_limit import (
+from app.proxy import webhook
+from app.security.http_response_limit import (
     CappedAsyncTransport,
     ResponseTooLargeError,
 )

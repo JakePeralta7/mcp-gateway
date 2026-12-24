@@ -17,9 +17,9 @@ import re
 import time
 from pathlib import Path
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
-from mcp_gateway.metrics import registry
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.clickhouse_schema import _COLUMN_DDL, _column_type
+from app.metrics import registry
 
 
 def _expected_columns() -> dict[str, str]:
@@ -328,7 +328,7 @@ async def _wait_until(predicate, timeout_s: float = 2.0) -> None:
 
 
 def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.flusher as flusher_module
+    import app.audit.flusher as flusher_module
 
     monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()
@@ -389,7 +389,7 @@ def test_close_flushes_pending_rows(tmp_path: Path) -> None:
 
 
 def test_partial_batch_spool_failure_never_double_spools(tmp_path: Path, monkeypatch) -> None:
-    import mcp_gateway.audit.flusher as flusher_module
+    import app.audit.flusher as flusher_module
 
     monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.5)
     fake = _FakeClient()

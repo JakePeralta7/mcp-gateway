@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.composition import FRONTEND_LAST, MCP_FIRST, features
+from app.composition import FRONTEND_LAST, MCP_FIRST, features
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 # The only direct route-registration calls permitted in main.py. Every entry
@@ -24,7 +24,7 @@ MAIN_PY_ALLOWLIST: tuple[dict[str, str], ...] = (
 
 def _module_name(path: Path, root: Path) -> str:
     relative = path.relative_to(root).with_suffix("")
-    return ".".join(("mcp_gateway", *relative.parts))
+    return ".".join(("app", *relative.parts))
 
 
 def _declares_router(path: Path) -> bool:

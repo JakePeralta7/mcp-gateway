@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.config_notifier import ResourceNotifier
-from mcp_gateway.listen import ListenConnection
-from mcp_gateway.proxy.approval_notifier import ApprovalNotifier
-from mcp_gateway.proxy.rbac import GrantCache, GrantCacheNotifier
+from app.config_notifier import ResourceNotifier
+from app.listen import ListenConnection
+from app.proxy.approval_notifier import ApprovalNotifier
+from app.proxy.rbac import GrantCache, GrantCacheNotifier
 
 
 class _FakeDriver:
@@ -85,7 +85,7 @@ def _noop_notification(*_args: Any) -> None:
 def _healthy_recorder(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
     calls: list[tuple[str, bool]] = []
     monkeypatch.setattr(
-        "mcp_gateway.listen.set_notifier_healthy",
+        "app.listen.set_notifier_healthy",
         lambda channel, healthy: calls.append((channel, healthy)),
     )
     return calls
@@ -151,7 +151,7 @@ async def test_run_reconnects_after_health_failure_and_resets_backoff(
 ) -> None:
     _healthy_recorder(monkeypatch)
     reconnects: list[str] = []
-    monkeypatch.setattr("mcp_gateway.listen.record_notifier_reconnect", reconnects.append)
+    monkeypatch.setattr("app.listen.record_notifier_reconnect", reconnects.append)
     engine = _FakeEngine()
     engine.ping_failures = 1
     sleeps: list[float] = []
@@ -223,7 +223,7 @@ async def test_health_check_ends_the_probe_transaction(
 
 async def test_backoff_doubles_and_caps(monkeypatch: pytest.MonkeyPatch) -> None:
     _healthy_recorder(monkeypatch)
-    monkeypatch.setattr("mcp_gateway.listen.record_notifier_reconnect", lambda _ch: None)
+    monkeypatch.setattr("app.listen.record_notifier_reconnect", lambda _ch: None)
     engine = _FakeEngine()
     engine.connect_error = RuntimeError("no connection")
     delays: list[float] = []

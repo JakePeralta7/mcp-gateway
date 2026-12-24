@@ -18,15 +18,15 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.db.enums import ApprovalStatus, MCPEventPhase, MCPEventStatus
-from mcp_gateway.db.models import Agent, Mcp, McpConnectionEvent, Policy, ToolApproval, Workspace
-from mcp_gateway.db.retention import (
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.db.enums import ApprovalStatus, MCPEventPhase, MCPEventStatus
+from app.db.models import Agent, Mcp, McpConnectionEvent, Policy, ToolApproval, Workspace
+from app.db.retention import (
     purge_decided_approval_arguments,
     purge_old_connection_events,
 )
-from mcp_gateway.db.session import session_factory
-from mcp_gateway.proxy.audit import hash_args
+from app.db.session import session_factory
+from app.proxy.audit import hash_args
 from tests.e2e.conftest import _clickhouse_target
 
 

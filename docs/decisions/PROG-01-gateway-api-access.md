@@ -4,7 +4,7 @@
 - **Date:** 2026-12-20
 - **Scope:** mcp-gateway
 - **Ecosystem decision:** hub ADR 0022 (`docs/decisions/0022-api-token-client-mcp-program.md`
-  in `E:\Git\master`) defines the shared program contract; this record
+  in the ecosystem hub) defines the shared program contract; this record
   records the mcp-gateway-specific choices that implement it.
 - **Task:** EAB-78 (wave 5)
 
@@ -31,7 +31,7 @@ with no rename ratchet.
    exactly once by create/rotate and never by reads, logs, audit or errors.
 3. **Scopes.** `read`/`write` only; write implies read; default read.
    Operation-level classification is pinned in
-   `src/mcp_gateway/auth/token_scope_registry.json` with explicit
+   `app/auth/token_scope_registry.json` with explicit
    read-only overrides for `POST /api/admin/mcps/{mcp_id}/preflight` and
    `POST /api/admin/mcps/{mcp_id}/test`. `POST /api/admin/audit/query` is
    always token-forbidden, so it has no override. No `admin` scope in v1:
@@ -76,9 +76,9 @@ with no rename ratchet.
    implemented additively by a path-rewrite middleware over the existing
    `/api` routers (same handler, same response; existing UI/session/agent
    behavior unchanged). The explicit allowlist and public operation IDs live
-   in `src/mcp_gateway/api/public_contract.py`, exported to
-   `api/openapi-v1.json` with `bearerAuth` only and pinned by
-   `api/operation-ids.json`. The internal UI snapshot additionally pins its
+   in `app/api/public_contract.py`, exported to
+   `contracts/openapi-v1.json` with `bearerAuth` only and pinned by
+   `contracts/operation-ids.json`. The internal UI snapshot additionally pins its
    operation IDs (`web/src/api/operation-ids.json`) and declares
    `bearerAuth` + `sessionCookie` security per operation.
 

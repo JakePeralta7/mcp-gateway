@@ -10,11 +10,11 @@ import clickhouse_connect
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.config_notifier import ResourceNotifier
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.models import SkillCatalogEntry, SkillCatalogState
-from mcp_gateway.db.revisioned import SKILL_CATALOG_RESOURCE, STATE_ID
-from mcp_gateway.skills.catalog_store import (
+from app.config_notifier import ResourceNotifier
+from app.db import session as db_session
+from app.db.models import SkillCatalogEntry, SkillCatalogState
+from app.db.revisioned import SKILL_CATALOG_RESOURCE, STATE_ID
+from app.skills.catalog_store import (
     SkillCatalogRevisionConflict,
     SkillCatalogStore,
     reload_on_skill_catalog_notification,
@@ -642,7 +642,7 @@ def test_same_skill_name_allowed_in_two_workspaces(client: TestClient) -> None:
 
 
 async def test_skill_catalog_notifier_converges_on_remote_update(client: TestClient) -> None:
-    from mcp_gateway.db.session import engine
+    from app.db.session import engine
 
     bootstrap_and_login(client)
     assert engine is not None

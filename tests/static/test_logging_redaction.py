@@ -2,8 +2,8 @@
 
 The redaction policy (credential-shape rules, the recursive value
 redactor, the log-record filter and the one scoped setup-token
-exemption) lives in exactly one module, `mcp_gateway.logging_redaction`,
-which imports nothing from `mcp_gateway`. `logging_config` re-exports
+exemption) lives in exactly one module, `app.logging_redaction`,
+which imports nothing from `app`. `logging_config` re-exports
 the public names it still uses for the JSON formatter, handler
 installation and uvicorn config.
 
@@ -21,13 +21,13 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.logging_redaction import (
+from app.logging_redaction import (
     _is_bootstrap_emission,
     redact_text,
     redact_value,
 )
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 REDACTION_OWNER = "logging_redaction.py"
 
 #: Every symbol the redaction module must be the ONLY definition site of.
@@ -45,7 +45,7 @@ REDACTION_SYMBOLS = {
     "RedactionFilter",
 }
 
-_BOOTSTRAP_LOGGER = "mcp_gateway.auth.bootstrap"
+_BOOTSTRAP_LOGGER = "app.auth.bootstrap"
 _BOOTSTRAP_TEMPLATE = (
     "First-admin setup token minted (single-use); enter it in the setup wizard: setup_token=%s"
 )
@@ -95,7 +95,7 @@ def test_redaction_ownership() -> None:
 
 
 def test_logging_config_reexports_the_public_hook() -> None:
-    from mcp_gateway import logging_config, logging_redaction
+    from app import logging_config, logging_redaction
 
     assert logging_config.redact_text is logging_redaction.redact_text
     assert logging_config.redact_value is logging_redaction.redact_value
@@ -106,9 +106,7 @@ def test_logging_config_reexports_the_public_hook() -> None:
 def test_redaction_module_is_pure_stdlib() -> None:
     imports = _resolved_imports(SOURCE_ROOT / REDACTION_OWNER)
 
-    assert not {
-        name for name in imports if name == "mcp_gateway" or name.startswith("mcp_gateway.")
-    }, imports
+    assert not {name for name in imports if name == "app" or name.startswith("app.")}, imports
     roots = {name.split(".")[0] for name in imports}
     assert roots <= set(sys.stdlib_module_names), roots - set(sys.stdlib_module_names)
 
@@ -177,7 +175,7 @@ def _record(name: str, msg: str, args: tuple[object, ...] = ()) -> logging.LogRe
 
 def test_bootstrap_exemption_unit() -> None:
     assert _is_bootstrap_emission(_record(_BOOTSTRAP_LOGGER, _BOOTSTRAP_TEMPLATE, ("tok",)))
-    assert not _is_bootstrap_emission(_record("mcp_gateway.test", _BOOTSTRAP_TEMPLATE, ("tok",)))
+    assert not _is_bootstrap_emission(_record("app.test", _BOOTSTRAP_TEMPLATE, ("tok",)))
     assert not _is_bootstrap_emission(
         _record(_BOOTSTRAP_LOGGER, "setup_token=%s other_token=%s", ("a", "b"))
     )

@@ -21,9 +21,9 @@ and `pnpm check:api` fail.
 `/api/v1` is the versioned public prefix for programmatic clients (the
 additive alias of every `/api` route: same handler, same response). The
 existing `/api` paths remain fully supported for the UI and session
-callers. The public contract is committed at `api/openapi-v1.json` (an
+callers. The public contract is committed at `contracts/openapi-v1.json` (an
 explicit allowlist of operations, bearer auth only, stable operation IDs
-pinned by `api/operation-ids.json`).
+pinned by `contracts/operation-ids.json`).
 
 REST clients authenticate with `Authorization: Bearer mcpapi_...`. A
 bearer header is exclusive: an invalid, expired or revoked token is a

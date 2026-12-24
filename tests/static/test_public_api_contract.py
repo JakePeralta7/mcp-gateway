@@ -8,24 +8,24 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mcp_gateway.api.public_contract import (
+from app.api.public_contract import (
     PUBLIC_API_PREFIX,
     PUBLIC_OPERATIONS,
     derive_operation_id,
     public_path,
 )
-from mcp_gateway.auth.api_tokens import is_token_forbidden
+from app.auth.api_tokens import is_token_forbidden
 from scripts import export_public_api
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _contract() -> dict:
-    return json.loads((ROOT / "api/openapi-v1.json").read_text(encoding="utf-8"))
+    return json.loads((ROOT / "contracts/openapi-v1.json").read_text(encoding="utf-8"))
 
 
 def test_public_contract_and_ratchet_are_current() -> None:
-    assert export_public_api.contract_drift(ROOT / "api/openapi-v1.json") == []
+    assert export_public_api.contract_drift(ROOT / "contracts/openapi-v1.json") == []
 
 
 def test_allowlist_has_no_forbidden_family() -> None:
@@ -71,7 +71,7 @@ def test_contract_is_bearer_only_and_versioned() -> None:
 
 
 def test_operation_ids_are_pinned_and_match_paths() -> None:
-    pinned = json.loads((ROOT / "api/operation-ids.json").read_text(encoding="utf-8"))
+    pinned = json.loads((ROOT / "contracts/operation-ids.json").read_text(encoding="utf-8"))
     assert set(pinned) == {f"{method} {path}" for method, path in PUBLIC_OPERATIONS}
     for key, operation_id in pinned.items():
         assert operation_id == pinned[key]

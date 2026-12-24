@@ -16,7 +16,7 @@ import ast
 import functools
 from pathlib import Path
 
-MANAGER_PATH = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "mcps" / "manager.py"
+MANAGER_PATH = Path(__file__).resolve().parents[2] / "app" / "mcps" / "manager.py"
 
 MAX_MODULE_LINES = (
     933  # measured after _run/watchdog moved to McpLifecycle and refreshes to the runner

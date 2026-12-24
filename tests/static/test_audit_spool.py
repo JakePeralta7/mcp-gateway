@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.audit.spool import SpoolRelay
+from app.audit.spool import SpoolRelay
 
 
 class _FakeWriter:

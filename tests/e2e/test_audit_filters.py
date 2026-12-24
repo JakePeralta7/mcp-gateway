@@ -19,9 +19,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import NullPool
 
-from mcp_gateway.db.session import configure_engine
-from mcp_gateway.main import create_app
-from mcp_gateway.mcps.runtime import DockerContainerRuntime
+from app.db.session import configure_engine
+from app.main import create_app
+from app.mcps.runtime import DockerContainerRuntime
 from tests.e2e.conftest import (
     _TEST_DB_URL,
     McpClient,

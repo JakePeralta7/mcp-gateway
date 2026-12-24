@@ -10,7 +10,7 @@ order: 12
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Bootstrap env missing/invalid | `MCP_GATEWAY_DATABASE_URL` or `MCP_GATEWAY_MASTER_KEY` unset or malformed (the startup error names the variable only) | Set the PostgreSQL DSN (including password) and regenerate the master key with `python -m mcp_gateway.bootstrap --generate`; see `.env.example` and the [bootstrap guide](../getting-started/bootstrap.md) |
+| Bootstrap env missing/invalid | `MCP_GATEWAY_DATABASE_URL` or `MCP_GATEWAY_MASTER_KEY` unset or malformed (the startup error names the variable only) | Set the PostgreSQL DSN (including password) and regenerate the master key with `python -m app.bootstrap --generate`; see `.env.example` and the [bootstrap guide](../getting-started/bootstrap.md) |
 | Config validation error | Invalid value in **Settings** | Fix the value in the admin UI; changes are validated before commit |
 | `alembic` migration fails | Model/migration drift | Run `uv run alembic upgrade head` locally; check `test_migrations.py` |
 | `docker.sock` permission denied | Socket proxy not running / wrong `docker_socket` | Ensure `socket-proxy` is healthy; check `DOCKER_HOST` |
@@ -91,8 +91,8 @@ docker compose exec app uv run alembic upgrade head
 
 # View config (secrets redacted; GET /api/admin/config masks them too):
 docker compose exec app uv run python -c "
-from mcp_gateway.config import settings
-from mcp_gateway.config_registry import SECRET_KEYS
+from app.config import settings
+from app.config_registry import SECRET_KEYS
 d = settings.model_dump()
 for k in SECRET_KEYS:
     if d.get(k):

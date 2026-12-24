@@ -1,8 +1,8 @@
 """Boundary checks for the neutral gateway environment scrubber.
 
 ``scrub_gateway_env`` is a pure process-environment utility: it must live in
-the neutral top-level `mcp_gateway.env_scrub` module, not inside the MCP
-container package, and `mcp_gateway.mcps.env_scrub` may only re-export it for
+the neutral top-level `app.env_scrub` module, not inside the MCP
+container package, and `app.mcps.env_scrub` may only re-export it for
 one release.
 """
 
@@ -12,10 +12,10 @@ import ast
 import os
 from pathlib import Path
 
-from mcp_gateway import env_scrub
-from mcp_gateway.mcps.env_scrub import scrub_gateway_env as shim_scrub
+from app import env_scrub
+from app.mcps.env_scrub import scrub_gateway_env as shim_scrub
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
 
 def _module_name(path: Path) -> str:
@@ -23,7 +23,7 @@ def _module_name(path: Path) -> str:
     parts = list(relative.parts)
     if parts and parts[-1] == "__init__":
         parts.pop()
-    return ".".join(("mcp_gateway", *parts))
+    return ".".join(("app", *parts))
 
 
 def _resolved_imports(path: Path) -> set[str]:
@@ -51,9 +51,7 @@ def _resolved_imports(path: Path) -> set[str]:
 def test_env_scrub_module_is_neutral() -> None:
     imports = _resolved_imports(SOURCE_ROOT / "env_scrub.py")
 
-    offenders = {
-        name for name in imports if name == "mcp_gateway" or name.startswith("mcp_gateway.")
-    }
+    offenders = {name for name in imports if name == "app" or name.startswith("app.")}
     assert offenders == set()
 
 
@@ -74,15 +72,15 @@ def test_mcps_env_scrub_is_a_reexport_shim() -> None:
 
     from_nodes = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     assert from_nodes
-    assert {node.module for node in from_nodes} == {"mcp_gateway.env_scrub"}
+    assert {node.module for node in from_nodes} == {"app.env_scrub"}
 
-    from mcp_gateway import env_scrub
+    from app import env_scrub
 
     assert shim_scrub is env_scrub.scrub_gateway_env
 
 
 def test_no_src_module_imports_the_mcps_shim() -> None:
-    target = "mcp_gateway.mcps.env_scrub"
+    target = "app.mcps.env_scrub"
     offenders: dict[str, set[str]] = {}
     for path in SOURCE_ROOT.rglob("*.py"):
         imports = _resolved_imports(path)
@@ -93,7 +91,7 @@ def test_no_src_module_imports_the_mcps_shim() -> None:
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.ImportFrom)
-                and node.module == "mcp_gateway.mcps"
+                and node.module == "app.mcps"
                 and any(alias.name == "env_scrub" for alias in node.names)
             ):
                 offenders.setdefault(str(path.relative_to(SOURCE_ROOT)), set()).add(target)

@@ -15,10 +15,10 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from mcp_gateway.db import models
-from mcp_gateway.db.base import Base
-from mcp_gateway.mcps.catalog import EnvVarSpec, McpCatalogEntry, entry_hash, load_catalog
-from mcp_gateway.mcps.catalog_revisions import (
+from app.db import models
+from app.db.base import Base
+from app.mcps.catalog import EnvVarSpec, McpCatalogEntry, entry_hash, load_catalog
+from app.mcps.catalog_revisions import (
     build_snapshot_payload,
     diff_snapshots,
     preflight_snapshot,

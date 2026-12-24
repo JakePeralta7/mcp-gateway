@@ -13,7 +13,7 @@ Guidance for AI agents working on the mcp-gateway admin MCP.
   `uv run python evals/seed.py`, then
   `MCP_GATEWAY_INTEGRATION=1 uv run pytest -q -m integration`.
 - Image (from the repository root, context must include `clients/python`):
-  `docker build -f mcp/gateway-admin-mcp/Dockerfile -t mcp-gateway-admin-mcp:dev .`
+  `docker build -f docker/gateway-admin-mcp.Dockerfile -t mcp-gateway-admin-mcp:dev .`
 - The dev shell is Windows PowerShell; prefer temp `.py` files over inline
   `python -c "..."` to avoid quoting problems.
 
@@ -47,7 +47,7 @@ Guidance for AI agents working on the mcp-gateway admin MCP.
   Never register a write tool at module import time, and never copy the
   read-only flag into a helper module.
 - Every tool comes from `allowlist.TOOL_SPECS` and wraps exactly one public
-  operation of `api/openapi-v1.json`. Never invent an endpoint or add a tool
+  operation of `contracts/openapi-v1.json`. Never invent an endpoint or add a tool
   outside the table.
 - Never expose token management, auth lifecycle, config/settings/secrets,
   user administration, approvals, ad-hoc audit SQL, MCP catalog
@@ -59,7 +59,7 @@ Guidance for AI agents working on the mcp-gateway admin MCP.
 - Never log the API token, the Authorization header or a request body.
   `runtime._safe_args` hides sensitive names; add a name to
   `runtime._SENSITIVE_KEY` if you introduce one.
-- Do not import `mcp_gateway` (the server app) or read database/bootstrap
+- Do not import `app` (the server app) or read database/bootstrap
   environment: this is an external client-only adapter.
 
 ## Add a tool (recipe)

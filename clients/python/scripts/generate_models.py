@@ -1,6 +1,6 @@
 """Generate the mcp-gateway wire models from the committed public contract.
 
-Reads ``api/openapi-v1.json`` (the versioned public contract exported by
+Reads ``contracts/openapi-v1.json`` (the versioned public contract exported by
 ``scripts/export_public_api.py` in the mcp-gateway repo) and writes
 ``src/mcp_gateway_client/models/_generated.py`` with the pinned
 ``datamodel-code-generator``. The output is deterministic (no timestamp
@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-OPENAPI_PATH = ROOT / "api" / "openapi-v1.json"
+OPENAPI_PATH = ROOT / "contracts" / "openapi-v1.json"
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = PROJECT_DIR / "src" / "mcp_gateway_client" / "models" / "_generated.py"
 

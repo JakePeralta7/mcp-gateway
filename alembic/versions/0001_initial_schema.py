@@ -1,6 +1,6 @@
 """Initial schema
 
-Sole baseline revision. The schema is owned by the ORM (``mcp_gateway.db.models``)
+Sole baseline revision. The schema is owned by the ORM (``app.db.models``)
 and materialised through Alembic: this revision builds the entire database from
 empty, including the ``authtype``, ``mcpeventstatus``, ``mcpeventphase`` and
 ``approvalstatus`` enum types. Everyone starts here, so later model changes add

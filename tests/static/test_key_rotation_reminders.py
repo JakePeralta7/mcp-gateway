@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import DateTime
 
-from mcp_gateway.api.services import agent_out
-from mcp_gateway.auth.key_reminders import rotation_reminder
-from mcp_gateway.auth.keys import hash_token
-from mcp_gateway.db.models import Agent
-from mcp_gateway.proxy.auth_strategies import ApiKeyStrategy
+from app.api.services import agent_out
+from app.auth.key_reminders import rotation_reminder
+from app.auth.keys import hash_token
+from app.db.models import Agent
+from app.proxy.auth_strategies import ApiKeyStrategy
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 
@@ -208,7 +208,7 @@ def test_null_key_issued_at_falls_back_to_created_at() -> None:
 
 
 def test_create_and_rotate_paths_set_key_issued_at() -> None:
-    src = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+    src = Path(__file__).resolve().parents[2] / "app"
     service = (src / "api/agent_service.py").read_text(encoding="utf-8")
     # One issuance block serves both create and rotate.
     assert "agent.key_issued_at = datetime.now(UTC)" in service

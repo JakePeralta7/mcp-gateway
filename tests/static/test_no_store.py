@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from mcp_gateway.middleware.no_store import NoStoreMiddleware
+from app.middleware.no_store import NoStoreMiddleware
 
 
 def _client(token_authenticated: bool) -> TestClient:

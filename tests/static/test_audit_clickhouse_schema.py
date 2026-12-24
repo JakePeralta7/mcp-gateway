@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from mcp_gateway.audit.clickhouse_schema import (
+from app.audit.clickhouse_schema import (
     _COLUMN_DDL,
     ClickHouseSchema,
     _column_type,

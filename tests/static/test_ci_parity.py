@@ -29,7 +29,7 @@ VERIFY_PATH = ROOT / "tools" / "verify.py"
 REQUIRED_BACKEND_COMMANDS = (
     "uv run ruff format --check .",
     "uv lock --check",
-    "uv run mypy src",
+    "uv run mypy app",
 )
 
 _RUN_LINE = re.compile(r"^(?P<prefix>[ ]*(?:-[ ]+)?)run:(?:[ ]+(?P<value>.*?))?[ ]*$")

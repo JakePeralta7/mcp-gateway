@@ -14,8 +14,8 @@ import ast
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_GATEKEEPER = _REPO_ROOT / "src/mcp_gateway/proxy/gatekeeper.py"
-_HITL_APPROVALS = _REPO_ROOT / "src/mcp_gateway/proxy/hitl_approvals.py"
+_GATEKEEPER = _REPO_ROOT / "app/proxy/gatekeeper.py"
+_HITL_APPROVALS = _REPO_ROOT / "app/proxy/hitl_approvals.py"
 
 _OLD_LIFECYCLE_METHODS = {
     "_create_hitl_approval",
@@ -53,7 +53,7 @@ def test_gatekeeper_has_no_commit_calls() -> None:
     assert lines == [], (
         "gatekeeper.py must not commit (orchestration only - RBAC/cache/quota); "
         f".commit() found at lines {lines}. Commits belong in HitlApprovalService "
-        "(src/mcp_gateway/proxy/hitl_approvals.py)."
+        "(app/proxy/hitl_approvals.py)."
     )
 
 

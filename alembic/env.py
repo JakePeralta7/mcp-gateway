@@ -9,9 +9,9 @@ from sqlalchemy import make_url, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
-from mcp_gateway.config import settings
-from mcp_gateway.db import models  # noqa: F401  (register tables on Base.metadata)
-from mcp_gateway.db.base import Base
+from app.config import settings
+from app.db import models  # noqa: F401  (register tables on Base.metadata)
+from app.db.base import Base
 
 config = context.config
 

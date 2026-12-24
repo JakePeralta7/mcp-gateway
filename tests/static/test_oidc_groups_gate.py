@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.auth.oidc_auth import (
+from app.auth.oidc_auth import (
     _claim_group_values,
     _configured_allowed_groups,
     _oidc_groups_gate_reject_reason,
 )
-from mcp_gateway.auth.runtime import AuthRuntime
+from app.auth.runtime import AuthRuntime
 
 _ALLOWED = "operators"
 

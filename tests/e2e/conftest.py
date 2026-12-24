@@ -42,10 +42,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
-from mcp_gateway.audit.clickhouse_schema import _DDL
-from mcp_gateway.db.session import configure_engine
-from mcp_gateway.main import create_app
-from mcp_gateway.mcps.runtime import DockerContainerRuntime
+from app.audit.clickhouse_schema import _DDL
+from app.db.session import configure_engine
+from app.main import create_app
+from app.mcps.runtime import DockerContainerRuntime
 
 # db.session no longer builds the process engine as an import side effect.
 # The e2e stack configures the real test engine explicitly here; the fresh_db
@@ -69,7 +69,7 @@ def _native_enum_types() -> dict[str, Any]:
     """
     from sqlalchemy import Enum as SAEnum
 
-    from mcp_gateway.db import models
+    from app.db import models
 
     enums: dict[str, SAEnum] = {}
     for table in models.Base.metadata.tables.values():
@@ -120,9 +120,9 @@ async def _reset_clickhouse() -> None:
 async def _reset_db() -> None:
     from alembic.script import ScriptDirectory
 
-    from mcp_gateway.db import migrate as db_migrate
-    from mcp_gateway.db import models  # noqa: F401
-    from mcp_gateway.db.session import engine
+    from app.db import migrate as db_migrate
+    from app.db import models  # noqa: F401
+    from app.db.session import engine
 
     assert engine is not None
     head = ScriptDirectory.from_config(db_migrate.alembic_config()).get_current_head()
@@ -218,9 +218,9 @@ def client(app):
         # (bearer MCP, public, session-establishing) are untouched.
         import httpx
 
-        from mcp_gateway.auth.csrf import mint_for_session
-        from mcp_gateway.auth.runtime import AuthRuntime
-        from mcp_gateway.config_store import ConfigStore
+        from app.auth.csrf import mint_for_session
+        from app.auth.runtime import AuthRuntime
+        from app.config_store import ConfigStore
         from tests.e2e.csrf_hook import attach_csrf_header
 
         runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
@@ -247,10 +247,10 @@ def runtime_config(client: TestClient):
     loaded revision (secrets stay available for CSRF/session helpers). The app
     is function-scoped, so the override cannot leak into another test.
     """
-    from mcp_gateway.api.deps import get_runtime_snapshot
-    from mcp_gateway.config_reader import RuntimeSnapshot
-    from mcp_gateway.config_registry import SECRET_KEYS
-    from mcp_gateway.config_store import ConfigStore
+    from app.api.deps import get_runtime_snapshot
+    from app.config_reader import RuntimeSnapshot
+    from app.config_registry import SECRET_KEYS
+    from app.config_store import ConfigStore
 
     def _override(*, secrets: dict[str, str] | None = None, **values: Any) -> None:
         base = ConfigStore.instance().runtime_snapshot()
@@ -315,9 +315,9 @@ def _run_coroutine(coro_factory) -> object:
 
 def seed_setup_token(token: str = SETUP_TOKEN, *, attempts: int = 0) -> str:
     """Store ``token``'s hash in the setup_state singleton; return the token."""
-    from mcp_gateway.auth.bootstrap import SETUP_STATE_ID, hash_setup_token
-    from mcp_gateway.db.models import SetupState
-    from mcp_gateway.db.session import session_factory
+    from app.auth.bootstrap import SETUP_STATE_ID, hash_setup_token
+    from app.db.models import SetupState
+    from app.db.session import session_factory
 
     async def _seed() -> None:
         assert session_factory is not None
@@ -342,9 +342,9 @@ def seed_setup_token(token: str = SETUP_TOKEN, *, attempts: int = 0) -> str:
 
 def read_setup_state() -> tuple[str | None, int] | None:
     """Return ``(token_hash, attempts)`` from setup_state, or None if no row."""
-    from mcp_gateway.auth.bootstrap import SETUP_STATE_ID
-    from mcp_gateway.db.models import SetupState
-    from mcp_gateway.db.session import session_factory
+    from app.auth.bootstrap import SETUP_STATE_ID
+    from app.db.models import SetupState
+    from app.db.session import session_factory
 
     async def _read() -> tuple[str | None, int] | None:
         assert session_factory is not None
@@ -455,8 +455,8 @@ def create_oidc_user(client: TestClient, username: str, *, enabled: bool = True)
     """Create an OIDC user directly in the DB and return its public dict."""
     import asyncio
 
-    from mcp_gateway.db.models import User
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import User
+    from app.db.session import session_factory
 
     async def _create() -> dict:
         assert session_factory is not None
@@ -487,11 +487,11 @@ def login_oidc_user(client: TestClient, user_id: int) -> None:
     """Set a valid user session cookie on the TestClient for ``user_id``."""
     import asyncio
 
-    from mcp_gateway.auth.runtime import AuthRuntime
-    from mcp_gateway.auth.sessions import create_user_session
-    from mcp_gateway.config_store import ConfigStore
-    from mcp_gateway.db.models import User
-    from mcp_gateway.db.session import session_factory
+    from app.auth.runtime import AuthRuntime
+    from app.auth.sessions import create_user_session
+    from app.config_store import ConfigStore
+    from app.db.models import User
+    from app.db.session import session_factory
 
     runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
 

@@ -11,12 +11,12 @@ import asyncio
 
 import pytest
 
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps.catalog import get_catalog
-from mcp_gateway.mcps.errors import McpImagePullFailed, McpImageUnavailable
-from mcp_gateway.mcps.handle import McpHandle
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import (
+from app.db.models import Mcp, Workspace
+from app.mcps.catalog import get_catalog
+from app.mcps.errors import McpImagePullFailed, McpImageUnavailable
+from app.mcps.handle import McpHandle
+from app.mcps.manager import McpManager
+from app.mcps.runtime import (
     ContainerConfig,
     ImageNotAvailable,
     ImagePullFailed,

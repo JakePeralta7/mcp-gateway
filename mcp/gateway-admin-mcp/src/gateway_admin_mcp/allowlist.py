@@ -4,7 +4,7 @@ Every tool is declared here exactly once, with the public mcp-gateway operation
 it wraps. Registration helpers look the spec up by name, so a tool cannot exist
 without an allowlist entry (and the tests prove the allowlist and the registered
 surface are equal). Operations are only ever taken from the committed public
-contract ``api/openapi-v1.json`` (57 operations); the MCP never invents an
+contract ``contracts/openapi-v1.json`` (57 operations); the MCP never invents an
 endpoint.
 
 Security posture (hub ADR 0022, local decision record PROG-01/PROG-02):

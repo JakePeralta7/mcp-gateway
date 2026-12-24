@@ -17,7 +17,7 @@ order: 24
 ```bash
 # Backend
 uv sync
-uv run uvicorn mcp_gateway.main:app --reload --port 8000
+uv run uvicorn app.main:app --reload --port 8000
 uv run ruff check .
 uv run python scripts/check_architecture.py --all
 uv run pytest tests/static -q   # no services required

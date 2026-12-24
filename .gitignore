@@ -184,3 +184,11 @@ web/node_modules/
 web/gen-api/node_modules/
 web/dist/
 web/*.tsbuildinfo
+
+# Runtime data, generated exports and tool caches (never tracked)
+/data/
+/secrets/
+/exports/
+/requirements.lock
+.import_linter_cache/
+.superpowers/

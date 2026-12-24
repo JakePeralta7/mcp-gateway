@@ -108,7 +108,7 @@ def _pinned_images(dockerfile: str) -> dict[str, str]:
 
 
 def test_dockerfile_is_digest_pinned_non_root_and_secret_free() -> None:
-    dockerfile = (PROJECT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (REPO / "docker" / "gateway-admin-mcp.Dockerfile").read_text(encoding="utf-8")
     from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
     assert len(from_lines) == 2
     for line in from_lines:
@@ -125,8 +125,10 @@ def test_dockerfile_is_digest_pinned_non_root_and_secret_free() -> None:
 
 
 def test_dockerfile_base_digests_match_the_gateway_image() -> None:
-    mcp = _pinned_images((PROJECT / "Dockerfile").read_text(encoding="utf-8"))
-    gateway = _pinned_images((REPO / "Dockerfile").read_text(encoding="utf-8"))
+    mcp = _pinned_images(
+        (REPO / "docker" / "gateway-admin-mcp.Dockerfile").read_text(encoding="utf-8")
+    )
+    gateway = _pinned_images((REPO / "docker" / "app.Dockerfile").read_text(encoding="utf-8"))
     assert set(mcp) == {"python:3.15.3-slim", "ghcr.io/astral-sh/uv:0.13.7"}
     assert set(gateway) == set(mcp)
     assert mcp == gateway
@@ -138,12 +140,20 @@ def test_license_is_a_declared_and_copied_build_input() -> None:
     project = pyproject()["project"]
     assert project["license-files"] == ["LICENSE"]
     assert (PROJECT / "LICENSE").is_file()
-    dockerfile = (PROJECT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (REPO / "docker" / "gateway-admin-mcp.Dockerfile").read_text(encoding="utf-8")
     copy = "COPY mcp/gateway-admin-mcp/LICENSE ./"
     assert copy in dockerfile
     assert dockerfile.index(copy) < dockerfile.index("uv pip install --no-deps --target=/install .")
 
 
-def test_root_dockerignore_lets_the_mcp_readme_into_the_context() -> None:
-    text = (REPO / ".dockerignore").read_text(encoding="utf-8")
-    assert "!mcp/gateway-admin-mcp/README.md" in text
+def test_dockerfile_specific_ignore_keeps_the_admin_build_inputs() -> None:
+    text = (REPO / "docker" / "gateway-admin-mcp.Dockerfile.dockerignore").read_text(
+        encoding="utf-8"
+    )
+    assert ".env" in text.splitlines()
+    # The admin image copies nested READMEs as hatchling build metadata, so
+    # only the repository-root README is ignored.
+    assert "/README.md" in text.splitlines()
+    assert "README.md" not in {line.lstrip("!").strip() for line in text.splitlines()}
+    assert "clients" not in {line.strip() for line in text.splitlines()}
+    assert "mcp" not in {line.strip() for line in text.splitlines()}

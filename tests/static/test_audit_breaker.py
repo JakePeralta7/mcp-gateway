@@ -11,7 +11,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.audit.breaker import (
+from app.audit.breaker import (
     _BREAKER_WINDOW_SECONDS,
     AuditCircuitBreaker,
 )
@@ -121,7 +121,7 @@ def test_injected_clock_and_widened_window_are_honored() -> None:
 
 
 def test_module_has_no_runtime_dependencies() -> None:
-    import mcp_gateway.audit.breaker as breaker_module
+    import app.audit.breaker as breaker_module
 
     source = Path(breaker_module.__file__).read_text(encoding="utf-8")
     imported: set[str] = set()
@@ -133,7 +133,7 @@ def test_module_has_no_runtime_dependencies() -> None:
     forbidden = {
         "asyncio",
         "clickhouse_connect",
-        "mcp_gateway.audit.spool",
-        "mcp_gateway.metrics",
+        "app.audit.spool",
+        "app.metrics",
     }
     assert not imported & forbidden, f"breaker must stay dependency-free: {imported & forbidden}"

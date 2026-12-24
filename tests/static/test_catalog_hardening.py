@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from mcp_gateway.api.schemas.catalog import CatalogEntryIn
-from mcp_gateway.config import settings
-from mcp_gateway.mcps.catalog import CatalogEntryModel, get_catalog, load_catalog, merge_env
-from mcp_gateway.mcps.catalog_store import CatalogError, validate_and_build
-from mcp_gateway.mcps.diagnostics import resolve_env
-from mcp_gateway.mcps.runtime import (
+from app.api.schemas.catalog import CatalogEntryIn
+from app.config import settings
+from app.mcps.catalog import CatalogEntryModel, get_catalog, load_catalog, merge_env
+from app.mcps.catalog_store import CatalogError, validate_and_build
+from app.mcps.diagnostics import resolve_env
+from app.mcps.runtime import (
     ContainerConfig,
     ContainerMount,
     ContainerVolume,
@@ -337,7 +337,7 @@ _FLOATING_LATEST_ALLOWLIST: dict[str, str] = {
     "youtube-transcript": "Docker Hub mcp/* image; pinned latest+digest at T21a",
 }
 
-_CATALOG_DATA_DIR = Path(resources.files("mcp_gateway.mcps.catalog_data"))
+_CATALOG_DATA_DIR = Path(resources.files("app.mcps.catalog_data"))
 _SHIPPED_CATALOG_KEYS = sorted(load_catalog())
 
 

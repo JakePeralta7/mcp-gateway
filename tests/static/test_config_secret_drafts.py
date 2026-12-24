@@ -13,10 +13,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from mcp_gateway.api import config as config_api
-from mcp_gateway.api.config import update_config
-from mcp_gateway.api.schemas.config import ConfigUpdateIn
-from mcp_gateway.config_store import ConfigError, ConfigStore
+from app.api import config as config_api
+from app.api.config import update_config
+from app.api.schemas.config import ConfigUpdateIn
+from app.config_store import ConfigError, ConfigStore
 
 
 class _Store:

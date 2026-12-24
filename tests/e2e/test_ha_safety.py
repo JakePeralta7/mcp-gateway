@@ -11,14 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.audit.spool import SpoolRelay
-from mcp_gateway.config_notifier import ResourceNotifier
-from mcp_gateway.config_store import ConfigStore
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.revisioned import CATALOG_RESOURCE, CONFIG_RESOURCE
-from mcp_gateway.mcps import leases
-from mcp_gateway.mcps.catalog_store import catalog_store
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.spool import SpoolRelay
+from app.config_notifier import ResourceNotifier
+from app.config_store import ConfigStore
+from app.db import session as db_session
+from app.db.revisioned import CATALOG_RESOURCE, CONFIG_RESOURCE
+from app.mcps import leases
+from app.mcps.catalog_store import catalog_store
 from tests.e2e.conftest import (
     _clickhouse_target,
     bootstrap_and_login,
@@ -441,7 +441,7 @@ async def test_spool_crash_resume_from_checkpoint_real_clickhouse(fresh_db, tmp_
 
 @pytest.mark.parametrize("resource_name", ["config", "catalog"])
 async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str) -> None:
-    from mcp_gateway.db.session import engine
+    from app.db.session import engine
 
     assert engine is not None
     assert db_session.session_factory is not None
@@ -506,7 +506,7 @@ async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str)
 
 
 async def test_notifier_dispatches_notifications_and_polls(fresh_db) -> None:
-    from mcp_gateway.db.session import engine
+    from app.db.session import engine
 
     assert engine is not None
     event = asyncio.Event()

@@ -14,8 +14,8 @@ import dataclasses
 import pytest
 from mcp.types import CallToolResult, TextContent
 
-from mcp_gateway.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
-from mcp_gateway.proxy.gatekeeper import (
+from app.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
+from app.proxy.gatekeeper import (
     ToolCallContext,
     ToolCallOutcome,
     _error_result,

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.mcps.primitives import (
+from app.mcps.primitives import (
     MAX_NAMESPACED_TOOL_NAME_LEN,
     ParsedToolName,
     namespace_tool_name,

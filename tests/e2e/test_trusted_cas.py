@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.config import settings
-from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify
+from app.config import settings
+from app.mcps.ca_bundle import oidc_ssl_verify
 
 from .conftest import bootstrap_and_login
 

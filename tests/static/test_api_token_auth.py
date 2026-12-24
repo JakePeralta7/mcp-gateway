@@ -14,12 +14,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from mcp_gateway.auth.api_tokens import TokenPrincipal
-from mcp_gateway.auth.csrf import mint_for_session
-from mcp_gateway.auth.dependencies import _resolve_bearer
-from mcp_gateway.auth.runtime import AuthRuntime
-from mcp_gateway.db.models import AdminUser, User
-from mcp_gateway.middleware.csrf import CSRF_COOKIE, CsrfMiddleware
+from app.auth.api_tokens import TokenPrincipal
+from app.auth.csrf import mint_for_session
+from app.auth.dependencies import _resolve_bearer
+from app.auth.runtime import AuthRuntime
+from app.db.models import AdminUser, User
+from app.middleware.csrf import CSRF_COOKIE, CsrfMiddleware
 
 _SESSION = "raw-session"
 
@@ -71,7 +71,7 @@ async def test_invalid_bearer_never_falls_back_to_cookie(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return None
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         headers={"authorization": "Bearer bogus", "cookie": "mcp_admin_session=raw-session"}
     )
@@ -91,7 +91,7 @@ async def test_token_forbidden_family_is_403(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return _admin_principal()
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         method="POST", path="/api/auth/tokens", headers={"authorization": "Bearer x"}
     )
@@ -105,7 +105,7 @@ async def test_user_token_cannot_reach_admin_routes(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return _user_principal()
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(path="/api/admin/agents", headers={"authorization": "Bearer x"})
     with pytest.raises(HTTPException) as excinfo:
         await _resolve_bearer(request, db=None)  # type: ignore[arg-type]
@@ -117,7 +117,7 @@ async def test_read_scope_blocks_unsafe_operation(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return _admin_principal(("read",))
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         method="POST",
         path="/api/admin/policies",
@@ -134,7 +134,7 @@ async def test_read_scope_allows_read_only_post_override(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return _admin_principal(("read",))
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         method="POST",
         path="/api/admin/mcps/3/test",
@@ -151,7 +151,7 @@ async def test_write_scope_covers_reads(monkeypatch) -> None:
     async def fake_authenticate(db, plaintext):
         return _admin_principal(("write",))
 
-    monkeypatch.setattr("mcp_gateway.auth.dependencies.authenticate_api_token", fake_authenticate)
+    monkeypatch.setattr("app.auth.dependencies.authenticate_api_token", fake_authenticate)
     request = _request(
         path="/api/admin/agents",
         headers={"authorization": "Bearer x"},

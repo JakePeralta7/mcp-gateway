@@ -12,14 +12,14 @@ from __future__ import annotations
 import pytest
 from fastapi import Response
 
-from mcp_gateway.auth.csrf import (
+from app.auth.csrf import (
     CSRF_COOKIE,
     clear_session_cookie,
     session_binding,
     set_session_cookie,
     validate_csrf_token,
 )
-from mcp_gateway.auth.runtime import AuthRuntime
+from app.auth.runtime import AuthRuntime
 
 _TEST_SECRET = "unit-test-session-cookie-secret-not-for-production"
 _RAW = "raw-session-token-for-cookie-tests"

@@ -1,0 +1,39 @@
+# Root-context ignore file for docker/gateway-admin-mcp.Dockerfile
+# (Dockerfile-specific; the build context must include clients/python and
+# mcp/gateway-admin-mcp, and nothing else).
+.git
+.gitignore
+.gitattributes
+.github
+.venv
+.superpowers
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.import_linter_cache
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/dist
+requirements.lock
+data
+secrets
+exports
+web
+app
+tests
+scripts
+tools
+contracts
+docs
+alembic
+alembic.ini
+compose*.yaml
+docker
+.env
+.env.*
+.dockerignore
+Dockerfile
+/README.md
+/AGENTS.md
+/CHANGELOG.md

@@ -25,12 +25,12 @@ from typing import Any
 import httpx
 import pytest
 
-from mcp_gateway.config import settings
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps.connection import HttpMcpConnection, StdioMcpConnection
-from mcp_gateway.mcps.handle import McpHandle
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import ContainerConfig, HttpTarget
+from app.config import settings
+from app.db.models import Mcp, Workspace
+from app.mcps.connection import HttpMcpConnection, StdioMcpConnection
+from app.mcps.handle import McpHandle
+from app.mcps.manager import McpManager
+from app.mcps.runtime import ContainerConfig, HttpTarget
 
 MODERN = "2026-07-28"
 META_KEY = "io.modelcontextprotocol/protocolVersion"
@@ -357,7 +357,7 @@ async def test_modern_http_connect_list_call(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(HttpMcpConnection, "_wait_for_endpoint", _ready)
     monkeypatch.setattr(HttpMcpConnection, "_http_client", _client)
-    monkeypatch.setattr("mcp_gateway.mcps.connection.runs_in_container", lambda: False)
+    monkeypatch.setattr("app.mcps.connection.runs_in_container", lambda: False)
 
     async with conn.connect() as result:
         assert result.era == "modern"

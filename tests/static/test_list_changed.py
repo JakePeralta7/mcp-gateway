@@ -19,13 +19,13 @@ import mcp.types as types
 import pytest
 from mcp.types import ToolListChangedNotification
 
-from mcp_gateway.mcps.connection import McpConnection
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy import gateway_server as gateway_server_module
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
-from mcp_gateway.proxy.settings import ProxySettings
+from app.mcps.connection import McpConnection
+from app.mcps.manager import McpManager
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy import gateway_server as gateway_server_module
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.rbac import AgentPrincipal, Grant
+from app.proxy.settings import ProxySettings
 
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"
@@ -374,7 +374,7 @@ async def test_trailing_change_during_blocking_provider_is_delivered() -> None:
     dirty-flag rescheduling the first check diffs its stale snapshot,
     returns silent, and the final state is never delivered.
     """
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -419,7 +419,7 @@ async def test_bus_publish_for_delivers_every_genuine_publish() -> None:
     """
     from mcp.server.subscriptions import ToolsListChanged
 
-    from mcp_gateway.proxy.list_changed import PrincipalTaggedBus
+    from app.proxy.list_changed import PrincipalTaggedBus
 
     bus = PrincipalTaggedBus(principal_provider=lambda: _PRINCIPAL_A)
     events: list[Any] = []
@@ -454,7 +454,7 @@ async def test_grant_revocation_notifies_without_handle_churn(
 
 
 async def test_stale_session_entries_are_evicted() -> None:
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     async def _provider(principal: AgentPrincipal) -> list[str]:
         return ["one"]
@@ -490,7 +490,7 @@ def _real_manager() -> McpManager:
 
 
 def _mcp_handle(manager: McpManager, tools: list[types.Tool]) -> Any:
-    from mcp_gateway.mcps.handle import McpHandle
+    from app.mcps.handle import McpHandle
 
     handle = McpHandle(
         mcp=SimpleNamespace(id=1, workspace_id=1, name="alpha", catalog_key=None),  # type: ignore[arg-type]
@@ -520,8 +520,8 @@ async def test_reconcile_fires_hook_on_lease_loss() -> None:
     end-of-reconcile fire (executed by every tick) is the only seam that
     sees the loss, and lease-gated visibility drops the tools.
     """
-    from mcp_gateway.db.models import Mcp, Workspace
-    from mcp_gateway.mcps.handle import McpHandle
+    from app.db.models import Mcp, Workspace
+    from app.mcps.handle import McpHandle
 
     manager = _real_manager()
     calls: list[int] = []
@@ -614,8 +614,8 @@ async def test_downstream_refresh_skips_disconnected_handle() -> None:
 
 
 async def test_connection_handler_refreshes_only_on_tool_list_changed() -> None:
-    from mcp_gateway.mcps.connection import StdioMcpConnection
-    from mcp_gateway.mcps.runtime import ContainerConfig
+    from app.mcps.connection import StdioMcpConnection
+    from app.mcps.runtime import ContainerConfig
 
     fired: list[int] = []
     conn = StdioMcpConnection(
@@ -635,8 +635,8 @@ async def test_connection_handler_refreshes_only_on_tool_list_changed() -> None:
 
 
 def test_connection_without_handler_ignores_notifications() -> None:
-    from mcp_gateway.mcps.connection import StdioMcpConnection
-    from mcp_gateway.mcps.runtime import ContainerConfig
+    from app.mcps.connection import StdioMcpConnection
+    from app.mcps.runtime import ContainerConfig
 
     conn = StdioMcpConnection(_Runtime(), ContainerConfig(image="example/mcp"), "alpha", "ws")  # type: ignore[arg-type]
     assert conn.tools_list_changed_handler is None
@@ -648,7 +648,7 @@ def test_connection_without_handler_ignores_notifications() -> None:
 
 async def test_visibility_recompute_shared_by_sessions_of_one_principal() -> None:
     """Five sessions of one agent cost one DB-backed recompute, not five."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     calls = 0
 
@@ -673,7 +673,7 @@ async def test_visibility_recompute_shared_by_sessions_of_one_principal() -> Non
 
 async def test_visibility_cache_invalidated_by_each_generation() -> None:
     """The cache never hides a change: every tick re-reads once per principal."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     state = ["one"]
     calls = 0
@@ -702,7 +702,7 @@ async def test_visibility_cache_invalidated_by_each_generation() -> None:
 
 async def test_visibility_recompute_single_flight_per_principal() -> None:
     """Concurrent sessions of one agent join the in-flight recompute."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -732,7 +732,7 @@ async def test_visibility_recompute_single_flight_per_principal() -> None:
 
 async def test_visibility_recompute_concurrency_is_bounded() -> None:
     """Distinct principals queue on the notifier's semaphore, never the pool."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     active = 0
     peak = 0
@@ -764,7 +764,7 @@ async def test_visibility_recompute_concurrency_is_bounded() -> None:
 
 async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
     """The DB-backed recompute never runs while a check is waiting."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     calls = 0
 
@@ -787,7 +787,7 @@ async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
 
 async def test_tick_during_coalesce_sleep_does_not_duplicate_check() -> None:
     """A tick inside the sleep is absorbed: the wake already reads latest state."""
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     state = ["one"]
     calls = 0
@@ -818,7 +818,7 @@ async def test_failed_visibility_recompute_releases_flight_for_next_tick(
 ) -> None:
     import logging
 
-    from mcp_gateway.proxy.list_changed import ListChangedNotifier
+    from app.proxy.list_changed import ListChangedNotifier
 
     attempts = 0
 

@@ -19,9 +19,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.pool import NullPool, QueuePool
 
-from mcp_gateway.config import Settings
-from mcp_gateway.db import session as db_session_module
-from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+from app.config import Settings
+from app.db import session as db_session_module
+from app.db.revisioned import REVISIONED_RESOURCES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Never dialled: engine construction is lazy, so unit cases need no server.
@@ -72,11 +72,11 @@ def _assert_pool(engine: Any, *, size: int, overflow: int, timeout: int, recycle
 
 def test_configure_engine_passes_explicit_pool_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = _capture_create_kwargs(monkeypatch)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 7)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_max_overflow", 3)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_recycle_seconds", 111)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_timeout_seconds", 9)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 2222)
+    monkeypatch.setattr("app.config.settings.db_pool_size", 7)
+    monkeypatch.setattr("app.config.settings.db_max_overflow", 3)
+    monkeypatch.setattr("app.config.settings.db_pool_recycle_seconds", 111)
+    monkeypatch.setattr("app.config.settings.db_pool_timeout_seconds", 9)
+    monkeypatch.setattr("app.config.settings.db_statement_timeout_ms", 2222)
     with _preserved_global_engine():
         db_session_module.configure_engine(UNUSED_URL)
         assert captured["pool_size"] == 7
@@ -109,7 +109,7 @@ def test_statement_timeout_zero_is_transmitted_explicitly(
     # startup parameter would inherit any server-global statement_timeout
     # (postgresql.conf / ALTER SYSTEM) and silently re-enable it.
     captured = _capture_create_kwargs(monkeypatch)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 0)
+    monkeypatch.setattr("app.config.settings.db_statement_timeout_ms", 0)
     with _preserved_global_engine():
         db_session_module.configure_engine(UNUSED_URL)
         assert captured["connect_args"] == {"server_settings": {"statement_timeout": "0"}}
@@ -139,11 +139,11 @@ def test_pool_reconfigure_pending_tracks_new_knobs(monkeypatch: pytest.MonkeyPat
     with _preserved_global_engine():
         db_session_module.configure_engine(UNUSED_URL)
         assert db_session_module.pool_reconfigure_pending() is False
-        monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 1)
+        monkeypatch.setattr("app.config.settings.db_statement_timeout_ms", 1)
         assert db_session_module.pool_reconfigure_pending() is True
-        monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 60000)
+        monkeypatch.setattr("app.config.settings.db_statement_timeout_ms", 60000)
         assert db_session_module.pool_reconfigure_pending() is False
-        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_timeout_seconds", 31)
+        monkeypatch.setattr("app.config.settings.db_pool_timeout_seconds", 31)
         assert db_session_module.pool_reconfigure_pending() is True
 
 
@@ -153,7 +153,7 @@ async def test_init_schema_runs_on_the_migration_role_engine(
     # The migration role must be the dedicated statement_timeout=0 engine
     # (derived from the caller engine), disposed after the run, so the main
     # pool timeout can never cancel DDL or the advisory-lock wait.
-    from mcp_gateway.db.migrate import init_schema
+    from app.db.migrate import init_schema
 
     seen: list[object] = []
 
@@ -220,11 +220,11 @@ def test_documented_budget_matches_code_and_compose() -> None:
 def test_engine_kwargs_helper_owns_the_pool_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     # One helper feeds the main, LISTEN and migration engines (EAB-7): sizing
     # only on the default QueuePool, statement_timeout only when transmitted.
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 7)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_max_overflow", 3)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_recycle_seconds", 111)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_pool_timeout_seconds", 9)
-    monkeypatch.setattr("mcp_gateway.config.settings.db_statement_timeout_ms", 2222)
+    monkeypatch.setattr("app.config.settings.db_pool_size", 7)
+    monkeypatch.setattr("app.config.settings.db_max_overflow", 3)
+    monkeypatch.setattr("app.config.settings.db_pool_recycle_seconds", 111)
+    monkeypatch.setattr("app.config.settings.db_pool_timeout_seconds", 9)
+    monkeypatch.setattr("app.config.settings.db_statement_timeout_ms", 2222)
 
     main = db_session_module.engine_kwargs(UNUSED_URL)
     assert (main["pool_size"], main["max_overflow"]) == (7, 3)

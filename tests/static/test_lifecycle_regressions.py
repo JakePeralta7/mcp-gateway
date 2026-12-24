@@ -14,14 +14,14 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.config import settings
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps.connection import HttpMcpConnection, McpEndpointNotReady
-from mcp_gateway.mcps.diagnostics import McpDiagnostic
-from mcp_gateway.mcps.handle import McpHandle, container_name, data_volume_name
-from mcp_gateway.mcps.leases import non_owner_hint
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import (
+from app.config import settings
+from app.db.models import Mcp, Workspace
+from app.mcps.connection import HttpMcpConnection, McpEndpointNotReady
+from app.mcps.diagnostics import McpDiagnostic
+from app.mcps.handle import McpHandle, container_name, data_volume_name
+from app.mcps.leases import non_owner_hint
+from app.mcps.manager import McpManager
+from app.mcps.runtime import (
     ContainerConfig,
     ContainerRuntimeTimeout,
     ContainerStartFailed,
@@ -83,7 +83,7 @@ def _patch_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make endpoint resolution and the HTTP client deterministic and local."""
 
     monkeypatch.setattr(settings, "mcp_http_address_mode", "published")
-    monkeypatch.setattr("mcp_gateway.mcps.connection.runs_in_container", lambda: False)
+    monkeypatch.setattr("app.mcps.connection.runs_in_container", lambda: False)
 
     @asynccontextmanager
     async def _fake_client(cfg: ContainerConfig):  # noqa: ANN202
@@ -100,7 +100,7 @@ def _patch_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         HttpMcpConnection, "_http_client", lambda self, cfg, endpoint: _fake_client(cfg)
     )
-    monkeypatch.setattr("mcp_gateway.mcps.connection.streamable_http_client", _fake_streams)
+    monkeypatch.setattr("app.mcps.connection.streamable_http_client", _fake_streams)
 
 
 @pytest.mark.parametrize("readiness_fails", [False, True], ids=["success", "readiness-fails"])
@@ -131,7 +131,7 @@ def test_http_container_removed_on_exit(
 
 
 def test_cli_timeout_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
+    from app.mcps.runtime.docker import DockerContainerRuntime
 
     killed: list[bool] = []
 
@@ -228,7 +228,7 @@ def test_non_owner_hint_checks_the_requested_mcp(monkeypatch: pytest.MonkeyPatch
     async def _hints(factory: Any, workspace_id: int) -> dict[int, str]:
         return {1: "replica-a", 2: "replica-b"}
 
-    monkeypatch.setattr("mcp_gateway.mcps.leases.owner_hints", _hints)
+    monkeypatch.setattr("app.mcps.leases.owner_hints", _hints)
 
     # This replica owns MCP 1 but not MCP 2 in the same workspace.
     assert asyncio.run(non_owner_hint(None, 1, "replica-a", mcp_id=2)) == "replica-b"
@@ -261,7 +261,7 @@ def test_desired_key_is_hashed_and_hides_env_secrets() -> None:
 
 
 def test_json_tool_name_is_replayed_to_the_app() -> None:
-    from mcp_gateway.proxy.http_transport import _json_tool_name
+    from app.proxy.http_transport import _json_tool_name
 
     body = b'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"ws__mcp__tool"}}'
 
@@ -282,7 +282,7 @@ def test_delete_drops_volume_on_the_owning_replica(monkeypatch: pytest.MonkeyPat
     async def _acquire(factory: Any, mcp_id: int, owner_id: str) -> bool:
         return True
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.try_acquire", _acquire)
+    monkeypatch.setattr("app.mcps.manager.leases.try_acquire", _acquire)
 
     asyncio.run(manager.delete_runtime(mcp))
 
@@ -333,8 +333,8 @@ def test_shutdown_does_not_tear_down_when_leases_are_unreadable(
     async def _no_release(*args: Any, **kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.owned_now", _raise)
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.release_all", _no_release)
+    monkeypatch.setattr("app.mcps.manager.leases.owned_now", _raise)
+    monkeypatch.setattr("app.mcps.manager.leases.release_all", _no_release)
 
     asyncio.run(manager.shutdown())
 
@@ -453,7 +453,7 @@ def test_http_readiness_requires_an_http_response(monkeypatch: pytest.MonkeyPatc
 
 
 def test_container_hardening_includes_network_isolation() -> None:
-    from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
+    from app.mcps.runtime.docker import DockerContainerRuntime
 
     runtime = DockerContainerRuntime()
     cfg = ContainerConfig(image="example/mcp", disable_network=True)
@@ -466,7 +466,7 @@ def test_container_hardening_includes_network_isolation() -> None:
 def test_inspect_reads_container_health(monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
-    from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
+    from app.mcps.runtime.docker import DockerContainerRuntime
 
     payload = json.dumps(
         [{"State": {"Running": True, "Status": "running", "Health": {"Status": "unhealthy"}}}]

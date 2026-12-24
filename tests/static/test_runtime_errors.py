@@ -13,9 +13,9 @@ import re
 
 import pytest
 
-import mcp_gateway.mcps.runtime.base as runtime_base
-from mcp_gateway.mcps.attempt_diagnostics import diagnostic_for_exception
-from mcp_gateway.mcps.runtime.base import (
+import app.mcps.runtime.base as runtime_base
+from app.mcps.attempt_diagnostics import diagnostic_for_exception
+from app.mcps.runtime.base import (
     ContainerConfig,
     ContainerRuntimeError,
     ContainerRuntimeTimeout,

@@ -5,8 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.db import channels
-from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+from app.db import channels
+from app.db.revisioned import REVISIONED_RESOURCES
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 

@@ -23,9 +23,9 @@ from pathlib import Path
 import clickhouse_connect
 import pytest
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
-from mcp_gateway.config_registry import (
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.clickhouse_schema import _COLUMN_DDL, _column_type
+from app.config_registry import (
     SECRET_KEYS,
     STATIC_DEFAULTS,
     resolve_clickhouse_credentials,
@@ -40,7 +40,7 @@ DISTINCT = {
 
 
 def _settings(**overrides: object):
-    from mcp_gateway.config import Settings
+    from app.config import Settings
 
     return Settings(_env_file=None, **overrides)  # type: ignore[arg-type]
 
@@ -125,7 +125,7 @@ def test_settings_unknown_role_rejected() -> None:
     ],
 )
 def test_new_password_keys_are_registered_secrets(key: str) -> None:
-    from mcp_gateway.config_registry import CONFIG_SPECS
+    from app.config_registry import CONFIG_SPECS
 
     assert key in SECRET_KEYS
     assert CONFIG_SPECS[key].secret is True
@@ -138,7 +138,7 @@ def test_new_password_keys_are_registered_secrets(key: str) -> None:
     ["clickhouse_bootstrap_user", "clickhouse_writer_user", "clickhouse_reader_user"],
 )
 def test_new_user_keys_are_not_secrets(key: str) -> None:
-    from mcp_gateway.config_registry import CONFIG_SPECS
+    from app.config_registry import CONFIG_SPECS
 
     assert key not in SECRET_KEYS
     assert CONFIG_SPECS[key].secret is False
@@ -389,8 +389,8 @@ def test_settings_wiring_threads_role_pairs(
 ) -> None:
     # The app-factory/CLI construction seam (_init_audit_writer) hands the
     # settings pairs to the writer, which resolves them per role.
-    from mcp_gateway.app_factory import _init_audit_writer
-    from mcp_gateway.config import settings
+    from app.app_factory import _init_audit_writer
+    from app.config import settings
 
     monkeypatch.setattr(settings, "audit_spool_dir", str(tmp_path / "spool-dir"))
     monkeypatch.setattr(settings, "clickhouse_user", LEGACY[0])

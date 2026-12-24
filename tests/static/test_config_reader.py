@@ -11,15 +11,15 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway import config
-from mcp_gateway import secrets as secret_crypto
-from mcp_gateway.config import settings
-from mcp_gateway.config_reader import ConfigReader, MasterKeyProvider
-from mcp_gateway.config_store import ConfigStore
-from mcp_gateway.db import retry as db_retry
-from mcp_gateway.mcps import catalog_store, env_secrets
-from mcp_gateway.mcps.runtime import ContainerConfig
-from mcp_gateway.proxy import rbac
+from app import config
+from app import secrets as secret_crypto
+from app.config import settings
+from app.config_reader import ConfigReader, MasterKeyProvider
+from app.config_store import ConfigStore
+from app.db import retry as db_retry
+from app.mcps import catalog_store, env_secrets
+from app.mcps.runtime import ContainerConfig
+from app.proxy import rbac
 
 
 class _Reader:

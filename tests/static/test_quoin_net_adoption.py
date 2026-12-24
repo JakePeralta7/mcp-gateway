@@ -19,7 +19,7 @@ import pytest
 import quoin_net
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
+SOURCE_ROOT = ROOT / "app"
 
 MIGRATED_MODULES = {
     "security/client_ip.py": {
@@ -156,7 +156,7 @@ RESOLUTION_CASES = [
 def test_resolution_matches_the_pre_adoption_gateway(
     peer: str | None, xff: str | None, trusted: str
 ) -> None:
-    from mcp_gateway.security.client_ip import resolve_client_ip
+    from app.security.client_ip import resolve_client_ip
 
     assert resolve_client_ip(peer, xff, trusted) == _old_resolve_client_ip(peer, xff, trusted)
 
@@ -164,7 +164,7 @@ def test_resolution_matches_the_pre_adoption_gateway(
 def test_invalid_entries_are_skipped_and_logged_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from mcp_gateway.security import client_ip
+    from app.security import client_ip
 
     spec = "10.0.0.0/8, bogus, 192.168.0.0/16"
     with caplog.at_level(logging.WARNING, logger=client_ip.__name__):
@@ -176,7 +176,7 @@ def test_invalid_entries_are_skipped_and_logged_once(
 
 
 def test_valid_entries_log_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    from mcp_gateway.security import client_ip
+    from app.security import client_ip
 
     with caplog.at_level(logging.WARNING, logger=client_ip.__name__):
         client_ip.resolve_client_ip("10.0.0.1", "203.0.113.5", "10.0.0.0/8, 192.168.0.0/16")
@@ -184,7 +184,7 @@ def test_valid_entries_log_nothing(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_scope_resolution_joins_repeated_headers() -> None:
-    from mcp_gateway.security.client_ip import client_ip_from_scope
+    from app.security.client_ip import client_ip_from_scope
 
     scope = {
         "client": ("10.0.0.1", 1234),
@@ -259,7 +259,7 @@ HOST_CASES = [
 def test_host_matching_matches_the_pre_adoption_gateway(
     allowed_hosts: list[str], host: str
 ) -> None:
-    from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+    from app.security.transport_security import TransportSecurityMiddleware
 
     assert quoin_net.host_matches(host, allowed_hosts) == _old_host_allowed(host, allowed_hosts)
     assert TransportSecurityMiddleware._host_without_port(host) == _old_host_without_port(host)
@@ -293,7 +293,7 @@ def test_origin_matching_normalizes_default_ports_and_case() -> None:
 
 
 async def _run_proxy_headers(scope: dict, trusted_proxies: str) -> dict:
-    from mcp_gateway.security.proxy_headers import ProxyHeadersMiddleware
+    from app.security.proxy_headers import ProxyHeadersMiddleware
 
     captured: dict = {}
 
@@ -387,7 +387,7 @@ async def test_proxy_headers_adapter_ignores_lifespan() -> None:
 def test_proxy_headers_is_added_first_and_runs_innermost() -> None:
     # Starlette's add_middleware prepends: the first spec added (highest order)
     # is innermost at request time, the last added (lowest order) outermost.
-    from mcp_gateway.middleware.registry import middleware_specs
+    from app.middleware.registry import middleware_specs
 
     specs = middleware_specs()
     assert specs[0].name == "proxy_headers"
@@ -399,5 +399,5 @@ def test_proxy_headers_is_added_first_and_runs_innermost() -> None:
 def test_uvicorn_proxy_layer_is_disabled_in_both_launchers() -> None:
     main_source = (SOURCE_ROOT / "main.py").read_text(encoding="utf-8")
     assert "proxy_headers=False" in main_source
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     assert "--no-proxy-headers" in dockerfile

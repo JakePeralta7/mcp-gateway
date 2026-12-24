@@ -17,12 +17,12 @@ from typing import Any
 import pytest
 from mcp.types import Tool
 
-import mcp_gateway.api.agents as agents_module
-from mcp_gateway.api.agents import agent_tools_preview
-from mcp_gateway.app_factory import make_owner_hint
-from mcp_gateway.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
+import app.api.agents as agents_module
+from app.api.agents import agent_tools_preview
+from app.app_factory import make_owner_hint
+from app.mcps.primitives import namespace_tool_name, parse_namespaced_tool_name
 
-SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SRC_ROOT = Path(__file__).resolve().parents[2] / "app"
 SEPARATOR = "__"
 
 EXPECTED_SITES = {

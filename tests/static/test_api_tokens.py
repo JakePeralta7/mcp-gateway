@@ -11,8 +11,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from mcp_gateway.api.schemas.tokens import ApiTokenCreateIn, api_token_out
-from mcp_gateway.auth.api_tokens import (
+from app.api.schemas.tokens import ApiTokenCreateIn, api_token_out
+from app.auth.api_tokens import (
     DEFAULT_EXPIRY_DAYS,
     MAX_EXPIRY_DAYS,
     TOKEN_PREFIX,
@@ -26,8 +26,8 @@ from mcp_gateway.auth.api_tokens import (
     normalize_scopes,
     utcnow,
 )
-from mcp_gateway.auth.token_scopes import classify, registered_operations
-from mcp_gateway.db.models import ApiToken
+from app.auth.token_scopes import classify, registered_operations
+from app.db.models import ApiToken
 
 
 def test_token_format_is_distinct_from_agent_keys() -> None:
@@ -41,8 +41,8 @@ def test_token_format_is_distinct_from_agent_keys() -> None:
 
 
 def test_agent_key_authentication_registry_is_untouched() -> None:
-    from mcp_gateway.auth.registry import AUTH_STRATEGIES
-    from mcp_gateway.config import Settings
+    from app.auth.registry import AUTH_STRATEGIES
+    from app.config import Settings
 
     assert "api_key" in AUTH_STRATEGIES
     agent_prefix = Settings.model_fields["agent_key_prefix"].default
@@ -362,10 +362,10 @@ def test_operations_returning_credentials_are_token_forbidden() -> None:
 
 async def test_agent_mcp_accepts_agent_keys_and_rejects_rest_tokens() -> None:
     """L6: /mcp/{guid} stays an mcpk_ data plane; mcpapi_ tokens do not enter."""
-    from mcp_gateway.auth.keys import generate_agent_api_key, hash_token
-    from mcp_gateway.db.models import Agent
-    from mcp_gateway.proxy.auth_strategies import ApiKeyStrategy
-    from mcp_gateway.proxy.http_transport import _bearer_token
+    from app.auth.keys import generate_agent_api_key, hash_token
+    from app.db.models import Agent
+    from app.proxy.auth_strategies import ApiKeyStrategy
+    from app.proxy.http_transport import _bearer_token
 
     agent_key = generate_agent_api_key("mcpk_")
     agent = Agent(

@@ -29,7 +29,8 @@ def test_no_module_imports_the_gateway_server_or_the_dispatch_client() -> None:
     for name, tree in _modules().items():
         imported = _imports(tree)
         assert not any(
-            module == "mcp_gateway" or module.startswith("mcp_gateway.") for module in imported
+            module in {"app", "mcp_gateway"} or module.startswith(("app.", "mcp_gateway."))
+            for module in imported
         ), name
         assert not any(module.startswith("dispatch_client") for module in imported), name
 

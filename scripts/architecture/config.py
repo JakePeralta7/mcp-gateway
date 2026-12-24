@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from mcp_gateway.config_registry import (
+from app.config_registry import (
     CONFIG_SPECS,
     SECTION_LABELS,
     SECTION_ORDER,

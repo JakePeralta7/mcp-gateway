@@ -57,7 +57,7 @@ COMMANDS: list[tuple[str, ...]] = [
     ),
     ("Lint", "uv run ruff check ."),
     ("Format check", "uv run ruff format --check ."),
-    ("Type check", "uv run mypy src"),
+    ("Type check", "uv run mypy app"),
     ("Architecture checks", "uv run python scripts/check_architecture.py --all"),
     ("Static tests", "uv run pytest tests/static -q"),
     # The standalone Python client (clients/python, an independent uv project)

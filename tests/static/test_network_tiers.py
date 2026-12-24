@@ -28,10 +28,10 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from mcp_gateway.api.schemas.catalog import CatalogEntryIn
-from mcp_gateway.config import Settings, settings, validate_config_snapshot
-from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from mcp_gateway.mcps.catalog import (
+from app.api.schemas.catalog import CatalogEntryIn
+from app.config import Settings, settings, validate_config_snapshot
+from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+from app.mcps.catalog import (
     CATALOG,
     CatalogEntryModel,
     McpCatalogEntry,
@@ -42,8 +42,8 @@ from mcp_gateway.mcps.catalog import (
     proxied_network_name,
     resolve_catalog_network,
 )
-from mcp_gateway.mcps.catalog_store import CatalogError, validate_and_build
-from mcp_gateway.mcps.runtime import (
+from app.mcps.catalog_store import CatalogError, validate_and_build
+from app.mcps.runtime import (
     ContainerConfig,
     DockerContainerRuntime,
     HttpTarget,

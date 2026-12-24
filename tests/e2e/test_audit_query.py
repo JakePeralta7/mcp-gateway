@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.audit.clickhouse import get_writer
+from app.audit.clickhouse import get_writer
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
 
 

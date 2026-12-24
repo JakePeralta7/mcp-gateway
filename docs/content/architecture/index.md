@@ -102,7 +102,7 @@ consumed by `components/ui/resource-manager.tsx`; Trusted CAs is the reference.
 ## Package layout
 
 ```
-src/mcp_gateway/
+app/
   api/          admin HTTP routers
   audit/        ClickHouse writer, spool, relay
   auth/         sessions, OIDC, JWT, protected-resource metadata

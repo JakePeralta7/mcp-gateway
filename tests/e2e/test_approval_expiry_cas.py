@@ -9,10 +9,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from mcp_gateway.db.approvals import expire_pending_approval
-from mcp_gateway.db.enums import ApprovalStatus
-from mcp_gateway.db.models import Agent, Mcp, Policy, ToolApproval, Workspace
-from mcp_gateway.db.session import session_factory
+from app.db.approvals import expire_pending_approval
+from app.db.enums import ApprovalStatus
+from app.db.models import Agent, Mcp, Policy, ToolApproval, Workspace
+from app.db.session import session_factory
 
 
 async def _seed(status: ApprovalStatus, expires_at: datetime, suffix: str) -> int:

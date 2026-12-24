@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.security.approval_tokens import sign_approval_token
+from app.security.approval_tokens import sign_approval_token
 from tests.e2e.conftest import (
     McpClient,
     bootstrap_and_login,
@@ -41,7 +41,7 @@ def approval_secret(client: TestClient, runtime_config) -> str:
 
 
 def _sign(approval_id: int, action: str, *, expires_at: datetime | None = None) -> str:
-    from mcp_gateway.db.session import session_factory
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -60,8 +60,8 @@ def _sign(approval_id: int, action: str, *, expires_at: datetime | None = None) 
 
 def _create_approval(*, expires_in: timedelta = timedelta(minutes=5)) -> int:
     """Insert a pending approval with minimal FK rows (no containers)."""
-    from mcp_gateway.db.models import Agent, Mcp, Policy, ToolApproval, Workspace
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import Agent, Mcp, Policy, ToolApproval, Workspace
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -100,8 +100,8 @@ def _create_approval(*, expires_in: timedelta = timedelta(minutes=5)) -> int:
 
 
 def _approval_row(approval_id: int):
-    from mcp_gateway.db.models import ToolApproval
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import ToolApproval
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -300,9 +300,9 @@ def _setup_hitl_stack(
 def _poll_pending_approval_id(tool_name: str, timeout: float = 60.0) -> int | None:
     from sqlalchemy import select
 
-    from mcp_gateway.db.enums import ApprovalStatus
-    from mcp_gateway.db.models import ToolApproval
-    from mcp_gateway.db.session import session_factory
+    from app.db.enums import ApprovalStatus
+    from app.db.models import ToolApproval
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -331,9 +331,9 @@ def _poll_pending_approval_id(tool_name: str, timeout: float = 60.0) -> int | No
 
 def _approve_in_db(approval_id: int) -> None:
     """Record an approval directly (the HTTP decision flow is covered above)."""
-    from mcp_gateway.db.enums import ApprovalStatus
-    from mcp_gateway.db.models import ToolApproval
-    from mcp_gateway.db.session import session_factory
+    from app.db.enums import ApprovalStatus
+    from app.db.models import ToolApproval
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -357,8 +357,8 @@ def _mark_permission_hitl(policy_id: int, mcp_id: int, tool_name: str) -> None:
     """
     from sqlalchemy import select
 
-    from mcp_gateway.db.models import PolicyPermission
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import PolicyPermission
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -444,7 +444,7 @@ def test_hitl_without_webhook_requires_confirm(client: TestClient) -> None:
     hitl_confirm_required and never executes; with confirm=true it runs
     (confirm stripped before forwarding) and no approval is requested.
     """
-    from mcp_gateway.proxy.rbac import invalidate_grant_cache
+    from app.proxy.rbac import invalidate_grant_cache
 
     stack = _setup_hitl_stack(client, "hitl-noweb", [("echo", False)], webhook_url=None)
     _mark_permission_hitl(stack["policy"]["id"], stack["mcp"]["id"], "echo")

@@ -1,6 +1,6 @@
 """Shared test bootstrap for service-free collection.
 
-``mcp_gateway.config`` loads and validates the bootstrap environment at import
+``app.config`` loads and validates the bootstrap environment at import
 time, and test modules import it at collection -- before any fixture runs. A
 clean CI checkout has no bootstrap env vars, so collection would fail with
 ``SecretsError``. This conftest is imported before the test modules under

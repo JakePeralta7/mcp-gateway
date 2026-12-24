@@ -9,13 +9,13 @@ from typing import Any, cast
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from mcp_gateway.api import admin_auth, config, setup
-from mcp_gateway.api import settings as settings_api
-from mcp_gateway.api.deps import get_config_store
-from mcp_gateway.config_store import ConfigStore
+from app.api import admin_auth, config, setup
+from app.api import settings as settings_api
+from app.api.deps import get_config_store
+from app.config_store import ConfigStore
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src" / "mcp_gateway"
+SRC = ROOT / "app"
 API = SRC / "api"
 MIGRATED = [
     API / "admin_auth.py",
@@ -135,11 +135,11 @@ def _settings_singleton_sites(path: Path) -> tuple[list[int], list[int]]:
     imports: list[int] = []
     reads: list[int] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "mcp_gateway.config":
+        if isinstance(node, ast.ImportFrom) and node.module == "app.config":
             if any(alias.name == "settings" for alias in node.names):
                 imports.append(node.lineno)
         elif isinstance(node, ast.Import):
-            if any(alias.name == "mcp_gateway.config.settings" for alias in node.names):
+            if any(alias.name == "app.config.settings" for alias in node.names):
                 imports.append(node.lineno)
         elif (
             isinstance(node, ast.Attribute)

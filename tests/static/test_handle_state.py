@@ -3,7 +3,7 @@
 Service-free: no DB, Docker or network. Covers the status vocabulary, the
 "session only while connected" transition invariant, the shared
 diagnostic/backoff bookkeeping (``record_failure``) and a ratchet over every
-handle.status literal in src/ so a new state cannot appear as a bare string in
+handle.status literal in app/ so a new state cannot appear as a bare string in
 a claimed file.
 """
 
@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.mcps.diagnostics import McpDiagnostic
-from mcp_gateway.mcps.handle import McpHandle, McpStatus
+from app.mcps.diagnostics import McpDiagnostic
+from app.mcps.handle import McpHandle, McpStatus
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+_SRC = Path(__file__).resolve().parents[2] / "app"
 _ASSIGN_OR_COMPARE = re.compile(r'(?:handle|self)\.status\s*(?:==|!=|=)\s*"([^"]+)"')
 _NOT_IN = re.compile(r"(?:handle|self)\.status\s+not\s+in\s+\(([^)]*)\)")
 

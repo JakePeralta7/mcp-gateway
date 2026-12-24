@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from mcp_gateway.middleware.trace_id import (
+from app.middleware.trace_id import (
     TraceIDFilter,
     TraceIDMiddleware,
     get_current_request_id,

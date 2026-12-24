@@ -217,11 +217,9 @@ def test_policy_mutation_tail_order(client: TestClient, monkeypatch) -> None:
     async def fake_notify(db: object, agent_ids: list[int]) -> None:
         calls.append(("notify", list(agent_ids)))
 
-    monkeypatch.setattr("mcp_gateway.api.policies.record_audit", fake_audit)
-    monkeypatch.setattr(
-        "mcp_gateway.api.policies.invalidate_grant_cache_for_agents", fake_invalidate
-    )
-    monkeypatch.setattr("mcp_gateway.api.policies.notify_grant_cache_invalidated", fake_notify)
+    monkeypatch.setattr("app.api.policies.record_audit", fake_audit)
+    monkeypatch.setattr("app.api.policies.invalidate_grant_cache_for_agents", fake_invalidate)
+    monkeypatch.setattr("app.api.policies.notify_grant_cache_invalidated", fake_notify)
 
     policy = create_policy(
         client,

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-20
 - **Scope:** mcp-gateway
 - **Ecosystem decision:** hub ADR 0022
-  (`docs/decisions/0022-api-token-client-mcp-program.md` in `E:\Git\master`)
+  (`docs/decisions/0022-api-token-client-mcp-program.md` in the ecosystem hub)
   defines the shared program contract; this record records the
   mcp-gateway-specific choices.
 - **Task:** EAB-80 (wave 5)
@@ -18,7 +18,7 @@ client-seam read-only guard, coded errors, redaction and golden snapshots.
 mcp-gateway already serves an agent data-plane MCP endpoint
 (`/mcp/{agent_guid}`, authenticated by `mcpk_` keys); that endpoint is not
 an admin surface and must not become one. The public admin contract
-(`api/openapi-v1.json`, 57 operations) and the `mcp-gateway-client` package
+(`contracts/openapi-v1.json`, 57 operations) and the `mcp-gateway-client` package
 exist from EAB-78/EAB-79.
 
 ## Decisions

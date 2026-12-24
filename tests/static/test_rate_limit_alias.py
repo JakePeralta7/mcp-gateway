@@ -11,10 +11,10 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import mcp_gateway.security.middleware as security_middleware
-from mcp_gateway.middleware.api_version import ApiVersionMiddleware, versioned_path
-from mcp_gateway.middleware.registry import RATE_LIMIT_RULES, REQUIRED_RATE_LIMIT_ENDPOINTS
-from mcp_gateway.security.middleware import RateLimitMiddleware
+import app.security.middleware as security_middleware
+from app.middleware.api_version import ApiVersionMiddleware, versioned_path
+from app.middleware.registry import RATE_LIMIT_RULES, REQUIRED_RATE_LIMIT_ENDPOINTS
+from app.security.middleware import RateLimitMiddleware
 
 
 def _client() -> TestClient:
@@ -72,7 +72,7 @@ def test_versioned_alias_normalizes_to_the_policied_endpoint() -> None:
 
 
 def test_rate_limit_is_outside_the_api_version_rewrite() -> None:
-    from mcp_gateway.middleware.registry import middleware_specs
+    from app.middleware.registry import middleware_specs
 
     orders = {spec.name: spec.order for spec in middleware_specs()}
     # Lower order is added later and wraps the stack (Starlette prepends).

@@ -11,7 +11,7 @@ Catalog entries are stored in Postgres and managed through
 catalog; superadmins can also add an MCP to a workspace and manage entries
 (Create/Edit/Delete/Reload, with the catalog revision badge) right there,
 performing the same operations as the API. The YAML files shipped in
-`src/mcp_gateway/mcps/catalog_data/*.yaml` are presets: they seed a fresh
+`app/mcps/catalog_data/*.yaml` are presets: they seed a fresh
 database once on first boot. After that the database is the source of truth —
 editing a YAML file does not overwrite an existing entry. Deleting a seeded
 entry leaves a tombstone so it stays deleted across restarts and upgrades.

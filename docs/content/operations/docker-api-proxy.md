@@ -35,8 +35,8 @@ replacing it must not require an application change.
 
 ## API surface the gateway actually uses
 
-Derived from `src/mcp_gateway/mcps/runtime/docker.py` (CLI calls) and the
-stdio launch path in `src/mcp_gateway/mcps/connection.py`. The gateway drives
+Derived from `app/mcps/runtime/docker.py` (CLI calls) and the
+stdio launch path in `app/mcps/connection.py`. The gateway drives
 the Docker CLI, so the table lists the CLI operation and the Engine API
 requests it produces.
 

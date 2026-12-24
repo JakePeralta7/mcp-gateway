@@ -18,7 +18,7 @@ run uv commands from this directory.
 - Registry: `uv run python -m mcp_gateway_client.registry --check` prints the
   operation table and validates it.
 - Public contract: `uv run python scripts/check_openapi_contract.py`
-  cross-checks the registry against `../../api/openapi-v1.json` (exact
+  cross-checks the registry against `../../contracts/openapi-v1.json` (exact
   coverage in both directions, bearer-only, path parameters, generated model
   identity, required-field subsets, scope/method consistency).
 - Tests: `uv run pytest -q` (no network, no real sleeps).
@@ -30,7 +30,7 @@ run uv commands from this directory.
 ## Layout
 
 - `src/mcp_gateway_client/models/` -- generated wire models only
-  (`_generated.py` comes from `../../api/openapi-v1.json`; never hand-edit it).
+  (`_generated.py` comes from `../../contracts/openapi-v1.json`; never hand-edit it).
   `resources.py` re-exports the models the registry and resources use.
 - `src/mcp_gateway_client/errors.py` -- the error hierarchy and the single
   envelope parser.
@@ -50,7 +50,7 @@ run uv commands from this directory.
 - `src/mcp_gateway_client/client.py` -- `McpGatewayClient` /
   `AsyncMcpGatewayClient`.
 - `src/mcp_gateway_client/testing.py` -- fake transports for consumers' tests.
-- `scripts/generate_models.py` -- reads `../../api/openapi-v1.json`, writes
+- `scripts/generate_models.py` -- reads `../../contracts/openapi-v1.json`, writes
   `models/_generated.py`, `--check` for freshness.
 - `scripts/check_openapi_contract.py` -- registry vs public contract coverage.
 - `scripts/check_wheel.py` -- wheel shape and metadata gate.
@@ -61,7 +61,7 @@ never imports the rest of the package; `plugins` never imports `transport`.
 
 ## Conventions
 
-- Never import the mcp-gateway server (`mcp_gateway`) or any other app module:
+- Never import the mcp-gateway server (`app`) or any other app module:
   the client talks to a URL, never to in-process server code.
 - No network and no sleeps in unit tests; use `tests/fakes.py`-style scripted
   transports and `mcp_gateway_client.testing`.

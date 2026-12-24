@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.api.config import _entry_out
-from mcp_gateway.api.schemas.config import ConfigEntryOut
-from mcp_gateway.config import validate_config_snapshot
-from mcp_gateway.config_registry import (
+from app.api.config import _entry_out
+from app.api.schemas.config import ConfigEntryOut
+from app.config import validate_config_snapshot
+from app.config_registry import (
     CONFIG_SPECS,
     SECRET_KEYS,
     SECTION_ORDER,

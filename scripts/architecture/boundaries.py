@@ -1,9 +1,9 @@
 """Static checks for cross-package import direction.
 
 Final acceptance for the import-boundary wave: the audit kernel is owned by
-:mod:`mcp_gateway.audit.record` (the `proxy.audit` module is a one-release
+:mod:`app.audit.record` (the `proxy.audit` module is a one-release
 shim for proxy-internal callers only), and gateway OIDC trust is owned by
-:mod:`mcp_gateway.security.tls` instead of the MCP domain package.
+:mod:`app.security.tls` instead of the MCP domain package.
 """
 
 from __future__ import annotations
@@ -13,15 +13,15 @@ from pathlib import Path
 
 from scripts.architecture.audit import SOURCE_ROOT
 
-AUDIT_SHIM = "mcp_gateway.proxy.audit"
-MCP_TRUST = "mcp_gateway.mcps.ca_bundle"
+AUDIT_SHIM = "app.proxy.audit"
+MCP_TRUST = "app.mcps.ca_bundle"
 
 
 def _module_name(root: Path, path: Path) -> str:
     parts = list(path.relative_to(root).with_suffix("").parts)
     if parts[-1] == "__init__":
         parts.pop()
-    return ".".join(("mcp_gateway", *parts))
+    return ".".join(("app", *parts))
 
 
 def _resolved_imports(path: Path, module: str) -> set[str]:
@@ -62,14 +62,13 @@ def check_boundaries(root: Path | None = None) -> list[str]:
     for path in sorted(root.rglob("*.py")):
         module = _module_name(root, path)
         resolved = _resolved_imports(path, module)
-        if not _in_package(module, "mcp_gateway.proxy") and _imports(resolved, AUDIT_SHIM):
+        if not _in_package(module, "app.proxy") and _imports(resolved, AUDIT_SHIM):
             violations.append(
-                f"{module} imports {AUDIT_SHIM} "
-                "(import the audit kernel from mcp_gateway.audit.record)"
+                f"{module} imports {AUDIT_SHIM} (import the audit kernel from app.audit.record)"
             )
-        if _in_package(module, "mcp_gateway.auth") and _imports(resolved, MCP_TRUST):
+        if _in_package(module, "app.auth") and _imports(resolved, MCP_TRUST):
             violations.append(
                 f"{module} imports {MCP_TRUST} "
-                "(auth -> mcps trust is forbidden; use mcp_gateway.security.tls)"
+                "(auth -> mcps trust is forbidden; use app.security.tls)"
             )
     return sorted(violations)

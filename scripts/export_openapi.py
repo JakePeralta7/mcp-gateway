@@ -43,8 +43,8 @@ def _temporary_bootstrap() -> Iterator[None]:
 def build_schema() -> dict[str, object]:
     from fastapi import FastAPI
 
-    from mcp_gateway.composition import FRONTEND_LAST, features, resolve_router
-    from mcp_gateway.error_handlers import error_responses
+    from app.composition import FRONTEND_LAST, features, resolve_router
+    from app.error_handlers import error_responses
 
     app = FastAPI(title="mcp-gateway API surface", version="1.0.0")
     seen: set[int] = set()
@@ -85,7 +85,7 @@ def _security_schemes() -> dict[str, dict[str, object]]:
     The session cookie name is configurable at runtime; the contract documents
     the Settings default rather than a second hardcoded copy of the literal.
     """
-    from mcp_gateway.config import Settings
+    from app.config import Settings
 
     cookie_name = Settings.model_fields["session_cookie_name"].default
     return {
@@ -119,7 +119,7 @@ def apply_security(schema: dict[str, object]) -> dict[str, object]:
     is listed only where API tokens are accepted at all; the always-forbidden
     families advertise the session cookie alone.
     """
-    from mcp_gateway.auth.api_tokens import is_token_forbidden
+    from app.auth.api_tokens import is_token_forbidden
 
     paths = schema.get("paths")
     if not isinstance(paths, dict):
@@ -150,12 +150,12 @@ def operation_ids_output(openapi_output: Path) -> Path:
 
 
 def scope_registry_output() -> Path:
-    return ROOT / "src" / "mcp_gateway" / "auth" / "token_scope_registry.json"
+    return ROOT / "app" / "auth" / "token_scope_registry.json"
 
 
 def build_scope_registry(schema: dict[str, object]) -> dict[str, str]:
     """Every REST operation's read/write class, pinned in one committed file."""
-    from mcp_gateway.auth.token_scopes import classify
+    from app.auth.token_scopes import classify
 
     operations = build_operations(schema)["operations"]
     if not isinstance(operations, list):

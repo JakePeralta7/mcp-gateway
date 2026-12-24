@@ -19,14 +19,14 @@ import pytest
 from mcp.shared.exceptions import MCPError
 from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
 
-from mcp_gateway.audit import schema as audit_schema
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy import gateway_server as gateway_server_module
-from mcp_gateway.proxy.audit import hash_args
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
-from mcp_gateway.proxy.settings import ProxySettings
+from app.audit import schema as audit_schema
+from app.mcps.manager import McpManager
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy import gateway_server as gateway_server_module
+from app.proxy.audit import hash_args
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.rbac import AgentPrincipal, Grant
+from app.proxy.settings import ProxySettings
 
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"
@@ -811,7 +811,7 @@ async def test_manager_get_prompt_seam_and_disconnected() -> None:
 
 
 async def test_manager_fires_prompts_hook_from_shared_seams() -> None:
-    from mcp_gateway.mcps.primitives import PrimitivesCapture
+    from app.mcps.primitives import PrimitivesCapture
 
     manager = McpManager(runtime=_Runtime())  # type: ignore[arg-type]
     fired: list[str] = []
@@ -859,7 +859,7 @@ def test_audit_schema_registers_prompt_get_ops() -> None:
 
 
 async def test_json_owner_name_extracts_prompt_name() -> None:
-    from mcp_gateway.proxy.http_transport import _json_tool_name
+    from app.proxy.http_transport import _json_tool_name
 
     body = json.dumps(
         {"method": "prompts/get", "params": {"name": _PROMPT_NS, "arguments": {}}}
@@ -873,7 +873,7 @@ async def test_json_owner_name_extracts_prompt_name() -> None:
 
 
 async def test_owner_hint_parses_namespaced_prompt_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mcp_gateway import app_factory
+    from app import app_factory
 
     seen: dict[str, Any] = {}
 

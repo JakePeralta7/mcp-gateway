@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.config import Settings, settings, validate_config_snapshot
-from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from mcp_gateway.mcps.catalog import CATALOG, entry_config, get_catalog
-from mcp_gateway.mcps.runtime import ContainerConfig, DockerContainerRuntime
+from app.config import Settings, settings, validate_config_snapshot
+from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+from app.mcps.catalog import CATALOG, entry_config, get_catalog
+from app.mcps.runtime import ContainerConfig, DockerContainerRuntime
 
 # Shipped stdio entries with no outbound needs: stay on no network.
 LOCAL_STDIO_KEYS = ("everything", "memory", "sequential-thinking", "time")

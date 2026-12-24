@@ -72,7 +72,7 @@ def _install_issuer(
     allowed: tuple[str, ...] = (_ALLOWED,),
     claim_name: str = "groups",
 ) -> None:
-    from mcp_gateway.auth import oidc_auth
+    from app.auth import oidc_auth
 
     runtime_config(
         oidc_issuer_url=_ISSUER,
@@ -138,7 +138,7 @@ def _admin_usernames(client: TestClient) -> list[str]:
 
 
 def _assert_gate_rejected(resp: httpx.Response, client: TestClient) -> None:
-    from mcp_gateway.auth.runtime import AuthRuntime
+    from app.auth.runtime import AuthRuntime
 
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"] == _GENERIC_DETAIL

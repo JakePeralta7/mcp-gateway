@@ -21,9 +21,9 @@ from fastmcp.server.transforms.search.base import _extract_searchable_text
 from fastmcp.server.transforms.search.bm25 import _BM25Index, _catalog_hash
 from fastmcp.tools.base import Tool as FastMCPTool
 
-from mcp_gateway.mcps.tool_annotations import annotation_value, apply_annotations
-from mcp_gateway.proxy.gatekeeper import Gatekeeper
-from mcp_gateway.proxy.tool_search import ToolSearcher
+from app.mcps.tool_annotations import annotation_value, apply_annotations
+from app.proxy.gatekeeper import Gatekeeper
+from app.proxy.tool_search import ToolSearcher
 
 
 def _tools() -> list[types.Tool]:

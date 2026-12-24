@@ -1,6 +1,6 @@
 """Pydantic wire models for mcp-gateway's public API.
 
-``_generated.py`` is produced from ``api/openapi-v1.json`` by
+``_generated.py`` is produced from ``contracts/openapi-v1.json`` by
 ``scripts/generate_models.py``; never edit it by hand. ``resources.py``
 re-exports the models the registry and typed resources reference.
 """

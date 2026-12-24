@@ -1,6 +1,6 @@
 """OpenAPI-derived allowlist equality: every tool is a public operation.
 
-The committed public contract (``api/openapi-v1.json``) is the source of
+The committed public contract (``contracts/openapi-v1.json``) is the source of
 truth. These tests prove the MCP covers exactly the public operations minus
 the documented exclusions, and that no forbidden family is reachable.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 from gateway_admin_mcp import allowlist
 
 ROOT = Path(__file__).resolve().parents[3]
-CONTRACT_PATH = ROOT / "api" / "openapi-v1.json"
+CONTRACT_PATH = ROOT / "contracts" / "openapi-v1.json"
 
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 

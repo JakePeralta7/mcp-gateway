@@ -10,8 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mcp_gateway.config import Settings
-from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS, STATIC_DEFAULTS
+from app.config import Settings
+from app.config_registry import CONFIG_SPECS, SECRET_KEYS, STATIC_DEFAULTS
 
 # Bootstrap wiring, not runtime configuration: supplied by the environment at
 # import and deliberately absent from the registry.

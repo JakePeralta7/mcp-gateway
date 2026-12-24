@@ -16,7 +16,7 @@ deliberate, reviewable change.
 | Surface | Pin | Where |
 | --- | --- | --- |
 | Postgres, ClickHouse, socket-proxy | `image:tag@sha256:…` | `compose.yaml` |
-| Node, Python, uv, Docker CLI build bases | `image:tag@sha256:…` | `Dockerfile` |
+| Node, Python, uv, Docker CLI build bases | `image:tag@sha256:…` | `docker/app.Dockerfile`, `docker/gateway-admin-mcp.Dockerfile` |
 | GitHub Actions | full commit SHA + `# vX.Y.Z` comment | `.github/workflows/` |
 | Python deps | `uv.lock` + `<next-major` caps in `pyproject.toml` | repo root |
 | Web deps | `pnpm-lock.yaml` (`--frozen-lockfile` everywhere) | `web/` |

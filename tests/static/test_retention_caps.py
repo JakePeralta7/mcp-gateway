@@ -14,14 +14,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from mcp_gateway.audit.spool import SpoolRelay
-from mcp_gateway.config import Settings
-from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from mcp_gateway.mcps.catalog_store import (
+from app.audit.spool import SpoolRelay
+from app.config import Settings
+from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+from app.mcps.catalog_store import (
     select_catalog_revision_trim_ids,
     trim_old_catalog_revisions,
 )
-from mcp_gateway.metrics import registry
+from app.metrics import registry
 
 _PROMOTED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -274,7 +274,7 @@ def test_trim_async_deletes_beyond_window_without_committing(caplog) -> None:  #
 
     rows = [_row(i) for i in range(1, 10)]
     session = _FakeTrimSession([_ScalarResult(_state(9, 8)), _RowsResult(rows), object()])
-    with caplog.at_level(logging.INFO, logger="mcp_gateway.mcps.catalog_store"):
+    with caplog.at_level(logging.INFO, logger="app.mcps.catalog_store"):
         deleted = asyncio.run(trim_old_catalog_revisions(session, keep_previous=5))  # type: ignore[arg-type]
     assert deleted == 2
     # Trimmed ids/states are logged at trim time (fix round 1).

@@ -2,9 +2,9 @@
 
 The public contract is ``/api/v1``, built from the same service-free router
 composition as the admin UI snapshot but restricted to the explicit allowlist
-in :mod:`mcp_gateway.api.public_contract`. It declares ``bearerAuth`` as its
+in :mod:`app.api.public_contract`. It declares ``bearerAuth`` as its
 only security scheme, carries stable explicit operation IDs pinned in
-``api/operation-ids.json``, and prunes component schemas to the ones the
+``contracts/operation-ids.json``, and prunes component schemas to the ones the
 allowlisted operations actually reference.
 
 Run after an intentional contract change::
@@ -24,7 +24,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-DEFAULT_OUTPUT = ROOT / "api" / "openapi-v1.json"
+DEFAULT_OUTPUT = ROOT / "contracts" / "openapi-v1.json"
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 _OPERATION_FIELDS = (
     "summary",
@@ -87,14 +87,14 @@ def build_public_contract(
     internal: dict[str, Any], pinned_ids: dict[str, str] | None = None
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Return the public schema plus the explicit operation-ID map."""
-    from mcp_gateway.api.public_contract import (
+    from app.api.public_contract import (
         PUBLIC_API_PREFIX,
         PUBLIC_OPERATIONS,
         PUBLIC_SECURITY_SCHEME,
         derive_operation_id,
         public_path,
     )
-    from mcp_gateway.auth.api_tokens import is_token_forbidden
+    from app.auth.api_tokens import is_token_forbidden
 
     internal_operations = _internal_operations(internal)
     ids: dict[str, str] = {}

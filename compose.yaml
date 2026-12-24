@@ -127,7 +127,9 @@ services:
     restart: unless-stopped
 
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
     image: mcp-gateway:local
     # Without a fixed hostname, Compose assigns a new container hash on every
     # recreate and the gateway's audit spool / HA lease identity changes with
@@ -188,7 +190,7 @@ services:
       - audit_spool:/var/lib/mcp-gateway/spool
       # Same absolute path on the Docker host and in the gateway, so
       # `docker run --env-file` can read env files the gateway writes here.
-      # The gateway runs as uid 10001 (Dockerfile USER): this host directory
+      # The gateway runs as uid 10001 (docker/app.Dockerfile USER): this host directory
       # must be writable by that uid — chown it on first deploy / upgrade.
       - /var/lib/mcp-gateway/env:/var/lib/mcp-gateway/env
     depends_on:

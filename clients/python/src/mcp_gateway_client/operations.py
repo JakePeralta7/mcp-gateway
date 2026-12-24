@@ -2,7 +2,7 @@
 
 Every entry is an :class:`~mcp_gateway_client.registry.Operation`; the executor
 and the resources read this metadata instead of branching on ids. The ids are
-the stable public operation IDs pinned in ``api/operation-ids.json`` of the
+the stable public operation IDs pinned in ``contracts/operation-ids.json`` of the
 mcp-gateway repository; paths are relative to ``/api/v1``.
 
 Every operation comes from the committed public contract, so every one is

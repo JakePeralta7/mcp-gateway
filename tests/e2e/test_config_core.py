@@ -8,10 +8,10 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from mcp_gateway.config import settings
-from mcp_gateway.config_store import ConfigStore
-from mcp_gateway.db.models import AppSecret
-from mcp_gateway.secrets import decrypt, encrypt
+from app.config import settings
+from app.config_store import ConfigStore
+from app.db.models import AppSecret
+from app.secrets import decrypt, encrypt
 from tests.e2e.conftest import (
     _TEST_DB_URL,
     bootstrap_and_login,
@@ -309,7 +309,7 @@ def test_config_state_singleton(fresh_db) -> None:
 def test_concurrent_config_updates_only_one_wins(client: TestClient) -> None:
     import asyncio
 
-    from mcp_gateway.config_store import ConfigRevisionConflict
+    from app.config_store import ConfigRevisionConflict
 
     bootstrap_and_login(client)
     factory = _fresh_session_factory()
@@ -357,8 +357,8 @@ def test_serving_entrypoint_preloads_config_before_construction(fresh_db) -> Non
     """
     import asyncio
 
-    from mcp_gateway.db.models import AppConfig, ConfigState
-    from mcp_gateway.main import create_serving_app
+    from app.db.models import AppConfig, ConfigState
+    from app.main import create_serving_app
 
     factory = _fresh_session_factory()
     original_ttl = settings.tool_cache_ttl_seconds

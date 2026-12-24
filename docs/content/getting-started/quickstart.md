@@ -15,7 +15,7 @@ order: 1
 
 ```bash
 cp .env.example .env
-uv run python -m mcp_gateway.bootstrap --generate
+uv run python -m app.bootstrap --generate
 # paste the generated key into MCP_GATEWAY_MASTER_KEY in .env
 ```
 
@@ -80,7 +80,7 @@ tokens from previous boots, so always use the `setup_token=` line from the
 **latest** boot. Wrong tokens count against a budget of 10 attempts; if the
 budget is exhausted, restart the gateway (`docker compose restart app`) to
 mint a new token and read the new log line. As a host-level recovery,
-`python -m mcp_gateway.cli create-admin` creates the first admin without
+`python -m app.cli create-admin` creates the first admin without
 the token — see [Bootstrap & first-run setup](bootstrap.md).
 
 ### 3. Configure the deployment in the UI

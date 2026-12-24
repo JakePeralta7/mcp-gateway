@@ -62,7 +62,7 @@ for (const name of onDisk) {
   }
 }
 
-const catalogDir = join(repoRoot, "src", "mcp_gateway", "mcps", "catalog_data");
+const catalogDir = join(repoRoot, "app", "mcps", "catalog_data");
 const catalogKeys = readdirSync(catalogDir)
   .filter((file) => file.endsWith(".yaml"))
   .flatMap((file) => {

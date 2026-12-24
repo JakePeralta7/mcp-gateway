@@ -13,14 +13,14 @@ from typing import Any, NamedTuple
 
 import pytest
 
-import mcp_gateway.auth.sessions as sessions
-from mcp_gateway.auth.keys import hash_token
-from mcp_gateway.auth.sessions import (
+import app.auth.sessions as sessions
+from app.auth.keys import hash_token
+from app.auth.sessions import (
     _ADMIN_SPEC,
     _USER_SPEC,
     purge_expired_sessions,
 )
-from mcp_gateway.db.models import AdminUser, User
+from app.db.models import AdminUser, User
 
 _NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 _TTL_HOURS = 12

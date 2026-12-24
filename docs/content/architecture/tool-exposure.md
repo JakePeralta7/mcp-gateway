@@ -222,7 +222,7 @@ Semantics worth knowing:
     stateless mode now get `400 Missing session ID`.
   - Sessions are replica-local in-memory state, so the load balancer
     **must** route stickily by agent GUID for these clients (see
-    [routing](..\u002foperations/index.md#routing-and-mcp-runtime-ownership));
+    [routing](../operations/index.md#routing-and-mcp-runtime-ownership));
     without affinity every cross-replica request 404s.
   - A replica restart (or crash) loses all its sessions. A session id
     the transport does not know — foreign replica or post-restart —

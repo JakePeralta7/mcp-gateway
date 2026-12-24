@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from mcp_gateway.config import Settings, validate_config_snapshot
-from mcp_gateway.secrets import (
+from app.config import Settings, validate_config_snapshot
+from app.secrets import (
     MASTER_KEY_ENV,
     SecretsError,
     decode_master_key,
@@ -34,7 +34,7 @@ def test_db_pool_defaults_are_the_explicit_fleet_budget() -> None:
     # together here and by check_architecture. These are CODE defaults;
     # persisted rows on existing installs still win until an operator
     # adopts the new values (documented adoption step).
-    from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+    from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
 
     settings = Settings(_env_file=None)
     for key, expected in (
@@ -55,7 +55,7 @@ def test_pool_reconfigure_pending_tracks_settings_drift(monkeypatch: pytest.Monk
     # The app lifespan rebuilds the import-time engine after the DB config
     # loads when the pool knobs differ; explicit poolclass engines (tests)
     # must never be pending.
-    from mcp_gateway.db import session as db_session_module
+    from app.db import session as db_session_module
 
     original_engine = db_session_module.engine
     original_factory = db_session_module.session_factory
@@ -67,9 +67,9 @@ def test_pool_reconfigure_pending_tracks_settings_drift(monkeypatch: pytest.Monk
         )
         created = db_session_module.engine
         assert db_session_module.pool_reconfigure_pending() is False
-        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 9)
+        monkeypatch.setattr("app.config.settings.db_pool_size", 9)
         assert db_session_module.pool_reconfigure_pending() is True
-        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 5)
+        monkeypatch.setattr("app.config.settings.db_pool_size", 5)
 
         from sqlalchemy.pool import NullPool
 
@@ -78,7 +78,7 @@ def test_pool_reconfigure_pending_tracks_settings_drift(monkeypatch: pytest.Monk
             poolclass=NullPool,
         )
         assert created is not None
-        monkeypatch.setattr("mcp_gateway.config.settings.db_pool_size", 9)
+        monkeypatch.setattr("app.config.settings.db_pool_size", 9)
         assert db_session_module.pool_reconfigure_pending() is False
     finally:
         db_session_module.engine = original_engine

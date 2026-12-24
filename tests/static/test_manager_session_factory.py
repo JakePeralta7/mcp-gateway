@@ -2,7 +2,7 @@
 
 Service-free: no database, Docker or network. The fakes record which
 factory each persistence-touching method uses, so the process-global
-``mcp_gateway.db.session.session_factory`` cannot silently come back.
+``app.db.session.session_factory`` cannot silently come back.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps.diagnostics import McpDiagnostic
-from mcp_gateway.mcps.lifecycle import McpLifecycle
-from mcp_gateway.mcps.manager import McpManager
+from app.db.models import Mcp, Workspace
+from app.mcps.diagnostics import McpDiagnostic
+from app.mcps.lifecycle import McpLifecycle
+from app.mcps.manager import McpManager
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -94,7 +94,7 @@ def test_tick_opens_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> Non
     async def _reconcile(self: McpLifecycle, mcps: Any, **kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.acquire_many", _acquire_many)
+    monkeypatch.setattr("app.mcps.manager.leases.acquire_many", _acquire_many)
     monkeypatch.setattr(McpLifecycle, "reconcile", _reconcile)
 
     asyncio.run(manager.tick())
@@ -121,8 +121,8 @@ def test_shutdown_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> 
     async def _release_all(used: Any, owner: str) -> None:
         recorded.append(("release_all", used))
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.owned_now", _owned_now)
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.release_all", _release_all)
+    monkeypatch.setattr("app.mcps.manager.leases.owned_now", _owned_now)
+    monkeypatch.setattr("app.mcps.manager.leases.release_all", _release_all)
 
     asyncio.run(manager.shutdown())
 
@@ -141,8 +141,8 @@ def test_shutdown_without_a_factory_skips_lease_access(monkeypatch: pytest.Monke
         calls.append("release_all")
         raise AssertionError("release_all must not be called without a factory")
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.owned_now", _owned_now)
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.release_all", _release_all)
+    monkeypatch.setattr("app.mcps.manager.leases.owned_now", _owned_now)
+    monkeypatch.setattr("app.mcps.manager.leases.release_all", _release_all)
 
     asyncio.run(manager.shutdown())
 
@@ -163,7 +163,7 @@ def test_reconnect_acquires_the_lease_through_the_injected_factory(
     async def _connect(self: McpManager, handle: Any) -> None:
         return None
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.try_acquire", _try_acquire)
+    monkeypatch.setattr("app.mcps.manager.leases.try_acquire", _try_acquire)
     monkeypatch.setattr(McpManager, "_connect", _connect)
 
     asyncio.run(manager.reconnect(_model()))
@@ -182,7 +182,7 @@ def test_reconnect_without_a_factory_skips_the_lease(monkeypatch: pytest.MonkeyP
     async def _connect(self: McpManager, handle: Any) -> None:
         return None
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.try_acquire", _try_acquire)
+    monkeypatch.setattr("app.mcps.manager.leases.try_acquire", _try_acquire)
     monkeypatch.setattr(McpManager, "_connect", _connect)
 
     asyncio.run(manager.reconnect(_model()))
@@ -200,7 +200,7 @@ def test_delete_runtime_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatc
         recorded.append(used)
         return True
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.try_acquire", _try_acquire)
+    monkeypatch.setattr("app.mcps.manager.leases.try_acquire", _try_acquire)
 
     asyncio.run(manager.delete_runtime(_model()))
 
@@ -216,7 +216,7 @@ def test_record_event_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch)
     async def _run(used: Any, fn: Any, **kwargs: Any) -> None:
         recorded.append(used)
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.run_with_fresh_session", _run)
+    monkeypatch.setattr("app.mcps.manager.run_with_fresh_session", _run)
 
     asyncio.run(
         manager._record_event(
@@ -237,7 +237,7 @@ def test_record_event_without_a_factory_is_a_no_op(monkeypatch: pytest.MonkeyPat
     async def _run(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("run_with_fresh_session must not be called without a factory")
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.run_with_fresh_session", _run)
+    monkeypatch.setattr("app.mcps.manager.run_with_fresh_session", _run)
 
     asyncio.run(
         manager._record_event(
@@ -264,7 +264,7 @@ def test_two_managers_keep_their_own_factory(monkeypatch: pytest.MonkeyPatch) ->
     async def _connect(self: McpManager, handle: Any) -> None:
         return None
 
-    monkeypatch.setattr("mcp_gateway.mcps.manager.leases.try_acquire", _try_acquire)
+    monkeypatch.setattr("app.mcps.manager.leases.try_acquire", _try_acquire)
     monkeypatch.setattr(McpManager, "_connect", _connect)
 
     asyncio.run(manager_a.reconnect(_model()))
@@ -274,26 +274,23 @@ def test_two_managers_keep_their_own_factory(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_manager_module_does_not_import_the_process_global_session() -> None:
-    tree = ast.parse(
-        (_REPO_ROOT / "src" / "mcp_gateway" / "mcps" / "manager.py").read_text(encoding="utf-8")
-    )
+    tree = ast.parse((_REPO_ROOT / "app" / "mcps" / "manager.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            assert node.module != "mcp_gateway.db.session", "manager.py imports db.session"
+            assert node.module != "app.db.session", "manager.py imports db.session"
             assert not (
-                node.module == "mcp_gateway.db"
-                and any(alias.name == "session" for alias in node.names)
-            ), "manager.py does a from mcp_gateway.db import session"
+                node.module == "app.db" and any(alias.name == "session" for alias in node.names)
+            ), "manager.py does a from app.db import session"
         elif isinstance(node, ast.Import):
-            assert not any(alias.name == "mcp_gateway.db.session" for alias in node.names), (
-                "manager.py imports mcp_gateway.db.session"
+            assert not any(alias.name == "app.db.session" for alias in node.names), (
+                "manager.py imports app.db.session"
             )
         elif isinstance(node, ast.Name):
             assert node.id != "db_session", "manager.py still names db_session"
 
 
 def test_create_app_passes_the_session_factory_to_the_manager() -> None:
-    tree = ast.parse((_REPO_ROOT / "src" / "mcp_gateway" / "main.py").read_text(encoding="utf-8"))
+    tree = ast.parse((_REPO_ROOT / "app" / "main.py").read_text(encoding="utf-8"))
     calls = [
         node
         for node in ast.walk(tree)

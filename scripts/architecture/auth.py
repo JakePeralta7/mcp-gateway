@@ -5,20 +5,20 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.auth.registry import (
+from app.auth.registry import (
     AUTH_STRATEGIES,
     GLOBAL_AUTH_MODES,
     agent_auth_types,
 )
-from mcp_gateway.config_registry import CONFIG_SPECS
-from mcp_gateway.db.enums import AuthType
-from mcp_gateway.mcps.runtime.registry import RUNTIME_ADAPTERS, RUNTIME_MODES
+from app.config_registry import CONFIG_SPECS
+from app.db.enums import AuthType
+from app.mcps.runtime.registry import RUNTIME_ADAPTERS, RUNTIME_MODES
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 
 def _module_path(root: Path, class_path: str) -> tuple[Path, str]:
     module_name, _, class_name = class_path.rpartition(".")
-    relative = module_name.removeprefix("mcp_gateway.").split(".")
+    relative = module_name.removeprefix("app.").split(".")
     return root / Path(*relative).with_suffix(".py"), class_name
 
 

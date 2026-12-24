@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
+SOURCE_ROOT = ROOT / "app"
 
 MIGRATED_MODULES = {
     "auth/csrf.py": {"CsrfCodec", "session_binding", "cookie_args"},

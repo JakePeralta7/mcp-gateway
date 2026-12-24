@@ -8,9 +8,9 @@ from typing import Any
 
 import mcp.types as types
 
-from mcp_gateway.mcps.connection_runner import McpConnectionRunner
-from mcp_gateway.mcps.handle import McpHandle
-from mcp_gateway.mcps.primitives import PrimitivesCapture
+from app.mcps.connection_runner import McpConnectionRunner
+from app.mcps.handle import McpHandle
+from app.mcps.primitives import PrimitivesCapture
 
 
 class _Hooks:

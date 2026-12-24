@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.db.revisioned import LoopBoundLock
+from app.db.revisioned import LoopBoundLock
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+_SRC = Path(__file__).resolve().parents[2] / "app"
 
 
 async def test_same_loop_returns_same_lock() -> None:

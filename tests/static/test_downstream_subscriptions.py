@@ -23,7 +23,7 @@ from mcp.shared.subscriptions import (
     ResourceUpdated,
 )
 
-from mcp_gateway.mcps.subscriptions import DownstreamSubscriptions
+from app.mcps.subscriptions import DownstreamSubscriptions
 
 
 def _caps(*, resources: bool = True, prompts: bool = True) -> types.ServerCapabilities:

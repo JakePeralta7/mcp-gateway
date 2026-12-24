@@ -19,7 +19,7 @@ from pathlib import Path
 import quoin_backup
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
+SOURCE_ROOT = ROOT / "app"
 
 REQUIRED_SYMBOLS = {
     "BackupError",
@@ -80,7 +80,7 @@ def test_module_does_not_redefine_shared_helpers() -> None:
 
 
 def test_backup_error_is_the_package_type() -> None:
-    from mcp_gateway.backup import BackupError
+    from app.backup import BackupError
 
     assert BackupError is quoin_backup.BackupError
 
@@ -88,7 +88,7 @@ def test_backup_error_is_the_package_type() -> None:
 def test_dsn_facts_match_the_package_contract() -> None:
     from urllib.parse import quote
 
-    from mcp_gateway.backup import _facts_and_url
+    from app.backup import _facts_and_url
 
     dsn = f"postgresql+asyncpg://backupuser:{quote(_DB_PASSWORD, safe='')}@db.invalid:5544/gwtest"
     facts, facts_url = _facts_and_url(dsn)
@@ -108,7 +108,7 @@ def test_dsn_facts_match_the_package_contract() -> None:
 def test_redaction_matches_the_package_contract() -> None:
     from urllib.parse import quote
 
-    from mcp_gateway.backup import redact_secret
+    from app.backup import redact_secret
 
     raw = f"boom raw={_DB_PASSWORD}"
     quoted = f"quoted={quote(_DB_PASSWORD, safe='')}"
@@ -130,13 +130,13 @@ def _install_stub_pg_dump(monkeypatch) -> None:
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(quoin_backup.discovery.shutil, "which", lambda _name: "/fake/pg_dump")
-    import mcp_gateway.backup as backup_mod
+    import app.backup as backup_mod
 
     monkeypatch.setattr(backup_mod.subprocess, "run", fake_run)
 
 
 def _stub_facts(monkeypatch) -> None:
-    import mcp_gateway.backup as backup_mod
+    import app.backup as backup_mod
 
     monkeypatch.setattr(
         backup_mod,
@@ -146,8 +146,8 @@ def _stub_facts(monkeypatch) -> None:
 
 
 def test_manifest_envelope_and_dump_hash_match_quoin_backup_contract(tmp_path, monkeypatch):
-    from mcp_gateway import __version__
-    from mcp_gateway.backup import create_backup
+    from app import __version__
+    from app.backup import create_backup
 
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)
@@ -175,8 +175,8 @@ def test_manifest_envelope_and_dump_hash_match_quoin_backup_contract(tmp_path, m
 
 
 def test_gateway_manifest_matches_quoin_backup_producer_for_same_fixture(tmp_path, monkeypatch):
-    from mcp_gateway import __version__
-    from mcp_gateway.backup import create_backup
+    from app import __version__
+    from app.backup import create_backup
 
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)

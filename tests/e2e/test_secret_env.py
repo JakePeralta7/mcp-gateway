@@ -11,14 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from mcp_gateway.api.services import mcp_cfg
-from mcp_gateway.mcps.catalog import _load_entry_file, list_catalog
-from mcp_gateway.mcps.env_secrets import (
+from app.api.services import mcp_cfg
+from app.mcps.catalog import _load_entry_file, list_catalog
+from app.mcps.env_secrets import (
     decrypt_env_from_storage,
     encrypt_env_for_storage,
     is_encrypted_env_value,
 )
-from mcp_gateway.secrets import SecretsError
+from app.secrets import SecretsError
 from tests.e2e.conftest import bootstrap_and_login, create_workspace
 
 # A credential-looking name must be flagged. Kept deliberately blunt so a new
@@ -40,8 +40,8 @@ EXPECTED_SECRETS = {
 
 def _stored_env(mcp_id: int) -> dict[str, Any]:
     """Read the env straight from the DB, bypassing the redacting response."""
-    from mcp_gateway.db.models import Mcp
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import Mcp
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -61,8 +61,8 @@ def _decrypted_env(mcp_id: int) -> dict[str, str]:
 
 def _launch_env(mcp_id: int) -> dict[str, str]:
     """Env from the resolved launch config (``mcp_cfg``) for a stored row."""
-    from mcp_gateway.db.models import Mcp
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import Mcp
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -77,8 +77,8 @@ def _launch_env(mcp_id: int) -> dict[str, str]:
 
 def _stored_snapshot(mcp_id: int) -> dict[str, Any]:
     """Read container_json straight from the DB."""
-    from mcp_gateway.db.models import Mcp
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import Mcp
+    from app.db.session import session_factory
 
     assert session_factory is not None
 
@@ -93,8 +93,8 @@ def _stored_snapshot(mcp_id: int) -> dict[str, Any]:
 
 def _rewrite_stored_env(mcp_id: int, env: dict[str, Any]) -> None:
     """Overwrite mcps.env directly, simulating a pre-encryption legacy row."""
-    from mcp_gateway.db.models import Mcp
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import Mcp
+    from app.db.session import session_factory
 
     assert session_factory is not None
 

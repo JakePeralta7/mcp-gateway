@@ -8,11 +8,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.mcps import ca_bundle
-from mcp_gateway.security import tls
-from mcp_gateway.security.tls import oidc_ssl_verify, set_gateway_ca_bundle
+from app.mcps import ca_bundle
+from app.security import tls
+from app.security.tls import oidc_ssl_verify, set_gateway_ca_bundle
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
 
 def _module_name(path: Path) -> str:
@@ -20,7 +20,7 @@ def _module_name(path: Path) -> str:
     parts = list(relative.parts)
     if parts[-1] == "__init__":
         parts.pop()
-    return ".".join(["mcp_gateway", *parts])
+    return ".".join(["app", *parts])
 
 
 def _resolved_imports(path: Path) -> set[str]:
@@ -74,23 +74,21 @@ def test_mcps_ca_bundle_is_a_reexport_shim_for_gateway_trust() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom) and any(alias.name in owned for alias in node.names)
     }
-    assert sources == {"mcp_gateway.security.tls"}
+    assert sources == {"app.security.tls"}
 
 
 def test_gateway_tls_module_is_neutral() -> None:
     resolved = _resolved_imports(SOURCE_ROOT / "security" / "tls.py")
     assert not {
-        module
-        for module in resolved
-        if module == "mcp_gateway.mcps" or module.startswith("mcp_gateway.mcps.")
+        module for module in resolved if module == "app.mcps" or module.startswith("app.mcps.")
     }
-    assert not {module for module in resolved if module.startswith("mcp_gateway.auth")}
+    assert not {module for module in resolved if module.startswith("app.auth")}
 
 
 def test_auth_modules_import_security_tls_not_mcps_ca_bundle() -> None:
     violators = {
         _module_name(path)
         for path in (SOURCE_ROOT / "auth").rglob("*.py")
-        if _imports(_resolved_imports(path), "mcp_gateway.mcps.ca_bundle")
+        if _imports(_resolved_imports(path), "app.mcps.ca_bundle")
     }
     assert not violators, f"unexpected mcps.ca_bundle importers: {sorted(violators)}"

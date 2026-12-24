@@ -5,14 +5,14 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.catalog_registry import CATALOG_DOMAINS
-from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+from app.catalog_registry import CATALOG_DOMAINS
+from app.db.revisioned import REVISIONED_RESOURCES
 from scripts.architecture.audit import SOURCE_ROOT
 from scripts.architecture.composition import _declares_router, _module_name
 
 
 def _module_path(root: Path, module: str) -> Path:
-    relative = module.removeprefix("mcp_gateway.").split(".")
+    relative = module.removeprefix("app.").split(".")
     return root / Path(*relative).with_suffix(".py")
 
 

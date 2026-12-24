@@ -32,7 +32,7 @@ class _FakeJWTValidator:
 
 
 def _mock_oidc(monkeypatch, runtime_config) -> None:
-    from mcp_gateway.auth import oidc_auth
+    from app.auth import oidc_auth
 
     runtime_config(
         oidc_issuer_url="https://issuer.test",

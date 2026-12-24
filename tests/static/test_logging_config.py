@@ -24,8 +24,8 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway import __version__
-from mcp_gateway.logging_config import (
+from app import __version__
+from app.logging_config import (
     SERVICE,
     JsonFormatter,
     RedactionFilter,
@@ -34,7 +34,7 @@ from mcp_gateway.logging_config import (
     redact_text,
     uvicorn_log_config,
 )
-from mcp_gateway.middleware.trace_id import (
+from app.middleware.trace_id import (
     TraceIDFilter,
     TraceIDMiddleware,
     request_id_var,
@@ -52,7 +52,7 @@ _BOOTSTRAP_TEMPLATE = (
 
 def _record(
     *,
-    name: str = "mcp_gateway.test",
+    name: str = "app.test",
     level: int = logging.INFO,
     msg: str = "hello",
     args: tuple[object, ...] = (),
@@ -112,7 +112,7 @@ def test_json_formatter_emits_shared_field_set() -> None:
         "message",
     ]
     assert payload["level"] == "INFO"
-    assert payload["logger"] == "mcp_gateway.test"
+    assert payload["logger"] == "app.test"
     assert payload["service"] == "mcp-gateway"
     assert payload["service"] == SERVICE
     assert payload["version"] == __version__
@@ -139,8 +139,8 @@ def test_correlation_ids_present_only_when_bound() -> None:
     trace_token = trace_id_var.set("trace-456")
     request_token = request_id_var.set("corr-456")
     try:
-        with _captured("mcp_gateway.test") as stream:
-            logging.getLogger("mcp_gateway.test").info("inside")
+        with _captured("app.test") as stream:
+            logging.getLogger("app.test").info("inside")
         (inside,) = _payloads(stream)
     finally:
         request_id_var.reset(request_token)
@@ -150,8 +150,8 @@ def test_correlation_ids_present_only_when_bound() -> None:
     assert inside["request_id"] == "corr-456"
     assert set(inside) == SHARED_FIELDS | CORRELATION_FIELDS
 
-    with _captured("mcp_gateway.test") as stream:
-        logging.getLogger("mcp_gateway.test").info("outside")
+    with _captured("app.test") as stream:
+        logging.getLogger("app.test").info("outside")
     (outside,) = _payloads(stream)
     assert "trace_id" not in outside
     assert "request_id" not in outside
@@ -179,8 +179,8 @@ def test_extras_exception_and_stack_are_preserved() -> None:
 
 
 def test_extra_fields_from_real_logger_call_are_preserved() -> None:
-    with _captured("mcp_gateway.test") as stream:
-        logging.getLogger("mcp_gateway.test").info("handled", extra={"path": "/api/healthz"})
+    with _captured("app.test") as stream:
+        logging.getLogger("app.test").info("handled", extra={"path": "/api/healthz"})
     (payload,) = _payloads(stream)
     assert payload["path"] == "/api/healthz"
     assert set(payload) == SHARED_FIELDS | {"path"}
@@ -199,15 +199,15 @@ def test_core_keys_cannot_be_overwritten_by_extra() -> None:
         "trace_id": "spoofed-trace",
         "request_id": "spoofed-outside-request",
     }
-    with _captured("mcp_gateway.test") as stream:
-        logging.getLogger("mcp_gateway.test").info("probe", extra=dict(spoof))
+    with _captured("app.test") as stream:
+        logging.getLogger("app.test").info("probe", extra=dict(spoof))
     (payload,) = _payloads(stream)
     assert "trace_id" not in payload
     assert "request_id" not in payload
     assert payload["service"] == "mcp-gateway"
     assert payload["version"] == __version__
     assert payload["level"] == "INFO"
-    assert payload["logger"] == "mcp_gateway.test"
+    assert payload["logger"] == "app.test"
     assert payload["message"] == "probe"
     assert RFC3339_UTC.fullmatch(payload["timestamp"])
     assert payload["timestamp"] != "1970-01-01T00:00:00Z"
@@ -216,8 +216,8 @@ def test_core_keys_cannot_be_overwritten_by_extra() -> None:
     trace_token = trace_id_var.set("bound-trace")
     request_token = request_id_var.set("bound-corr")
     try:
-        with _captured("mcp_gateway.test") as stream:
-            logging.getLogger("mcp_gateway.test").info("probe", extra=dict(spoof))
+        with _captured("app.test") as stream:
+            logging.getLogger("app.test").info("probe", extra=dict(spoof))
         (bound,) = _payloads(stream)
     finally:
         request_id_var.reset(request_token)
@@ -238,7 +238,7 @@ async def test_correlation_ids_present_in_real_request_absent_outside() -> None:
         return {"type": "http.request", "body": b""}
 
     async def app(scope: dict, receive_: Any, send_: Any) -> None:  # noqa: ANN401
-        logging.getLogger("mcp_gateway.test").info("handling")
+        logging.getLogger("app.test").info("handling")
         await send_({"type": "http.response.start", "status": 200, "headers": []})
 
     scope = {
@@ -248,10 +248,10 @@ async def test_correlation_ids_present_in_real_request_absent_outside() -> None:
         "headers": [(b"x-trace-id", b"trace-req-1"), (b"x-request-id", b"corr-req-1")],
         "state": {},
     }
-    with _captured("mcp_gateway.test") as stream:
-        logging.getLogger("mcp_gateway.test").info("outside-request probe")
+    with _captured("app.test") as stream:
+        logging.getLogger("app.test").info("outside-request probe")
         await TraceIDMiddleware(app)(scope, receive, send)  # type: ignore[arg-type]
-        logging.getLogger("mcp_gateway.test").info("outside-request probe")
+        logging.getLogger("app.test").info("outside-request probe")
 
     payloads = _payloads(stream)
     outside = [p for p in payloads if p["message"] == "outside-request probe"]
@@ -266,8 +266,8 @@ async def test_correlation_ids_present_in_real_request_absent_outside() -> None:
 
 
 def test_redaction_covers_message_extras_exception_and_urls() -> None:
-    logger = logging.getLogger("mcp_gateway.test")
-    with _captured("mcp_gateway.test") as stream:
+    logger = logging.getLogger("app.test")
+    with _captured("app.test") as stream:
         logger.info("login failed password=planted-secret-1 for user alice")
         logger.info(
             "plain",
@@ -317,25 +317,23 @@ def test_redact_text_quoted_and_url_patterns() -> None:
 
 def test_setup_token_exemption_is_scoped_to_the_bootstrap_emission() -> None:
     # Scoped exemption: ONLY the real emission (logger
-    # mcp_gateway.auth.bootstrap + exact template, the single call site
+    # app.auth.bootstrap + exact template, the single call site
     # in auth/bootstrap.py) survives redaction, because the operator
     # retrieves the first-admin token by grepping the logs and it
     # rotates per boot / dies at setup completion.
-    with _captured("mcp_gateway.auth.bootstrap") as stream:
-        logging.getLogger("mcp_gateway.auth.bootstrap").warning(
-            _BOOTSTRAP_TEMPLATE, "tok-bootstrap-1"
-        )
+    with _captured("app.auth.bootstrap") as stream:
+        logging.getLogger("app.auth.bootstrap").warning(_BOOTSTRAP_TEMPLATE, "tok-bootstrap-1")
     assert "setup_token=tok-bootstrap-1" in stream.getvalue()
 
     # Same template from any other logger: redacts (no *_token= gap).
-    with _captured("mcp_gateway.test") as stream:
-        logging.getLogger("mcp_gateway.test").warning(_BOOTSTRAP_TEMPLATE, "tok-bootstrap-1")
+    with _captured("app.test") as stream:
+        logging.getLogger("app.test").warning(_BOOTSTRAP_TEMPLATE, "tok-bootstrap-1")
     assert "tok-bootstrap-1" not in stream.getvalue()
     assert "setup_token=[REDACTED]" in stream.getvalue()
 
     # Bootstrap logger but a different template riding other_token=: both go.
-    with _captured("mcp_gateway.auth.bootstrap") as stream:
-        logging.getLogger("mcp_gateway.auth.bootstrap").warning(
+    with _captured("app.auth.bootstrap") as stream:
+        logging.getLogger("app.auth.bootstrap").warning(
             "setup_token=%s other_token=%s", "tok1", "tok2"
         )
     output = stream.getvalue()
@@ -464,8 +462,8 @@ def test_configure_logging_writes_json_lines(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     configure_logging("INFO")
-    with caplog.at_level(logging.INFO, logger="mcp_gateway.test"):
-        logging.getLogger("mcp_gateway.test").info("configured line", extra={"k": 1})
+    with caplog.at_level(logging.INFO, logger="app.test"):
+        logging.getLogger("app.test").info("configured line", extra={"k": 1})
     records = [r for r in caplog.records if r.getMessage() == "configured line"]
     assert records
     payload = json.loads(JsonFormatter().format(records[-1]))

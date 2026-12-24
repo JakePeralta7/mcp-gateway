@@ -131,7 +131,7 @@ Auto-instrumentation covers FastAPI, SQLAlchemy (async), HTTPX, asyncio and
 logging. It is initialized before the FastAPI app is constructed, and its
 Prometheus reader publishes OTel instruments to the same registry as the gateway
 metrics above, so all series appear on `/metrics`. Custom helpers in
-`src/mcp_gateway/telemetry.py` add:
+`app/telemetry.py` add:
 
 | Span | When |
 | --- | --- |
@@ -149,7 +149,7 @@ skill-catalog token / HITL approval entry point) binds the actor onto that same
 context. Audit call sites supply only operation-specific fields, so identity
 columns cannot drift between the API and MCP paths.
 
-Each operation is registered once in `mcp_gateway.audit.schema.DATASETS`: the
+Each operation is registered once in `app.audit.schema.DATASETS`: the
 dataset/category/action/object facets, object identity promotion, and viewer
 summary all come from that same `EventSpec`. The viewer no longer branches on
 operation prefixes, and `scripts/check_architecture.py --audit` fails when a

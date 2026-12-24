@@ -10,8 +10,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-import mcp_gateway.api.audit_log as audit_api
-from mcp_gateway.api.schemas.audit_log import (
+import app.api.audit_log as audit_api
+from app.api.schemas.audit_log import (
     AuditEntryOut,
     AuditQueryRequest,
     AuditQueryResultOut,

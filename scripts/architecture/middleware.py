@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES, MIDDLEWARE_SPECS
+from app.middleware.registry import METRICS_SKIP_PREFIXES, MIDDLEWARE_SPECS
 from scripts.architecture.audit import SOURCE_ROOT, main_py_path
 
 _VALID_TARGETS = {"app", "mcp"}
@@ -13,7 +13,7 @@ _VALID_TARGETS = {"app", "mcp"}
 
 def _module_file(root: Path, class_path: str) -> tuple[Path, str]:
     module_name, _, class_name = class_path.rpartition(".")
-    relative = module_name.removeprefix("mcp_gateway.").split(".")
+    relative = module_name.removeprefix("app.").split(".")
     path = root / Path(*relative).with_suffix(".py")
     return path, class_name
 

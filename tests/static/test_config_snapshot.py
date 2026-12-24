@@ -17,7 +17,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from mcp_gateway.api import (
+from app.api import (
     admin_auth,
     agents,
     config,
@@ -26,15 +26,15 @@ from mcp_gateway.api import (
     user_agents,
     user_resources,
 )
-from mcp_gateway.api import settings as settings_api
-from mcp_gateway.api.deps import get_config_store, get_runtime_snapshot
-from mcp_gateway.config_reader import RuntimeSnapshot
-from mcp_gateway.config_registry import CONFIG_SPECS
-from mcp_gateway.config_store import ConfigStore
+from app.api import settings as settings_api
+from app.api.deps import get_config_store, get_runtime_snapshot
+from app.config_reader import RuntimeSnapshot
+from app.config_registry import CONFIG_SPECS
+from app.config_store import ConfigStore
 
 _MASTER_KEY = b"0123456789abcdef0123456789abcdef"
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src" / "mcp_gateway"
+SRC = ROOT / "app"
 
 
 class _SettingsDouble:
@@ -236,7 +236,7 @@ def test_read_routes_resolve_the_request_snapshot(router: Any, path: str) -> Non
 def test_agent_mcp_url_reads_the_injected_snapshot() -> None:
     """URL fields resolve from the caller's snapshot, never the store singleton."""
 
-    from mcp_gateway.api.services import _mcp_url
+    from app.api.services import _mcp_url
 
     snapshot = RuntimeSnapshot(
         revision=2,

@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-from mcp_gateway.audit.breaker import AuditCircuitBreaker
-from mcp_gateway.audit.flusher import AuditFlusher
+from app.audit.breaker import AuditCircuitBreaker
+from app.audit.flusher import AuditFlusher
 
 
 class _Host:
@@ -53,7 +53,7 @@ async def _insert(flusher: AuditFlusher, n: int = 0) -> None:
 
 
 def test_enqueue_coalesces_concurrent_rows(monkeypatch) -> None:
-    import mcp_gateway.audit.flusher as flusher_module
+    import app.audit.flusher as flusher_module
 
     monkeypatch.setattr(flusher_module, "_BATCH_WINDOW_SECONDS", 0.2)
     host = _Host()

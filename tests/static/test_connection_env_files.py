@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.mcps.connection import StdioMcpConnection
-from mcp_gateway.mcps.runtime.base import ContainerConfig
+from app.mcps.connection import StdioMcpConnection
+from app.mcps.runtime.base import ContainerConfig
 
 
 class _FakeRuntime:
@@ -47,7 +47,7 @@ async def test_sibling_launch_env_file_survives_cleanup(
         params_seen.append(params)
         yield ("read", "write")
 
-    monkeypatch.setattr("mcp_gateway.mcps.connection.stdio_client", _fake_stdio)
+    monkeypatch.setattr("app.mcps.connection.stdio_client", _fake_stdio)
     runtime = _FakeRuntime([first, second])
 
     async with StdioMcpConnection(runtime, _config(), "mcp-a")._open_transport():
@@ -72,7 +72,7 @@ async def test_failed_launch_cleans_its_env_file(tmp_path, monkeypatch: pytest.M
         raise RuntimeError("docker run failed")
         yield  # pragma: no cover - keeps this an async context manager
 
-    monkeypatch.setattr("mcp_gateway.mcps.connection.stdio_client", _failing_stdio)
+    monkeypatch.setattr("app.mcps.connection.stdio_client", _failing_stdio)
     runtime = _FakeRuntime([env_file])
 
     with pytest.raises(RuntimeError, match="docker run failed"):

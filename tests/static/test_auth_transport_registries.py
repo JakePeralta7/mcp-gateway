@@ -14,26 +14,26 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.auth import registry as auth_registry
-from mcp_gateway.auth.registry import UnknownAuthStrategyError
-from mcp_gateway.mcps.connection import (
+from app.auth import registry as auth_registry
+from app.auth.registry import UnknownAuthStrategyError
+from app.mcps.connection import (
     HttpMcpConnection,
     McpConnection,
     StdioMcpConnection,
     make_http_connection,
 )
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import registry as runtime_registry
-from mcp_gateway.mcps.runtime.base import ContainerConfig, HttpTarget
-from mcp_gateway.mcps.runtime.docker import DockerContainerRuntime
-from mcp_gateway.mcps.runtime.registry import UnknownTransportAdapterError
-from mcp_gateway.proxy.auth_strategies import (
+from app.mcps.manager import McpManager
+from app.mcps.runtime import registry as runtime_registry
+from app.mcps.runtime.base import ContainerConfig, HttpTarget
+from app.mcps.runtime.docker import DockerContainerRuntime
+from app.mcps.runtime.registry import UnknownTransportAdapterError
+from app.proxy.auth_strategies import (
     ApiKeyStrategy,
     AuthStrategyFactory,
     OidcStrategy,
 )
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+_SRC = Path(__file__).resolve().parents[2] / "app"
 
 
 class _FakeAuthStrategy:
@@ -172,7 +172,7 @@ def test_manager_boot_fails_on_broken_transport_adapter(
     monkeypatch.setitem(
         runtime_registry.TRANSPORT_ADAPTERS,
         "broken",
-        "mcp_gateway.mcps.connection.NoSuchFactory",
+        "app.mcps.connection.NoSuchFactory",
     )
     with pytest.raises(RuntimeError, match="transport adapter 'broken' failed to resolve"):
         _manager()

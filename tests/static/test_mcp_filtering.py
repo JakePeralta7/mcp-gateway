@@ -12,7 +12,7 @@ import logging
 
 from mcp.types import Prompt, Resource, ResourceTemplate, Tool, ToolAnnotations
 
-from mcp_gateway.mcps.filtering import (
+from app.mcps.filtering import (
     apply_catalog_annotations,
     filter_invalid_tool_names,
     filter_namespaceable_resources,

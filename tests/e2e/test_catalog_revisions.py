@@ -14,18 +14,18 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.models import (
+from app.db import session as db_session
+from app.db.models import (
     CatalogRevision,
     CatalogState,
     McpCatalogEntry,
     Policy,
     PolicyPermission,
 )
-from mcp_gateway.db.revisioned import STATE_ID
-from mcp_gateway.mcps import catalog_store as catalog_store_module
-from mcp_gateway.mcps.catalog import entry_hash, load_catalog
-from mcp_gateway.mcps.catalog_store import (
+from app.db.revisioned import STATE_ID
+from app.mcps import catalog_store as catalog_store_module
+from app.mcps.catalog import entry_hash, load_catalog
+from app.mcps.catalog_store import (
     CatalogPromoteConflict,
     catalog_store,
 )
@@ -192,7 +192,7 @@ async def test_promote_applies_moves_pointer_ticks_and_rollback_restores(
         async def tick(self) -> None:
             ticks["count"] += 1
 
-    from mcp_gateway.api import catalog as catalog_api
+    from app.api import catalog as catalog_api
 
     monkeypatch.setattr(catalog_api, "get_manager", lambda request: _FakeManager())
 

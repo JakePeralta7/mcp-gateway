@@ -14,12 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.config_store import ConfigError, ConfigStore, SettingsAssignment
+from app.config_store import ConfigError, ConfigStore, SettingsAssignment
 
 _MASTER_KEY = b"0123456789abcdef0123456789abcdef"
-_CONFIG_STORE_SOURCE = (
-    Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "config_store.py"
-)
+_CONFIG_STORE_SOURCE = Path(__file__).resolve().parents[2] / "app" / "config_store.py"
 
 
 def _store(values: dict | None = None, secrets: dict | None = None) -> ConfigStore:

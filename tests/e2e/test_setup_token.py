@@ -118,9 +118,9 @@ def test_blocklisted_password_rejected_at_bootstrap(client: TestClient) -> None:
 
 
 def test_login_unaffected_by_password_policy(client: TestClient) -> None:
-    from mcp_gateway.auth.passwords import hash_password
-    from mcp_gateway.db.models import AdminUser
-    from mcp_gateway.db.session import session_factory
+    from app.auth.passwords import hash_password
+    from app.db.models import AdminUser
+    from app.db.session import session_factory
 
     async def _seed_legacy_admin() -> None:
         assert session_factory is not None
@@ -143,8 +143,8 @@ def test_login_unaffected_by_password_policy(client: TestClient) -> None:
 
 
 async def _service_attempt(token: str | None) -> None:
-    from mcp_gateway.auth.bootstrap import create_first_admin
-    from mcp_gateway.db.session import session_factory
+    from app.auth.bootstrap import create_first_admin
+    from app.db.session import session_factory
 
     assert session_factory is not None
     async with session_factory() as db:
@@ -158,7 +158,7 @@ async def _service_attempt(token: str | None) -> None:
 
 def test_attempt_budget_spends_down_at_service_level(fresh_db) -> None:
     """Ten wrong presentations exhaust the budget despite each raising."""
-    from mcp_gateway.auth.bootstrap import (
+    from app.auth.bootstrap import (
         SETUP_TOKEN_MAX_ATTEMPTS,
         InvalidSetupTokenError,
     )
@@ -185,13 +185,13 @@ def test_mint_rotates_on_every_startup_and_logs_once_per_mint(fresh_db, caplog) 
     """Per-boot rotation: a second mint replaces the hash, resets attempts,
     and logs its own plaintext exactly once (previous semantics minted only
     on a null hash and never re-minted over a live token)."""
-    from mcp_gateway.auth.bootstrap import (
+    from app.auth.bootstrap import (
         SETUP_STATE_ID,
         ensure_setup_token_minted,
         hash_setup_token,
     )
-    from mcp_gateway.db.models import SetupState
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import SetupState
+    from app.db.session import session_factory
 
     async def run() -> tuple[str | None, str | None]:
         assert session_factory is not None
@@ -208,7 +208,7 @@ def test_mint_rotates_on_every_startup_and_logs_once_per_mint(fresh_db, caplog) 
             second = await ensure_setup_token_minted(db)
         return first, second
 
-    with caplog.at_level(logging.WARNING, logger="mcp_gateway.auth.bootstrap"):
+    with caplog.at_level(logging.WARNING, logger="app.auth.bootstrap"):
         first, second = asyncio.run(run())
 
     assert first is not None and len(first) >= 32
@@ -225,11 +225,11 @@ def test_mint_rotates_on_every_startup_and_logs_once_per_mint(fresh_db, caplog) 
 def test_restart_rotation_invalidates_old_token(client: TestClient) -> None:
     """Mint → mint again (simulated restart): the old token is 403-counted,
     the new token bootstraps."""
-    from mcp_gateway.auth.bootstrap import (
+    from app.auth.bootstrap import (
         ensure_setup_token_minted,
         hash_setup_token,
     )
-    from mcp_gateway.db.session import session_factory
+    from app.db.session import session_factory
 
     old_token = seed_setup_token(attempts=0)
 
@@ -257,13 +257,13 @@ def test_restart_rotation_invalidates_old_token(client: TestClient) -> None:
 
 
 def test_mint_re_mints_after_exhaustion_and_never_after_admin(fresh_db) -> None:
-    from mcp_gateway.auth.bootstrap import (
+    from app.auth.bootstrap import (
         SETUP_STATE_ID,
         create_first_admin,
         ensure_setup_token_minted,
     )
-    from mcp_gateway.db.models import SetupState
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import SetupState
+    from app.db.session import session_factory
 
     # The exhausted shape: budget spent, live hash cleared.
     async def _seed_exhausted() -> None:
@@ -294,14 +294,14 @@ def test_mint_re_mints_after_exhaustion_and_never_after_admin(fresh_db) -> None:
 
 
 def test_cli_create_admin_and_refusal(fresh_db) -> None:
-    from mcp_gateway.cli import main
+    from app.cli import main
 
     rc = main(["create-admin", "--username", "cli-admin", "--password", STRONG_PASSWORD])
     assert rc == 0
 
-    from mcp_gateway.auth.passwords import verify_password
-    from mcp_gateway.db.models import AdminUser
-    from mcp_gateway.db.session import session_factory
+    from app.auth.passwords import verify_password
+    from app.db.models import AdminUser
+    from app.db.session import session_factory
 
     async def _read_admin() -> str:
         assert session_factory is not None
@@ -334,8 +334,8 @@ def test_cli_create_admin_and_refusal(fresh_db) -> None:
 def _admin_count() -> int:
     from sqlalchemy import func, select
 
-    from mcp_gateway.db.models import AdminUser
-    from mcp_gateway.db.session import session_factory
+    from app.db.models import AdminUser
+    from app.db.session import session_factory
 
     async def _count() -> int:
         assert session_factory is not None
@@ -346,7 +346,7 @@ def _admin_count() -> int:
 
 
 def test_cli_rejects_blocklisted_password(fresh_db) -> None:
-    from mcp_gateway.cli import main
+    from app.cli import main
 
     rc = main(["create-admin", "--username", "cli-admin", "--password", "password123456789"])
     assert rc == 2

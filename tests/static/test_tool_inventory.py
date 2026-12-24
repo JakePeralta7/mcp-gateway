@@ -13,7 +13,7 @@ from typing import Any
 
 import mcp.types as types
 
-from mcp_gateway.mcps.tool_inventory import (
+from app.mcps.tool_inventory import (
     MAX_DESCRIPTION_CHARS,
     MAX_SCHEMA_BYTES,
     MAX_SCHEMA_CONTAINER_ITEMS,

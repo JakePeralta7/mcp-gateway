@@ -8,8 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mcp_gateway.config import settings
-from mcp_gateway.mcps.catalog import (
+from app.config import settings
+from app.mcps.catalog import (
     CATALOG,
     EnvVarSpec,
     McpCatalogEntry,
@@ -18,26 +18,26 @@ from mcp_gateway.mcps.catalog import (
     http_target,
     merge_env,
 )
-from mcp_gateway.mcps.connection import (
+from app.mcps.connection import (
     _MAX_REDIRECTS,
     HttpMcpConnection,
     _ScreenedRedirectTransport,
 )
-from mcp_gateway.mcps.diagnostics import (
+from app.mcps.diagnostics import (
     interpolate,
     missing_env_refs,
     resolve_env,
     resolve_headers,
 )
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import (
+from app.mcps.manager import McpManager
+from app.mcps.runtime import (
     ContainerConfig,
     ContainerStartFailed,
     DockerContainerRuntime,
     HttpTarget,
     env_file_paths,
 )
-from mcp_gateway.security.http_response_limit import CappedAsyncTransport
+from app.security.http_response_limit import CappedAsyncTransport
 
 # -- env refs -------------------------------------------------------------
 
@@ -91,7 +91,7 @@ def test_snapshot_masks_literal_header_secret_and_env() -> None:
     A header may carry a literal credential instead of an ``${ENV}``
     template; it must not persist plaintext in the snapshot row.
     """
-    from mcp_gateway.api.mcps import _snapshot
+    from app.api.mcps import _snapshot
 
     cfg = ContainerConfig(
         image="test:latest",
@@ -119,8 +119,8 @@ async def test_mcp_to_out_strips_literal_header_secret(
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from mcp_gateway.api.mcps import _snapshot
-    from mcp_gateway.api.services import mcp_to_out
+    from app.api.mcps import _snapshot
+    from app.api.services import mcp_to_out
 
     entry = McpCatalogEntry(
         key="gt4-literal-headers",
@@ -200,7 +200,7 @@ async def test_member_workspace_catalog_strips_literal_header_secret(
     the member-facing ``GET /api/workspaces/{id}/mcp-catalog``); the member
     route must not echo a literal header credential to workspace members.
     """
-    from mcp_gateway.api import user_resources
+    from app.api import user_resources
 
     entry = _literal_header_entry()
     monkeypatch.setattr(user_resources, "list_catalog", lambda: [entry])
@@ -220,7 +220,7 @@ def test_admin_catalog_serializer_still_returns_headers() -> None:
     GET→PUT round-trip contract in metadata mode, and the admin mcps
     catalog view keeps the default (non-stripping) runtime mode.
     """
-    from mcp_gateway.api.schemas.catalog import catalog_entry_out
+    from app.api.schemas.catalog import catalog_entry_out
 
     entry = _literal_header_entry()
     expected = {"Authorization": "Bearer literal-header-secret"}
@@ -387,7 +387,7 @@ def test_env_delivery_matrix(
     use_shared_dir: bool,
     expect_env_file: bool,
 ) -> None:
-    from mcp_gateway.mcps.runtime import docker as docker_runtime
+    from app.mcps.runtime import docker as docker_runtime
 
     monkeypatch.setattr(docker_runtime, "runs_in_container", lambda: in_container)
     monkeypatch.setattr(settings, "mcp_env_delivery", delivery)

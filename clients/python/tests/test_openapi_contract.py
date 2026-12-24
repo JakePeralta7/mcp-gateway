@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def _snapshot() -> dict:
-    return json.loads((ROOT / "api" / "openapi-v1.json").read_text(encoding="utf-8"))
+    return json.loads((ROOT / "contracts" / "openapi-v1.json").read_text(encoding="utf-8"))
 
 
 def test_the_registry_matches_the_public_contract() -> None:
@@ -41,7 +41,7 @@ def test_a_registered_operation_missing_from_the_contract_fails() -> None:
     snapshot = _snapshot()
     snapshot["paths"]["/api/v1/me"].pop("get")
     report = check_contract(default_registry(), snapshot)
-    assert any("missing from api/openapi-v1.json" in failure for failure in report.failures)
+    assert any("missing from contracts/openapi-v1.json" in failure for failure in report.failures)
 
 
 def test_an_unregistered_contract_operation_fails() -> None:

@@ -21,22 +21,13 @@ updates:
           - "*"
 
   # The admin MCP is another independent uv project (hub ADR 0022) with its own
-  # lockfile, plus a Dockerfile for its image.
+  # lockfile; its image Dockerfile lives in /docker beside the app image.
   - package-ecosystem: uv
     directory: "/mcp/gateway-admin-mcp"
     schedule:
       interval: weekly
     groups:
       gateway-admin-mcp:
-        patterns:
-          - "*"
-
-  - package-ecosystem: docker
-    directory: "/mcp/gateway-admin-mcp"
-    schedule:
-      interval: weekly
-    groups:
-      gateway-admin-mcp-docker:
         patterns:
           - "*"
 
@@ -49,8 +40,10 @@ updates:
         patterns:
           - "*"
 
+  # Both images share the repository root context (docker/app.Dockerfile and
+  # docker/gateway-admin-mcp.Dockerfile).
   - package-ecosystem: docker
-    directory: "/"
+    directory: "/docker"
     schedule:
       interval: weekly
     groups:

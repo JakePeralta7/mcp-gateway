@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.skills.catalog import SkillCatalogError, validate_and_build
+from app.skills.catalog import SkillCatalogError, validate_and_build
 
 
 def _manifest(name: str = "git-release", description: str = "Prepare and verify a release.") -> str:

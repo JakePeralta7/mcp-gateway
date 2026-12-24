@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
-from mcp_gateway.auth.csrf import (
+from app.auth.csrf import (
     CSRF_COOKIE,
     CSRF_HEADER,
     csrf_valid_values,
@@ -25,9 +25,9 @@ from mcp_gateway.auth.csrf import (
     set_csrf_cookie,
     validate_csrf_token,
 )
-from mcp_gateway.auth.runtime import AuthRuntime
-from mcp_gateway.middleware.csrf import CsrfMiddleware
-from mcp_gateway.middleware.registry import MIDDLEWARE_SPECS
+from app.auth.runtime import AuthRuntime
+from app.middleware.csrf import CsrfMiddleware
+from app.middleware.registry import MIDDLEWARE_SPECS
 
 _TEST_SECRET = "unit-test-csrf-secret-not-for-production"
 _SESSION_A = "raw-session-a-token"
@@ -134,8 +134,8 @@ def test_secret_rotation_invalidates_tokens() -> None:
 
 
 def test_csrf_secret_registered_as_generated_secret() -> None:
-    from mcp_gateway.config import Settings
-    from mcp_gateway.config_registry import CONFIG_SPECS, SECRET_KEYS
+    from app.config import Settings
+    from app.config_registry import CONFIG_SPECS, SECRET_KEYS
 
     assert "csrf_secret" in Settings.model_fields
     assert CONFIG_SPECS["csrf_secret"].secret

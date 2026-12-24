@@ -12,26 +12,26 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
 
 def repo_root(root: Path) -> Path:
     """Return the repository root for either a repo root or a source-root argument."""
-    if root.name == "mcp_gateway" and root.parent.name == "src":
-        return root.parent.parent
+    if root.name == "app":
+        return root.parent
     return root
 
 
 def main_py_path(root: Path) -> Path:
     """Return ``main.py`` for a checker root argument.
 
-    Checkers receive the source root (``src/mcp_gateway``), so ``main.py``
-    sits directly under ``root``. A repository-root argument also resolves
-    to ``src/mcp_gateway/main.py``. This replaces the erroneous
-    ``repo_root(root) / "main.py"`` form, which pointed at a nonexistent
-    ``<repo>/main.py`` and silently disabled the main.py checks.
+    Checkers receive the flat source root (``app``), so ``main.py`` sits
+    directly under ``root``. A repository-root argument also resolves to
+    ``app/main.py``. This replaces the erroneous ``repo_root(root) / "main.py"``
+    form, which pointed at a nonexistent ``<repo>/main.py`` and silently
+    disabled the main.py checks.
     """
-    nested = root / "src" / "mcp_gateway" / "main.py"
+    nested = root / "app" / "main.py"
     if nested.parent.is_dir():
         return nested
     return root / "main.py"
@@ -100,7 +100,7 @@ def call_name(node: ast.Call) -> str | None:
 
 
 def _module_key(dotted: str) -> str:
-    prefix = "mcp_gateway."
+    prefix = "app."
     if dotted.startswith(prefix):
         dotted = dotted[len(prefix) :]
     return dotted.replace(".", "/") + ".py"
@@ -332,7 +332,7 @@ def load_audit_source_guard(root: Path) -> AuditSourceGuard:
 
 def check_audit(root: Path | None = None) -> list[str]:
     """Return every audit registry or identity violation in application source."""
-    from mcp_gateway.audit.schema import DATASETS, SUMMARY_KINDS, summary_for
+    from app.audit.schema import DATASETS, SUMMARY_KINDS, summary_for
 
     root = root or SOURCE_ROOT
     violations: list[str] = []
@@ -345,7 +345,7 @@ def check_audit(root: Path | None = None) -> list[str]:
         violations.append(
             "unregistered audit operations: "
             + ", ".join(missing)
-            + ". Add an EventSpec to mcp_gateway.audit.schema.DATASETS."
+            + ". Add an EventSpec to app.audit.schema.DATASETS."
         )
     if unused:
         violations.append(

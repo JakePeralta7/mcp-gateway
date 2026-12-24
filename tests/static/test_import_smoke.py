@@ -28,7 +28,7 @@ def test_import_main_without_reachable_database(tmp_path: Path) -> None:
 
     started = time.monotonic()
     result = subprocess.run(
-        [sys.executable, "-c", "import mcp_gateway.main"],
+        [sys.executable, "-c", "import app.main"],
         capture_output=True,
         text=True,
         env=env,
@@ -39,9 +39,9 @@ def test_import_main_without_reachable_database(tmp_path: Path) -> None:
     elapsed = time.monotonic() - started
 
     assert result.returncode == 0, (
-        f"importing mcp_gateway.main failed (it must not touch the database):\n{result.stderr}"
+        f"importing app.main failed (it must not touch the database):\n{result.stderr}"
     )
     # Sanity bound only: imports take 4-8s on a slow Windows host (Docker
     # runtime detection included). The subprocess timeout is the real guard
     # against a hang; this catches a silent long block well below it.
-    assert elapsed < 20, f"importing mcp_gateway.main took {elapsed:.1f}s (>= 20s)"
+    assert elapsed < 20, f"importing app.main took {elapsed:.1f}s (>= 20s)"

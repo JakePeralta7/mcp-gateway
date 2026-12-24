@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.mcps.filtering import _invalid_tool_name_reason
-from mcp_gateway.mcps.primitives import (
+from app.mcps.filtering import _invalid_tool_name_reason
+from app.mcps.primitives import (
     MAX_NAMESPACED_TOOL_NAME_LEN,
     namespace_prompt_name,
     namespace_tool_name,

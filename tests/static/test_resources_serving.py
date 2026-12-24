@@ -19,15 +19,15 @@ import pytest
 from mcp.shared.exceptions import MCPError
 from mcp.shared.subscriptions import ResourcesListChanged, ResourceUpdated
 
-from mcp_gateway.audit import schema as audit_schema
-from mcp_gateway.mcps.connection import McpConnection
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy import gateway_server as gateway_server_module
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
-from mcp_gateway.proxy.resource_subscriptions import ResourceSubscriptionRegistry
-from mcp_gateway.proxy.settings import ProxySettings
+from app.audit import schema as audit_schema
+from app.mcps.connection import McpConnection
+from app.mcps.manager import McpManager
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy import gateway_server as gateway_server_module
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.rbac import AgentPrincipal, Grant
+from app.proxy.resource_subscriptions import ResourceSubscriptionRegistry
+from app.proxy.settings import ProxySettings
 
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"
@@ -809,7 +809,7 @@ def test_audit_schema_registers_resource_read_ops() -> None:
 
 
 async def test_owner_hint_parses_namespaced_resource_uri(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mcp_gateway import app_factory
+    from app import app_factory
 
     seen: dict[str, Any] = {}
 
@@ -835,7 +835,7 @@ async def test_owner_hint_parses_namespaced_resource_uri(monkeypatch: pytest.Mon
 
 
 async def test_json_owner_name_extracts_resource_uri() -> None:
-    from mcp_gateway.proxy.http_transport import _json_tool_name
+    from app.proxy.http_transport import _json_tool_name
 
     body = json.dumps({"method": "resources/read", "params": {"uri": _NS}}).encode()
 
@@ -991,8 +991,8 @@ async def test_listen_restart_awaits_old_task_exit() -> None:
 async def test_run_exception_after_driver_start_joins_driver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mcp_gateway.mcps.handle import McpHandle
-    from mcp_gateway.mcps.primitives import PrimitivesCapture
+    from app.mcps.handle import McpHandle
+    from app.mcps.primitives import PrimitivesCapture
 
     class _PreflightRuntime(_Runtime):
         async def preflight(self, cfg: Any) -> None:
@@ -1065,7 +1065,7 @@ async def test_run_exception_after_driver_start_joins_driver(
     manager._lifecycle._fail_attempt = _fail_attempt  # type: ignore[method-assign]
     manager._record_event = _record_event  # type: ignore[method-assign]
     monkeypatch.setattr(
-        "mcp_gateway.mcps.lifecycle.preflight_container",
+        "app.mcps.lifecycle.preflight_container",
         lambda cfg: SimpleNamespace(ok=True),
     )
 

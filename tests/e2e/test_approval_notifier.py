@@ -7,8 +7,8 @@ import asyncio
 import pytest
 from sqlalchemy import text
 
-from mcp_gateway.db import session as db_session
-from mcp_gateway.proxy.approval_notifier import CHANNEL, ApprovalNotifier
+from app.db import session as db_session
+from app.proxy.approval_notifier import CHANNEL, ApprovalNotifier
 
 
 def test_local_notify_wakes_waiter() -> None:

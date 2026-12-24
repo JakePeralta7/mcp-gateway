@@ -64,7 +64,7 @@ def test_release_permissions_and_timeouts() -> None:
 
 def test_release_checks_versions_and_tag() -> None:
     text = _text("release.yml")
-    assert "run: python bump_version.py check" in text
+    assert "run: python tools/bump_version.py check" in text
     assert "Verify tag matches project version" in text
     assert 'tag="${GITHUB_REF_NAME#v}"' in text
     assert "pyproject.toml version" in text
@@ -84,6 +84,7 @@ def test_release_publishes_ghcr_image_with_metadata_tags_and_attestations() -> N
     assert "provenance: mode=max" in text
     assert "cache-from: type=gha" in text
     assert "cache-to: type=gha,mode=max" in text
+    assert "file: docker/app.Dockerfile" in text
     assert "push: true" in text
 
 

@@ -19,27 +19,27 @@ import pytest
 from fastapi import HTTPException
 from mcp.types import CallToolResult, TextContent
 
-from mcp_gateway.api import mcps as mcps_api
-from mcp_gateway.api import policies as policies_api
-from mcp_gateway.api.schemas.policies import PolicyPermissionIn
-from mcp_gateway.mcps.catalog import (
+from app.api import mcps as mcps_api
+from app.api import policies as policies_api
+from app.api.schemas.policies import PolicyPermissionIn
+from app.mcps.catalog import (
     effective_high_privilege,
     load_catalog,
     shipped_high_privilege_keys,
 )
-from mcp_gateway.mcps.tool_annotations import classify_tool_class
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy.cache import TTLCache
-from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
-from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
-from mcp_gateway.proxy.rbac import (
+from app.mcps.tool_annotations import classify_tool_class
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy.cache import TTLCache
+from app.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
+from app.proxy.hitl_approvals import HitlApprovalService
+from app.proxy.rbac import (
     AgentPrincipal,
     Grant,
     GrantCache,
     permission_matches,
     resolve_grant,
 )
-from mcp_gateway.proxy.settings import ProxySettings
+from app.proxy.settings import ProxySettings
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 

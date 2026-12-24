@@ -20,12 +20,12 @@ import mcp.types as types
 import pytest
 from mcp.types import CallToolResult, TextContent
 
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
-from mcp_gateway.proxy.hitl_approvals import HitlApprovalService
-from mcp_gateway.proxy.rbac import AgentPrincipal
-from mcp_gateway.proxy.settings import ProxySettings
-from mcp_gateway.security.rate_limit import RateLimitDecision
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy.gatekeeper import Gatekeeper, ToolCallOutcome
+from app.proxy.hitl_approvals import HitlApprovalService
+from app.proxy.rbac import AgentPrincipal
+from app.proxy.settings import ProxySettings
+from app.security.rate_limit import RateLimitDecision
 
 _PRINCIPAL = AgentPrincipal(agent_id=5, agent_name="agent", workspace_id=1)
 _TOOL_NAME = "ws__github__echo"

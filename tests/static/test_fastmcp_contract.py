@@ -220,8 +220,8 @@ def test_to_fastmcp_whitelist_preserves_fields_t27a_relies_on() -> None:
     """
     from fastmcp.server.transforms.search import serialize_tools_for_output_json
 
-    from mcp_gateway.proxy.tool_search import _to_fastmcp
-    from mcp_gateway.proxy.tools_list import CACHE_HINTS_META_KEY, with_cache_hints
+    from app.proxy.tool_search import _to_fastmcp
+    from app.proxy.tools_list import CACHE_HINTS_META_KEY, with_cache_hints
 
     tool = types.Tool(
         name="ws__alpha__fetch",
@@ -312,10 +312,10 @@ def test_gateway_capabilities_declare_tools_list_changed() -> None:
     If a bump changes either derivation, clients would be told list_changed
     is unsupported while the gateway emits it (or vice versa) -- pin both.
     """
-    from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-    from mcp_gateway.proxy.gateway_server import GatewayServer
-    from mcp_gateway.proxy.rbac import Grant
-    from mcp_gateway.proxy.settings import ProxySettings
+    from app.proxy import gatekeeper as gatekeeper_module
+    from app.proxy.gateway_server import GatewayServer
+    from app.proxy.rbac import Grant
+    from app.proxy.settings import ProxySettings
 
     class _Manager:
         def connected_handles(self) -> list[Any]:
@@ -396,9 +396,9 @@ async def test_listen_handler_delivers_per_principal() -> None:
     """
     from mcp.server.subscriptions import ListenHandler, ToolsListChanged
 
-    from mcp_gateway.proxy import gateway_server as gateway_server_module
-    from mcp_gateway.proxy.list_changed import PrincipalTaggedBus
-    from mcp_gateway.proxy.rbac import AgentPrincipal
+    from app.proxy import gateway_server as gateway_server_module
+    from app.proxy.list_changed import PrincipalTaggedBus
+    from app.proxy.rbac import AgentPrincipal
 
     principal = AgentPrincipal(agent_id=5, agent_name="a", workspace_id=1)
     other = AgentPrincipal(agent_id=6, agent_name="b", workspace_id=1)

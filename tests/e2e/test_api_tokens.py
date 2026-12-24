@@ -45,8 +45,8 @@ def _mutate_token(client: TestClient, token_id: int, **values) -> None:
     """Direct DB mutation for expiry/disable scenarios (no sleeping)."""
 
     async def _run() -> None:
-        from mcp_gateway.db.models import ApiToken
-        from mcp_gateway.db.session import session_factory
+        from app.db.models import ApiToken
+        from app.db.session import session_factory
 
         assert session_factory is not None
         async with session_factory() as db:
@@ -61,8 +61,8 @@ def _mutate_token(client: TestClient, token_id: int, **values) -> None:
 
 def _last_used(token_id: int):
     async def _read():
-        from mcp_gateway.db.models import ApiToken
-        from mcp_gateway.db.session import session_factory
+        from app.db.models import ApiToken
+        from app.db.session import session_factory
 
         assert session_factory is not None
         async with session_factory() as db:
@@ -202,8 +202,8 @@ def test_disabled_user_owner_rejected(client: TestClient) -> None:
     created = _mint(client, name="disabled-owner-token")
 
     async def _disable() -> None:
-        from mcp_gateway.db.models import User
-        from mcp_gateway.db.session import session_factory
+        from app.db.models import User
+        from app.db.session import session_factory
 
         assert session_factory is not None
         async with session_factory() as db:

@@ -21,7 +21,7 @@ from prometheus_client import CollectorRegistry
 from quoin_metrics import FLEET_BUCKETS, HttpMetrics
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_ROOT = ROOT / "src" / "mcp_gateway"
+SOURCE_ROOT = ROOT / "app"
 
 #: The gateway's historical HTTP bucket set; adoption must not move it.
 GATEWAY_HTTP_BUCKETS = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
@@ -70,7 +70,7 @@ def test_middleware_does_not_redefine_the_asgi_seam() -> None:
 
 
 def test_skip_prefixes_stay_owned_by_the_registry() -> None:
-    from mcp_gateway.middleware.registry import METRICS_SKIP_PREFIXES
+    from app.middleware.registry import METRICS_SKIP_PREFIXES
 
     source = _source("middleware/metrics.py")
     for prefix in METRICS_SKIP_PREFIXES:
@@ -79,7 +79,7 @@ def test_skip_prefixes_stay_owned_by_the_registry() -> None:
 
 
 def test_gateway_pair_reproduces_the_existing_series_contract() -> None:
-    from mcp_gateway.metrics import http_metrics
+    from app.metrics import http_metrics
 
     assert http_metrics.prefix == "gateway"
     assert http_metrics.route_label == "endpoint"
@@ -169,8 +169,8 @@ async def _run(app, scope: dict, *, respond: bool = True) -> list[dict]:
 
 @pytest.fixture()
 def gateway_middleware(monkeypatch):
-    import mcp_gateway.middleware.metrics as middleware_module
-    from mcp_gateway.middleware.metrics import MetricsMiddleware
+    import app.middleware.metrics as middleware_module
+    from app.middleware.metrics import MetricsMiddleware
 
     registry = CollectorRegistry()
     pair = HttpMetrics("gateway", registry, route_label="endpoint")
@@ -231,8 +231,8 @@ async def test_exception_before_response_records_500_and_reraises(gateway_middle
 
 @pytest.mark.asyncio
 async def test_recording_is_fail_open(monkeypatch) -> None:
-    import mcp_gateway.middleware.metrics as middleware_module
-    from mcp_gateway.middleware.metrics import MetricsMiddleware
+    import app.middleware.metrics as middleware_module
+    from app.middleware.metrics import MetricsMiddleware
 
     class _Boom:
         def record(self, *args, **kwargs) -> None:
@@ -245,8 +245,8 @@ async def test_recording_is_fail_open(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_latency_stops_at_response_start(monkeypatch) -> None:
-    import mcp_gateway.middleware.metrics as middleware_module
-    from mcp_gateway.middleware.metrics import MetricsMiddleware
+    import app.middleware.metrics as middleware_module
+    from app.middleware.metrics import MetricsMiddleware
 
     class _Capture:
         def __init__(self) -> None:
@@ -326,7 +326,7 @@ def test_otel_exporter_and_quoin_metrics_own_disjoint_series() -> None:
 
 
 def test_app_registry_has_one_owner_per_series_name() -> None:
-    from mcp_gateway.metrics import registry
+    from app.metrics import registry
 
     names = [family.name for family in registry.collect()]
     assert len(names) == len(set(names))

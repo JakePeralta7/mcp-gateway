@@ -12,7 +12,7 @@ contract, an ordered plugin chain (bearer auth, correlation, redaction,
 telemetry, URL guard), an executor that owns retries and error mapping, typed
 resources and the `McpGatewayClient`/`AsyncMcpGatewayClient` facades.
 
-The wire models are generated from `api/openapi-v1.json`, the versioned public
+The wire models are generated from `contracts/openapi-v1.json`, the versioned public
 contract exported by the gateway; the client never imports server code.
 
 ## Install

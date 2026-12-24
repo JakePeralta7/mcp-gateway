@@ -29,9 +29,8 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
-sys.path.insert(0, str(_ROOT / "src"))
 
-# The architecture modules import mcp_gateway.config, which validates the
+# The architecture modules import app.config, which validates the
 # bootstrap environment at import time. In a clean checkout (CI) those
 # variables are unset, so provide a throwaway DSN and dummy master key -- the
 # same pattern as scripts/export_openapi.py. These checks never connect to the

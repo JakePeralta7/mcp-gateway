@@ -23,7 +23,7 @@ import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-# Bootstrap env must exist before any mcp_gateway import (mirrors
+# Bootstrap env must exist before any app import (mirrors
 # scripts/export_openapi.py); gateway imports below stay inside helpers.
 if not os.environ.get("MCP_GATEWAY_DATABASE_URL"):
     os.environ["MCP_GATEWAY_DATABASE_URL"] = (
@@ -80,8 +80,8 @@ class _ExplodingAuditWriter:
 
 
 def _build_client(tmp_path, monkeypatch, *, engine, manager, audit_writer=None):
-    from mcp_gateway import frontend
-    from mcp_gateway.api import health as health_module
+    from app import frontend
+    from app.api import health as health_module
 
     dist = tmp_path / "dist"
     dist.mkdir(exist_ok=True)
@@ -104,7 +104,7 @@ def _build_client(tmp_path, monkeypatch, *, engine, manager, audit_writer=None):
 
 
 def test_database_engine_prefers_app_state_override() -> None:
-    from mcp_gateway.api import health as health_module
+    from app.api import health as health_module
 
     engine = _FakeEngine("ok")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(database_engine=engine)))
@@ -112,15 +112,15 @@ def test_database_engine_prefers_app_state_override() -> None:
 
 
 def test_database_engine_falls_back_to_configured_session_engine() -> None:
-    from mcp_gateway.api import health as health_module
-    from mcp_gateway.db import session as db_session_module
+    from app.api import health as health_module
+    from app.db import session as db_session_module
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     assert health_module._database_engine(request) is db_session_module.engine
 
 
 def test_database_engine_present_none_means_not_configured() -> None:
-    from mcp_gateway.api import health as health_module
+    from app.api import health as health_module
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(database_engine=None)))
     assert health_module._database_engine(request) is None
@@ -410,7 +410,7 @@ def test_spa_deep_links_still_serve_index_html(tmp_path, monkeypatch, path) -> N
 
 
 def test_dockerfile_healthcheck_probes_liveness() -> None:
-    text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docker" / "app.Dockerfile").read_text(encoding="utf-8")
     start = text.index("HEALTHCHECK")
     segment = text[start : text.index("\n\n", start)]
     assert "--interval=30s" in segment

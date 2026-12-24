@@ -114,7 +114,7 @@ the [audit log](../operations/observability.md).
 
 User-scoped mutations use `actor_type=user`; superadmin mutations use
 `actor_type=admin`. Every operation is registered in `DATASETS`
-(`src/mcp_gateway/audit/schema.py`), so none land in `unknown`.
+(`app/audit/schema.py`), so none land in `unknown`.
 
 Workspace and group `name` and `slug` are each globally unique (database
 `UNIQUE` constraints).

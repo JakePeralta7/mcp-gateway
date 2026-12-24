@@ -22,9 +22,9 @@ import pytest
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.testclient import TestClient
 
-from mcp_gateway.api.schemas.errors import ErrorEnvelope
-from mcp_gateway.error_handlers import register_error_handlers
-from mcp_gateway.middleware.trace_id import TraceIDMiddleware
+from app.api.schemas.errors import ErrorEnvelope
+from app.error_handlers import register_error_handlers
+from app.middleware.trace_id import TraceIDMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Backend-only copy: the frontend contract test reads the shared
@@ -106,7 +106,7 @@ def client() -> TestClient:
 
 @pytest.fixture(scope="module")
 def real_app() -> FastAPI:
-    from mcp_gateway.main import create_app
+    from app.main import create_app
 
     # Construction is database-free by design; the fake runtime is never
     # called because no lifespan/request reaches the manager in these tests.
@@ -183,13 +183,13 @@ def test_http_exception_list_detail_is_projected_onto_errors(client: TestClient)
 def test_unhandled_exception_returns_generic_500_and_logs(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with caplog.at_level(logging.ERROR, logger="mcp_gateway.error_handlers"):
+    with caplog.at_level(logging.ERROR, logger="app.error_handlers"):
         resp = client.get("/boom")
     body = _assert_problem(resp, status=500, code="internal_error")
     assert body["detail"] == "internal server error"
     assert _SECRET not in resp.text
     assert any(
-        record.name == "mcp_gateway.error_handlers"
+        record.name == "app.error_handlers"
         and record.levelno == logging.ERROR
         and record.exc_info is not None
         and record.exc_info[0] is RuntimeError
@@ -260,7 +260,7 @@ def test_main_app_disables_runtime_docs_but_serves_schema(real_app: FastAPI) -> 
 
 
 def test_main_registers_error_handlers_and_disables_docs() -> None:
-    tree = ast.parse((REPO_ROOT / "src" / "mcp_gateway" / "main.py").read_text(encoding="utf-8"))
+    tree = ast.parse((REPO_ROOT / "app" / "main.py").read_text(encoding="utf-8"))
     fastapi_keywords: dict[str, ast.expr] = {}
     handler_registered = False
     for node in ast.walk(tree):

@@ -111,7 +111,7 @@ authenticate only `/mcp/{agent_guid}`.
   at most 20 active tokens; audit events record id, name, prefix and scopes
   only.
 - **Versioning.** Programmatic clients use the `/api/v1` prefix (additive
-  alias of `/api`); the committed public contract is `api/openapi-v1.json`.
+  alias of `/api`); the committed public contract is `contracts/openapi-v1.json`.
 ## LAN-direct deployment (decision D1)
 The shipped compose stack publishes the app port on **all host interfaces**
 (`${MCP_GATEWAY_PORT:-8001}:80`, no loopback bind) by deliberate operator decision: LAN clients

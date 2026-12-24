@@ -78,10 +78,10 @@ def _main_tree(
 
 
 def test_main_py_path_honors_source_and_repo_roots(tmp_path: Path) -> None:
-    repo_main = tmp_path / "src" / "mcp_gateway" / "main.py"
+    repo_main = tmp_path / "app" / "main.py"
     repo_main.parent.mkdir(parents=True)
     repo_main.write_text("", encoding="utf-8")
-    assert main_py_path(tmp_path / "src" / "mcp_gateway") == repo_main
+    assert main_py_path(tmp_path / "app") == repo_main
     assert main_py_path(tmp_path) == repo_main
 
     source_root = tmp_path / "direct"
@@ -191,8 +191,8 @@ def test_missing_main_py_is_loud_in_every_main_checker(tmp_path: Path) -> None:
 
 
 def test_resource_reloaders_cover_every_revisioned_resource() -> None:
-    from mcp_gateway.app_factory import build_resource_reloaders
-    from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+    from app.app_factory import build_resource_reloaders
+    from app.db.revisioned import REVISIONED_RESOURCES
 
     reloaders = build_resource_reloaders(config_store=object(), manager=None)
     assert set(reloaders) == set(REVISIONED_RESOURCES)
@@ -220,7 +220,7 @@ def test_api_check_rejects_stale_snapshot(monkeypatch) -> None:
 
 
 def test_config_check_rejects_unregistered_key(monkeypatch) -> None:
-    from mcp_gateway.config_registry import CONFIG_SPECS
+    from app.config_registry import CONFIG_SPECS
 
     spec = CONFIG_SPECS["app_name"]
     monkeypatch.setitem(CONFIG_SPECS, "synthetic_key", replace(spec, key="synthetic_key"))
@@ -229,7 +229,7 @@ def test_config_check_rejects_unregistered_key(monkeypatch) -> None:
 
 
 def test_config_check_rejects_unknown_visibility_key(monkeypatch) -> None:
-    from mcp_gateway.config_registry import CONFIG_SPECS
+    from app.config_registry import CONFIG_SPECS
 
     spec = CONFIG_SPECS["app_name"]
     monkeypatch.setitem(
@@ -242,7 +242,7 @@ def test_config_check_rejects_unknown_visibility_key(monkeypatch) -> None:
 
 
 def test_auth_check_rejects_unregistered_auth_type(monkeypatch) -> None:
-    from mcp_gateway.auth import registry as auth_registry
+    from app.auth import registry as auth_registry
 
     monkeypatch.delitem(auth_registry.AUTH_STRATEGIES, "oidc")
     violations = check_auth(SOURCE_ROOT)
@@ -250,7 +250,7 @@ def test_auth_check_rejects_unregistered_auth_type(monkeypatch) -> None:
 
 
 def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
-    from mcp_gateway.catalog_registry import CATALOG_DOMAINS
+    from app.catalog_registry import CATALOG_DOMAINS
 
     spec = CATALOG_DOMAINS["mcp_catalog"]
     monkeypatch.setitem(CATALOG_DOMAINS, "mcp_catalog", replace(spec, revision="not_a_revision"))
@@ -259,7 +259,7 @@ def test_catalog_check_rejects_unknown_revision(monkeypatch) -> None:
 
 
 def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
-    import mcp_gateway.composition as composition
+    import app.composition as composition
 
     features = tuple(feature for feature in composition.BASE_FEATURES if feature.name != "frontend")
     monkeypatch.setattr(composition, "BASE_FEATURES", features)
@@ -268,7 +268,7 @@ def test_composition_check_rejects_missing_frontend(monkeypatch) -> None:
 
 
 def test_resource_check_rejects_channel_drift(monkeypatch) -> None:
-    from mcp_gateway.db.revisioned import REVISIONED_RESOURCES
+    from app.db.revisioned import REVISIONED_RESOURCES
 
     spec = REVISIONED_RESOURCES["config"]
     monkeypatch.setitem(REVISIONED_RESOURCES, "config", replace(spec, channel="mcp_gateway_wrong"))
@@ -293,7 +293,7 @@ def _db_source(tmp_path: Path, source: str) -> Path:
 
 
 def test_persistence_check_rejects_db_importing_mcps(tmp_path: Path) -> None:
-    root = _db_source(tmp_path, "from mcp_gateway.mcps.catalog_revisions import STATE_STAGED\n")
+    root = _db_source(tmp_path, "from app.mcps.catalog_revisions import STATE_STAGED\n")
     violations = check_persistence(root)
     assert len(violations) == 1
     assert "db -> mcps is forbidden" in violations[0]
@@ -309,7 +309,7 @@ def test_persistence_check_rejects_relative_mcps_import(tmp_path: Path) -> None:
 def test_persistence_check_accepts_db_only_imports(tmp_path: Path) -> None:
     root = _db_source(
         tmp_path,
-        "from mcp_gateway.db.models import ToolApproval\nfrom .enums import ApprovalStatus\n",
+        "from app.db.models import ToolApproval\nfrom .enums import ApprovalStatus\n",
     )
     assert check_persistence(root) == []
 
@@ -326,25 +326,21 @@ def _boundary_source(tmp_path: Path, relative: str, source: str) -> Path:
 
 
 def test_boundaries_check_rejects_non_proxy_importing_audit_shim(tmp_path: Path) -> None:
-    root = _boundary_source(
-        tmp_path, "api/thing.py", "from mcp_gateway.proxy.audit import record_audit\n"
-    )
+    root = _boundary_source(tmp_path, "api/thing.py", "from app.proxy.audit import record_audit\n")
     violations = check_boundaries(root)
     assert len(violations) == 1
-    assert "mcp_gateway.api.thing imports mcp_gateway.proxy.audit" in violations[0]
+    assert "app.api.thing imports app.proxy.audit" in violations[0]
 
 
 def test_boundaries_check_rejects_relative_audit_shim_import(tmp_path: Path) -> None:
     root = _boundary_source(tmp_path, "api/thing.py", "from ..proxy.audit import hash_args\n")
     violations = check_boundaries(root)
     assert len(violations) == 1
-    assert "mcp_gateway.api.thing imports mcp_gateway.proxy.audit" in violations[0]
+    assert "app.api.thing imports app.proxy.audit" in violations[0]
 
 
 def test_boundaries_check_allows_proxy_internal_audit_shim_import(tmp_path: Path) -> None:
-    root = _boundary_source(
-        tmp_path, "proxy/server.py", "from mcp_gateway.proxy.audit import hash_args\n"
-    )
+    root = _boundary_source(tmp_path, "proxy/server.py", "from app.proxy.audit import hash_args\n")
     assert check_boundaries(root) == []
 
 
@@ -352,11 +348,11 @@ def test_boundaries_check_rejects_auth_importing_mcps_trust(tmp_path: Path) -> N
     root = _boundary_source(
         tmp_path,
         "auth/login.py",
-        "from mcp_gateway.mcps.ca_bundle import oidc_ssl_verify\n",
+        "from app.mcps.ca_bundle import oidc_ssl_verify\n",
     )
     violations = check_boundaries(root)
     assert len(violations) == 1
-    assert "mcp_gateway.auth.login imports mcp_gateway.mcps.ca_bundle" in violations[0]
+    assert "app.auth.login imports app.mcps.ca_bundle" in violations[0]
 
 
 def test_boundaries_check_passes_on_repo_source() -> None:
@@ -366,7 +362,7 @@ def test_boundaries_check_passes_on_repo_source() -> None:
 def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:
     source = tmp_path / "app.py"
     source.write_text(
-        "from mcp_gateway.proxy.audit import record_audit\n\n"
+        "from app.proxy.audit import record_audit\n\n"
         "async def go():\n"
         "    await record_audit(operation='synthetic_unregistered')\n",
         encoding="utf-8",
@@ -376,7 +372,7 @@ def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:
 
 
 def test_audit_check_rejects_unsupported_summary_kind(monkeypatch) -> None:
-    from mcp_gateway.audit.schema import DATASETS, EventSpec, SummarySpec
+    from app.audit.schema import DATASETS, EventSpec, SummarySpec
 
     monkeypatch.setitem(
         DATASETS,
@@ -394,7 +390,7 @@ def test_audit_check_rejects_unsupported_summary_kind(monkeypatch) -> None:
 
 
 def test_audit_summaries_render_correctly() -> None:
-    from mcp_gateway.audit.schema import parse_details, summarize_audit_row
+    from app.audit.schema import parse_details, summarize_audit_row
 
     cases = [
         (

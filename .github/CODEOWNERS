@@ -7,4 +7,6 @@
 /uv.lock @JakePeralta7
 /.gitmodules @JakePeralta7
 /compose.yaml @JakePeralta7
-/src/mcp_gateway/mcps/catalog_data/ @JakePeralta7
+/app/mcps/catalog_data/ @JakePeralta7
+/docker/ @JakePeralta7
+/tools/bump_version.py @JakePeralta7

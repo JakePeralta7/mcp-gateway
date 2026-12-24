@@ -21,8 +21,8 @@ def test_auth_rate_limiter_shared_across_instances(fresh_db) -> None:
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    from mcp_gateway.db.session import session_factory
-    from mcp_gateway.security.middleware import RateLimitMiddleware
+    from app.db.session import session_factory
+    from app.security.middleware import RateLimitMiddleware
 
     assert session_factory is not None
 
@@ -121,8 +121,8 @@ def test_grant_revocation_visible_to_second_cache_via_notify(fresh_db) -> None:
     """A NOTIFY from one replica drops the other's cached grant immediately."""
     from sqlalchemy import delete
 
-    from mcp_gateway.db import session as db_session
-    from mcp_gateway.db.models import (
+    from app.db import session as db_session
+    from app.db.models import (
         Agent,
         Mcp,
         Policy,
@@ -130,7 +130,7 @@ def test_grant_revocation_visible_to_second_cache_via_notify(fresh_db) -> None:
         Workspace,
         agent_policies,
     )
-    from mcp_gateway.proxy.rbac import (
+    from app.proxy.rbac import (
         GrantCache,
         GrantCacheNotifier,
         get_agent_with_grants,
@@ -203,7 +203,7 @@ def test_grant_revocation_visible_to_second_cache_via_notify(fresh_db) -> None:
 
 def test_grant_notifier_payload_parsing() -> None:
     """NOTIFY payloads: id lists invalidate selectively, anything else clears."""
-    from mcp_gateway.proxy.rbac import GrantCache, GrantCacheNotifier
+    from app.proxy.rbac import GrantCache, GrantCacheNotifier
 
     cache = GrantCache()
     notifier = GrantCacheNotifier(cache)
@@ -212,7 +212,7 @@ def test_grant_notifier_payload_parsing() -> None:
     notifier.apply_payload("not-a-number")
     assert len(cache) == 0
 
-    from mcp_gateway.proxy.rbac import _parse_notification_payload
+    from app.proxy.rbac import _parse_notification_payload
 
     assert _parse_notification_payload("1,2,3") == [1, 2, 3]
     assert _parse_notification_payload("*") is None

@@ -11,8 +11,8 @@ import importlib
 
 from starlette.routing import WebSocketRoute
 
-from mcp_gateway import frontend
-from mcp_gateway.config import settings
+from app import frontend
+from app.config import settings
 
 
 def _ws_route_paths() -> list[str]:

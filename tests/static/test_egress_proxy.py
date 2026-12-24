@@ -31,9 +31,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mcp_gateway.config import Settings, settings, validate_config_snapshot
-from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from mcp_gateway.mcps.catalog import (
+from app.config import Settings, settings, validate_config_snapshot
+from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+from app.mcps.catalog import (
     CATALOG,
     PROXY_ENV_VARS,
     apply_egress_proxy_env,
@@ -41,8 +41,8 @@ from mcp_gateway.mcps.catalog import (
     get_catalog,
     proxied_network_name,
 )
-from mcp_gateway.mcps.manager import McpManager
-from mcp_gateway.mcps.runtime import (
+from app.mcps.manager import McpManager
+from app.mcps.runtime import (
     EGRESS_PROXY_SERVICE,
     EGRESS_PROXY_URL,
     ContainerConfig,

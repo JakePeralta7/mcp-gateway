@@ -23,9 +23,9 @@ from urllib.parse import quote
 import pytest
 import quoin_backup
 
-from mcp_gateway import __version__
-from mcp_gateway import backup as backup_mod
-from mcp_gateway.backup import BackupError, create_backup, main, resolve_output_dir
+from app import __version__
+from app import backup as backup_mod
+from app.backup import BackupError, create_backup, main, resolve_output_dir
 
 _NOW = datetime(2026, 12, 15, 1, 2, 3, 456789, tzinfo=UTC)
 _DB_PASSWORD = "p@ss:w/rd!sentinel"
@@ -267,7 +267,7 @@ def test_cli_backup_subcommand_success(tmp_path, monkeypatch, capsys):
     _install_stub_pg_dump(monkeypatch)
     _stub_facts(monkeypatch)
     # The cli subcommand passes no database_url, so the producer reads the
-    # DSN from MCP_GATEWAY_DATABASE_URL. mcp_gateway.config also validates the
+    # DSN from MCP_GATEWAY_DATABASE_URL. app.config also validates the
     # master key at import because cli.py imports config.
     import base64
 
@@ -275,7 +275,7 @@ def test_cli_backup_subcommand_success(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("MCP_GATEWAY_DATABASE_URL", _database_url())
     monkeypatch.setenv("MCP_GATEWAY_MASTER_KEY", test_key)
 
-    from mcp_gateway.cli import main as cli_main
+    from app.cli import main as cli_main
 
     out_dir = tmp_path / "cli-out"
     rc = cli_main(["backup", "--output-dir", str(out_dir)])
@@ -313,10 +313,10 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from mcp_gateway import secrets as secret_crypto
-    from mcp_gateway.db import migrate as db_migrate
-    from mcp_gateway.db.models import AppSecret, Mcp, Workspace
-    from mcp_gateway.mcps.env_secrets import ENCRYPTED_ENV_KEY
+    from app import secrets as secret_crypto
+    from app.db import migrate as db_migrate
+    from app.db.models import AppSecret, Mcp, Workspace
+    from app.mcps.env_secrets import ENCRYPTED_ENV_KEY
 
     raw = _pg_env_url()
     assert raw is not None

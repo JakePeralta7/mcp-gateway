@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from mcp_gateway.api.schemas.auth import BootstrapIn
-from mcp_gateway.auth.passwords import hash_password, validate_new_admin_password, verify_password
+from app.api.schemas.auth import BootstrapIn
+from app.auth.passwords import hash_password, validate_new_admin_password, verify_password
 
 STRONG = "correct-horse-battery-staple-42"
 

@@ -1,6 +1,6 @@
 """Cross-check the operation registry against the committed public contract.
 
-Reads ``api/openapi-v1.json`` (the versioned public contract exported by
+Reads ``contracts/openapi-v1.json`` (the versioned public contract exported by
 ``scripts/export_public_api.py` in the mcp-gateway repo; ``ROOT`` is
 ``parents[3]``, the same anchor as ``generate_models.py``) and verifies:
 
@@ -45,7 +45,7 @@ from mcp_gateway_client.registry import (
 from mcp_gateway_client.resources import typed_operation_ids
 
 ROOT = Path(__file__).resolve().parents[3]
-OPENAPI_PATH = ROOT / "api" / "openapi-v1.json"
+OPENAPI_PATH = ROOT / "contracts" / "openapi-v1.json"
 API_PREFIX = "/api/v1"
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "trace"})
 
@@ -110,7 +110,8 @@ def check_contract(registry: OperationRegistry, snapshot: Mapping[str, Any]) -> 
         document = (paths.get(key) or {}).get(method)
         if document is None:
             report.failures.append(
-                f"{operation.id}: {operation.method} {key} is missing from api/openapi-v1.json"
+                f"{operation.id}: {operation.method} {key} is missing from "
+                "contracts/openapi-v1.json"
             )
             continue
         if document.get("operationId") != operation.id:
@@ -292,7 +293,7 @@ def _check_model(
         return
     if schema is None:
         report.failures.append(
-            f"{operation_id}: {role} model {name} has no schema in api/openapi-v1.json"
+            f"{operation_id}: {role} model {name} has no schema in contracts/openapi-v1.json"
         )
         return
     _check_root_items(operation_id, role, model, schema, report)
@@ -404,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--openapi",
         type=Path,
         default=OPENAPI_PATH,
-        help="public OpenAPI contract to check (default: api/openapi-v1.json)",
+        help="public OpenAPI contract to check (default: contracts/openapi-v1.json)",
     )
     args = parser.parse_args(argv)
     snapshot = json.loads(args.openapi.read_text(encoding="utf-8"))

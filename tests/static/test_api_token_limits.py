@@ -14,11 +14,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from mcp_gateway.api import tokens as tokens_api
-from mcp_gateway.api.schemas.tokens import ApiTokenCreateIn
-from mcp_gateway.auth import api_tokens as token_auth
-from mcp_gateway.auth.api_tokens import authenticate_api_token, utcnow
-from mcp_gateway.db.models import AdminUser, ApiToken
+from app.api import tokens as tokens_api
+from app.api.schemas.tokens import ApiTokenCreateIn
+from app.auth import api_tokens as token_auth
+from app.auth.api_tokens import authenticate_api_token, utcnow
+from app.db.models import AdminUser, ApiToken
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -144,7 +144,7 @@ async def test_last_used_write_is_throttled(monkeypatch) -> None:
 
 def test_token_audit_details_never_carry_plaintext_or_hash() -> None:
     """Every ``details(...)`` call in the token router uses metadata only."""
-    tree = ast.parse((ROOT / "src/mcp_gateway/api/tokens.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "app/api/tokens.py").read_text(encoding="utf-8"))
     allowed = {
         "token_id",
         "previous_token_id",

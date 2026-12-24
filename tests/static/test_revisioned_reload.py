@@ -15,19 +15,19 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from mcp_gateway.config_notifier import ResourceNotifier
-from mcp_gateway.config_store import ConfigError, reload_on_notification
-from mcp_gateway.db.revisioned import CATALOG_RESOURCE, load_revisioned_snapshot
-from mcp_gateway.mcps.catalog_store import reload_on_catalog_notification
-from mcp_gateway.proxy.approval_notifier import CHANNEL as APPROVAL_CHANNEL
-from mcp_gateway.proxy.approval_notifier import ApprovalNotifier
-from mcp_gateway.proxy.rbac import (
+from app.config_notifier import ResourceNotifier
+from app.config_store import ConfigError, reload_on_notification
+from app.db.revisioned import CATALOG_RESOURCE, load_revisioned_snapshot
+from app.mcps.catalog_store import reload_on_catalog_notification
+from app.proxy.approval_notifier import CHANNEL as APPROVAL_CHANNEL
+from app.proxy.approval_notifier import ApprovalNotifier
+from app.proxy.rbac import (
     GRANT_INVALIDATION_CHANNEL,
     Grant,
     GrantCache,
     GrantCacheNotifier,
 )
-from mcp_gateway.skills.catalog_store import reload_on_skill_catalog_notification
+from app.skills.catalog_store import reload_on_skill_catalog_notification
 
 
 async def _wait_for(predicate: Callable[[], bool]) -> None:

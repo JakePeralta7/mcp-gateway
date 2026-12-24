@@ -12,9 +12,7 @@ import ast
 from functools import cache
 from pathlib import Path
 
-WRITER_PATH = (
-    Path(__file__).resolve().parents[2] / "src" / "mcp_gateway" / "audit" / "clickhouse.py"
-)
+WRITER_PATH = Path(__file__).resolve().parents[2] / "app" / "audit" / "clickhouse.py"
 
 # 894 lines after the schema + flusher extraction (was 1336 on the s1
 # breaker branch); the writer is composition only now.
@@ -44,7 +42,7 @@ EXPECTED_PUBLIC_METHODS = frozenset(
 
 EXPECTED_MODULE_FUNCTIONS = frozenset(
     {
-        # Schema helpers moved to mcp_gateway.audit.clickhouse_schema.
+        # Schema helpers moved to app.audit.clickhouse_schema.
         "_parse_url",
         "_url_without_credentials",
         "get_writer",

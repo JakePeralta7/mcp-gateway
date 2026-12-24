@@ -13,8 +13,8 @@ import clickhouse_connect
 import pytest
 from fastapi import HTTPException
 
-from mcp_gateway.api.audit_log import _validated_query
-from mcp_gateway.audit.clickhouse import (
+from app.api.audit_log import _validated_query
+from app.audit.clickhouse import (
     ClickHouseAuditWriter,
     _parse_url,
     _url_without_credentials,

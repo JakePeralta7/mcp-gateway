@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.config import validate_config_snapshot
-from mcp_gateway.config_registry import (
+from app.config import validate_config_snapshot
+from app.config_registry import (
     CONFIG_SPECS,
     SECTION_LABELS,
     SECTION_ORDER,

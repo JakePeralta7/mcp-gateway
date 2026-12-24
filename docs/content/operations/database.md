@@ -43,7 +43,7 @@ them (see [Backup](#backup)).
 
 ## Migrations
 
-The ORM owns the schema (`src/mcp_gateway/db/models.py`) and Alembic materializes it.
+The ORM owns the schema (`app/db/models.py`) and Alembic materializes it.
 
 At startup the app runs `alembic upgrade head`, serialized by a Postgres advisory
 lock. `0001_initial_schema` is the sole baseline and builds the whole database
@@ -206,9 +206,9 @@ timestamped dump plus a JSON manifest into an operator-configured output
 directory:
 
 ```bash
-uv run python -m mcp_gateway.cli backup --output-dir <backup-dir>
+uv run python -m app.cli backup --output-dir <backup-dir>
 # equivalent module entry point:
-uv run python -m mcp_gateway.backup --output-dir <backup-dir> --pg-dump-bin <pg_dump>
+uv run python -m app.backup --output-dir <backup-dir> --pg-dump-bin <pg_dump>
 ```
 
 Resolution rules (no path or tool is baked into the application):
@@ -264,7 +264,7 @@ re-runs never clobber an earlier set.
 
 ### The pair rule: the dump needs the bootstrap master key
 
-Secrets at rest use envelope encryption (`mcp_gateway/secrets.py`): each
+Secrets at rest use envelope encryption (`app/secrets.py`): each
 value is sealed with a fresh data key, and the data key is wrapped with the
 `MCP_GATEWAY_MASTER_KEY` environment value. That covers the
 `app_secrets` rows (for example the ClickHouse passwords, the OIDC client
@@ -280,7 +280,7 @@ encrypted MCP env values until the same key is supplied in
 set (the manifest records it by name only), and restore the pair together.
 Losing the key permanently orphans the encrypted secrets in every dump that
 only that key seals; rotating it is done with
-`python -m mcp_gateway.bootstrap --rewrap` using
+`python -m app.bootstrap --rewrap` using
 `MCP_GATEWAY_MASTER_KEY` (old) and `MCP_GATEWAY_NEW_MASTER_KEY` (new) in the
 environment, not by editing dumps.
 

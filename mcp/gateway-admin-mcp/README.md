@@ -24,7 +24,7 @@ endpoint and it does not import the gateway application.
 The project is an independent uv project (it is not a member of the root
 workspace) and depends on `mcp-gateway-client==0.1.0` through a **path source**
 to `../../clients/python` until the client is published to PyPI. It imports no
-server code from `src/mcp_gateway`.
+server code from the `app` package.
 
 ## Topology and catalog exposure
 
@@ -234,7 +234,7 @@ The image is digest-pinned and runs as a non-root user. Build from the
 repository root (the context must include `clients/python`):
 
 ```bash
-docker build -f mcp/gateway-admin-mcp/Dockerfile -t mcp-gateway-admin-mcp:dev .
+docker build -f docker/gateway-admin-mcp.Dockerfile -t mcp-gateway-admin-mcp:dev .
 ```
 
 The GHCR workflow is tag-gated and operator-gated; nothing is published by

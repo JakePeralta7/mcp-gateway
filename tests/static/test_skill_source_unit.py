@@ -8,9 +8,9 @@ import pytest
 from dulwich.objects import Blob, Commit, Tag, Tree
 from dulwich.repo import Repo
 
-from mcp_gateway.api.schemas.skill_sources import source_out
-from mcp_gateway.db.models import SkillSource
-from mcp_gateway.skills.git_source import (
+from app.api.schemas.skill_sources import source_out
+from app.db.models import SkillSource
+from app.skills.git_source import (
     SkillSourceError,
     SourceLimits,
     _classify,
@@ -23,8 +23,8 @@ from mcp_gateway.skills.git_source import (
     validate_repo_url,
     validate_subdir,
 )
-from mcp_gateway.skills.source_store import credential_hint
-from mcp_gateway.skills.source_sync import backoff_seconds, plan_snapshot, sync_delay
+from app.skills.source_store import credential_hint
+from app.skills.source_sync import backoff_seconds, plan_snapshot, sync_delay
 
 MANIFEST = "---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n"
 
@@ -309,14 +309,14 @@ def test_errors_and_responses_never_carry_the_token():
 
 def test_source_router_precedes_catalog_entry_routes():
     """``/sources`` must not be swallowed by ``/api/admin/skills/{entry_id}``."""
-    from mcp_gateway.composition import features
+    from app.composition import features
 
     names = [feature.name for feature in features()]
     assert names.index("skill_sources") < names.index("skill_catalog_admin")
 
 
 def test_source_schemas_never_expose_the_credential():
-    from mcp_gateway.api.schemas.skill_sources import SkillSourceIn, SkillSourceOut
+    from app.api.schemas.skill_sources import SkillSourceIn, SkillSourceOut
 
     assert "credential" not in SkillSourceOut.model_fields
     assert "credential_ct" not in SkillSourceOut.model_fields
@@ -355,8 +355,8 @@ def test_credential_hint_fits_model_and_migration_column():
     import re
     from pathlib import Path
 
-    from mcp_gateway.db.models import SkillSource
-    from mcp_gateway.skills.source_store import encrypt_credential
+    from app.db.models import SkillSource
+    from app.skills.source_store import encrypt_credential
 
     column_length = SkillSource.__table__.c.credential_hint.type.length
     assert column_length is not None and column_length >= 64
@@ -376,7 +376,7 @@ def test_credential_hint_fits_model_and_migration_column():
 def test_fetch_guard_bounds_bytes_hosts_and_deadline():
     import time
 
-    from mcp_gateway.skills.git_source import FetchGuard, _git_config
+    from app.skills.git_source import FetchGuard, _git_config
 
     guard = FetchGuard(max_bytes=5, timeout_seconds=60, allowed_hosts=("github.com",))
     guard.check_url("https://github.com/o/r")
@@ -397,7 +397,7 @@ def test_fetch_guard_bounds_bytes_hosts_and_deadline():
 
 
 def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
-    from mcp_gateway.skills.git_source import (
+    from app.skills.git_source import (
         FetchGuard,
         _GuardedPoolManager,
         _install_guard,
@@ -496,7 +496,7 @@ def test_guarded_pool_manager_bounds_bytes_and_validates_redirects():
 
 
 def test_pin_mode_requires_a_commit_sha():
-    from mcp_gateway.skills.source_store import validate_source_mode
+    from app.skills.source_store import validate_source_mode
 
     validate_source_mode("a" * 40, "pin")
     validate_source_mode("main", "track")
@@ -506,7 +506,7 @@ def test_pin_mode_requires_a_commit_sha():
 
 async def test_source_lock_pins_one_connection_and_releases():
     """The advisory lock and its unlock must run on the same connection."""
-    from mcp_gateway.skills.source_sync import _source_lock
+    from app.skills.source_sync import _source_lock
 
     class _Result:
         def __init__(self, value):

@@ -8,11 +8,11 @@ import json
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.models import CatalogState, Mcp, McpCatalogEntry
-from mcp_gateway.db.revisioned import STATE_ID
-from mcp_gateway.mcps.catalog import get_catalog
-from mcp_gateway.mcps.catalog_store import CatalogStore, catalog_store
+from app.db import session as db_session
+from app.db.models import CatalogState, Mcp, McpCatalogEntry
+from app.db.revisioned import STATE_ID
+from app.mcps.catalog import get_catalog
+from app.mcps.catalog_store import CatalogStore, catalog_store
 from tests.e2e.conftest import bootstrap_and_login, create_mcp, get_workspace
 
 
@@ -284,7 +284,7 @@ def test_catalog_rejects_disallowed_network(client: TestClient) -> None:
         assert resp.status_code in (400, 422), (network, resp.text)
 
     # The configured gateway network remains allowed through DB CRUD.
-    from mcp_gateway.config import settings
+    from app.config import settings
 
     ok = _entry("gateway-net-ok")
     ok["network"] = settings.mcp_gateway_network
@@ -360,7 +360,7 @@ async def test_concurrent_catalog_writes_only_one_wins(client: TestClient) -> No
         except Exception as exc:  # noqa: BLE001 - inspect the concrete conflict below
             return exc
 
-    from mcp_gateway.mcps.catalog_store import CatalogRevisionConflict
+    from app.mcps.catalog_store import CatalogRevisionConflict
 
     results = await asyncio.gather(_attempt("concurrent-a"), _attempt("concurrent-b"))
     assert sum(isinstance(result, CatalogRevisionConflict) for result in results) == 1

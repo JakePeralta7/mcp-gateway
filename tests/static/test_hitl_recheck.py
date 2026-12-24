@@ -13,9 +13,9 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from mcp_gateway.db import models
-from mcp_gateway.db.base import Base
-from mcp_gateway.mcps.hitl_recheck import (
+from app.db import models
+from app.db.base import Base
+from app.mcps.hitl_recheck import (
     RECHECK_COMPLETE,
     RECHECK_PENDING,
     RECHECK_UNAVAILABLE,

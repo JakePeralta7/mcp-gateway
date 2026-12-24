@@ -113,7 +113,7 @@ token is never stored in audit details.
 | `skill_catalog_file_served` | `skill_catalog_activity` | `serve_file` | A client fetches a skill file (file path included) |
 
 All seven operations are registered in `DATASETS`
-(`src/mcp_gateway/audit/schema.py`), so none land in the `unknown` dataset.
+(`app/audit/schema.py`), so none land in the `unknown` dataset.
 Read events use `actor_type=skill_catalog`. Catalog read events inherit the
 catalog's workspace; file events inherit the served skill's workspace. Admin
 mutations use the admin session actor and inherit the skill's workspace (reload

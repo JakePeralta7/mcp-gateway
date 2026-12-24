@@ -16,12 +16,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.models import Policy, PolicyPermission
-from mcp_gateway.mcps import catalog_store as catalog_store_module
-from mcp_gateway.mcps.catalog import entry_hash, load_catalog
-from mcp_gateway.mcps.catalog_store import catalog_store
-from mcp_gateway.mcps.tool_annotations import classify_tool_class
+from app.db import session as db_session
+from app.db.models import Policy, PolicyPermission
+from app.mcps import catalog_store as catalog_store_module
+from app.mcps.catalog import entry_hash, load_catalog
+from app.mcps.catalog_store import catalog_store
+from app.mcps.tool_annotations import classify_tool_class
 from tests.e2e.conftest import bootstrap_and_login, create_mcp, get_workspace
 
 _V2 = "example/test:v2@" + "sha256:" + "b" * 64
@@ -152,7 +152,7 @@ async def test_promote_captures_pre_image_and_finalizes_after_tick(
         ]
 
     fake = _FakeManager({mcp["id"]: handle}, on_tick=_relaunch)
-    from mcp_gateway.api import catalog as catalog_api
+    from app.api import catalog as catalog_api
 
     monkeypatch.setattr(catalog_api, "get_manager", lambda request: fake)
     await _stage_v2(monkeypatch)
@@ -273,7 +273,7 @@ async def test_api_promote_with_unreachable_mcp_records_unavailable(
     workspace = get_workspace(client)
     create_mcp(client, "api-unreachable", workspace["id"], catalog_key="everything", enabled=False)
     fake = _FakeManager({})  # no handle on this replica at all
-    from mcp_gateway.api import catalog as catalog_api
+    from app.api import catalog as catalog_api
 
     monkeypatch.setattr(catalog_api, "get_manager", lambda request: fake)
     await _stage_v2(monkeypatch)
@@ -310,7 +310,7 @@ async def test_revision_get_recomputes_diff_against_current_promoted(
 
     # Promote rev2; no MCPs exist, so the fake only needs tick().
     fake = _FakeManager({})
-    from mcp_gateway.api import catalog as catalog_api
+    from app.api import catalog as catalog_api
 
     monkeypatch.setattr(catalog_api, "get_manager", lambda request: fake)
     resp = client.post(
@@ -337,7 +337,7 @@ async def test_stale_connected_handle_owned_elsewhere_is_unavailable(
     """Lease-loss split-brain guard (fix round 1): a connected handle this
     replica no longer owns must read unavailable pre- and post-promote,
     never as a settled current tool list."""
-    from mcp_gateway.mcps.manager import McpManager
+    from app.mcps.manager import McpManager
 
     bootstrap_and_login(client)
     workspace = get_workspace(client)
@@ -371,7 +371,7 @@ async def test_stale_connected_handle_owned_elsewhere_is_unavailable(
     assert manager.capture_tool_map(mcp["id"]) == ({"dangerous_tool": "destructive"}, None)
     manager._owned_ids = set()
 
-    from mcp_gateway.api import catalog as catalog_api
+    from app.api import catalog as catalog_api
 
     monkeypatch.setattr(catalog_api, "get_manager", lambda request: manager)
     await _stage_v2(monkeypatch)

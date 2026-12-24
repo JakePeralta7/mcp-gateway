@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import mcp.types as types
 
-from mcp_gateway.api.mcps import list_mcp_tools
+from app.api.mcps import list_mcp_tools
 
 
 class _Db:

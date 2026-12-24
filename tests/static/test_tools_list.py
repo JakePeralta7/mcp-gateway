@@ -23,15 +23,15 @@ from mcp.types.version import (
 )
 from mcp_types.methods import serialize_server_result
 
-from mcp_gateway.config import settings as app_settings
-from mcp_gateway.proxy import gatekeeper as gatekeeper_module
-from mcp_gateway.proxy import gateway_server as gateway_server_module
-from mcp_gateway.proxy.gatekeeper import Gatekeeper
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.rbac import AgentPrincipal, Grant
-from mcp_gateway.proxy.settings import ProxySettings
-from mcp_gateway.proxy.tool_search import ToolSearcher, _to_fastmcp
-from mcp_gateway.proxy.tools_list import (
+from app.config import settings as app_settings
+from app.proxy import gatekeeper as gatekeeper_module
+from app.proxy import gateway_server as gateway_server_module
+from app.proxy.gatekeeper import Gatekeeper
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.rbac import AgentPrincipal, Grant
+from app.proxy.settings import ProxySettings
+from app.proxy.tool_search import ToolSearcher, _to_fastmcp
+from app.proxy.tools_list import (
     CACHE_HINTS_META_KEY,
     TOOLS_LIST_PAGE_SIZE,
     CursorCodec,

@@ -42,13 +42,13 @@ jobs:
           uvx pip-audit==2.10.1 --require-hashes --disable-pip -r requirements.lock
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy src
+      - run: uv run mypy app
       - run: uv run python scripts/check_architecture.py --all
       - run: uv run pytest tests/static -q
 
   # The standalone Python client is an independent uv project under
   # clients/python (hub ADR 0012/0022). It generates its wire models from the
-  # committed public contract (api/openapi-v1.json), so it runs every gate in
+  # committed public contract (contracts/openapi-v1.json), so it runs every gate in
   # its own project directory; no services are needed.
   python-client:
     name: Python client (clients/python, ${{ matrix.python-version }})

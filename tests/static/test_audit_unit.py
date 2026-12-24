@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_gateway.audit.schema import DATASETS, normalize_event
+from app.audit.schema import DATASETS, normalize_event
 from scripts.architecture.audit import (
     SOURCE_ROOT,
     load_audit_source_guard,

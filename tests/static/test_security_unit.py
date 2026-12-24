@@ -10,15 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mcp_gateway.auth.sessions import _PURGE_INTERVAL_SECONDS, _maybe_purge_expired
-from mcp_gateway.mcps.primitives import ParsedToolName, parse_namespaced_tool_name
-from mcp_gateway.mcps.runtime import (
+from app.auth.sessions import _PURGE_INTERVAL_SECONDS, _maybe_purge_expired
+from app.mcps.primitives import ParsedToolName, parse_namespaced_tool_name
+from app.mcps.runtime import (
     ContainerConfig,
     DockerContainerRuntime,
     validate_env_vars,
 )
-from mcp_gateway.security.client_ip import resolve_client_ip
-from mcp_gateway.security.ssrf import check_webhook_url, is_reserved_ip
+from app.security.client_ip import resolve_client_ip
+from app.security.ssrf import check_webhook_url, is_reserved_ip
 
 
 class TestClientIPResolution:
@@ -169,7 +169,7 @@ class TestEnvFileValidation:
 
 def test_container_resource_limits_in_docker_run() -> None:
     """Verify resource limits are included in docker run command."""
-    from mcp_gateway.config import settings
+    from app.config import settings
 
     runtime = DockerContainerRuntime()
     cfg = ContainerConfig(image="test:latest")
@@ -197,14 +197,14 @@ class TestSessionPurgeOnAccess:
     @pytest.mark.asyncio
     async def test_maybe_purge_expired_throttled(self) -> None:
         """_maybe_purge_expired throttles calls to interval window."""
-        import mcp_gateway.auth.sessions as sessions_module
+        import app.auth.sessions as sessions_module
 
         original = sessions_module._last_purge_monotonic
         try:
             sessions_module._last_purge_monotonic = None
             mock_db = AsyncMock(spec=AsyncSession)
             with patch(
-                "mcp_gateway.auth.sessions.purge_expired_sessions",
+                "app.auth.sessions.purge_expired_sessions",
                 new_callable=AsyncMock,
             ) as mock_purge:
                 await _maybe_purge_expired(mock_db)
@@ -234,7 +234,7 @@ class TestTransportHostParsing:
 
     @staticmethod
     async def _dispatch_status(allowed_hosts: list[str], host: str) -> int:
-        from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+        from app.security.transport_security import TransportSecurityMiddleware
 
         async def _app(scope, receive, send) -> None:  # pragma: no cover - unused
             return None
@@ -274,7 +274,7 @@ class TestTransportHostParsing:
         ],
     )
     def test_host_without_port_table(self, host: str, expected: str) -> None:
-        from mcp_gateway.security.transport_security import TransportSecurityMiddleware
+        from app.security.transport_security import TransportSecurityMiddleware
 
         assert TransportSecurityMiddleware._host_without_port(host) == expected
 
@@ -307,15 +307,15 @@ class TestTransportHostParsing:
         assert await self._dispatch_status(allowed_hosts, host) == expected_status
 
     async def test_ipv6_loopback_allowed_by_default_settings(self) -> None:
-        from mcp_gateway.config import Settings
+        from app.config import Settings
 
         allowed = Settings(_env_file=None).allowed_hosts
         assert "::1" in allowed
         assert await self._dispatch_status(allowed, "[::1]:8000") == 200
 
     def test_allowed_hosts_defaults_include_ipv6_loopback(self) -> None:
-        from mcp_gateway.config import Settings
-        from mcp_gateway.config_registry import STATIC_DEFAULTS
+        from app.config import Settings
+        from app.config_registry import STATIC_DEFAULTS
 
         settings = Settings(_env_file=None)
         assert "::1" in settings.allowed_hosts

@@ -22,11 +22,11 @@ from mcp.server.subscriptions import (
     ToolsListChanged,
 )
 
-from mcp_gateway.proxy.gatekeeper import ResourcesWithHints
-from mcp_gateway.proxy.gateway_server import GatewayServer
-from mcp_gateway.proxy.list_changed import session_key
-from mcp_gateway.proxy.rbac import AgentPrincipal
-from mcp_gateway.proxy.settings import ProxySettings
+from app.proxy.gatekeeper import ResourcesWithHints
+from app.proxy.gateway_server import GatewayServer
+from app.proxy.list_changed import session_key
+from app.proxy.rbac import AgentPrincipal
+from app.proxy.settings import ProxySettings
 
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"

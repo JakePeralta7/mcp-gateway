@@ -15,13 +15,13 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway.config import settings
-from mcp_gateway.db.models import Mcp, Workspace
-from mcp_gateway.mcps.diagnostics import McpDiagnostic
-from mcp_gateway.mcps.handle import McpHandle, McpStatus
-from mcp_gateway.mcps.lifecycle import McpLifecycle
-from mcp_gateway.mcps.primitives import PrimitivesCapture
-from mcp_gateway.mcps.runtime import ContainerConfig
+from app.config import settings
+from app.db.models import Mcp, Workspace
+from app.mcps.diagnostics import McpDiagnostic
+from app.mcps.handle import McpHandle, McpStatus
+from app.mcps.lifecycle import McpLifecycle
+from app.mcps.primitives import PrimitivesCapture
+from app.mcps.runtime import ContainerConfig
 
 
 class _Runtime:

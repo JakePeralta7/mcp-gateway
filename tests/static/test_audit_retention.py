@@ -19,12 +19,12 @@ from pathlib import Path
 
 import pytest
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
-from mcp_gateway.audit.clickhouse_schema import _ttl_ddl
-from mcp_gateway.audit.schema import normalize_event
-from mcp_gateway.audit.spool import SpoolRelay
-from mcp_gateway.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from mcp_gateway.proxy.audit import hash_args
+from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.clickhouse_schema import _ttl_ddl
+from app.audit.schema import normalize_event
+from app.audit.spool import SpoolRelay
+from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
+from app.proxy.audit import hash_args
 
 TOOL_DETAILS = {
     "tool": "echo",
@@ -80,7 +80,7 @@ class _FakeClient:
             return _FakeResult([(f"CREATE TABLE audit_logs (...)\n{tail}",)])
         # Pretend every column exists with its expected type so
         # _ensure_columns issues no ALTERs and reports no drift.
-        from mcp_gateway.audit.clickhouse_schema import _COLUMN_DDL, _column_type
+        from app.audit.clickhouse_schema import _COLUMN_DDL, _column_type
 
         return _FakeResult([(name, _column_type(ddl)) for name, ddl in _COLUMN_DDL.items()])
 
@@ -136,7 +136,7 @@ def test_schema_ensure_skips_ttl_and_warns_about_leftover_ttl(
     # the table: no TTL is applied or removed, and the operator is warned
     # that removal is a manual ALTER.
     writer, fake = _writer_with_fake_client(tmp_path, retention_days=0, ttl_present=True)
-    with caplog.at_level(logging.WARNING, logger="mcp_gateway.audit.clickhouse"):
+    with caplog.at_level(logging.WARNING, logger="app.audit.clickhouse"):
         asyncio.run(writer._ensure_schema())
     assert not any("MODIFY TTL" in c or "REMOVE TTL" in c for c in fake.commands)
     hints = [getattr(record, "hint", "") for record in caplog.records]
@@ -147,7 +147,7 @@ def test_schema_ensure_quiet_when_no_ttl_and_retention_off(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     writer, fake = _writer_with_fake_client(tmp_path, retention_days=0)
-    with caplog.at_level(logging.WARNING, logger="mcp_gateway.audit.clickhouse"):
+    with caplog.at_level(logging.WARNING, logger="app.audit.clickhouse"):
         asyncio.run(writer._ensure_schema())
     assert not any("TTL" in c for c in fake.commands)
     assert "clickhouse_audit_ttl_not_applied" not in caplog.text
@@ -270,7 +270,7 @@ def test_retentionknob_defaults() -> None:
 
 
 def test_fresh_settings_defaults_are_90_days_and_full_arguments() -> None:
-    from mcp_gateway.config import Settings
+    from app.config import Settings
 
     fresh = Settings(_env_file=None)
     for key in (
@@ -287,8 +287,8 @@ def test_audit_writer_receives_defaults_from_settings_wiring(
 ) -> None:
     # End-to-end wiring without services: a fresh Settings snapshot (the D7
     # defaults) is what _init_audit_writer hands to the sink constructor.
-    from mcp_gateway.app_factory import _init_audit_writer
-    from mcp_gateway.config import Settings, settings
+    from app.app_factory import _init_audit_writer
+    from app.config import Settings, settings
 
     fresh = Settings(_env_file=None)
     monkeypatch.setattr(settings, "audit_retention_days", fresh.audit_retention_days)
@@ -335,7 +335,7 @@ def _only_datetime_param(statement) -> datetime:
 
 
 def test_sweep_cutoff_arithmetic_at_90_days_with_injected_now() -> None:
-    from mcp_gateway.db.retention import (
+    from app.db.retention import (
         purge_decided_approval_arguments,
         purge_old_connection_events,
     )
@@ -367,7 +367,7 @@ def test_sweep_cutoff_arithmetic_at_90_days_with_injected_now() -> None:
 
 
 def test_sweep_zero_retention_is_noop_and_never_queries() -> None:
-    from mcp_gateway.db.retention import (
+    from app.db.retention import (
         purge_decided_approval_arguments,
         purge_old_connection_events,
     )
@@ -411,7 +411,7 @@ class _FakeSeedSession:
         return False
 
     async def get(self, model, key):
-        from mcp_gateway.db.models import ConfigState
+        from app.db.models import ConfigState
 
         if model is ConfigState:
             return self.state
@@ -426,7 +426,7 @@ class _FakeSeedSession:
         return _SeedResult([])
 
     def add(self, obj: object) -> None:
-        from mcp_gateway.db.models import AppConfig, AppSecret, ConfigState
+        from app.db.models import AppConfig, AppSecret, ConfigState
 
         if isinstance(obj, AppConfig):
             self.config_rows[obj.key] = obj.value
@@ -444,8 +444,8 @@ class _FakeSeedSession:
 
 
 def _run_seed(session: _FakeSeedSession) -> None:
-    from mcp_gateway.config_store import ConfigStore
-    from mcp_gateway.secrets import generate_master_key
+    from app.config_store import ConfigStore
+    from app.secrets import generate_master_key
 
     store = ConfigStore(generate_master_key())
     asyncio.run(store._seed_if_empty(lambda: session))  # type: ignore[arg-type]
@@ -477,8 +477,8 @@ def test_persisted_zero_retention_is_not_overwritten_by_seeding(
     # An existing deployment that persisted the old 0 default keeps it: the
     # seeding guard (key already present means skip) never rewrites the row.
     # Adopting 90 is a separate explicit operator/settings change.
-    from mcp_gateway.db.models import ConfigState
-    from mcp_gateway.db.revisioned import STATE_ID
+    from app.db.models import ConfigState
+    from app.db.revisioned import STATE_ID
 
     _clear_legacy_env(monkeypatch)
     persisted = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}
@@ -508,8 +508,8 @@ def test_persisted_unbounded_spool_survives_but_missing_catalog_key_seeds(
     # ``audit_spool_max_mb=0`` (unbounded) and keeps it until an operator
     # adopts the finite default, while the new ``catalog_revision_retention``
     # key has no persisted row yet, so seeding inserts the code default (5).
-    from mcp_gateway.db.models import ConfigState
-    from mcp_gateway.db.revisioned import STATE_ID
+    from app.db.models import ConfigState
+    from app.db.revisioned import STATE_ID
 
     _clear_legacy_env(monkeypatch)
     persisted = {key: spec.default for key, spec in CONFIG_SPECS.items() if not spec.secret}

@@ -26,16 +26,16 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import select, text
 
-from mcp_gateway.db import models  # noqa: F401
-from mcp_gateway.db import session as db_session
-from mcp_gateway.db.base import Base
-from mcp_gateway.db.enums import (
+from app.db import models  # noqa: F401
+from app.db import session as db_session
+from app.db.base import Base
+from app.db.enums import (
     ApprovalStatus,
     AuthType,
     MCPEventPhase,
     MCPEventStatus,
 )
-from mcp_gateway.db.migrate import alembic_config
+from app.db.migrate import alembic_config
 
 
 def _eng():

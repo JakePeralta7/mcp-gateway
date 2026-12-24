@@ -13,7 +13,7 @@ from pathlib import Path
 
 import clickhouse_connect
 
-from mcp_gateway.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.clickhouse import ClickHouseAuditWriter
 from tests.e2e.conftest import _clickhouse_target
 
 

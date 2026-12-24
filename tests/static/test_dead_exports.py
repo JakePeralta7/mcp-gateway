@@ -1,6 +1,6 @@
 """Ratchet for OOP-16 F9: removed backend dead exports stay removed.
 
-Each name below had exactly one hit in ``src/``/``tests/``/``web/`` at removal
+Each name below had exactly one hit in ``app/``/``tests/``/``web/`` at removal
 time - its own definition - verified with ``git grep`` on main @ b3661f9.
 Reintroducing a definition without a caller fails this test; when a real
 caller appears, wire it and drop the entry instead of deleting the call.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "mcp_gateway"
+SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
 REMOVED_DEAD_EXPORTS = [
     ("auth/dependencies.py", "get_user_workspaces"),

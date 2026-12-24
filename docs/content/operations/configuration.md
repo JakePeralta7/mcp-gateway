@@ -21,7 +21,7 @@ Docker image sets a few, such as `GATEWAY_FRONTEND_MODE=dist`). After that
 first seed the database rows are authoritative and the environment variables
 are ignored, even if they remain set.
 
-> Source of truth: `src/mcp_gateway/config_registry.py` (types, seed defaults,
+> Source of truth: `app/config_registry.py` (types, seed defaults,
 > validation, UI metadata, wizard metadata, and section labels) and the
 > `app_config` / `app_secrets` tables (values). `Settings` mirrors the registry
 > fields for startup; `scripts/check_architecture.py --config` fails on drift.
@@ -209,7 +209,7 @@ Global defaults for git-backed skill sources (see [Git sources](../skills/source
 | `mcp_container_stop_timeout_seconds` | `10` | Grace period before a stopping MCP is killed |
 
 Set a resource limit to `0` to disable it (not recommended for production).
-The runtime abstraction lives in `src/mcp_gateway/mcps/runtime/`; the Docker
+The runtime abstraction lives in `app/mcps/runtime/`; the Docker
 and Podman backends share one `ContainerRuntime` protocol.
 
 ## Settings → Database
@@ -341,11 +341,11 @@ passes `MCP_GATEWAY_DATABASE_URL` assembled from the Postgres service variables
 and requires host `MCP_GATEWAY_MASTER_KEY` via fail-fast interpolation; see
 `.env.example`.
 
-- **Generate a key:** `uv run python -m mcp_gateway.bootstrap --generate`
+- **Generate a key:** `uv run python -m app.bootstrap --generate`
   prints `MCP_GATEWAY_MASTER_KEY=<base64 32-byte key>`.
 - **Rotate a key:** set the new key in `MCP_GATEWAY_NEW_MASTER_KEY` alongside
   the current `MCP_GATEWAY_MASTER_KEY`, run
-  `uv run python -m mcp_gateway.bootstrap --rewrap`, then promote the new key
+  `uv run python -m app.bootstrap --rewrap`, then promote the new key
   to `MCP_GATEWAY_MASTER_KEY` and restart. Keys are read only from env, never
   from command-line arguments.
 - **Migrating from `bootstrap.toml`:** move `[bootstrap].database_url` to
@@ -361,8 +361,8 @@ settings hold decrypted secrets. If you must dump locally, redact first:
 
 ```bash
 uv run python -c "
-from mcp_gateway.config import settings
-from mcp_gateway.config_registry import SECRET_KEYS
+from app.config import settings
+from app.config_registry import SECRET_KEYS
 d = settings.model_dump()
 for k in SECRET_KEYS | {"database_url"}:
     if d.get(k):
