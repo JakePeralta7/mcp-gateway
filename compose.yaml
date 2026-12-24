@@ -35,7 +35,7 @@ services:
     # live from the registry; 26.11.18.10 was the `latest`/`26.11` build at
     # pin time. Upgrading an existing chdata volume is one-way, so bump this
     # deliberately and verify boot + audit queries after the change.
-    image: clickhouse/clickhouse-server:26.11.18.10@sha256:4ad0a49e59049a6a1782b8ab586f3e90597f4b2c20386a3bb62c6e9b9b484aea
+    image: clickhouse/clickhouse-server:26.11.24.18@sha256:ed6637bcf984284c9f19dd9ca90e4414934eac7fa7ff0549f324603bcb2d1e19
     environment:
       CLICKHOUSE_DB: gateway
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
