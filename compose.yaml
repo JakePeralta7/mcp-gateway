@@ -3,6 +3,10 @@ name: mcp-gateway
 services:
   db:
     # Digest-pinned (supply-chain policy: docs/content/development/supply-chain.md).
+    # PG18+ images keep PGDATA under /var/lib/postgresql/<major>/docker, so
+    # the volume mounts /var/lib/postgresql. Existing PG18/PG16 pgdata volumes
+    # need a major-version migration; PG19 refuses old-major data in place
+    # (see docs/content/operations/database.md "PostgreSQL 19 upgrade").
     image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       # Generic local-development defaults; override via host env / .env to

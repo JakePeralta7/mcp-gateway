@@ -6,6 +6,41 @@ order: 11
 
 # Database
 
+## PostgreSQL 19 upgrade
+
+The shipped Compose `db` service runs PostgreSQL 19 and mounts the `pgdata`
+volume at `/var/lib/postgresql`. PostgreSQL 18+ images keep PGDATA in a
+major-versioned subdirectory (PG19 uses `/var/lib/postgresql/19/docker`), and
+the official PG19 entrypoint refuses to start against old-major data left in
+that mount (for example PG18's `18/docker` directory or legacy root data such
+as `/var/lib/postgresql/data` from PG16 and earlier). Existing PG18/PG16
+`pgdata` volumes are therefore not opened in place.
+
+To keep data from an older major, migrate before starting the PG19 `db`
+service:
+
+1. **Back up:** take a logical `pg_dumpall` (or per-database `pg_dump`) using
+   a client matching the old server major, then stop the old server and copy
+   the entire `pgdata` volume. Verify both backups before touching the
+   original volume.
+2. **Migrate:** restore the logical dump into a fresh PG19 cluster on a new
+   volume, or run `pg_upgrade` from the old major's binaries to PostgreSQL 19.
+   Relocating old data out of the paths PG19 guards is only safe after a
+   preserved full backup, and still requires an explicit dump/restore or
+   `pg_upgrade` into PG19 - never point PG19 at the old data directory.
+3. **Start and verify** the PG19 `db` service on the migrated data and confirm
+   the gateway's `/readyz` and application data before deleting old backups.
+
+For disposable local/test data only, remove the old `pgdata` volume and let
+PG19 initialise a fresh cluster; never recreate a volume containing data you
+have not verified in backups.
+
+PostgreSQL client tools (`pg_dump`, `pg_restore`, `pg_dumpall`, `psql`) must
+match the server major: for the PG19 server use major 19 or newer
+(`postgresql-client-19`, from the PGDG repository when installing client tools
+outside the PG19 server image). The shipped application image does not bundle
+them (see [Backup](#backup)).
+
 ## Migrations
 
 The ORM owns the schema (`src/mcp_gateway/db/models.py`) and Alembic materializes it.
@@ -200,11 +235,14 @@ restored. Failed runs remove everything they staged or published, and
 re-runs never clobber an earlier set.
 
 > **Shipped-image note:** the application image does not bundle `pg_dump`.
-> Run the producer where a compatible `postgresql-client` is installed
-> (for example on the host, with network reachability to the database), or
-> point `--pg-dump-bin` / `GATEWAY_PG_DUMP_BIN` at one. A missing or
-> too-old binary is a clear error, never a silent empty backup. Bundling a
-> matching-major client in the shipped image is a recorded follow-up.
+> Run the producer where a matching-major `postgresql-client` is installed
+> (for PostgreSQL 19: `postgresql-client-19`, from the PGDG repository when
+> installed outside the PG19 server image; for example on the host, with
+> network reachability to the database), or point `--pg-dump-bin` /
+> `GATEWAY_PG_DUMP_BIN` at one. `pg_dump` must be major 19 or newer against
+> the PG19 server. A missing or too-old binary is a clear error, never a
+> silent empty backup. Bundling a matching-major client in the shipped image
+> is a recorded follow-up.
 
 > **Warning:** the shipped Compose stack uses the local-development defaults
 > `gateway` / `gateway` for Postgres (see `compose.yaml` and `.env.example`).
@@ -586,6 +624,10 @@ admin/psql sessions and a concurrently running operator CLI process. Scaling
 beyond 8 replicas, or raising the pool sizes above, requires re-running this
 arithmetic and raising `max_connections` to match. On an external Postgres the
 operator sets `max_connections` by the same rule.
+
+> **PostgreSQL 19 volume check:** a pre-19 `pgdata` volume cannot be opened in
+> place by PG19; complete the [PostgreSQL 19 upgrade](#postgresql-19-upgrade)
+> migration first.
 
 > **Existing volumes:** `POSTGRES_INITDB_ARGS` is applied only when Postgres first
 > initialises an empty data directory. An existing `pgdata` volume keeps its
