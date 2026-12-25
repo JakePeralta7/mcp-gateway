@@ -38,7 +38,9 @@ same commands in `.github/workflows/frontend.yml`, mirrored in
   React/UI and app layers; `api`/`components`/`contexts` never import `pages`;
   pages do not import other pages; no runtime cycles, type-only cycles reported
   separately). Exceptions require an allowlist entry with owner, reason, and
-  `removeBy`; stale or expired entries fail the test.
+  `removeBy`; stale or expired entries fail the test. `biome.json` mirrors the
+  `src/lib/**` external-import ban with `noRestrictedImports` for fast local
+  feedback.
 - Pure display formatting lives in `src/lib/format.ts`; gateway error
   normalization lives in `src/api/errors.ts`; `src/contexts/theme.ts` owns the
   React theme hooks. `pnpm check:api` delegates query-key ownership checks to

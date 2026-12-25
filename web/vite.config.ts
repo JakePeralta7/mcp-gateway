@@ -23,7 +23,7 @@ const webDir = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 // "mcp-gateway:theme" instead of the canonical "ui-components:theme". The
 // shipped themeInitScript/themeInitPlugin accept a single storage key with
 // no legacy read-fallback, so renaming here would make the pre-paint
-// script ignore every stored preference and diverge from src/lib/theme.ts
+// script ignore every stored preference and diverge from src/contexts/theme.ts
 // and the toaster, which use the same key. Retention is the exception
 // documented in ui-components tooling/theme-snippet.html; in index.html
 // only the color-scheme meta is new. publicDir: false is the gateway

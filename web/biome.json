@@ -28,5 +28,40 @@
     "formatter": {
       "quoteStyle": "double"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/lib/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "react",
+                      "react/*",
+                      "react-dom",
+                      "react-dom/*",
+                      "lucide-react",
+                      "sonner",
+                      "react-hook-form",
+                      "@tanstack/**",
+                      "@radix-ui/**",
+                      "@jakeperalta7/**",
+                      "@ui",
+                      "@ui/**"
+                    ],
+                    "message": "src/lib is the pure shared kernel: no React/UI/transport package imports (see web/src/architecture.test.ts)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

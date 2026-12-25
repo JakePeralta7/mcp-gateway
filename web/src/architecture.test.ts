@@ -15,12 +15,25 @@ import { describe, expect, it } from "vitest";
  *   without being counted as runtime cycles.
  * - *.test.* / *.spec.* files and src/test/ harness modules are excluded.
  *
+ * Import syntax recognized by the scanner: static imports/re-exports (comments
+ * inside clauses are stripped), side-effect imports, literal dynamic imports
+ * (single/double/backtick literals, comments, and an options second argument),
+ * and type-position `import()` in type aliases, type annotations, `as`/
+ * `satisfies`, interface `extends`, return annotations, and type blocks.
+ * Non-literal dynamic imports (`import(name)`, template interpolation) are
+ * reported as violations because they cannot be analyzed statically.
+ *
  * The allowlist is release-gated: every entry names an owner, a reason, and a
  * removeBy date, and stale/expired/invalid entries fail the guard.
  */
 
 type RuleId =
-  "lib-boundary" | "lib-ui-import" | "layer-to-pages" | "pages-cross-page" | "runtime-cycle";
+  | "lib-boundary"
+  | "lib-ui-import"
+  | "layer-to-pages"
+  | "pages-cross-page"
+  | "runtime-cycle"
+  | "dynamic-import-non-literal";
 
 interface AllowlistEntry {
   from: string;
@@ -36,6 +49,7 @@ interface ParsedImport {
   specifier: string;
   typeOnly: boolean;
   target: string | null;
+  nonLiteral: boolean;
 }
 
 interface Violation {
@@ -70,6 +84,9 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
 
 const FORBIDDEN_LIB_LAYERS = new Set(["api", "pages", "components", "contexts"]);
 const PAGE_CONSUMERS = new Set(["api", "components", "contexts"]);
+// src/lib is pure: relative modules only. Add a specifier here only with an
+// explicit purity justification; the default is to deny all externals.
+const LIB_ALLOWED_EXTERNAL_IMPORTS = new Set<string>([]);
 
 function layerOf(path: string): string {
   return path.split("/")[0] ?? "";
@@ -84,12 +101,8 @@ function pageDomain(path: string): string | null {
   return parts[0] === "pages" ? (parts[1] ?? "") : null;
 }
 
-function isUiImport(specifier: string): boolean {
-  return (
-    /^(react|react-dom)(\/|$)/.test(specifier) ||
-    /^@ui\/(ui|layout|hooks|flow|router)(\/|$)/.test(specifier) ||
-    /^@jakeperalta7\/ui-components\/(ui|layout|hooks|flow|router)(\/|$)/.test(specifier)
-  );
+function isForbiddenLibExternalImport(specifier: string): boolean {
+  return !specifier.startsWith(".") && !LIB_ALLOWED_EXTERNAL_IMPORTS.has(specifier);
 }
 
 function stripComments(source: string): string {
@@ -165,9 +178,79 @@ function clauseIsTypeOnly(clause: string, typeKeyword: boolean): boolean {
   return specifiers.length > 0 && specifiers.every((item) => /^type\s+/.test(item));
 }
 
-function extractImports(source: string): { specifier: string; typeOnly: boolean }[] {
+function isInsideTypeBlock(text: string, index: number): boolean {
+  let depth = 0;
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const char = text[cursor];
+    if (char === "}") {
+      depth += 1;
+    } else if (char === "{") {
+      if (depth === 0) {
+        const before = text.slice(0, cursor);
+        const boundary = Math.max(before.lastIndexOf(";"), before.lastIndexOf("}"));
+        const declaration = before.slice(boundary + 1).trim();
+        return /^(?:export\s+)?(?:declare\s+)?(?:type|interface)\b/.test(declaration);
+      }
+      depth -= 1;
+    }
+  }
+  return false;
+}
+
+function isTypePositionDynamicImport(text: string, index: number): boolean {
+  const prefix = text.slice(0, index);
+  const start = Math.max(prefix.lastIndexOf(";"), prefix.lastIndexOf("{"), prefix.lastIndexOf("}"));
+  const tail = prefix.slice(start + 1).trim();
+  if (/\b(?:export\s+)?type\s+[A-Za-z_$][\w$]*(?:\s*<[^;]*>)?\s*=\s*$/.test(tail)) return true;
+  if (/\b(?:const|let|var|function|interface|type)\b[^=;{}]*:\s*$/.test(tail)) return true;
+  if (/\b(?:as|satisfies)\s*$/.test(tail)) return true;
+  if (/\binterface\b[^;{}]*\bextends\s*$/.test(tail)) return true;
+  if (/\)\s*:\s*$/.test(tail)) return true;
+  return isInsideTypeBlock(text, index);
+}
+
+interface ExtractedImport {
+  specifier: string;
+  typeOnly: boolean;
+  nonLiteral?: boolean;
+}
+
+function extractDynamicImportArgument(
+  text: string,
+  openParenIndex: number,
+): { specifier: string; nonLiteral: boolean } {
+  let cursor = openParenIndex;
+  while (cursor < text.length && /\s/.test(text[cursor] ?? "")) cursor += 1;
+  const quote = text[cursor];
+  if (quote !== '"' && quote !== "'" && quote !== "`") {
+    return { specifier: "<dynamic>", nonLiteral: true };
+  }
+  let specifier = "";
+  let escaped = false;
+  for (cursor += 1; cursor < text.length; cursor += 1) {
+    const char = text[cursor];
+    if (escaped) {
+      specifier += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      specifier += char;
+      escaped = true;
+      continue;
+    }
+    if (quote === "`" && char === "$" && text[cursor + 1] === "{") {
+      return { specifier: "<dynamic>", nonLiteral: true };
+    }
+    if (char === quote) break;
+    specifier += char;
+  }
+  return { specifier, nonLiteral: false };
+}
+
+function extractImports(source: string): ExtractedImport[] {
   const text = stripComments(source);
-  const found: { specifier: string; typeOnly: boolean }[] = [];
+  const found: ExtractedImport[] = [];
   const declaration = /\b(import|export)\s+(type\s+)?([^;"'`]*?)\s+from\s+["']([^"']+)["']/g;
   for (const match of text.matchAll(declaration)) {
     const [, , typeKeyword, clause, specifier] = match;
@@ -179,8 +262,12 @@ function extractImports(source: string): { specifier: string; typeOnly: boolean 
   for (const match of text.matchAll(/\bimport\s+["']([^"']+)["']/g)) {
     found.push({ specifier: match[1], typeOnly: false });
   }
-  for (const match of text.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-    found.push({ specifier: match[1], typeOnly: false });
+  const dynamicCall = /\bimport\s*\(/g;
+  for (const match of text.matchAll(dynamicCall)) {
+    const openParenIndex = (match.index ?? 0) + match[0].length;
+    const { specifier, nonLiteral } = extractDynamicImportArgument(text, openParenIndex);
+    const typeOnly = isTypePositionDynamicImport(text, match.index ?? 0);
+    found.push({ specifier, typeOnly: typeOnly && !nonLiteral, nonLiteral });
   }
   return found;
 }
@@ -191,7 +278,7 @@ function resolveSpecifier(
   knownFiles: Set<string>,
 ): string | null {
   if (!specifier.startsWith(".")) return null;
-  const base = fromPath.slice(0, fromPath.lastIndexOf("/"));
+  const base = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
   const parts = `${base}/${specifier}`.split("/");
   const stack: string[] = [];
   for (const part of parts) {
@@ -218,12 +305,14 @@ function collectImports(files: Map<string, string>): ParsedImport[] {
   const imports: ParsedImport[] = [];
   for (const [from, source] of files) {
     if (isTestFile(from)) continue;
-    for (const { specifier, typeOnly } of extractImports(source)) {
+    for (const { specifier, typeOnly, nonLiteral } of extractImports(source)) {
+      const requiresStaticSpecifier = nonLiteral === true;
       imports.push({
         from,
         specifier,
         typeOnly,
-        target: resolveSpecifier(from, specifier, knownFiles),
+        target: requiresStaticSpecifier ? null : resolveSpecifier(from, specifier, knownFiles),
+        nonLiteral: requiresStaticSpecifier,
       });
     }
   }
@@ -301,10 +390,15 @@ function validateAllowlist(entries: readonly AllowlistEntry[], today: string): s
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.removeBy)) {
       errors.push(`${label}: removeBy must be YYYY-MM-DD`);
-    } else if (Number.isNaN(Date.parse(`${entry.removeBy}T00:00:00Z`))) {
-      errors.push(`${label}: removeBy is not a valid date`);
-    } else if (entry.removeBy < today) {
-      errors.push(`${label}: allowlist entry expired on ${entry.removeBy}`);
+    } else {
+      const parsed = new Date(`${entry.removeBy}T00:00:00.000Z`);
+      const roundTrips =
+        !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === entry.removeBy;
+      if (!roundTrips) {
+        errors.push(`${label}: removeBy is not a valid date`);
+      } else if (entry.removeBy < today) {
+        errors.push(`${label}: allowlist entry expired on ${entry.removeBy}`);
+      }
     }
     const key = `${entry.rule}|${entry.from}|${entry.to}`;
     if (keys.has(key)) errors.push(`${label}: duplicate allowlist entry`);
@@ -329,6 +423,16 @@ function analyzeModuleGraph(
   const rawViolations = new Map<string, Violation>();
 
   for (const parsed of imports) {
+    if (parsed.nonLiteral) {
+      const key = allowlistKey("dynamic-import-non-literal", parsed.from, "<dynamic>");
+      rawViolations.set(key, {
+        rule: "dynamic-import-non-literal",
+        from: parsed.from,
+        to: "<dynamic>",
+        detail: "dynamic import() must use a string literal so edges stay static",
+      });
+      continue;
+    }
     const fromLayer = layerOf(parsed.from);
     if (fromLayer === "lib") {
       if (parsed.target && FORBIDDEN_LIB_LAYERS.has(layerOf(parsed.target))) {
@@ -340,13 +444,13 @@ function analyzeModuleGraph(
           detail: `lib must not import ${layerOf(parsed.target)}/`,
         });
       }
-      if (isUiImport(parsed.specifier)) {
+      if (isForbiddenLibExternalImport(parsed.specifier)) {
         const key = allowlistKey("lib-ui-import", parsed.from, parsed.specifier);
         rawViolations.set(key, {
           rule: "lib-ui-import",
           from: parsed.from,
           to: parsed.specifier,
-          detail: "lib must stay free of React/UI imports",
+          detail: "lib must stay free of external React/UI/transport imports",
         });
       }
     }
@@ -392,30 +496,57 @@ function analyzeModuleGraph(
       left.to.localeCompare(right.to),
   );
 
-  // Build runtime and combined graphs for cycle detection. A runtime-cycle
-  // allowlist entry suppresses only the runtime edge it names.
-  const runtimeEdges: { from: string; to: string }[] = [];
-  for (const parsed of imports) {
-    if (!parsed.target) continue;
-    const key = allowlistKey("runtime-cycle", parsed.from, parsed.target);
-    const runtimeAllow = parsed.typeOnly ? undefined : allowlistByKey.get(key);
-    if (runtimeAllow) {
-      usedAllowlist.add(runtimeAllow);
-      continue;
-    }
-    if (!parsed.typeOnly) runtimeEdges.push({ from: parsed.from, to: parsed.target });
-  }
-
+  // Cycle detection: a runtime-cycle allowlist entry is used only when its
+  // runtime edge participates in a baseline runtime cycle. Suppressed runtime
+  // edges are excluded from both the runtime and combined graphs so an
+  // allowlisted runtime cycle cannot reappear as a type-only cycle.
   const addEdge = (graph: Map<string, Set<string>>, from: string, to: string) => {
     const targets = graph.get(from);
     if (targets) targets.add(to);
     else graph.set(from, new Set([to]));
   };
+  const buildGraph = (edges: { from: string; to: string }[]) => {
+    const graph = new Map<string, Set<string>>();
+    for (const edge of edges) addEdge(graph, edge.from, edge.to);
+    return graph;
+  };
+  const edgeKey = (from: string, to: string) => `${from}\u0000${to}`;
+  const runtimeImports = imports.filter(
+    (parsed) => !parsed.nonLiteral && !parsed.typeOnly && parsed.target,
+  );
+  const baselineRuntimeGraph = buildGraph(
+    runtimeImports.map((parsed) => ({ from: parsed.from, to: parsed.target ?? "" })),
+  );
+  const baselineCycles = stronglyConnectedComponents(baselineRuntimeGraph);
+  const cyclicComponent = new Map<string, number>();
+  baselineCycles.forEach((cycle, index) => {
+    for (const node of cycle) cyclicComponent.set(node, index);
+  });
+  const suppressedRuntimeEdges = new Set<string>();
+  for (const parsed of runtimeImports) {
+    const target = parsed.target;
+    if (!target) continue;
+    const entry = allowlistByKey.get(allowlistKey("runtime-cycle", parsed.from, target));
+    if (!entry) continue;
+    const fromComponent = cyclicComponent.get(parsed.from);
+    const toComponent = cyclicComponent.get(target);
+    if (fromComponent !== undefined && fromComponent === toComponent) {
+      usedAllowlist.add(entry);
+      suppressedRuntimeEdges.add(edgeKey(parsed.from, target));
+    }
+  }
+
   const runtimeGraph = new Map<string, Set<string>>();
   const combinedGraph = new Map<string, Set<string>>();
-  for (const edge of runtimeEdges) addEdge(runtimeGraph, edge.from, edge.to);
   for (const parsed of imports) {
-    if (parsed.target) addEdge(combinedGraph, parsed.from, parsed.target);
+    if (parsed.nonLiteral || !parsed.target) continue;
+    if (parsed.typeOnly) {
+      addEdge(combinedGraph, parsed.from, parsed.target);
+      continue;
+    }
+    if (suppressedRuntimeEdges.has(edgeKey(parsed.from, parsed.target))) continue;
+    addEdge(runtimeGraph, parsed.from, parsed.target);
+    addEdge(combinedGraph, parsed.from, parsed.target);
   }
 
   const runtimeCycles = stronglyConnectedComponents(runtimeGraph);
@@ -474,16 +605,87 @@ describe("architecture boundaries", () => {
     expect(result.violations.map((v) => v.rule)).toEqual(["lib-boundary"]);
   });
 
-  it("fails React and shared UI imports from lib", () => {
+  it("fails React, UI, and shared transport imports from lib", () => {
     const files = new Map([
-      ["lib/theme.ts", 'import { useTheme } from "@ui/hooks/useTheme";\n'],
+      ["lib/a.ts", 'import { Icon } from "lucide-react";\n'],
       ["lib/b.ts", 'import React from "react";\n'],
+      ["lib/c.ts", 'import { TimeoutError } from "@jakeperalta7/ui-components/lib/http";\n'],
+      ["lib/theme.ts", 'import { useTheme } from "@ui/hooks/useTheme";\n'],
     ]);
     const result = analyzeModuleGraph(files, [], todayIso());
     expect(result.violations.map((v) => `${v.from}:${v.detail}`)).toEqual([
-      "lib/b.ts:lib must stay free of React/UI imports",
-      "lib/theme.ts:lib must stay free of React/UI imports",
+      "lib/a.ts:lib must stay free of external React/UI/transport imports",
+      "lib/b.ts:lib must stay free of external React/UI/transport imports",
+      "lib/c.ts:lib must stay free of external React/UI/transport imports",
+      "lib/theme.ts:lib must stay free of external React/UI/transport imports",
     ]);
+  });
+
+  it("resolves relative imports from root-level modules", () => {
+    const files = new Map([
+      ["router.tsx", 'import { page } from "./pages/audit/audit-page";\n'],
+      ["pages/audit/audit-page.tsx", 'import { app } from "../../router";\n'],
+    ]);
+    const result = analyzeModuleGraph(files, [], todayIso());
+    expect(result.runtimeCycles).toEqual([["pages/audit/audit-page.tsx", "router.tsx"]]);
+  });
+
+  it("flags non-literal dynamic imports and supports literal/comment/options forms", () => {
+    for (const source of [
+      "const a = await import(name);\n",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: fixture source is a template-literal import
+      "const b = await import(`./${name}`);\n",
+    ]) {
+      const nonLiteral = new Map([["lib/a.ts", source]]);
+      const nonLiteralResult = analyzeModuleGraph(nonLiteral, [], todayIso());
+      expect(nonLiteralResult.violations.map((v) => v.rule)).toEqual([
+        "dynamic-import-non-literal",
+      ]);
+    }
+
+    const optionsAndComment = new Map([
+      [
+        "lib/a.ts",
+        'const a = import(/* webpackChunkName: "b" */ "./b", { with: { type: "json" } });\n',
+      ],
+      ["lib/b.ts", 'import { a } from "./a";\n'],
+    ]);
+    expect(analyzeModuleGraph(optionsAndComment, [], todayIso()).runtimeCycles).toEqual([
+      ["lib/a.ts", "lib/b.ts"],
+    ]);
+
+    const templateLiteral = new Map([
+      ["lib/a.ts", "const a = import(`./b`);\n"],
+      ["lib/b.ts", 'import { a } from "./a";\n'],
+    ]);
+    expect(analyzeModuleGraph(templateLiteral, [], todayIso()).runtimeCycles).toEqual([
+      ["lib/a.ts", "lib/b.ts"],
+    ]);
+
+    const commentedStatic = new Map([
+      ["lib/a.ts", 'import /* comment */ { b } from /* comment */ "./b";\n'],
+      ["lib/b.ts", 'import { a } from "./a";\n'],
+    ]);
+    expect(analyzeModuleGraph(commentedStatic, [], todayIso()).runtimeCycles).toEqual([
+      ["lib/a.ts", "lib/b.ts"],
+    ]);
+  });
+
+  it("treats type-position dynamic import() as type-only", () => {
+    const cases = [
+      'export type B = import("./b").B;\n',
+      'const x: import("./b").B = 1 as never;\nexport const a = 1;\n',
+      'type Holder = { value: import("./b").B };\nexport const a = 1;\n',
+    ];
+    for (const source of cases) {
+      const files = new Map([
+        ["lib/a.ts", source],
+        ["lib/b.ts", 'import { a } from "./a";\nexport const b = 1;\n'],
+      ]);
+      const result = analyzeModuleGraph(files, [], todayIso());
+      expect(result.runtimeCycles).toEqual([]);
+      expect(result.typeOnlyCycles).toEqual([["lib/a.ts", "lib/b.ts"]]);
+    }
   });
 
   it("fails api/components/contexts imports of pages", () => {
@@ -543,6 +745,51 @@ describe("architecture boundaries", () => {
     const typeOnlyResult = analyzeModuleGraph(typeOnly, [], todayIso());
     expect(typeOnlyResult.runtimeCycles).toEqual([]);
     expect(typeOnlyResult.typeOnlyCycles).toEqual([["lib/a.ts", "lib/b.ts"]]);
+  });
+
+  it("uses runtime-cycle allowlist entries only when they suppress a runtime cycle", () => {
+    const files = new Map([
+      ["lib/a.ts", 'import { b } from "./b";\n'],
+      ["lib/b.ts", 'import { a } from "./a";\n'],
+    ]);
+    const entry: AllowlistEntry = {
+      from: "lib/a.ts",
+      to: "lib/b.ts",
+      rule: "runtime-cycle",
+      owner: "frontend",
+      reason: "temporary cycle",
+      removeBy: "2099-01-01",
+    };
+    const allowed = analyzeModuleGraph(files, [entry], "2026-12-25");
+    expect(allowed.violations).toEqual([]);
+    expect(allowed.runtimeCycles).toEqual([]);
+    expect(allowed.typeOnlyCycles).toEqual([]);
+    expect(allowed.staleAllowlist).toEqual([]);
+
+    const nonCycle = new Map([
+      ["lib/a.ts", 'import { b } from "./b";\n'],
+      ["lib/b.ts", "export const b = 1;\n"],
+    ]);
+    const stale = analyzeModuleGraph(nonCycle, [entry], "2026-12-25");
+    expect(stale.runtimeCycles).toEqual([]);
+    expect(stale.staleAllowlist).toEqual([entry]);
+  });
+
+  it("rejects impossible allowlist calendar dates", () => {
+    const base: AllowlistEntry = {
+      from: "pages/audit/audit-page.tsx",
+      to: "pages/mcps/mcp-tools-dialog.tsx",
+      rule: "pages-cross-page",
+      owner: "frontend",
+      reason: "temporary reuse",
+      removeBy: "2026-02-30",
+    };
+    for (const removeBy of ["2026-02-30", "2026-13-01", "2027-04-31"]) {
+      const result = analyzeModuleGraph(new Map(), [{ ...base, removeBy }], "2026-01-01");
+      expect(result.allowlistErrors).toEqual([
+        expect.stringContaining("removeBy is not a valid date"),
+      ]);
+    }
   });
 
   it("suppresses allowed violations and rejects stale or invalid allowlist entries", () => {
