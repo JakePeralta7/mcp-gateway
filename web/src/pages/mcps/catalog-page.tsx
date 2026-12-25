@@ -8,6 +8,7 @@ import { Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "../../api/client";
+import { errorDetail, isConflict } from "../../api/errors";
 import {
   useAdminCatalog,
   useAuthRole,
@@ -19,7 +20,6 @@ import {
 import type { AdminCatalogEntryOut, McpOut } from "../../api/types";
 import { RoleNotice } from "../../components/ui/role-notice";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail, isConflict } from "../../lib/utils";
 import { CatalogBrowser } from "./catalog-browser";
 import { CatalogEntryDialog } from "./catalog-entry-dialog";
 import { McpFormDialog } from "./mcp-form-dialog";

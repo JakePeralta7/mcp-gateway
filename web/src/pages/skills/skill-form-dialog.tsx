@@ -6,9 +6,9 @@ import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
+import { formatApiError } from "../../api/errors";
 import type { SkillCatalogEntryIn, SkillCatalogEntryOut } from "../../api/skills";
 import type { WorkspaceOut } from "../../api/types";
-import { formatApiError } from "../../lib/utils";
 
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FRONTMATTER_PATTERN = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;

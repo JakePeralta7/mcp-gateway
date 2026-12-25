@@ -25,14 +25,14 @@ import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { getAuditColumns } from "../../api/endpoints";
 import { QUERY_KEYS } from "../../api/query-keys";
-import { useIsDark } from "../../lib/theme";
+import { useIsDark } from "../../contexts/theme";
 import {
   applyTimeBounds,
   parseTimeBounds,
   stripLimitOffset,
   TIME_RANGES,
   type TimeRangeValue,
-} from "./audit-range";
+} from "../../lib/audit-range";
 import { isDefaultSavedQuery, useSavedQueries } from "./saved-queries";
 
 // Format a datetime-local value for display.

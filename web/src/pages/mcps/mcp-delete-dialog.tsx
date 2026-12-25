@@ -5,8 +5,8 @@ import { Input } from "@ui/ui/FormField";
 import { AlertTriangle, Database } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import type { McpOut } from "../../api/types";
-import { errorDetail } from "../../lib/utils";
 
 /**
  * Delete confirmation for a configured MCP.

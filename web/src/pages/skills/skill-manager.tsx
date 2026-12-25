@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail, isConflict, isNotFound } from "../../api/errors";
 import { useWorkspaces } from "../../api/hooks";
 import {
   type SkillCatalogEntryIn,
@@ -37,7 +38,7 @@ import {
 } from "../../api/skills";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail, isConflict, isNotFound, truncateMiddle } from "../../lib/utils";
+import { truncateMiddle } from "../../lib/format";
 import { SkillFormDialog } from "./skill-form-dialog";
 import { SkillImportDialog } from "./skill-import-dialog";
 

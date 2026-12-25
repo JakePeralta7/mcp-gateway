@@ -1,5 +1,5 @@
 import type { McpOut } from "../../api/types";
-import { formatRelative } from "../../lib/utils";
+import { formatRelative } from "../../lib/format";
 
 export function isConnected(mcp: McpOut): boolean {
   return mcp.status === "connected";

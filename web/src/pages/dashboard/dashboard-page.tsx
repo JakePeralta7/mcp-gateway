@@ -10,7 +10,7 @@ import { useAgents, useAudit, useCacheStats, useMcps, usePolicies } from "../../
 import type { AuditEntry, McpOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { formatEpochSec } from "../../lib/utils";
+import { formatEpochSec } from "../../lib/format";
 import { SystemStatusCard } from "./system-status-card";
 
 export function DashboardPage() {

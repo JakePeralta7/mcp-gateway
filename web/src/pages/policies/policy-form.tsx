@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ApiError } from "../../api/client";
+import { errorDetail } from "../../api/errors";
 import {
   useAgents,
   useAuthRole,
@@ -28,7 +29,6 @@ import {
 import type { McpOut, PolicyOut } from "../../api/types";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail } from "../../lib/utils";
 import { McpToolsDialog } from "../mcps/mcp-tools-dialog";
 import {
   type IPDraft,

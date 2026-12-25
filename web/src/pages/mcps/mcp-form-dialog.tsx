@@ -6,10 +6,10 @@ import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import { useCreateMcp, useMcpCatalog, useUpdateMcp } from "../../api/hooks";
 import type { McpCatalogEntryOut, McpIn, McpOut } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail } from "../../lib/utils";
 import { CatalogEntryBadges, HighPrivilegeWarning } from "./catalog-entry-badges";
 
 function without(set: ReadonlySet<string>, key: string): Set<string> {

@@ -1,4 +1,4 @@
-import { TIME_RANGES, type TimeRangeValue } from "../pages/audit/audit-range";
+import { TIME_RANGES, type TimeRangeValue } from "./audit-range";
 
 /**
  * TanStack Router `validateSearch` schemas for the primary list routes

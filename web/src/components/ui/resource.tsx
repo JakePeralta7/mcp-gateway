@@ -5,7 +5,7 @@ import { ApiErrorView } from "@ui/ui/ErrorState";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { errorDetail } from "../../lib/utils";
+import { errorDetail } from "../../api/errors";
 
 /** Runs an async action with consistent success/error toasts and a pending flag. */
 export function useAsyncAction<A extends unknown[], R>(

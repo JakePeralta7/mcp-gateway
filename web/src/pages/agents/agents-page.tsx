@@ -25,7 +25,7 @@ import type { AgentOut } from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/utils";
+import { absoluteUrl, countLabel, formatDateTime, truncate } from "../../lib/format";
 import { AgentFormDialog } from "./agent-form-dialog";
 import { AgentToolsPreviewDialog } from "./agent-tools-preview-dialog";
 import { rotationReminderLabel } from "./rotation-reminder";

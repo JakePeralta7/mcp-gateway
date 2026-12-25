@@ -9,22 +9,22 @@
  * script verifies those artifacts agree (schema.d.ts freshness included),
  * that every
  * endpoint wrapper resolves to a real operation, and that all cache keys come
- * from the single `QUERY_KEYS` factory.
+ * from the single `QUERY_KEYS` factory (checked by the shared ui-components
+ * query-key ownership guard).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runQueryKeyCheck } from "@jakeperalta7/ui-components/tooling/check-query-keys.mjs";
 
 const webRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const apiDir = join(webRoot, "src", "api");
-const sourceDir = join(webRoot, "src");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const openapi = readJson(join(apiDir, "openapi.json"));
 const generated = readJson(join(apiDir, "generated", "operations.json"));
 const surface = readJson(join(apiDir, "api-surface.json"));
-const queryKeySource = readFileSync(join(apiDir, "query-keys.ts"), "utf8");
 const errors = [];
 
 function generatedOperations(schema) {
@@ -62,45 +62,16 @@ for (const operation of operations) {
   operationIds.add(operation.id);
 }
 
-// --- Query keys: one factory owns every literal. ---
-const keyBlock = queryKeySource.match(/export const QUERY_KEYS = \{([\s\S]*?)\n\} as const;/);
-const declaredKeys = new Set(
-  keyBlock ? [...keyBlock[1].matchAll(/^ {2}(\w+):/gm)].map((match) => match[1]) : [],
-);
-if (!keyBlock) errors.push("query-keys.ts: QUERY_KEYS declaration not found");
-
-function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) return walk(path);
-    return /\.(ts|tsx)$/.test(name) ? [path] : [];
-  });
-}
-
-for (const path of walk(sourceDir)) {
-  const text = readFileSync(path, "utf8");
-  const label = path.slice(webRoot.length + 1).replace(/\\/g, "/");
-  let position = 0;
-  while (true) {
-    const match = /queryKey\s*:/g.exec(text.slice(position));
-    if (!match) break;
-    const start = position + match.index;
-    const window = text.slice(start, start + 260);
-    const value = window.split(/,\s*[A-Za-z_$][\w$]*\s*:/)[0];
-    if (!/QUERY_KEYS\.\w+/.test(value) || /\[/.test(value)) {
-      const line = text.slice(0, start).split("\n").length;
-      errors.push(`${label}:${line} declares an ad-hoc queryKey outside QUERY_KEYS`);
-    }
-    position = start + match[0].length;
-  }
-  if (/\.\.\.QUERY_KEYS/.test(text) && path !== join(apiDir, "query-keys.ts")) {
-    errors.push(`${label} spreads a QUERY_KEYS factory; add a named factory instead`);
-  }
-  for (const match of text.matchAll(/QUERY_KEYS\.(\w+)/g)) {
-    if (!declaredKeys.has(match[1])) {
-      errors.push(`${label} references unknown QUERY_KEYS.${match[1]}`);
-    }
-  }
+// --- Query keys: one factory owns every literal (shared ownership guard). ---
+const queryKeyResult = runQueryKeyCheck({
+  root: webRoot,
+  owner: "src/api/query-keys.ts",
+  srcDir: "src",
+  style: "object",
+  objectName: "QUERY_KEYS",
+});
+for (const error of queryKeyResult.errors) {
+  errors.push(`query keys: ${error}`);
 }
 
 // --- Endpoint wrappers: every one resolves to an OpenAPI operation. ---

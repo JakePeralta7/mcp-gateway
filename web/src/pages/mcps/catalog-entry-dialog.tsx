@@ -7,9 +7,9 @@ import { Switch } from "@ui/ui/Switch";
 import { Eye, EyeOff, Plus, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { errorDetail, isConflict } from "../../api/errors";
 import { useConfig, useCreateCatalogEntry, useUpdateCatalogEntry } from "../../api/hooks";
 import type { AdminCatalogEntryOut } from "../../api/types";
-import { errorDetail, isConflict } from "../../lib/utils";
 import { CatalogEntryBadges, HighPrivilegeWarning } from "./catalog-entry-badges";
 import {
   type CatalogEntryDraft,

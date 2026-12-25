@@ -15,7 +15,7 @@ import type { AllowedIPOut, PolicyOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";
 import { DeleteDialog } from "../../components/ui/resource";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { countLabel, truncate } from "../../lib/utils";
+import { countLabel, truncate } from "../../lib/format";
 import { PolicyFormDialog } from "./policy-form-dialog";
 
 const ipColumns: Column<AllowedIPOut>[] = [

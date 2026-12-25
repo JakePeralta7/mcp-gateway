@@ -9,7 +9,7 @@ import { Check, ChevronDown, ChevronRight, Copy, RefreshCw, Search, Wrench } fro
 import { type ComponentProps, useEffect, useState } from "react";
 import { useMcpToolSchema, useMcpTools } from "../../api/hooks";
 import type { McpOut, McpToolOut } from "../../api/types";
-import { countLabel } from "../../lib/utils";
+import { countLabel } from "../../lib/format";
 
 type BadgeVariant = ComponentProps<typeof Badge>["variant"];
 

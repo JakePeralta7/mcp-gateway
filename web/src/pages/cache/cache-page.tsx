@@ -6,9 +6,9 @@ import { StatCard } from "@ui/ui/StatCard";
 import { Activity, Zap } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import { useCacheStats, useFlushCache, useWorkspaceRole } from "../../api/hooks";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail } from "../../lib/utils";
 
 export function CachePage() {
   const { workspace } = useWorkspace();

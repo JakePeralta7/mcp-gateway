@@ -12,6 +12,7 @@ import { StatusBadge } from "@ui/ui/StatusBadge";
 import { History, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { formatApiError, isConflict, isNotFound } from "../../api/errors";
 import { useWorkspaces } from "../../api/hooks";
 import {
   type SkillSourceIn,
@@ -32,7 +33,7 @@ import {
 } from "../../api/skills";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { formatApiError, formatDateTime, isConflict, isNotFound, truncate } from "../../lib/utils";
+import { formatDateTime, truncate } from "../../lib/format";
 import { SkillSourceFormDialog } from "./skill-source-form-dialog";
 import { SkillSourceHistoryDialog } from "./skill-source-history-dialog";
 import { SkillSourceRotateDialog } from "./skill-source-rotate-dialog";

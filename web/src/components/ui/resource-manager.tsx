@@ -8,7 +8,7 @@ import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
-import { errorDetail } from "../../lib/utils";
+import { errorDetail } from "../../api/errors";
 import { DeleteDialog } from "./resource";
 
 /** Minimal mutation shape shared by TanStack mutations and local adapters. */

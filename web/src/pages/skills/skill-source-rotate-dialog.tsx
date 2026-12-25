@@ -2,8 +2,8 @@ import { Button } from "@ui/ui/Button";
 import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input } from "@ui/ui/FormField";
 import { useState } from "react";
+import { formatApiError } from "../../api/errors";
 import type { SkillSourceOut } from "../../api/skills";
-import { formatApiError } from "../../lib/utils";
 
 export function SkillSourceRotateDialog({
   source,

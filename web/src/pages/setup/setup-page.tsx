@@ -12,6 +12,7 @@ import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "../../api/client";
+import { errorDetail, formatApiError, isConflict, isNotFound } from "../../api/errors";
 import {
   QUERY_KEYS,
   useBootstrap,
@@ -24,7 +25,6 @@ import {
 } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import { ConfigField, validateConfigValue } from "../../components/config/config-field";
-import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
 type Step = 0 | 1 | 2;
 

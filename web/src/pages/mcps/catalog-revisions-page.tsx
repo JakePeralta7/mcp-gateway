@@ -12,6 +12,7 @@ import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { Download, History, Rocket, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import {
   useAdminCatalog,
   useCatalogRevision,
@@ -26,7 +27,7 @@ import type {
   HitlRecheckMcp,
   HitlRecheckReport,
 } from "../../api/types";
-import { errorDetail, formatDateTime, truncateMiddle } from "../../lib/utils";
+import { formatDateTime, truncateMiddle } from "../../lib/format";
 import { snapshotExportPayload, snapshotFilename } from "./catalog-snapshot";
 
 /** Narrowed shapes for the JSON-dict fields (diff / HITL impact). */

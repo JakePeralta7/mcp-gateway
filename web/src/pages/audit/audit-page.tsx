@@ -4,11 +4,10 @@ import { Button } from "@ui/ui/Button";
 import { Card, CardBody } from "@ui/ui/Card";
 import { Input } from "@ui/ui/FormField";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errorDetail } from "../../api/errors";
 import { useAuditQuery, useMcps, useUserAuditInfinite, useWorkspaceRole } from "../../api/hooks";
 import type { AuditEntry, AuditResponse } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
-import type { AuditSearch } from "../../lib/route-search";
-import { countLabel, errorDetail } from "../../lib/utils";
 import {
   applyTimeBounds,
   buildBaseQuery,
@@ -17,7 +16,9 @@ import {
   TIME_RANGES,
   type TimeRangeValue,
   toggleSqlCondition,
-} from "./audit-range";
+} from "../../lib/audit-range";
+import { countLabel } from "../../lib/format";
+import type { AuditSearch } from "../../lib/route-search";
 import { FieldDiscovery } from "./filter-sidebar";
 import { QueryEditor } from "./query-editor";
 import { ResultsTable } from "./results-table";

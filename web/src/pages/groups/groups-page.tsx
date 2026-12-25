@@ -10,6 +10,7 @@ import { Field, Input, Select } from "@ui/ui/FormField";
 import { Pencil, Plus, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail, isConflict } from "../../api/errors";
 import {
   useAddGroupMember,
   useCreateGroup,
@@ -25,7 +26,7 @@ import type { GroupMemberOut, GroupOut } from "../../api/types";
 import { AddMemberForm } from "../../components/ui/add-member-form";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard, useAsyncAction } from "../../components/ui/resource";
-import { countLabel, errorDetail, formatDateTime, isConflict } from "../../lib/utils";
+import { countLabel, formatDateTime } from "../../lib/format";
 
 export function GroupsPage() {
   const groups = useGroups();

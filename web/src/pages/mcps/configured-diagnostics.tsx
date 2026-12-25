@@ -8,7 +8,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useAuthRole, useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
-import { countLabel, formatEpochSec } from "../../lib/utils";
+import { countLabel, formatEpochSec } from "../../lib/format";
 import type { LastOp } from "./configured-types";
 import { effectiveStatus, phaseHelp } from "./mcp-health";
 import { McpToolsDialog } from "./mcp-tools-dialog";

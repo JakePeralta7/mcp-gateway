@@ -1,5 +1,6 @@
 import { cn } from "@ui/lib/cn";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { useIsDark } from "../../contexts/theme";
 import {
   type BrandIconName,
   MCP_FALLBACK_ICON,
@@ -8,7 +9,6 @@ import {
   type UiIconName,
   uiIconUrl,
 } from "../../lib/icons";
-import { useIsDark } from "../../lib/theme";
 
 interface IconBaseProps {
   /** Size in pixels (default: 24) */

@@ -3,10 +3,10 @@ import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input, Textarea } from "@ui/ui/FormField";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import { useCreateWorkspace, useUpdateWorkspace } from "../../api/hooks";
 import type { WorkspaceOut } from "../../api/types";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { errorDetail } from "../../lib/utils";
 
 export function WorkspaceFormDialog({
   open,

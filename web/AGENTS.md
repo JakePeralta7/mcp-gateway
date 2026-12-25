@@ -34,6 +34,15 @@ same commands in `.github/workflows/frontend.yml`, mirrored in
   page opt-outs.
 - `src/lib/icons.ts` and `src/lib/mcp-icons.json` are the icon/alias
   registries; `src/docs/content.ts` globs `../docs/content/**/*.md`.
+- `src/architecture.test.ts` enforces the module layering (`lib` stays free of
+  React/UI and app layers; `api`/`components`/`contexts` never import `pages`;
+  pages do not import other pages; no runtime cycles, type-only cycles reported
+  separately). Exceptions require an allowlist entry with owner, reason, and
+  `removeBy`; stale or expired entries fail the test.
+- Pure display formatting lives in `src/lib/format.ts`; gateway error
+  normalization lives in `src/api/errors.ts`; `src/contexts/theme.ts` owns the
+  React theme hooks. `pnpm check:api` delegates query-key ownership checks to
+  the shared `ui-components/tooling/check-query-keys.mjs` guard.
 - Docs pages live in the repo-root `docs/content/` (not `web/`); each page
   needs `title`, `section`, and a unique integer `order` frontmatter. Use
   relative `.md` links between pages and rebuild after docs edits.

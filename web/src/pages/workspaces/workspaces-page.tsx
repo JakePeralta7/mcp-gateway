@@ -9,7 +9,7 @@ import type { WorkspaceOut } from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { countLabel, formatDateTime } from "../../lib/utils";
+import { countLabel, formatDateTime } from "../../lib/format";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { WorkspaceSharingDialog } from "./workspace-sharing-dialog";
 

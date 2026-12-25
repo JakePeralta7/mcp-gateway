@@ -1,7 +1,7 @@
 import { Alert } from "@ui/ui/Alert";
 import type { SpoolPendingMeta } from "../../api/types";
 import { DocsLink } from "../../docs/link";
-import { countLabel } from "../../lib/utils";
+import { countLabel } from "../../lib/format";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

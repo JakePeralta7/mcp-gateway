@@ -3,9 +3,9 @@ import { Button } from "@ui/ui/Button";
 import { Field, Input } from "@ui/ui/FormField";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import { useLogin, useOIDCConfig } from "../../api/hooks";
 import { AuthLayout } from "../../components/layout/auth-layout";
-import { errorDetail } from "../../lib/utils";
 
 export function LoginPage() {
   const navigate = useNavigate();

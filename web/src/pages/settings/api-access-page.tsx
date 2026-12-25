@@ -10,6 +10,7 @@ import { Field, Input } from "@ui/ui/FormField";
 import { Copy, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import {
   useApiTokens,
   useCreateApiToken,
@@ -18,7 +19,6 @@ import {
 } from "../../api/hooks";
 import type { ApiTokenOut } from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
-import { errorDetail } from "../../lib/utils";
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;

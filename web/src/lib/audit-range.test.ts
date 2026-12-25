@@ -102,11 +102,11 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 describe("generated audit query types", () => {
   it("query rows are not re-normalized on the client", () => {
     expect(read("./audit-range.ts")).not.toMatch(/normalizeQueryRows|toEpochSeconds/);
-    expect(read("./audit-page.tsx")).not.toMatch(/normalizeQueryRows/);
+    expect(read("../pages/audit/audit-page.tsx")).not.toMatch(/normalizeQueryRows/);
   });
 
   it("audit query types are generated from the OpenAPI schema", () => {
-    const types = read("../../api/types.ts");
+    const types = read("../api/types.ts");
     expect(types).toMatch(/export type AuditQueryResponse = Schemas\["AuditQueryResultOut"\]/);
     expect(types).toMatch(/export type AuditColumnsResponse = Schemas\["AuditColumnsOut"\]/);
     expect(types).not.toMatch(/export interface AuditQueryResponse/);

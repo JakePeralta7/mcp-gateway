@@ -4,7 +4,7 @@ import { ErrorBoundary } from "@ui/ui/ErrorBoundary";
 import { BookOpen, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../components/ui/icon";
-import { useIsDark, useTheme } from "../../lib/theme";
+import { useIsDark, useTheme } from "../../contexts/theme";
 
 /** Minimal chrome for anonymous visitors reading the public docs. */
 export function PublicDocsShell({ children }: { children: ReactNode }) {

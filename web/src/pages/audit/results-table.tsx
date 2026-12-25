@@ -8,7 +8,7 @@ import { Loading } from "@ui/ui/LoadingSpinner";
 import { ChevronDown, ChevronRight, ChevronUp, Download, Inbox, SearchX } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import type { AuditEntry } from "../../api/types";
-import { AUDIT_STATUS_LABELS, formatDateTime, formatRelative, truncate } from "../../lib/utils";
+import { AUDIT_STATUS_LABELS, formatDateTime, formatRelative, truncate } from "../../lib/format";
 
 type SortKey = "ts" | "operation" | "status" | "actor_type";
 type SortDirection = "asc" | "desc";

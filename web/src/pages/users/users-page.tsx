@@ -11,11 +11,12 @@ import { Switch } from "@ui/ui/Switch";
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import { useDeleteUser, useUpdateUser, useUser, useUsers } from "../../api/hooks";
 import type { UserOut } from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { DeleteDialog, ResourceCard } from "../../components/ui/resource";
-import { countLabel, errorDetail, formatDateTime } from "../../lib/utils";
+import { countLabel, formatDateTime } from "../../lib/format";
 
 type StatusFilter = "all" | "enabled" | "disabled";
 

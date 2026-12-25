@@ -18,6 +18,7 @@ import { RevisionBadge } from "@ui/ui/StatusBadge";
 import { RotateCw, Settings as SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { errorDetail, formatApiError, isConflict, isNotFound } from "../../api/errors";
 import { useConfig, useReloadConfig, useUpdateConfig } from "../../api/hooks";
 import type { ConfigEntryOut, ConfigListOut } from "../../api/types";
 import {
@@ -41,7 +42,6 @@ import {
 } from "../../components/config/settings-group";
 import { useSettingsDraft } from "../../contexts/settings-draft-context";
 import { canonicalSection, formatSectionLabel } from "../../lib/settings-sections";
-import { errorDetail, formatApiError, isConflict, isNotFound } from "../../lib/utils";
 
 /** Placeholder layout for the nested `/settings/*` routes. */
 export function SettingsLayout() {

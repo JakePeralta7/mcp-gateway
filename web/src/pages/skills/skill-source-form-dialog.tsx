@@ -4,9 +4,9 @@ import { FormSection } from "@ui/ui/Form";
 import { Field, Input, Select } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { useEffect, useState } from "react";
+import { formatApiError } from "../../api/errors";
 import type { SkillSourceIn, SkillSourceOut, SkillSourceUpdate } from "../../api/skills";
 import type { WorkspaceOut } from "../../api/types";
-import { formatApiError } from "../../lib/utils";
 
 const SHA40 = /^[0-9a-f]{40}$/;
 export const MIN_INTERVAL_MINUTES = 5;

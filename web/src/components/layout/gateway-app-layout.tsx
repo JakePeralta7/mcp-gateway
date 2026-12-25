@@ -7,9 +7,11 @@ import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { BookOpen, LayoutDashboard, Moon, Settings, Sun, UserRound, Users } from "lucide-react";
 import { type ComponentType, type ReactNode, useCallback, useEffect } from "react";
 import { toast } from "sonner";
+import { formatApiError } from "../../api/errors";
 import { useConfig, useLogout, useMe } from "../../api/hooks";
 import type { ConfigListOut } from "../../api/types";
 import { SettingsDraftProvider, useSettingsDraft } from "../../contexts/settings-draft-context";
+import { useIsDark, useTheme } from "../../contexts/theme";
 import { WorkspaceProvider } from "../../contexts/workspace-context";
 import { REPOSITORY_ICON_DARK_URL, REPOSITORY_ICON_URL, type UiIconName } from "../../lib/icons";
 import { pageTitleFor } from "../../lib/page-title";
@@ -19,8 +21,6 @@ import {
   settingsSectionPath,
   stripUnsavedSuffix,
 } from "../../lib/settings-sections";
-import { useIsDark, useTheme } from "../../lib/theme";
-import { formatApiError } from "../../lib/utils";
 import { isWorkspaceScopedPath } from "../../lib/workspace-routes";
 import { Icon } from "../ui/icon";
 import { WorkspaceSelector } from "./workspace-selector";

@@ -12,6 +12,7 @@ import { TabItem, TabList, TabPanel, Tabs } from "@ui/ui/Tabs";
 import { Trash2, Users, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { errorDetail } from "../../api/errors";
 import {
   useAddWorkspaceMember,
   useInvitableGroups,
@@ -29,7 +30,6 @@ import { useMe } from "../../api/me";
 import type { WorkspaceMemberOut, WorkspaceOut } from "../../api/types";
 import { AddMemberForm } from "../../components/ui/add-member-form";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
-import { errorDetail } from "../../lib/utils";
 
 type Tab = "members" | "groups";
 type WorkspaceRole = "owner" | "admin" | "member";

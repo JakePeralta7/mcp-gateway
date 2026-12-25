@@ -2,7 +2,7 @@ import { graphColor } from "@ui/lib/graphTokens";
 import { useMemo } from "react";
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { AuditEntry } from "../../api/types";
-import { useIsDark } from "../../lib/theme";
+import { useIsDark } from "../../contexts/theme";
 
 interface TimelineBucket {
   time: string;

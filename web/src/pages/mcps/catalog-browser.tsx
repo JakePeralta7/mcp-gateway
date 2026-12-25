@@ -8,8 +8,8 @@ import { Check, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { AdminCatalogEntryOut, McpCatalogEntryOut } from "../../api/types";
 import { Icon } from "../../components/ui/icon";
+import { formatDateTime } from "../../lib/format";
 import { getMcpIcon } from "../../lib/mcp-icons";
-import { formatDateTime } from "../../lib/utils";
 import { CatalogEntryBadges, catalogMetadata, HighPrivilegeWarning } from "./catalog-entry-badges";
 
 export function CatalogBrowser({

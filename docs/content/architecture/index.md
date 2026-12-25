@@ -81,7 +81,8 @@ derived consumers cannot drift silently:
 | --- | --- | --- |
 | Routes, sidebar, workspace scope | `web/src/lib/routes.json` | `pnpm check:routes` |
 | API operations | `scripts/export_openapi.py` → `web/src/api/openapi.json` and `generated/operations.json` | `scripts/check_architecture.py --api`, `pnpm check:api` |
-| Query cache keys | `web/src/api/query-keys.ts` | `pnpm check:api` |
+| Query cache keys | `web/src/api/query-keys.ts` | `pnpm check:api` (shared ui-components guard) |
+| Module layering, page isolation, runtime cycles | `web/src/architecture.test.ts` | `pnpm test` |
 | Docs nav and search | frontmatter in `docs/content/**/*.md` | `pnpm check:docs` |
 | Icons and catalog aliases | `web/src/lib/icons.ts`, `web/src/lib/mcp-icons.json` | `pnpm check:icons`, `pnpm check:icons:coverage` |
 | CRUD page opt-outs | `web/src/resources.json` | `pnpm check:resources` |
