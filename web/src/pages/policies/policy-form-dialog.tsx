@@ -7,8 +7,8 @@ import type { PolicyOut } from "../../api/types";
 const FORM_ID = "policy-form";
 
 // The RHF+zod form body is lazy (T56): statically importing it here would
-// pull react-hook-form + zod into the entry chunk, which sits ~11 kB under
-// its 725 kB budget. The shell below keeps the Dialog chrome and footer
+// pull react-hook-form + zod into the entry chunk, which sits ~12 kB under
+// its 735 kB budget. The shell below keeps the Dialog chrome and footer
 // (and the page's always-mounted dialog) static, so only opening the dialog
 // fetches the form chunk. Same seam shape as Dispatch's lazy subtask form.
 const PolicyForm = lazy(() => import("./policy-form"));
