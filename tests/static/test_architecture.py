@@ -325,25 +325,6 @@ def _boundary_source(tmp_path: Path, relative: str, source: str) -> Path:
     return tmp_path
 
 
-def test_boundaries_check_rejects_non_proxy_importing_audit_shim(tmp_path: Path) -> None:
-    root = _boundary_source(tmp_path, "api/thing.py", "from app.proxy.audit import record_audit\n")
-    violations = check_boundaries(root)
-    assert len(violations) == 1
-    assert "app.api.thing imports app.proxy.audit" in violations[0]
-
-
-def test_boundaries_check_rejects_relative_audit_shim_import(tmp_path: Path) -> None:
-    root = _boundary_source(tmp_path, "api/thing.py", "from ..proxy.audit import hash_args\n")
-    violations = check_boundaries(root)
-    assert len(violations) == 1
-    assert "app.api.thing imports app.proxy.audit" in violations[0]
-
-
-def test_boundaries_check_allows_proxy_internal_audit_shim_import(tmp_path: Path) -> None:
-    root = _boundary_source(tmp_path, "proxy/server.py", "from app.proxy.audit import hash_args\n")
-    assert check_boundaries(root) == []
-
-
 def test_boundaries_check_rejects_auth_importing_mcps_trust(tmp_path: Path) -> None:
     root = _boundary_source(
         tmp_path,
@@ -362,7 +343,7 @@ def test_boundaries_check_passes_on_repo_source() -> None:
 def test_audit_check_rejects_unregistered_operations(tmp_path: Path) -> None:
     source = tmp_path / "app.py"
     source.write_text(
-        "from app.proxy.audit import record_audit\n\n"
+        "from app.audit.record import record_audit\n\n"
         "async def go():\n"
         "    await record_audit(operation='synthetic_unregistered')\n",
         encoding="utf-8",

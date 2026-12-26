@@ -116,10 +116,10 @@ def test_trusted_ca_mutations_are_audited(client: TestClient, tmp_path, monkeypa
 
 
 def test_hitl_request_is_audited(client: TestClient, monkeypatch) -> None:
+    from app.audit.record import audit_request_context, bind_audit_identity
     from app.db.models import Agent, Mcp, Policy, Workspace
     from app.db.session import session_factory
     from app.proxy import hitl_approvals as hitl_approvals_module
-    from app.proxy.audit import audit_request_context, bind_audit_identity
     from app.proxy.hitl_approvals import HitlApprovalService
 
     async def _no_webhook(**kwargs) -> None:

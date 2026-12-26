@@ -70,17 +70,7 @@ interface GuardResult {
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = here;
 
-const ALLOWLIST: readonly AllowlistEntry[] = [
-  {
-    from: "pages/policies/policy-form.tsx",
-    to: "pages/mcps/mcp-tools-dialog.tsx",
-    rule: "pages-cross-page",
-    owner: "mcp-gateway-frontend",
-    reason:
-      "Policies form opens the MCP tools picker dialog owned by the MCPs page; promote the dialog to components/ when the MCP tools picker gains another consumer.",
-    removeBy: "2027-06-30",
-  },
-];
+const ALLOWLIST: readonly AllowlistEntry[] = [];
 
 const FORBIDDEN_LIB_LAYERS = new Set(["api", "pages", "components", "contexts"]);
 const PAGE_CONSUMERS = new Set(["api", "components", "contexts"]);

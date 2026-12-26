@@ -20,10 +20,10 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
 
 from app.audit import schema as audit_schema
+from app.audit.record import hash_args
 from app.mcps.manager import McpManager
 from app.proxy import gatekeeper as gatekeeper_module
 from app.proxy import gateway_server as gateway_server_module
-from app.proxy.audit import hash_args
 from app.proxy.gateway_server import GatewayServer
 from app.proxy.rbac import AgentPrincipal, Grant
 from app.proxy.settings import ProxySettings

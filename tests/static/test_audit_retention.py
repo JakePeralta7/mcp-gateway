@@ -21,10 +21,10 @@ import pytest
 
 from app.audit.clickhouse import ClickHouseAuditWriter
 from app.audit.clickhouse_schema import _ttl_ddl
+from app.audit.record import hash_args
 from app.audit.schema import normalize_event
 from app.audit.spool import SpoolRelay
 from app.config_registry import CONFIG_SPECS, STATIC_DEFAULTS
-from app.proxy.audit import hash_args
 
 TOOL_DETAILS = {
     "tool": "echo",

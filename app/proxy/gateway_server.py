@@ -32,6 +32,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.audit.record import details, hash_args, record_audit
 from app.config import settings as app_settings
 from app.config_reader import ConfigReader
 from app.mcps.manager import McpManager
@@ -44,7 +45,6 @@ from app.mcps.primitives import (
     template_matches,
 )
 from app.metrics import record_tool_call
-from app.proxy.audit import details, hash_args, record_audit
 from app.proxy.cache import TTLCache
 from app.proxy.gatekeeper import Gatekeeper, ToolCallOutcome, _error_result
 from app.proxy.list_changed import (

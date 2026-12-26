@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
@@ -41,6 +42,19 @@ from app.mcps.runtime import (
 )
 
 logger = logging.getLogger(__name__)
+
+_CATALOG_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
+_CATALOG_KEY_ERROR = (
+    "key must be 2-100 lowercase letters, digits, hyphens or underscores, "
+    "starting with a letter or digit"
+)
+
+
+def validate_catalog_key(key: str) -> str:
+    """Validate a catalog key (DNS-label-like, used in tool/UI identifiers)."""
+    if not _CATALOG_KEY_PATTERN.fullmatch(key):
+        raise ValueError(_CATALOG_KEY_ERROR)
+    return key
 
 
 @dataclass(frozen=True)

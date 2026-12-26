@@ -31,7 +31,7 @@ from app.auth.runtime import AuthRuntime
 from app.db.models import User
 from app.db.session import get_session
 from app.security.client_ip import client_ip_from_request
-from app.security.tls import oidc_ssl_verify
+from app.security.tls import oidc_ssl_verify, resolve_oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +71,6 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _verify(ssl_verify: bool | str | None, runtime: AuthRuntime) -> bool | str:
-    """Resolve deferred TLS verification (None -> trusted-CA bundle/configured)."""
-    return oidc_ssl_verify(runtime.oidc_ssl_verify) if ssl_verify is None else ssl_verify
-
-
 async def _fetch_discovery(issuer: str, ssl_verify: bool | str | None = None) -> dict:
     """Load discovery through the shared, issuer-validated helper.
 
@@ -103,7 +98,9 @@ async def _exchange_code(
     runtime: AuthRuntime,
 ) -> dict:
     token_url = discovery["token_endpoint"]
-    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify, runtime)) as client:
+    async with httpx.AsyncClient(
+        timeout=10.0, verify=resolve_oidc_ssl_verify(ssl_verify, runtime.oidc_ssl_verify)
+    ) as client:
         resp = await client.post(
             token_url,
             data={
@@ -126,7 +123,9 @@ async def _fetch_userinfo(
     ssl_verify: bool | str | None,
     runtime: AuthRuntime,
 ) -> dict:
-    async with httpx.AsyncClient(timeout=10.0, verify=_verify(ssl_verify, runtime)) as client:
+    async with httpx.AsyncClient(
+        timeout=10.0, verify=resolve_oidc_ssl_verify(ssl_verify, runtime.oidc_ssl_verify)
+    ) as client:
         resp = await client.get(
             userinfo_endpoint,
             headers={"Authorization": f"Bearer {access_token}"},

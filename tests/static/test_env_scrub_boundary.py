@@ -2,8 +2,7 @@
 
 ``scrub_gateway_env`` is a pure process-environment utility: it must live in
 the neutral top-level `app.env_scrub` module, not inside the MCP
-container package, and `app.mcps.env_scrub` may only re-export it for
-one release.
+container package.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import os
 from pathlib import Path
 
 from app import env_scrub
-from app.mcps.env_scrub import scrub_gateway_env as shim_scrub
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
 
@@ -55,28 +53,8 @@ def test_env_scrub_module_is_neutral() -> None:
     assert offenders == set()
 
 
-def test_mcps_env_scrub_is_a_reexport_shim() -> None:
-    path = SOURCE_ROOT / "mcps" / "env_scrub.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-    assert not any(
-        isinstance(node, ast.FunctionDef) and node.name == "scrub_gateway_env"
-        for node in ast.walk(tree)
-    )
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            targets = {target.id for target in node.targets if isinstance(target, ast.Name)}
-            assert not targets & {"_GATEWAY_ENV_DROP_EXACT", "_GATEWAY_ENV_DROP_PREFIX"}
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            assert node.target.id not in {"_GATEWAY_ENV_DROP_EXACT", "_GATEWAY_ENV_DROP_PREFIX"}
-
-    from_nodes = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
-    assert from_nodes
-    assert {node.module for node in from_nodes} == {"app.env_scrub"}
-
-    from app import env_scrub
-
-    assert shim_scrub is env_scrub.scrub_gateway_env
+def test_mcps_env_scrub_shim_is_removed() -> None:
+    assert not (SOURCE_ROOT / "mcps" / "env_scrub.py").exists()
 
 
 def test_no_src_module_imports_the_mcps_shim() -> None:
@@ -150,9 +128,3 @@ def test_scrub_returns_a_copy(monkeypatch) -> None:
     assert cleaned is not os.environ
     del cleaned["SCRUB_COPY_PROBE"]
     assert os.environ["SCRUB_COPY_PROBE"] == "present"
-
-
-def test_shim_and_neutral_module_are_behaviorally_identical(monkeypatch, tmp_path: Path) -> None:
-    _set_controlled_env(monkeypatch, tmp_path)
-
-    assert shim_scrub() == env_scrub.scrub_gateway_env()

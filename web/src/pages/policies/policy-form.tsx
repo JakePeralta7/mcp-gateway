@@ -27,9 +27,9 @@ import {
   useUpdatePolicy,
 } from "../../api/hooks";
 import type { McpOut, PolicyOut } from "../../api/types";
+import { McpToolsDialog } from "../../components/mcp/mcp-tools-dialog";
 import { ToolMultiSelect } from "../../components/ui/tool-multi-select";
 import { useWorkspace } from "../../contexts/workspace-context";
-import { McpToolsDialog } from "../mcps/mcp-tools-dialog";
 import {
   type IPDraft,
   isValidCidr,

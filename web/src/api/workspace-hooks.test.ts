@@ -10,8 +10,15 @@ import {
   useCreateAgent,
   useCreateMcp,
   useCreatePolicy,
+  useDeleteAgent,
+  useDeleteMcp,
+  useDeletePolicy,
   useMcpCatalog,
   useReconnectMcp,
+  useRotateAgentKey,
+  useUpdateAgent,
+  useUpdateMcp,
+  useUpdatePolicy,
 } from "./hooks";
 import { QUERY_KEYS } from "./query-keys";
 
@@ -139,6 +146,30 @@ describe("workspace-scoped hooks take an explicit workspaceId", () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 
+  it("useUpdateMcp(7) invalidates mcps(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useUpdateMcp(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 3, body: {} } as never);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
+  });
+
+  it("useDeleteMcp(7) invalidates mcps(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useDeleteMcp(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(3);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
+  });
+
   it("useCreatePolicy(7) invalidates policies(7)", async () => {
     const client = createClient();
     const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -151,6 +182,30 @@ describe("workspace-scoped hooks take an explicit workspaceId", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
   });
 
+  it("useUpdatePolicy(7) invalidates policies(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useUpdatePolicy(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 3, body: {} } as never);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
+  });
+
+  it("useDeletePolicy(7) invalidates policies(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useDeletePolicy(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(3);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
+  });
+
   it("useCreateAgent(7) invalidates agents(7)", async () => {
     const client = createClient();
     const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -158,6 +213,42 @@ describe("workspace-scoped hooks take an explicit workspaceId", () => {
 
     await act(async () => {
       await result.current.mutateAsync(undefined as never);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
+  });
+
+  it("useUpdateAgent(7) invalidates agents(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useUpdateAgent(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 3, body: {} } as never);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
+  });
+
+  it("useDeleteAgent(7) invalidates agents(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useDeleteAgent(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(3);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
+  });
+
+  it("useRotateAgentKey(7) invalidates agents(7)", async () => {
+    const client = createClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useRotateAgentKey(7), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(3);
     });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });

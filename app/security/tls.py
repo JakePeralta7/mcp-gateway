@@ -29,3 +29,8 @@ def oidc_ssl_verify(configured: bool) -> bool | str:
     configured boolean applies (never the process settings singleton).
     """
     return _gateway_ca_bundle or configured
+
+
+def resolve_oidc_ssl_verify(ssl_verify: bool | str | None, configured: bool) -> bool | str:
+    """Resolve deferred TLS verification (None -> trusted-CA bundle/configured)."""
+    return oidc_ssl_verify(configured) if ssl_verify is None else ssl_verify

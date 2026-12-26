@@ -1,9 +1,7 @@
 """Static checks for cross-package import direction.
 
-Final acceptance for the import-boundary wave: the audit kernel is owned by
-:mod:`app.audit.record` (the `proxy.audit` module is a one-release
-shim for proxy-internal callers only), and gateway OIDC trust is owned by
-:mod:`app.security.tls` instead of the MCP domain package.
+The audit kernel is owned by :mod:`app.audit.record`, and gateway OIDC trust
+is owned by :mod:`app.security.tls` instead of the MCP domain package.
 """
 
 from __future__ import annotations
@@ -13,7 +11,6 @@ from pathlib import Path
 
 from scripts.architecture.audit import SOURCE_ROOT
 
-AUDIT_SHIM = "app.proxy.audit"
 MCP_TRUST = "app.mcps.ca_bundle"
 
 
@@ -54,7 +51,7 @@ def _in_package(module: str, package: str) -> bool:
 
 
 def check_boundaries(root: Path | None = None) -> list[str]:
-    """Return violations of the audit and auth import direction."""
+    """Return violations of the auth import direction."""
     root = root or SOURCE_ROOT
     if not root.is_dir():
         return [f"source package is missing at {root}"]
@@ -62,10 +59,6 @@ def check_boundaries(root: Path | None = None) -> list[str]:
     for path in sorted(root.rglob("*.py")):
         module = _module_name(root, path)
         resolved = _resolved_imports(path, module)
-        if not _in_package(module, "app.proxy") and _imports(resolved, AUDIT_SHIM):
-            violations.append(
-                f"{module} imports {AUDIT_SHIM} (import the audit kernel from app.audit.record)"
-            )
         if _in_package(module, "app.auth") and _imports(resolved, MCP_TRUST):
             violations.append(
                 f"{module} imports {MCP_TRUST} "

@@ -96,6 +96,20 @@ def test_every_catalog_write_path_rejects_disallowed_network() -> None:
                 pytest.fail(f"{write_path} accepted disallowed network {network!r}")
 
 
+_KEY_ERROR = (
+    "key must be 2-100 lowercase letters, digits, hyphens or underscores, "
+    "starting with a letter or digit"
+)
+
+
+@pytest.mark.parametrize("key", ["a", "-bad", "Bad", "has space", "a" * 101])
+def test_key_validation_is_shared_by_api_schema_and_store(key: str) -> None:
+    with pytest.raises(ValidationError, match=re.escape(_KEY_ERROR)):
+        CatalogEntryIn.model_validate(_payload(key=key))
+    with pytest.raises(CatalogError, match=re.escape(_KEY_ERROR)):
+        validate_and_build(_payload(key=key))
+
+
 def test_shipped_yaml_with_host_network_is_skipped(tmp_path: Path) -> None:
     (tmp_path / "badnet.yaml").write_text(
         "key: badnet\nname: Bad Net\nimage: example/bad:latest\nnetwork: host\n",

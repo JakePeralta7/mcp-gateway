@@ -41,7 +41,8 @@ Frontend gates run from `web/` without a browser or backend service:
 pnpm typecheck
 pnpm check:api            # OpenAPI descriptors, wrappers, query keys
 pnpm check:docs           # frontmatter, slugs, generated nav
-pnpm check:icons          # registered icons have SVG files
+pnpm check:icons          # literal Icon usage names exist in the registry
+pnpm check:icons:canonical # registry references have SVG files
 pnpm check:icons:coverage # file/registry/catalog alias symmetry
 pnpm check:resources      # CRUD descriptor or reviewed opt-out
 pnpm check:routes         # route manifest vs router, sidebar, workspace scope
@@ -175,11 +176,8 @@ cannot leak OAuth2 settings into the suite.
 - `--auth`, `--catalogs`, `--composition`, and `--middleware` enforce the
   strategy, catalog, route, and middleware registries: no silent fallbacks,
   orphan routers, duplicate priorities, or auth routes without rate limits
-- `scripts/check_architecture.py --boundaries` enforces the package import
-  direction: non-proxy modules import the audit kernel from
-  `app.audit.record` (never the `app.proxy.audit` shim), and
-  `app.auth` does not import the `mcps` trust helpers (use
-  `app.security.tls`)
+- `scripts/check_architecture.py --boundaries` enforces that `app.auth` does
+  not import the `mcps` trust helpers (use `app.security.tls`)
 - `scripts/check_architecture.py --resources` keeps the revisioned snapshot
   seams aligned: notifier instances, poller SQL, revision helpers, and reload
   hooks must match `REVISIONED_RESOURCES` with no hardcoded channel/table SQL

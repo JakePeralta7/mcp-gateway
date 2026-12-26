@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.audit.clickhouse import ClickHouseAuditWriter
+from app.audit.record import hash_args
 from app.db.enums import ApprovalStatus, MCPEventPhase, MCPEventStatus
 from app.db.models import Agent, Mcp, McpConnectionEvent, Policy, ToolApproval, Workspace
 from app.db.retention import (
@@ -26,7 +27,6 @@ from app.db.retention import (
     purge_old_connection_events,
 )
 from app.db.session import session_factory
-from app.proxy.audit import hash_args
 from tests.e2e.conftest import _clickhouse_target
 
 

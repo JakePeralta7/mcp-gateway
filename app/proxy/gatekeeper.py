@@ -17,6 +17,7 @@ import mcp.types as types
 from mcp.types import CallToolResult, TextContent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.audit.record import current_audit_context, hash_args
 from app.mcps.handle import McpHandle
 from app.mcps.manager import McpManager
 from app.mcps.primitives import (
@@ -35,7 +36,6 @@ from app.mcps.primitives import (
 )
 from app.mcps.tool_annotations import annotation_value, classify_tool_class
 from app.metrics import record_cache_hit, record_cache_miss
-from app.proxy.audit import current_audit_context, hash_args
 from app.proxy.cache import TTLCache
 from app.proxy.hitl_approvals import HITL_POLL_INTERVAL, HitlApprovalService
 from app.proxy.rbac import (

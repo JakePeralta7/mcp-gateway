@@ -103,7 +103,7 @@ user-facing documentation lives under `docs/content/`.
 - Container limits on by default (`mcp_memory_limit_mb`, `mcp_cpus_limit`, `mcp_pids_limit`).
 - `GATEWAY_*`/`MCP_GATEWAY_INTERNAL_*`/`UV_*`, `MCP_GATEWAY_DATABASE_URL`/`MCP_GATEWAY_MASTER_KEY`/
   `MCP_GATEWAY_NEW_MASTER_KEY`, `VIRTUAL_ENV`/`PYTHONHOME`/`PYTHONPATH`, and `.venv` PATH entries
-  are scrubbed when spawning the docker CLI (`mcps/env_scrub.py`) so secrets/venv never reach MCP
+  are scrubbed when spawning the docker CLI (`env_scrub.py`) so secrets/venv never reach MCP
   containers.
 - **Config source of truth is Postgres** (`app_config` + `app_secrets`), edited in **Settings** or
   the first-run wizard. The only bootstrap inputs are env vars: `MCP_GATEWAY_DATABASE_URL`
@@ -240,7 +240,8 @@ user-facing documentation lives under `docs/content/`.
   still own the legacy dialog/delete state must be listed with a reason in `web/src/resources.json`;
   `pnpm check:resources` fails on unregistered legacy pages or stale opt-outs.
 - Icon registries in `web/src/lib/icons.ts` stay authoritative for names; `web/src/lib/mcp-icons.json`
-  aliases shipped catalog keys to MCP icons. `pnpm check:icons` is the fast registry→file gate and
+  aliases shipped catalog keys to MCP icons. `pnpm check:icons` validates literal `<Icon>` usage
+  against the registry, `pnpm check:icons:canonical` verifies registry references exist as files, and
   `pnpm check:icons:coverage` adds unused-SVG, catalog-coverage, and alias-target checks.
 
 ## Docs

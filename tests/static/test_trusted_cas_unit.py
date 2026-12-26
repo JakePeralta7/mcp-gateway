@@ -213,3 +213,17 @@ def test_oidc_ssl_verify_uses_gateway_ca_bundle(monkeypatch: pytest.MonkeyPatch)
     set_gateway_ca_bundle(None)
     assert oidc_ssl_verify(True) is True
     assert oidc_ssl_verify(False) is False
+
+
+def test_resolve_oidc_ssl_verify_defers_none_to_bundle_or_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tls, "_gateway_ca_bundle", None)
+    assert tls.resolve_oidc_ssl_verify(None, False) is False
+    assert tls.resolve_oidc_ssl_verify(None, True) is True
+    assert tls.resolve_oidc_ssl_verify("/custom-ca.pem", True) == "/custom-ca.pem"
+    assert tls.resolve_oidc_ssl_verify(False, True) is False
+
+    monkeypatch.setattr(tls, "_gateway_ca_bundle", "/bundle.pem")
+    assert tls.resolve_oidc_ssl_verify(None, True) == "/bundle.pem"
+    assert tls.resolve_oidc_ssl_verify("/custom-ca.pem", True) == "/custom-ca.pem"

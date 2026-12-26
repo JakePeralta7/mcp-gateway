@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import copy
 import logging
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -48,6 +47,7 @@ from app.mcps.catalog import (
     entry_payload,
     load_catalog,
     replace_catalog,
+    validate_catalog_key,
 )
 from app.mcps.catalog_revisions import (
     SOURCE_STARTUP_SYNC,
@@ -72,8 +72,6 @@ from app.mcps.hitl_recheck import (
 )
 
 logger = logging.getLogger(__name__)
-
-_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
 
 
 class CatalogError(RuntimeError):
@@ -297,12 +295,10 @@ class CatalogInUseError(CatalogKeyError):
 
 def validate_key(key: str) -> str:
     """Keys are used in tool/UI identifiers, so keep them DNS-label-like."""
-    if not _KEY_PATTERN.fullmatch(key):
-        raise CatalogError(
-            "key must be 2-100 lowercase letters, digits, hyphens or underscores, "
-            "starting with a letter or digit"
-        )
-    return key
+    try:
+        return validate_catalog_key(key)
+    except ValueError as exc:
+        raise CatalogError(str(exc)) from exc
 
 
 def entry_from_model(model: CatalogEntryModel, **metadata: Any) -> McpCatalogEntry:

@@ -449,34 +449,47 @@ export function useCacheStats(workspaceId: number | undefined) {
   });
 }
 
-export function useCreateMcp(workspaceId: number | undefined) {
+type InvalidatedResource = "mcps" | "policies" | "agents";
+
+function useWorkspaceInvalidator(workspaceId: number | undefined, resource: InvalidatedResource) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.createMcp,
-    onSuccess: () => {
-      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
-    },
-  });
+  return () => {
+    if (workspaceId == null) return;
+    if (resource === "mcps") {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
+    } else if (resource === "policies") {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
+    } else {
+      client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
+    }
+  };
+}
+
+/**
+ * Shared post-mutation invalidation for workspace-scoped resources. A missing
+ * workspace disables invalidation, matching the page-scoped hook contract.
+ */
+function useInvalidatingMutation<TData, TVariables>(
+  workspaceId: number | undefined,
+  resource: InvalidatedResource,
+  mutationFn: (variables: TVariables) => Promise<TData>,
+) {
+  const invalidate = useWorkspaceInvalidator(workspaceId, resource);
+  return useMutation({ mutationFn, onSuccess: invalidate });
+}
+
+export function useCreateMcp(workspaceId: number | undefined) {
+  return useInvalidatingMutation(workspaceId, "mcps", api.createMcp);
 }
 
 export function useUpdateMcp(workspaceId: number | undefined) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: McpIn }) => api.updateMcp(id, body),
-    onSuccess: () => {
-      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "mcps", ({ id, body }: { id: number; body: McpIn }) =>
+    api.updateMcp(id, body),
+  );
 }
 
 export function useDeleteMcp(workspaceId: number | undefined) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.deleteMcp,
-    onSuccess: () => {
-      if (workspaceId != null) client.invalidateQueries({ queryKey: QUERY_KEYS.mcps(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "mcps", api.deleteMcp);
 }
 
 export function useTestMcp(workspaceId: number | undefined) {
@@ -531,36 +544,19 @@ export function useContainerLogs(id: number | null, tail = 200) {
 }
 
 export function useCreatePolicy(workspaceId: number | undefined) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.createPolicy,
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "policies", api.createPolicy);
 }
 
 export function useUpdatePolicy(workspaceId: number | undefined) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: PolicyIn }) => api.updatePolicy(id, body),
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(
+    workspaceId,
+    "policies",
+    ({ id, body }: { id: number; body: PolicyIn }) => api.updatePolicy(id, body),
+  );
 }
 
 export function useDeletePolicy(workspaceId: number | undefined) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.deletePolicy,
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.policies(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "policies", api.deletePolicy);
 }
 
 /** Superadmins use /api/admin; OIDC users self-service via /api/user. */
@@ -575,51 +571,27 @@ export function useAgentMutationApi() {
 }
 
 export function useCreateAgent(workspaceId: number | undefined) {
-  const client = useQueryClient();
   const agentApi = useAgentMutationApi();
-  return useMutation({
-    mutationFn: agentApi.create,
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "agents", agentApi.create);
 }
 
 export function useUpdateAgent(workspaceId: number | undefined) {
-  const client = useQueryClient();
   const agentApi = useAgentMutationApi();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: AgentIn }) => agentApi.update(id, body),
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(
+    workspaceId,
+    "agents",
+    ({ id, body }: { id: number; body: AgentIn }) => agentApi.update(id, body),
+  );
 }
 
 export function useDeleteAgent(workspaceId: number | undefined) {
-  const client = useQueryClient();
   const agentApi = useAgentMutationApi();
-  return useMutation({
-    mutationFn: agentApi.remove,
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "agents", agentApi.remove);
 }
 
 export function useRotateAgentKey(workspaceId: number | undefined) {
-  const client = useQueryClient();
   const agentApi = useAgentMutationApi();
-  return useMutation({
-    mutationFn: agentApi.rotate,
-    onSuccess: () => {
-      if (workspaceId != null)
-        client.invalidateQueries({ queryKey: QUERY_KEYS.agents(workspaceId) });
-    },
-  });
+  return useInvalidatingMutation(workspaceId, "agents", agentApi.rotate);
 }
 
 /**

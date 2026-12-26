@@ -8,10 +8,10 @@ import { Download, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useAuthRole, useContainerLogs, useMcpEvents } from "../../api/hooks";
 import type { McpConnectionEventOut, McpOut } from "../../api/types";
+import { McpToolsDialog } from "../../components/mcp/mcp-tools-dialog";
 import { countLabel, formatEpochSec } from "../../lib/format";
 import type { LastOp } from "./configured-types";
 import { effectiveStatus, phaseHelp } from "./mcp-health";
-import { McpToolsDialog } from "./mcp-tools-dialog";
 
 const LOG_TAIL_OPTIONS = [200, 1000, 5000] as const;
 type LogTail = (typeof LOG_TAIL_OPTIONS)[number];

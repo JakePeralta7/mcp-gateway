@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Literal, overload
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.schemas.mcps import EnvVarOut, McpCatalogEntryOut
-from app.mcps.catalog import CatalogEntryModel, McpCatalogEntry
-
-_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,99}$")
+from app.mcps.catalog import CatalogEntryModel, McpCatalogEntry, validate_catalog_key
 
 
 class CatalogEntryIn(CatalogEntryModel):
@@ -31,12 +28,7 @@ class CatalogEntryIn(CatalogEntryModel):
     @field_validator("key")
     @classmethod
     def key_format(cls, value: str) -> str:
-        if not _KEY_PATTERN.fullmatch(value):
-            raise ValueError(
-                "key must be 2-100 lowercase letters, digits, hyphens or underscores, "
-                "starting with a letter or digit"
-            )
-        return value
+        return validate_catalog_key(value)
 
 
 # The DB-backed admin catalog response: the field set comes from

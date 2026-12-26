@@ -11,8 +11,8 @@
  *
  * Every SVG lives in the shared `web/icons` submodule with a globally unique
  * filename and is served from the root. Adding an icon means adding the file to
- * that repo and its name here; `pnpm check:icons` verifies the registry and the
- * files agree.
+ * that repo and its name here; `pnpm check:icons:canonical` verifies the registry
+ * and the files agree, while `pnpm check:icons` validates literal Icon usage.
  */
 
 export const UI_ICONS = [

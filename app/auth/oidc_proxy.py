@@ -29,7 +29,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from app.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from app.auth.resource_binding import ResourceError, ResourcePolicy
 from app.config import validate_config_snapshot
-from app.security.tls import oidc_ssl_verify
+from app.security.tls import resolve_oidc_ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,6 @@ logger = logging.getLogger(__name__)
 #: PRM root) and returns the replacement bearer, or None to keep the upstream
 #: token. Implemented at the composition root; never receives logging.
 TokenExchanger = Callable[[str, str], Awaitable[str | None]]
-
-
-def _verify(ssl_verify: bool | str | None, configured: bool) -> bool | str:
-    """Resolve deferred TLS verification (None -> trusted-CA bundle/configured)."""
-    return oidc_ssl_verify(configured) if ssl_verify is None else ssl_verify
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +488,7 @@ def token_endpoint(
         logger.debug("Token proxy → %s (client_id=%s)", token_url, client_id)
 
         async with httpx.AsyncClient(
-            timeout=10.0, verify=_verify(ssl_verify, ssl_verify_default)
+            timeout=10.0, verify=resolve_oidc_ssl_verify(ssl_verify, ssl_verify_default)
         ) as client:
             resp = await client.post(
                 token_url,

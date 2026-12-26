@@ -880,7 +880,7 @@ class AuditStoreUnavailable(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# Module-level singleton — set by main.py lifespan, read by proxy/audit.py
+# Module-level singleton — set by main.py lifespan, read by audit/record.py
 # ---------------------------------------------------------------------------
 
 _writer: ClickHouseAuditWriter | None = None
