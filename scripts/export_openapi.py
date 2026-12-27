@@ -9,35 +9,19 @@ ClickHouse, Docker, or ``create_app()`` so it can gate merges in CI.
 from __future__ import annotations
 
 import argparse
-import base64
-import contextlib
 import json
-import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.bootstrap_env import temporary_bootstrap  # noqa: E402
+
 DEFAULT_OUTPUT = ROOT / "web" / "src" / "api" / "openapi.json"
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
-
-
-@contextlib.contextmanager
-def _temporary_bootstrap() -> Iterator[None]:
-    """Provide dummy bootstrap env required at config import time."""
-    missing: list[str] = []
-    if not os.environ.get("MCP_GATEWAY_DATABASE_URL"):
-        os.environ["MCP_GATEWAY_DATABASE_URL"] = (
-            "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"
-        )
-        missing.append("MCP_GATEWAY_DATABASE_URL")
-    if not os.environ.get("MCP_GATEWAY_MASTER_KEY"):
-        os.environ["MCP_GATEWAY_MASTER_KEY"] = base64.b64encode(b"0" * 32).decode("ascii")
-        missing.append("MCP_GATEWAY_MASTER_KEY")
-    try:
-        yield
-    finally:
-        for name in missing:
-            os.environ.pop(name, None)
 
 
 def build_schema() -> dict[str, object]:
@@ -188,27 +172,32 @@ def operations_output(openapi_output: Path) -> Path:
     return openapi_output.parent / "generated" / "operations.json"
 
 
-def build_operations(schema: dict[str, object]) -> dict[str, object]:
-    """Flatten the schema into the stable operation descriptors the UI checks."""
+def iter_operations(
+    schema: dict[str, object],
+) -> Iterator[tuple[str, str, dict[str, object]]]:
+    """Yield ``(path, method, operation)`` in canonical path/method order."""
     paths = schema.get("paths", {})
     if not isinstance(paths, dict):
         raise ValueError("OpenAPI schema has no paths object")
-    operations: list[dict[str, str]] = []
     for path, methods in sorted(paths.items()):
         if not isinstance(methods, dict):
             continue
         for method in HTTP_METHODS:
             operation = methods.get(method)
-            if not isinstance(operation, dict):
-                continue
-            operation_id = operation.get("operationId")
-            if not isinstance(operation_id, str) or not operation_id:
-                raise ValueError(f"{method.upper()} {path} has no operationId")
-            tags = operation.get("tags")
-            tag = tags[0] if isinstance(tags, list) and tags else ""
-            operations.append(
-                {"id": operation_id, "method": method.upper(), "path": path, "tag": tag}
-            )
+            if isinstance(operation, dict):
+                yield path, method, operation
+
+
+def build_operations(schema: dict[str, object]) -> dict[str, object]:
+    """Flatten the schema into the stable operation descriptors the UI checks."""
+    operations: list[dict[str, str]] = []
+    for path, method, operation in iter_operations(schema):
+        operation_id = operation.get("operationId")
+        if not isinstance(operation_id, str) or not operation_id:
+            raise ValueError(f"{method.upper()} {path} has no operationId")
+        tags = operation.get("tags")
+        tag = tags[0] if isinstance(tags, list) and tags else ""
+        operations.append({"id": operation_id, "method": method.upper(), "path": path, "tag": tag})
     return {"operations": operations}
 
 
@@ -232,7 +221,7 @@ def snapshot_drift(
     :func:`build_schema`) unless the caller supplies one it already built.
     """
     if schema is None:
-        with _temporary_bootstrap():
+        with temporary_bootstrap():
             schema = build_schema()
     expected_openapi = render(schema)
     expected_operations = render_operations(build_operations(schema))
@@ -277,7 +266,7 @@ def main() -> int:
         print(f"API snapshots are current ({paths} paths, {operations} operations).")
         return 0
 
-    with _temporary_bootstrap():
+    with temporary_bootstrap():
         schema = build_schema()
     expected_openapi = render(schema)
     expected_operations = render_operations(build_operations(schema))

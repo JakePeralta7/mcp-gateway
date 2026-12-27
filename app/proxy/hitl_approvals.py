@@ -29,13 +29,13 @@ from typing import TYPE_CHECKING, Any
 from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.approval_notifier import notifier
 from app.audit.record import current_audit_context, details, hash_args, record_audit
 from app.db.approvals import expire_pending_approval
 from app.db.enums import ApprovalStatus
 from app.db.models import ToolApproval
 from app.db.retry import run_with_fresh_session
 from app.metrics import record_hitl_approval
-from app.proxy.approval_notifier import notifier
 from app.proxy.rbac import permission_matches
 from app.proxy.webhook import send_approval_request
 from app.security.approval_tokens import sign_approval_token

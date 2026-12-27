@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.approval_notifier import notifier
 from app.audit.clickhouse import ClickHouseAuditWriter, set_writer
 from app.auth.bootstrap import ensure_setup_token_minted
 from app.auth.sessions import purge_expired_sessions
@@ -32,12 +33,11 @@ from app.config_store import ConfigStore, reload_on_notification
 from app.db.models import TrustedCA
 from app.db.retention import run_retention_sweep
 from app.db.revisioned import REVISIONED_RESOURCES
+from app.grants import grant_notifier
 from app.mcps.ca_bundle import set_gateway_ca_bundle, write_ca_bundle
 from app.mcps.leases import mcp_id_for_namespace, non_owner_hint
 from app.mcps.primitives import parse_namespaced_tool_name, parse_namespaced_uri
 from app.middleware.registry import apply_agent_auth
-from app.proxy.approval_notifier import notifier
-from app.proxy.rbac import grant_notifier
 from app.runtime_identity import REPLICA_ID
 
 if TYPE_CHECKING:

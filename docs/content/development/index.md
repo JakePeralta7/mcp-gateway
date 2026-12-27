@@ -35,6 +35,7 @@ pnpm typecheck
 pnpm check:api
 pnpm check:docs
 pnpm check:icons
+pnpm check:icons:canonical
 pnpm check:icons:coverage
 pnpm check:resources
 pnpm check:routes

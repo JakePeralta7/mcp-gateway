@@ -20,13 +20,13 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_auth_runtime
 from app.api.schemas.approvals import ApproveRequest, RejectRequest
+from app.approval_notifier import CHANNEL, notifier
 from app.audit.record import details, record_audit
 from app.auth.runtime import AuthRuntime
 from app.db.approvals import approval_status, expire_pending_approval
 from app.db.enums import ApprovalStatus
 from app.db.models import ToolApproval
 from app.db.session import get_session
-from app.proxy.approval_notifier import CHANNEL, notifier
 from app.security.approval_tokens import ApprovalTokenError, verify_approval_token
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.db import channels
 from app.db.revisioned import REVISIONED_RESOURCES
-from scripts.architecture.audit import SOURCE_ROOT, main_py_path
+from scripts.architecture._ast import SOURCE_ROOT, main_py_path, parse_file
 
 
 def check_resources(root: Path | None = None) -> list[str]:
@@ -41,7 +41,7 @@ def check_resources(root: Path | None = None) -> list[str]:
 
     for path in root.rglob("*.py"):
         module = path.relative_to(root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_file(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if "SELECT revision FROM" in node.value and module != "db/revisioned.py":
@@ -70,7 +70,7 @@ def check_resources(root: Path | None = None) -> list[str]:
             "resource_reloaders wiring cannot be verified"
         )
     else:
-        tree = ast.parse(factory_path.read_text(encoding="utf-8"), filename=str(factory_path))
+        tree = parse_file(factory_path)
         referenced = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
             node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
         }

@@ -12,30 +12,18 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2] / "app"
-
-
-def repo_root(root: Path) -> Path:
-    """Return the repository root for either a repo root or a source-root argument."""
-    if root.name == "app":
-        return root.parent
-    return root
-
-
-def main_py_path(root: Path) -> Path:
-    """Return ``main.py`` for a checker root argument.
-
-    Checkers receive the flat source root (``app``), so ``main.py`` sits
-    directly under ``root``. A repository-root argument also resolves to
-    ``app/main.py``. This replaces the erroneous ``repo_root(root) / "main.py"``
-    form, which pointed at a nonexistent ``<repo>/main.py`` and silently
-    disabled the main.py checks.
-    """
-    nested = root / "app" / "main.py"
-    if nested.parent.is_dir():
-        return nested
-    return root / "main.py"
-
+from scripts.architecture._ast import (
+    SOURCE_ROOT as SOURCE_ROOT,
+)
+from scripts.architecture._ast import (
+    main_py_path as main_py_path,
+)
+from scripts.architecture._ast import (
+    parse_file,
+)
+from scripts.architecture._ast import (
+    repo_root as repo_root,
+)
 
 _IDENTITY_DEPS = {"require_admin", "require_session", "current_user_or_admin"}
 _AUDIT_ACTOR_KWARGS = {"actor_type", "actor_id", "actor_name"}
@@ -113,7 +101,7 @@ def _parse(root: Path) -> tuple[dict, dict, dict]:
 
     for path in root.rglob("*.py"):
         module = path.relative_to(root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_file(path)
         modules[module] = tree
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -279,7 +267,7 @@ def recorded_operations(root: Path) -> set[str]:
     """Collect literal operation names that flow into audit recording calls."""
     operations: set[str] = set()
     for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_file(path)
         for function in ast.walk(tree):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

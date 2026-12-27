@@ -59,7 +59,12 @@ def test_mcps_ca_bundle_is_a_reexport_shim_for_gateway_trust() -> None:
         (SOURCE_ROOT / "mcps" / "ca_bundle.py").read_text(encoding="utf-8"),
         filename="mcps/ca_bundle.py",
     )
-    owned = {"_gateway_ca_bundle", "set_gateway_ca_bundle", "oidc_ssl_verify"}
+    owned = {
+        "_gateway_ca_bundle",
+        "set_gateway_ca_bundle",
+        "oidc_ssl_verify",
+        "resolve_oidc_ssl_verify",
+    }
     for node in tree.body:
         if isinstance(node, ast.Assign | ast.AnnAssign):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]

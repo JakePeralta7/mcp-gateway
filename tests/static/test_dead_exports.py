@@ -24,7 +24,7 @@ REMOVED_DEAD_EXPORTS = [
 KEPT_NEIGHBOURS = [
     ("auth/dependencies.py", "require_workspace_role"),
     ("middleware/trace_id.py", "get_request_id"),
-    ("proxy/rbac.py", "invalidate_grant_cache_for_agents"),
+    ("grants.py", "invalidate_grant_cache_for_agents"),
 ]
 
 

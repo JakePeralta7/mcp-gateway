@@ -84,7 +84,7 @@ derived consumers cannot drift silently:
 | Query cache keys | `web/src/api/query-keys.ts` | `pnpm check:api` (shared ui-components guard) |
 | Module layering, page isolation, runtime cycles | `web/src/architecture.test.ts` | `pnpm test` |
 | Docs nav and search | frontmatter in `docs/content/**/*.md` | `pnpm check:docs` |
-| Icons and catalog aliases | `web/src/lib/icons.ts`, `web/src/lib/mcp-icons.json` | `pnpm check:icons`, `pnpm check:icons:coverage` |
+| Icons and catalog aliases | `web/src/lib/icons.ts`, `web/src/lib/mcp-icons.json` | `pnpm check:icons`, `pnpm check:icons:canonical`, `pnpm check:icons:coverage` |
 | CRUD page opt-outs | `web/src/resources.json` | `pnpm check:resources` |
 
 `router.tsx` still declares literal typed paths so TanStack link inference stays
@@ -111,6 +111,9 @@ app/
   mcps/         catalog, runtime/ (Docker/Podman), manager, connections
   proxy/        MCP gateway server, gatekeeper, RBAC, cache, audit service
   security/     request-size, rate-limit, transport-security middleware
+  request_providers.py  neutral request-scoped config/auth dependency providers
+  grants.py     neutral grant resolution, cache and cross-replica invalidation
+  approval_notifier.py  neutral cross-replica HITL approval wakeups
   frontend.py   SPA / Vite serving
   main.py       application factory and router wiring
 ```

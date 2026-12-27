@@ -13,24 +13,14 @@ from app.auth.registry import (
 from app.config_registry import CONFIG_SPECS
 from app.db.enums import AuthType
 from app.mcps.runtime.registry import RUNTIME_ADAPTERS, RUNTIME_MODES
-from scripts.architecture.audit import SOURCE_ROOT, main_py_path
-
-
-def _module_path(root: Path, class_path: str) -> tuple[Path, str]:
-    module_name, _, class_name = class_path.rpartition(".")
-    relative = module_name.removeprefix("app.").split(".")
-    return root / Path(*relative).with_suffix(".py"), class_name
-
-
-def _call_names(tree: ast.Module) -> set[str]:
-    return {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
-
-
-def _defines_class(path: Path, class_name: str) -> bool:
-    if not path.exists():
-        return False
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    return any(isinstance(node, ast.ClassDef) and node.name == class_name for node in tree.body)
+from scripts.architecture._ast import (
+    SOURCE_ROOT,
+    call_names,
+    class_module_path,
+    declares_class,
+    main_py_path,
+    parse_file,
+)
 
 
 def check_auth(root: Path | None = None) -> list[str]:
@@ -56,9 +46,7 @@ def check_auth(root: Path | None = None) -> list[str]:
     if not strategies_path.exists():
         violations.append(f"proxy/auth_strategies.py is missing at {strategies_path}")
     else:
-        strategies_tree = ast.parse(
-            strategies_path.read_text(encoding="utf-8"), filename=str(strategies_path)
-        )
+        strategies_tree = parse_file(strategies_path)
         for node in ast.walk(strategies_tree):
             if (
                 isinstance(node, ast.Call)
@@ -87,10 +75,7 @@ def check_auth(root: Path | None = None) -> list[str]:
             "OAuth route gating cannot be verified"
         )
     else:
-        routes_tree = ast.parse(
-            http_routes_path.read_text(encoding="utf-8"), filename=str(http_routes_path)
-        )
-        calls = _call_names(routes_tree)
+        calls = call_names(parse_file(http_routes_path))
         for helper in ("oauth_routes_enabled", "as_facade_enabled"):
             if helper not in calls:
                 violations.append(f"http_routes.py does not use {helper}() from the auth registry")
@@ -103,18 +88,16 @@ def check_auth(root: Path | None = None) -> list[str]:
             f"unknown={sorted(RUNTIME_MODES - configured_modes)}"
         )
     for runtime, class_path in RUNTIME_ADAPTERS.items():
-        path, class_name = _module_path(source_root, class_path)
-        if not _defines_class(path, class_name):
+        path, class_name = class_module_path(source_root, class_path)
+        if not declares_class(path, class_name):
             violations.append(f"runtime adapter {runtime!r} points to missing {class_path!r}")
 
     factory_path = source_root / "mcps" / "runtime" / "factory.py"
     if not factory_path.exists():
         violations.append(f"mcps/runtime/factory.py is missing at {factory_path}")
     else:
-        factory_tree = ast.parse(
-            factory_path.read_text(encoding="utf-8"), filename=str(factory_path)
-        )
-        factory_calls = _call_names(factory_tree)
+        factory_tree = parse_file(factory_path)
+        factory_calls = call_names(factory_tree)
         if "resolve_runtime" not in factory_calls or "adapter_class_path" not in factory_calls:
             violations.append("runtime factory does not use the runtime registry")
         if any(

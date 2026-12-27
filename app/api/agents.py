@@ -35,9 +35,9 @@ from app.api.services import get_manager
 from app.auth.dependencies import require_admin
 from app.config_reader import RuntimeSnapshot
 from app.db.session import get_session
+from app.grants import resolve_grant
 from app.mcps.primitives import namespace_tool_name
 from app.mcps.tool_annotations import classify_tool_class
-from app.proxy.rbac import resolve_grant
 
 router = APIRouter(
     prefix="/api/admin/agents", tags=["admin-agents"], dependencies=[Depends(require_admin)]

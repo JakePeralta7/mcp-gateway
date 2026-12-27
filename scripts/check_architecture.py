@@ -21,8 +21,6 @@ slice lands; no check is registered until it has a real completeness rule.
 from __future__ import annotations
 
 import argparse
-import base64
-import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -36,17 +34,9 @@ sys.path.insert(0, str(_ROOT))
 # same pattern as scripts/export_openapi.py. These checks never connect to the
 # database the DSN names, and real bootstrap env values are left untouched.
 
+from scripts.bootstrap_env import ensure_bootstrap_env  # noqa: E402
 
-def _ensure_bootstrap_env() -> None:
-    if not os.environ.get("MCP_GATEWAY_DATABASE_URL"):
-        os.environ["MCP_GATEWAY_DATABASE_URL"] = (
-            "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway"
-        )
-    if not os.environ.get("MCP_GATEWAY_MASTER_KEY"):
-        os.environ["MCP_GATEWAY_MASTER_KEY"] = base64.b64encode(b"0" * 32).decode("ascii")
-
-
-_ensure_bootstrap_env()
+ensure_bootstrap_env()
 
 from scripts.architecture.api import check_api  # noqa: E402
 from scripts.architecture.audit import check_audit  # noqa: E402

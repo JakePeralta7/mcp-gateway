@@ -6,7 +6,13 @@ import ast
 from pathlib import Path
 
 from app.composition import FRONTEND_LAST, MCP_FIRST, features
-from scripts.architecture.audit import SOURCE_ROOT, main_py_path
+from scripts.architecture._ast import (
+    SOURCE_ROOT,
+    declares_router,
+    main_py_path,
+    module_name,
+    parse_file,
+)
 
 # The only direct route-registration calls permitted in main.py. Every entry
 # must match exactly one call site; zero or multiple matches fail the check
@@ -22,35 +28,12 @@ MAIN_PY_ALLOWLIST: tuple[dict[str, str], ...] = (
 )
 
 
-def _module_name(path: Path, root: Path) -> str:
-    relative = path.relative_to(root).with_suffix("")
-    return ".".join(("app", *relative.parts))
-
-
-def _declares_router(path: Path) -> bool:
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except OSError, SyntaxError:
-        return False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        is_router = any(
-            isinstance(target, ast.Name) and target.id == "router" for target in node.targets
-        )
-        if not is_router:
-            continue
-        if isinstance(node.value, ast.Call) and ast.unparse(node.value.func).endswith("APIRouter"):
-            return True
-    return False
-
-
 def _check_main_py(root: Path, violations: list[str]) -> None:
     main_path = main_py_path(root)
     if not main_path.exists():
         violations.append(f"main.py is missing at {main_path}; composition gates cannot run")
         return
-    main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
+    main_tree = parse_file(main_path)
 
     mount_lineno: int | None = None
     include_lineno: int | None = None
@@ -147,8 +130,8 @@ def check_composition(root: Path | None = None) -> list[str]:
     for path in source_root.rglob("*.py"):
         if path.name == "main.py" or "__pycache__" in path.parts:
             continue
-        if _declares_router(path):
-            declared.add(_module_name(path, source_root))
+        if declares_router(path):
+            declared.add(module_name(source_root, path))
 
     for module in sorted(declared - registered):
         violations.append(f"router module {module!r} is not in the composition registry")

@@ -6,20 +6,16 @@ import ast
 from pathlib import Path
 
 from app.middleware.registry import METRICS_SKIP_PREFIXES, MIDDLEWARE_SPECS
-from scripts.architecture.audit import SOURCE_ROOT, main_py_path
+from scripts.architecture._ast import (
+    SOURCE_ROOT,
+    call_names,
+    class_module_path,
+    defines_class,
+    main_py_path,
+    parse_file,
+)
 
 _VALID_TARGETS = {"app", "mcp"}
-
-
-def _module_file(root: Path, class_path: str) -> tuple[Path, str]:
-    module_name, _, class_name = class_path.rpartition(".")
-    relative = module_name.removeprefix("app.").split(".")
-    path = root / Path(*relative).with_suffix(".py")
-    return path, class_name
-
-
-def _call_names(tree: ast.Module) -> set[str]:
-    return {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
 
 
 def check_middleware(root: Path | None = None) -> list[str]:
@@ -47,14 +43,11 @@ def check_middleware(root: Path | None = None) -> list[str]:
         )
 
     for spec in MIDDLEWARE_SPECS:
-        path, class_name = _module_file(source_root, spec.class_path)
+        path, class_name = class_module_path(source_root, spec.class_path)
         if not path.exists():
             violations.append(f"middleware class file is missing for {spec.class_path!r}")
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        if not any(
-            isinstance(node, ast.ClassDef) and node.name == class_name for node in tree.body
-        ):
+        if not defines_class(parse_file(path), class_name):
             violations.append(f"{spec.class_path!r} does not define {class_name}")
 
     metrics_path = source_root / "middleware" / "metrics.py"
@@ -70,11 +63,10 @@ def check_middleware(root: Path | None = None) -> list[str]:
     if not main_path.exists():
         violations.append(f"main.py is missing at {main_path}; middleware gates cannot run")
     else:
-        main_tree = ast.parse(main_path.read_text(encoding="utf-8"), filename=str(main_path))
-        calls = _call_names(main_tree)
+        calls = call_names(parse_file(main_path))
         if "apply_middlewares" not in calls:
             violations.append("main.py does not apply middleware from the registry")
-        for node in ast.walk(main_tree):
+        for node in ast.walk(parse_file(main_path)):
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
@@ -92,10 +84,7 @@ def check_middleware(root: Path | None = None) -> list[str]:
             "MCP sub-app middleware wiring cannot be verified"
         )
     else:
-        factory_tree = ast.parse(
-            factory_path.read_text(encoding="utf-8"), filename=str(factory_path)
-        )
-        if "apply_agent_auth" not in _call_names(factory_tree):
+        if "apply_agent_auth" not in call_names(parse_file(factory_path)):
             violations.append(
                 "app_factory.py does not apply MCP sub-app middleware via "
                 "apply_agent_auth() from the middleware registry"

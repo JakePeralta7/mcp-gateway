@@ -11,15 +11,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts import export_openapi as exporter
+from scripts.bootstrap_env import temporary_bootstrap
 
 _DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _repo_root(root: Path | None) -> Path:
-    root = root or _DEFAULT_ROOT
-    if root.name == "app":
-        return root.parent
-    return root
+    from scripts.architecture._ast import repo_root
+
+    return repo_root(root or _DEFAULT_ROOT)
 
 
 def check_api(root: Path | None = None) -> list[str]:
@@ -29,7 +29,7 @@ def check_api(root: Path | None = None) -> list[str]:
 
     from scripts import export_public_api
 
-    with exporter._temporary_bootstrap():
+    with temporary_bootstrap():
         schema = exporter.build_schema()
         violations = exporter.snapshot_drift(openapi_path, schema)
         violations.extend(export_public_api.contract_drift(repo / "contracts" / "openapi-v1.json"))

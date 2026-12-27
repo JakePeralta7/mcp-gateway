@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 DEFAULT_OUTPUT = ROOT / "contracts" / "openapi-v1.json"
-HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 _OPERATION_FIELDS = (
     "summary",
     "description",
@@ -42,15 +41,12 @@ def ids_output(openapi_output: Path) -> Path:
 
 
 def _internal_operations(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    operations: dict[str, dict[str, Any]] = {}
-    for path, item in (schema.get("paths") or {}).items():
-        if not isinstance(item, dict):
-            continue
-        for method in HTTP_METHODS:
-            operation = item.get(method)
-            if isinstance(operation, dict):
-                operations[f"{method.upper()} {path}"] = operation
-    return operations
+    from scripts import export_openapi as internal_exporter
+
+    return {
+        f"{method.upper()} {path}": operation
+        for path, method, operation in internal_exporter.iter_operations(schema)
+    }
 
 
 def _schema_refs(node: Any, refs: set[str]) -> set[str]:
@@ -167,8 +163,9 @@ def render_ids(ids: dict[str, str]) -> str:
 def contract_drift(output: Path = DEFAULT_OUTPUT) -> list[str]:
     """Every public-contract or operation-ID ratchet drift message."""
     from scripts import export_openapi as internal_exporter
+    from scripts.bootstrap_env import temporary_bootstrap
 
-    with internal_exporter._temporary_bootstrap():
+    with temporary_bootstrap():
         internal = internal_exporter.build_schema()
     ids_path = ids_output(output)
     pinned: dict[str, str] | None = None
@@ -209,8 +206,9 @@ def main() -> int:
         return 0
 
     from scripts import export_openapi as internal_exporter
+    from scripts.bootstrap_env import temporary_bootstrap
 
-    with internal_exporter._temporary_bootstrap():
+    with temporary_bootstrap():
         internal = internal_exporter.build_schema()
     ids_path = ids_output(args.output)
     pinned: dict[str, str] | None = None

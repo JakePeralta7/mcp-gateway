@@ -37,7 +37,7 @@ from app.auth.dependencies import (
 from app.auth.keys import generate_agent_api_key, hash_token, key_prefix
 from app.config_reader import ConfigReader
 from app.db.models import Agent, Policy, Workspace
-from app.proxy.rbac import invalidate_grant_cache, notify_grant_cache_invalidated
+from app.grants import invalidate_grant_cache, notify_grant_cache_invalidated
 
 
 @dataclass(frozen=True)

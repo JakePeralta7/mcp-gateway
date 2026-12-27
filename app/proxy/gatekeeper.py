@@ -18,6 +18,7 @@ from mcp.types import CallToolResult, TextContent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.audit.record import current_audit_context, hash_args
+from app.grants import resolve_grant
 from app.mcps.handle import McpHandle
 from app.mcps.manager import McpManager
 from app.mcps.primitives import (
@@ -41,7 +42,6 @@ from app.proxy.hitl_approvals import HITL_POLL_INTERVAL, HitlApprovalService
 from app.proxy.rbac import (
     AgentPrincipal,
     get_agent_with_grants,
-    resolve_grant,
 )
 from app.proxy.settings import ProxySettings, resolve_proxy_settings
 from app.proxy.tool_search import (

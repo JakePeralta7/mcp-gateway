@@ -23,12 +23,12 @@ from app.auth.dependencies import require_admin
 from app.db.models import Agent, Mcp, Policy, PolicyPermission, Workspace
 from app.db.models import McpCatalogEntry as CatalogEntryRow
 from app.db.session import get_session
-from app.mcps.catalog import shipped_high_privilege_keys
-from app.mcps.tool_annotations import TOOL_CLASSES
-from app.proxy.rbac import (
+from app.grants import (
     invalidate_grant_cache_for_agents,
     notify_grant_cache_invalidated,
 )
+from app.mcps.catalog import shipped_high_privilege_keys
+from app.mcps.tool_annotations import TOOL_CLASSES
 from app.security.ssrf import check_webhook_url
 
 router = APIRouter(
@@ -115,7 +115,7 @@ async def _commit_audit_invalidate(
     from refreshed relationships. audit_details and callable agent_ids
     are likewise evaluated only after that refresh. The grant-cache
     invalidation stays post-commit: local first, then NOTIFY so other
-    replicas drop their copies immediately (see proxy/rbac.py).
+    replicas drop their copies immediately (see grants.py).
 
     invalidate_before_audit preserves the delete site's pre-helper order
     (commit -> invalidate -> notify -> audit) exactly; behavioural

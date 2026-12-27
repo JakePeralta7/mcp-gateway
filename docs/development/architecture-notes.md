@@ -154,7 +154,7 @@ user-facing documentation lives under `docs/content/`.
   0 = unlimited) share Postgres fixed-window counters (`rate_limit_counters`,
   alembic `0002`; atomic upsert via `security/rate_limit.py`, opportunistic
   expiry cleanup on hit) — no per-process limiter state. Grant-cache changes
-  broadcast on `mcp_gateway_policy_grants` NOTIFY (`proxy/rbac.py`
+  broadcast on `mcp_gateway_policy_grants` NOTIFY (`grants.py`
   `notify_grant_cache_invalidated` + `GrantCacheNotifier` LISTENer);
   `rbac_cache_ttl` (default 30s) is the backstop when NOTIFY is missed.
 - Admin UI state/a11y: shared `DataTable`/`ResourceCard`/`StatCard` (from the
@@ -177,7 +177,7 @@ user-facing documentation lives under `docs/content/`.
   checkpoints rows, and recovers any leftover draining file at startup (`audit/clickhouse.py`).
   Replay is at-least-once, so inserts must stay idempotent. HTTP metrics can be scraped per replica.
 - HITL approvals scale across replicas via Postgres `LISTEN/NOTIFY` on `mcp_gateway_approvals`
-  (`proxy/approval_notifier.py`); waiters subscribe to an `asyncio.Event` with a 1s fallback poll, and
+  (`approval_notifier.py`); waiters subscribe to an `asyncio.Event` with a 1s fallback poll, and
   the decision endpoints `pg_notify` before commit plus wake local waiters directly.
 - Admin audit query API (`api/audit_log.py`): `GET /api/admin/audit/columns` + `POST
   /api/admin/audit/query`. Ad-hoc SQL is admin-only, a single read-only SELECT/WITH over unqualified

@@ -22,7 +22,6 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_auth_runtime
 from app.audit.record import details, record_audit
 from app.auth.csrf import set_session_cookie
 from app.auth.jwt_validator import InvalidTokenError, JWTValidator
@@ -30,6 +29,7 @@ from app.auth.oidc_discovery import DiscoveryError, OidcDiscovery
 from app.auth.runtime import AuthRuntime
 from app.db.models import User
 from app.db.session import get_session
+from app.request_providers import get_auth_runtime
 from app.security.client_ip import client_ip_from_request
 from app.security.tls import oidc_ssl_verify, resolve_oidc_ssl_verify
 

@@ -22,6 +22,7 @@ MIGRATED = [
     API / "config.py",
     API / "settings.py",
     API / "setup.py",
+    SRC / "grants.py",
     SRC / "proxy" / "rbac.py",
     SRC / "proxy" / "gatekeeper.py",
 ]
@@ -48,9 +49,9 @@ NO_SETTINGS_AUTH_SECURITY = [
 #: ``ConfigReader``/``RuntimeSnapshot`` instead; new entries here need a
 #: genuine composition/bootstrap/CLI/default-fallback argument.
 JUSTIFIED_INSTANCE_SITES = {
-    # The request-scoped dependency seam: routers depend on the provider so
-    # apps/tests can override it; it is the one runtime locator.
-    "api/deps.py": 1,
+    # The neutral request-scoped dependency seam (re-exported by api/deps.py):
+    # routers depend on the provider so apps/tests can override it.
+    "request_providers.py": 1,
     # Serving preload and lifespan startup: bootstrap before requests exist.
     "app_factory.py": 2,
     # Standalone CLI process (create-admin) bootstraps its own store.

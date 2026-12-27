@@ -2,9 +2,11 @@
 /**
  * Symmetry gate for the icon registries and MCP catalog aliases.
  *
- * `check:icons` proves every registered icon has a file. This script proves the
- * reverse (every file is registered, allowed as a shared-only icon, or an
- * explicit theme variant) and that every shipped catalog key has an alias.
+ * `check:icons:canonical` proves every registered icon has a file, while
+ * `check:icons` validates literal `<Icon>` usage against the registry. This
+ * script proves the reverse (every file is registered, allowed as a shared-only
+ * icon, or an explicit theme variant) and that every shipped catalog key has an
+ * alias.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

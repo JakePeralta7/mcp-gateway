@@ -336,6 +336,50 @@ def test_boundaries_check_rejects_auth_importing_mcps_trust(tmp_path: Path) -> N
     assert "app.auth.login imports app.mcps.ca_bundle" in violations[0]
 
 
+def test_boundaries_check_rejects_auth_importing_api(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path,
+        "auth/dependencies.py",
+        "from app.api.deps import get_auth_runtime\n",
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "app.auth.dependencies imports app.api" in violations[0]
+
+
+def test_boundaries_check_rejects_api_importing_proxy_rbac(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path,
+        "api/policies.py",
+        "from app.proxy.rbac import notify_grant_cache_invalidated\n",
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "app.api.policies imports app.proxy" in violations[0]
+
+
+def test_boundaries_check_rejects_api_importing_proxy_approval_notifier(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path,
+        "api/approvals.py",
+        "from app.proxy.approval_notifier import notifier\n",
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "app.api.approvals imports app.proxy" in violations[0]
+
+
+def test_boundaries_check_rejects_proxy_importing_api(tmp_path: Path) -> None:
+    root = _boundary_source(
+        tmp_path,
+        "proxy/rbac.py",
+        "from app.api.deps import get_runtime_snapshot\n",
+    )
+    violations = check_boundaries(root)
+    assert len(violations) == 1
+    assert "app.proxy.rbac imports app.api" in violations[0]
+
+
 def test_boundaries_check_passes_on_repo_source() -> None:
     assert check_boundaries(SOURCE_ROOT) == []
 

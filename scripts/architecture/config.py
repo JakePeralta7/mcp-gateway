@@ -13,20 +13,13 @@ from app.config_registry import (
     STATIC_DEFAULTS,
     UI_HIDDEN_KEYS,
 )
-from scripts.architecture.audit import SOURCE_ROOT
+from scripts.architecture._ast import SOURCE_ROOT, class_def, parse_file
 
 UNKNOWN = object()
 SETTINGS_ONLY_KEYS = frozenset({"database_url"})
 API_METADATA_FIELDS = frozenset(
     {"section_label", "label", "order", "wizard_group", "visible_when", "optional"}
 )
-
-
-def _class_def(tree: ast.Module, name: str) -> ast.ClassDef | None:
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == name:
-            return node
-    return None
 
 
 def _annotation(annotation: ast.expr) -> str:
@@ -68,8 +61,8 @@ def check_config(root: Path | None = None) -> list[str]:
     violations: list[str] = []
 
     config_path = root / "config.py"
-    tree = ast.parse(config_path.read_text(encoding="utf-8"), filename=str(config_path))
-    settings = _class_def(tree, "Settings")
+    tree = parse_file(config_path)
+    settings = class_def(tree, "Settings")
     if settings is None:
         return ["config.py has no Settings model"]
 
@@ -147,8 +140,8 @@ def check_config(root: Path | None = None) -> list[str]:
             violations.append(f"SECTION_ORDER entry {section!r} has no visible specs")
 
     config_api = root / "api" / "schemas" / "config.py"
-    api_tree = ast.parse(config_api.read_text(encoding="utf-8"), filename=str(config_api))
-    entry = _class_def(api_tree, "ConfigEntryOut")
+    api_tree = parse_file(config_api)
+    entry = class_def(api_tree, "ConfigEntryOut")
     if entry is None:
         violations.append("api/schemas/config.py has no ConfigEntryOut model")
     else:
@@ -183,7 +176,7 @@ def check_config(root: Path | None = None) -> list[str]:
                         )
 
     store_path = root / "config_store.py"
-    store_tree = ast.parse(store_path.read_text(encoding="utf-8"), filename=str(store_path))
+    store_tree = parse_file(store_path)
     for node in ast.walk(store_tree):
         if not isinstance(node, ast.If):
             continue

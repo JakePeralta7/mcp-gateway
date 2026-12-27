@@ -19,7 +19,6 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_auth_runtime
 from app.audit.record import bind_audit_identity
 from app.auth.api_tokens import (
     TokenPrincipal,
@@ -33,6 +32,7 @@ from app.auth.sessions import verify_admin_session, verify_user_session
 from app.auth.token_scopes import required_scope
 from app.db.models import AdminUser, User, WorkspaceMember
 from app.db.session import get_session
+from app.request_providers import get_auth_runtime
 
 WorkspaceRole = Literal["owner", "admin", "member"]
 
