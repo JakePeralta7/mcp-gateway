@@ -43,3 +43,16 @@ ecosystem-wide image train is owned by the cross-app XAPP-09 baseline.
 
 | Tool | Pin | Why | Retires when |
 | --- | --- | --- | --- |
+
+## Dependency updates and repo exceptions
+
+Dependency updates use the Renovate groups in `.github/renovate.json` and the
+Dependabot entries in `.github/dependabot.yml` (one per manifest/lockfile
+directory plus `/docker` for both root-context Dockerfiles).
+
+Repo exceptions:
+
+- `Python floor`: `requires-python = ">=3.14"` while CI and the image run 3.15;
+  the floor is a compatibility promise, not the runtime.
+- Image base/uv/Docker-CLI digests are per-app pins recorded in this ledger
+  and shared by both `docker/*.Dockerfile` files.

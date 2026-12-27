@@ -261,3 +261,17 @@ user-facing documentation lives under `docs/content/`.
 - **Keep `docs/content/` current in the same change as the code it documents** — stale docs = stale
   decisions. Never put real tokens in docs; use placeholders (`<catalog env>`, `<data volume token>`).
   Everything under `docs/content/` ships in the public web bundle.
+
+## Documented deviations and exceptions
+
+- `web/icons` remains a Git submodule (Icons repo, pinned in `.gitmodules`)
+  rather than a copied asset; Docker/CI checkouts populate it.
+- `app/` is a flat deployable package (module name `app`) rather than
+  `src/<package>/`; `clients/python` and `mcp/gateway-admin-mcp` are the
+  publishable `src/<package>/` + `py.typed` projects and keep independent
+  manifests/lockfiles/tests/CHANGELOGs.
+- `contracts/openapi-v1.json` is the canonical public API contract;
+  `web/src/api/openapi.json` + `web/src/api/generated/operations.json` are the
+  generated internal admin-UI snapshot (not a second public contract).
+- `requirements.lock` is a generated CI/verification artifact and stays
+  gitignored (never committed); `uv.lock` per uv project is the committed lock.
