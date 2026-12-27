@@ -48,7 +48,7 @@ workflows gate release/publish).
 - API artifacts: `uv run python scripts/export_openapi.py` regenerate / `--check` verify; public contract: `uv run python scripts/export_public_api.py` (`contracts/openapi-v1.json`, `contracts/operation-ids.json`).
 - Version: `uv run python tools/bump_version.py check`; bump `uv run python tools/bump_version.py <X.Y.Z|major|minor|patch>`.
 - Stack/image: `docker compose up -d --build` (host UI `:8001`); production uses explicit `docker compose -f compose.yaml up -d --build` (no auto-loaded override); app image `docker build -f docker/app.Dockerfile -t mcp-gateway:local .`.
-- Independent projects (run commands from their directories; gates in their own `AGENTS.md`): `clients/python/` (`uv`, `mcp-gateway-client`), `mcp/gateway-admin-mcp/` (stdio admin MCP), `web/` (pnpm; all `check:*`, build, bundle gates in `web/AGENTS.md`).
+- Independent projects (run commands from their directories; gates in their own `AGENTS.md`): `clients/python/` (`uv`, `mcp-gateway-client`), `mcp/gateway-admin-mcp/` (stdio admin MCP; `uv build`), `web/` (pnpm; all `check:*`, build, bundle gates in `web/AGENTS.md`).
 
 ## Tests
 
