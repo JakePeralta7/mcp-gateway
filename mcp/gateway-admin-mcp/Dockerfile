@@ -6,7 +6,7 @@
 # client is published to PyPI. The base and uv images are digest-pinned to the
 # same digests the gateway image uses.
 
-FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
+FROM python:3.15.3-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 # Mirror the monorepo layout: the path dependency is ../../clients/python
 # relative to mcp/gateway-admin-mcp, and uv refuses a relative path that
 # climbs above the filesystem root.
@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-deps --target=/install .
 
 
-FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15.3-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 LABEL org.opencontainers.image.title="mcp-gateway-admin-mcp" \
       org.opencontainers.image.description="MCP server (stdio) for the mcp-gateway admin REST API." \
       org.opencontainers.image.licenses="MIT"
