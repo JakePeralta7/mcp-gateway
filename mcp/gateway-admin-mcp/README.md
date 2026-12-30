@@ -41,7 +41,8 @@ server code from the `app` package.
 ## Security model
 
 Defense in depth; the **API server's scope enforcement is the authorization
-boundary** (hub ADR 0022).
+boundary** (hub ADRs 0022, 0027 and 0042; ecosystem ADRs live only in the
+`master` hub).
 
 1. **Allowlist.** Every tool maps to one operation of the public contract.
    `src/gateway_admin_mcp/allowlist.py` is the single table; tests prove it

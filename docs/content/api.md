@@ -23,7 +23,9 @@ additive alias of every `/api` route: same handler, same response). The
 existing `/api` paths remain fully supported for the UI and session
 callers. The public contract is committed at `contracts/openapi-v1.json` (an
 explicit allowlist of operations, bearer auth only, stable operation IDs
-pinned by `contracts/operation-ids.json`).
+pinned by `contracts/operation-ids.json`). Together with the token policy
+below this follows hub ADRs 0022, 0033 and 0014 (ecosystem ADRs live only
+in the `master` hub).
 
 REST clients authenticate with `Authorization: Bearer mcpapi_...`. A
 bearer header is exclusive: an invalid, expired or revoked token is a
@@ -54,7 +56,8 @@ full policy.
 ## Admin MCP server (stdio, external)
 
 `mcp/gateway-admin-mcp` (distribution `mcp-gateway-admin-mcp`) is a separate
-stdio MCP server for operator agent runtimes, built over `mcp-gateway-client`.
+stdio MCP server for operator agent runtimes, built over `mcp-gateway-client`
+(hub ADRs 0042, 0022 and 0027; ecosystem ADRs live only in the `master` hub).
 It is **high privilege** and read-only by default: write tools register only
 when `MCP_GATEWAY_READ_ONLY=false` and a write-scope token is declared
 (`MCP_GATEWAY_TOKEN_WRITE_SCOPE=true`), and destructive tools require

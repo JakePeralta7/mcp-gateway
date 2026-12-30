@@ -23,7 +23,6 @@ tests
 scripts
 tools
 contracts
-docs/decisions
 docs/toolchain.md
 docker
 compose*.yaml

@@ -70,10 +70,10 @@ defense-in-depth layer.
 ## API tokens for the REST API (EAB-78)
 
 The admin REST API also accepts `Authorization: Bearer mcpapi_...` API
-tokens (hub ADR 0022; local decision record
-`docs/decisions/PROG-01-gateway-api-access.md`). They are a control-plane
-credential, completely separate from agent `mcpk_` keys, which still
-authenticate only `/mcp/{agent_guid}`.
+tokens (hub ADRs 0022, 0033 and 0014; ecosystem ADRs live only in the
+`master` hub). ADR 0033 records the mcp-gateway implementation profile.
+They are a control-plane credential, completely separate from agent
+`mcpk_` keys, which still authenticate only `/mcp/{agent_guid}`.
 
 - **Storage.** 256-bit random secret, shown once at creation/rotation.
   Only its SHA-256 hex digest is stored (unique index) plus a short display
@@ -112,9 +112,9 @@ authenticate only `/mcp/{agent_guid}`.
   only.
 - **Versioning.** Programmatic clients use the `/api/v1` prefix (additive
   alias of `/api`); the committed public contract is `contracts/openapi-v1.json`.
-## LAN-direct deployment (decision D1)
+## LAN-direct deployment (hub ADR 0046 / decision D1)
 The shipped compose stack publishes the app port on **all host interfaces**
-(`${MCP_GATEWAY_PORT:-8001}:80`, no loopback bind) by deliberate operator decision: LAN clients
+(`${MCP_GATEWAY_PORT:-8001}:80`, no loopback bind) by deliberate operator decision (hub ADR 0046): LAN clients
 and agents reach the gateway directly over plain HTTP. Treat the LAN as the
 trust boundary - anyone on it can reach the login page and the agent
 endpoints (agent authentication still applies, but network reachability

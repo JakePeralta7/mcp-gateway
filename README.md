@@ -37,7 +37,7 @@ override): `docker compose -f compose.yaml up -d --build`.
 | `contracts/` | Canonical public API contract `openapi-v1.json` |
 | `alembic/`, `alembic.ini` | Database migrations (owned by the ORM; upgrade runs at boot) |
 | `docker/` | `app.Dockerfile`, `gateway-admin-mcp.Dockerfile`, matching `.dockerignore` files, proxy/init assets |
-| `docs/` | User docs (`docs/content/`), contributor notes (`docs/development/`), pin ledger, decision records |
+| `docs/` | User docs (`docs/content/`), contributor notes (`docs/development/`), pin ledger (ecosystem ADRs live only in the master hub) |
 | `tests/`, `scripts/`, `tools/` | Test suites, architecture/export gates, CI-wired tooling (`tools/verify.py`, `tools/bump_version.py`) |
 | `compose.yaml` | Canonical stack entrypoint (base file; no override) |
 | `.env.example` | Documented bootstrap environment inputs |
@@ -51,7 +51,9 @@ override): `docker compose -f compose.yaml up -d --build`.
   and [`docs/toolchain.md`](docs/toolchain.md).
 - Python client: [`clients/python/README.md`](clients/python/README.md);
   admin MCP: [`mcp/gateway-admin-mcp/README.md`](mcp/gateway-admin-mcp/README.md).
-- Local decision records: [`docs/decisions/`](docs/decisions/).
+- Architecture decisions: ecosystem ADRs live only in the `master` hub
+  (`docs/decisions/`); this repo keeps product documentation and contributor
+  architecture notes rather than repo-local decision records.
 
 ## Configuration
 

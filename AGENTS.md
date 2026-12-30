@@ -19,7 +19,7 @@ follows the ecosystem checklist (hub ADR 0029).
 | `mcp/gateway-admin-mcp/` | Independently released stdio admin MCP server (`src/gateway_admin_mcp/` + `py.typed`); own README/AGENTS/CHANGELOG/uv.lock |
 | `contracts/` | Canonical public API contract `openapi-v1.json` and operation-ID ratchet `operation-ids.json` |
 | `alembic/` + `alembic.ini` | Schema migrations (app runs upgrade on startup); `0001_initial_schema` is the immutable baseline |
-| `docs/` | Longer docs: user docs in `docs/content/` (served at `/docs`), contributor notes in `docs/development/architecture-notes.md`, pin ledger `docs/toolchain.md`, local decision records `docs/decisions/` |
+| `docs/` | Longer docs: user docs in `docs/content/` (served at `/docs`), contributor notes in `docs/development/architecture-notes.md`, pin ledger `docs/toolchain.md` (ecosystem ADRs live only in the master hub) |
 | `tests/` | Repo-wide and service-bound tests (`tests/static/`, `tests/e2e/`) outside app source |
 | `scripts/` | Service-free architecture/export gates (`check_architecture.py`, `export_openapi.py`, `export_public_api.py`, `migration_lint.py`) |
 | `tools/` | CI-wired tooling: `verify.py` (canonical local verifier), `bump_version.py` |
@@ -85,6 +85,9 @@ workflows gate release/publish).
   then verify with `--check` / `scripts/check_architecture.py --api`.
 - One repo per standalone product; integrate only at the edge over public
   contracts; record cross-repo edges in the hub `repos.yaml` (ADR 0011).
+- Architecture decisions: ecosystem ADRs live only in the master hub
+  (`docs/decisions/`), not in this repo. Keep gateway-specific implementation
+  details in `docs/content/` and `docs/development/architecture-notes.md`.
 - Paths/text: repo-relative paths only (no absolute host paths), UTF-8 without
   BOM, LF line endings (`web/**` and scripts forced LF in `.gitattributes`).
 

@@ -7,7 +7,7 @@ surface are equal). Operations are only ever taken from the committed public
 contract ``contracts/openapi-v1.json`` (57 operations); the MCP never invents an
 endpoint.
 
-Security posture (hub ADR 0022, local decision record PROG-01/PROG-02):
+Security posture (hub ADRs 0022, 0027, 0033 and 0042):
 
 * This is a separate external stdio server. Admin tools are never added to the
   agent data-plane endpoint ``/mcp/{agent_guid}``, and no catalog entry is added:
@@ -258,7 +258,8 @@ EXCLUDED_OPERATIONS: dict[str, str] = {
 }
 
 #: Path prefixes (relative to /api/v1) no tool may ever reach. Mirrors hub ADR
-#: 0022's shared minimum forbidden families and PROG-01's mcp-gateway matrix.
+#: 0022's shared minimum forbidden families and the mcp-gateway token matrix
+#: in hub ADR 0033.
 FORBIDDEN_PATH_PREFIXES: tuple[str, ...] = (
     "/auth",
     "/setup",

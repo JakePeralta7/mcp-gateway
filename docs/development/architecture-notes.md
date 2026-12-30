@@ -262,6 +262,42 @@ user-facing documentation lives under `docs/content/`.
   decisions. Never put real tokens in docs; use placeholders (`<catalog env>`, `<data volume token>`).
   Everything under `docs/content/` ships in the public web bundle.
 
+## Programmatic API access and admin MCP
+
+Hub ADRs live only in the master hub (`docs/decisions/`), not in this repo.
+The gateway implementation profiles are hub ADR 0033 (programmatic API access,
+building on hub ADRs 0022/0014) and hub ADR 0042 (external admin MCP, building
+on hub ADRs 0022/0027 and the catalog-digest gating in hub ADR 0005).
+
+- **API tokens.** `app/db/models.py` defines one `api_tokens` table owned by
+  exactly one principal (nullable `admin_user_id`/`user_id` foreign keys plus
+  `ck_api_tokens_exactly_one_owner`); migration `0009_api_tokens.py`. Tokens
+  use the `mcpapi_` prefix plus 32 random bytes and store only the SHA-256 hex
+  digest (unique index) with a 15-character display prefix. Operation scope
+  classification is pinned in `app/auth/token_scope_registry.json` (read-only
+  overrides for MCP preflight/test POSTs; `POST /api/admin/audit/query` is
+  always forbidden; no `admin` scope). The forbidden-family and principal-split
+  matrix is enforced in the CSRF middleware (`app/middleware/csrf.py`), the
+  auth dependency (`app/auth/dependencies.py`) and the token router
+  (`app/api/tokens.py`). Create/rotate use the Postgres fixed-window counters
+  (10/minute per principal; 20 active tokens per principal) and emit audit
+  events carrying id/name/prefix/scopes only. Full policy lives in
+  `docs/content/security/index.md` and `docs/content/api.md`.
+- **Public contract.** `/api/v1` is an additive path-rewrite middleware
+  (`app/middleware/api_version.py`) over the existing `/api` routers.
+  `app/api/public_contract.py` owns the allowlist and public operation IDs
+  exported to `contracts/openapi-v1.json` (bearer auth only) and pinned by
+  `contracts/operation-ids.json`; the internal UI snapshot pins its operation
+  IDs in `web/src/api/operation-ids.json` and declares both `bearerAuth` and
+  `sessionCookie`.
+- **Admin MCP.** `mcp/gateway-admin-mcp` is a separate external stdio server
+  over `mcp-gateway-client` (never mounted at `/mcp/{agent_guid}` and absent
+  from the gateway catalog by default). `allowlist.py` maps every tool to
+  exactly one public operation (everything except `deleteAdminCache`), and
+  writes require both `MCP_GATEWAY_READ_ONLY=false` and
+  `MCP_GATEWAY_TOKEN_WRITE_SCOPE=true` plus the client-seam `ReadOnlyGuard`;
+  see `mcp/gateway-admin-mcp/README.md`.
+
 ## Documented deviations and exceptions
 
 - `web/icons` remains a Git submodule (Icons repo, pinned in `.gitmodules`)
