@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.trusted_cas import TrustedCADetailOut, TrustedCAIn, TrustedCAOut
+from app.api.services import commit_refresh, get_or_404
 from app.audit.record import details, record_audit
 from app.auth.dependencies import require_admin
 from app.config import settings
@@ -46,19 +47,30 @@ def _fingerprint(pem: str) -> str:
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
+def _ca_out(ca: TrustedCA) -> TrustedCAOut:
+    return TrustedCAOut(
+        id=ca.id,
+        name=ca.name,
+        fingerprint=ca.fingerprint,
+        created_at=ca.created_at.isoformat(),
+    )
+
+
+def _ca_detail_out(ca: TrustedCA) -> TrustedCADetailOut:
+    return TrustedCADetailOut(
+        id=ca.id,
+        name=ca.name,
+        fingerprint=ca.fingerprint,
+        content=ca.content,
+        created_at=ca.created_at.isoformat(),
+    )
+
+
 @router.get("", response_model=list[TrustedCAOut])
 async def list_trusted_cas(db: AsyncSession = Depends(get_session)) -> list[TrustedCAOut]:
     stmt = select(TrustedCA).order_by(TrustedCA.created_at.desc())
     rows = (await db.execute(stmt)).scalars().all()
-    return [
-        TrustedCAOut(
-            id=r.id,
-            name=r.name,
-            fingerprint=r.fingerprint,
-            created_at=r.created_at.isoformat(),
-        )
-        for r in rows
-    ]
+    return [_ca_out(r) for r in rows]
 
 
 @router.post("", status_code=201, response_model=TrustedCAOut)
@@ -88,34 +100,20 @@ async def create_trusted_ca(
 
     ca = TrustedCA(name=name, content=content, fingerprint=fp)
     db.add(ca)
-    await db.commit()
-    await db.refresh(ca)
+    await commit_refresh(db, ca)
     # Rewrite the CA bundle so future reconnects and OIDC calls trust the new CA.
     _apply_bundle(request, await refresh_ca_bundle(db))
     await record_audit(
         operation="trusted_ca_created",
         details=details(ca_id=ca.id, ca_name=ca.name, fingerprint=ca.fingerprint),
     )
-    return TrustedCAOut(
-        id=ca.id,
-        name=ca.name,
-        fingerprint=ca.fingerprint,
-        created_at=ca.created_at.isoformat(),
-    )
+    return _ca_out(ca)
 
 
 @router.get("/{ca_id}", response_model=TrustedCADetailOut)
 async def get_trusted_ca(ca_id: int, db: AsyncSession = Depends(get_session)) -> TrustedCADetailOut:
-    ca = await db.get(TrustedCA, ca_id)
-    if ca is None:
-        raise HTTPException(status_code=404, detail="not found")
-    return TrustedCADetailOut(
-        id=ca.id,
-        name=ca.name,
-        fingerprint=ca.fingerprint,
-        content=ca.content,
-        created_at=ca.created_at.isoformat(),
-    )
+    ca = await get_or_404(db, TrustedCA, ca_id, detail="not found")
+    return _ca_detail_out(ca)
 
 
 @router.delete("/{ca_id}", status_code=204)
@@ -124,9 +122,7 @@ async def delete_trusted_ca(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    ca = await db.get(TrustedCA, ca_id)
-    if ca is None:
-        raise HTTPException(status_code=404, detail="not found")
+    ca = await get_or_404(db, TrustedCA, ca_id, detail="not found")
     previous_name = ca.name
     fingerprint = ca.fingerprint
     await db.delete(ca)

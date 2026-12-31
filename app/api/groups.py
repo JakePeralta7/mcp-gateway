@@ -13,7 +13,7 @@ from app.api.schemas.groups import (
     GroupMemberUpdate,
     GroupOut,
 )
-from app.api.services import commit_refresh
+from app.api.services import commit_refresh, get_or_404
 from app.audit.record import details, record_audit
 from app.auth.dependencies import require_admin
 from app.db.group_sync import (
@@ -77,9 +77,7 @@ async def get_group(
     group_id: int,
     db: AsyncSession = Depends(get_session),
 ) -> GroupOut:
-    group = await db.get(Group, group_id)
-    if group is None:
-        raise HTTPException(status_code=404, detail="group not found")
+    group = await get_or_404(db, Group, group_id, detail="group not found")
     return GroupOut.model_validate(group)
 
 
@@ -90,9 +88,7 @@ async def update_group(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> GroupOut:
-    group = await db.get(Group, group_id)
-    if group is None:
-        raise HTTPException(status_code=404, detail="group not found")
+    group = await get_or_404(db, Group, group_id, detail="group not found")
     clash = (
         await db.execute(select(Group).where(Group.name == body.name, Group.id != group_id))
     ).scalar_one_or_none()
@@ -116,9 +112,7 @@ async def delete_group(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    group = await db.get(Group, group_id)
-    if group is None:
-        raise HTTPException(status_code=404, detail="group not found")
+    group = await get_or_404(db, Group, group_id, detail="group not found")
 
     name = group.name
     # Cascade removes group_members, workspace_groups, and group-sourced
@@ -140,9 +134,7 @@ async def list_group_members(
     group_id: int,
     db: AsyncSession = Depends(get_session),
 ) -> list[GroupMemberOut]:
-    group = await db.get(Group, group_id)
-    if group is None:
-        raise HTTPException(status_code=404, detail="group not found")
+    await get_or_404(db, Group, group_id, detail="group not found")
 
     stmt = (
         select(GroupMember, User)
@@ -160,12 +152,8 @@ async def add_group_member(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> GroupMemberOut:
-    group = await db.get(Group, group_id)
-    if group is None:
-        raise HTTPException(status_code=404, detail="group not found")
-    user = await db.get(User, body.user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="user not found")
+    group = await get_or_404(db, Group, group_id, detail="group not found")
+    user = await get_or_404(db, User, body.user_id, detail="user not found")
     if await db.get(GroupMember, {"group_id": group_id, "user_id": body.user_id}) is not None:
         raise HTTPException(status_code=409, detail="user is already a member of this group")
 
@@ -192,9 +180,9 @@ async def update_group_member(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> GroupMemberOut:
-    member = await db.get(GroupMember, {"group_id": group_id, "user_id": user_id})
-    if member is None:
-        raise HTTPException(status_code=404, detail="group member not found")
+    member = await get_or_404(
+        db, GroupMember, {"group_id": group_id, "user_id": user_id}, detail="group member not found"
+    )
     member.role = body.role
     await commit_refresh(db, member)
     user = await db.get(User, user_id)
@@ -215,9 +203,9 @@ async def remove_group_member(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    member = await db.get(GroupMember, {"group_id": group_id, "user_id": user_id})
-    if member is None:
-        raise HTTPException(status_code=404, detail="group member not found")
+    member = await get_or_404(
+        db, GroupMember, {"group_id": group_id, "user_id": user_id}, detail="group member not found"
+    )
     user = await db.get(User, user_id)
 
     await db.delete(member)

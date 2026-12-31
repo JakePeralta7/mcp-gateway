@@ -25,6 +25,7 @@ from app.api.schemas.tokens import (
     api_token_created_out,
     api_token_out,
 )
+from app.api.services import commit_refresh
 from app.audit.record import details, record_audit
 from app.auth.api_tokens import (
     DEFAULT_EXPIRY_DAYS,
@@ -71,6 +72,15 @@ def _owner_columns(auth: AuthenticatedUser) -> dict[str, int | None]:
 
 def _owner_type(auth: AuthenticatedUser) -> str:
     return "admin" if auth.admin is not None else "user"
+
+
+async def _get_owned_token(db: AsyncSession, token_id: int, auth: AuthenticatedUser) -> ApiToken:
+    row = (
+        await db.execute(select(ApiToken).where(ApiToken.id == token_id, _owner_condition(auth)))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="API token not found")
+    return row
 
 
 async def _enforce_mutation_rate_limit(
@@ -146,8 +156,7 @@ async def create_token(
         expires_at=body.expires_at or now + timedelta(days=DEFAULT_EXPIRY_DAYS),
     )
     db.add(row)
-    await db.commit()
-    await db.refresh(row)
+    await commit_refresh(db, row)
     await record_audit(
         operation="api_token_created",
         details=details(
@@ -168,11 +177,7 @@ async def revoke_token(
     db: AsyncSession = Depends(get_session),
 ) -> None:
     """Revoke one of the caller's tokens (idempotent; another owner is 404)."""
-    row = (
-        await db.execute(select(ApiToken).where(ApiToken.id == token_id, _owner_condition(auth)))
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="API token not found")
+    row = await _get_owned_token(db, token_id, auth)
     if row.revoked_at is None:
         row.revoked_at = utcnow()
         await db.commit()
@@ -200,11 +205,7 @@ async def rotate_token(
 ) -> ApiTokenCreatedOut:
     """Atomically revoke the old token and return a new plaintext once."""
     await _enforce_mutation_rate_limit(session_factory, auth, "api_token_rotate")
-    row = (
-        await db.execute(select(ApiToken).where(ApiToken.id == token_id, _owner_condition(auth)))
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="API token not found")
+    row = await _get_owned_token(db, token_id, auth)
     now = utcnow()
     if row.revoked_at is not None or row.expires_at <= now:
         raise HTTPException(status_code=409, detail="token_not_active")
@@ -220,8 +221,7 @@ async def rotate_token(
         expires_at=now + timedelta(days=DEFAULT_EXPIRY_DAYS),
     )
     db.add(replacement)
-    await db.commit()
-    await db.refresh(replacement)
+    await commit_refresh(db, replacement)
     await record_audit(
         operation="api_token_rotated",
         details=details(

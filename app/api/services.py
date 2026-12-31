@@ -40,6 +40,14 @@ def get_manager(request: Request) -> McpManager:
     return request.app.state.manager
 
 
+async def get_or_404[T](db: AsyncSession, model: type[T], ident: object, *, detail: str) -> T:
+    """Load a model by primary key or raise a 404."""
+    obj = await db.get(model, ident)
+    if obj is None:
+        raise HTTPException(status_code=404, detail=detail)
+    return obj
+
+
 async def commit_refresh(db: AsyncSession, obj: object) -> None:
     await db.commit()
     await db.refresh(obj)
