@@ -28,12 +28,17 @@ QUOIN_PINS = {
     "quoin-devtools": "0.1.0",
     "quoin-metrics": "0.1.1",
     "quoin-net": "0.1.0",
+    "quoin-web": "0.1.0",
 }
 
 
 @pytest.mark.parametrize(("package", "pinned"), QUOIN_PINS.items())
 def test_quoin_pin_is_exact_everywhere(package: str, pinned: str) -> None:
-    assert f"{package}=={pinned}" in PYPROJECT.read_text(encoding="utf-8")
+    # Optional extras are allowed in the pin (for example quoin-web[fastapi]).
+    assert re.search(
+        rf'"{re.escape(package)}(?:\[[^\]]+\])?=={re.escape(pinned)}"',
+        PYPROJECT.read_text(encoding="utf-8"),
+    )
     lock = LOCKFILE.read_text(encoding="utf-8")
     assert re.search(rf'name = "{re.escape(package)}"\r?\nversion = "{re.escape(pinned)}"', lock), (
         f"uv.lock does not resolve {package} {pinned}"

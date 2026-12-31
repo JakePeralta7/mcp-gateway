@@ -8,7 +8,9 @@ license = { text = "MIT" }
 # cannot enter the lock silently; raising a cap is a deliberate change.
 # (For 0.x packages the cap is <1, the next major boundary.)
 dependencies = [
-    "fastapi>=0.165.0,<1",
+    # Floor matches quoin-web[fastapi]'s supported FastAPI range so the
+    # problem-envelope adapter and the gateway framework stay compatible.
+    "fastapi>=0.168.1,<1",
     "uvicorn[standard]>=0.54.0,<1",
     # fastmcp is capped <5 because the gateway relies on its private APIs
     # (FastMCP._mcp_server swap in app_factory.py, http_app kwargs,
@@ -48,6 +50,11 @@ dependencies = [
     # the fail-open raw-ASGI middleware and the text render adopted under
     # ADR 0021; the gateway keeps its registry, domain metrics and /metrics.
     "quoin-metrics==0.1.1",
+    # Exact pin: quoin-web owns the RFC 9457 problem envelope helpers and
+    # FastAPI adapter adopted for the gateway error handlers; the gateway keeps
+    # its ErrorEnvelope/FieldError wire schema, codes, extensions and OpenAPI
+    # contract. Only the reviewed release may enter the lock.
+    "quoin-web[fastapi]==0.1.0",
     "joserfc>=1.8.0,<2",
     "clickhouse-connect>=1.13.0,<2",
     "aiohttp>=3.14.5,<4",

@@ -14,66 +14,65 @@ members instead of travelling inside ``detail``:
   as ``blockers`` and ``errors``.
 
 Responses use ``application/problem+json`` (RFC 9457); clients must also
-accept ``application/json`` during migration. Framework-generated errors
-(validation, routing 404/405, unexpected exceptions) all route through this
-module; :func:`error_responses` documents the envelope on every included
-router so ``web/src/api/schema.d.ts`` owns the frontend error types.
+accept ``application/json`` during migration. The RFC 9457 payload helper,
+status title/code helpers, validation field-error flattening and the FastAPI
+validation/unhandled handlers come from the exact-pinned ``quoin-web`` package.
+The gateway keeps its host-owned wire schema (``ErrorEnvelope``/``FieldError``,
+including ``blockers``), status/code map, structured ``HTTPException`` lifting,
+request/trace-id coupling and OpenAPI docs.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Mapping, Sequence
-from http import HTTPStatus
 from typing import Any, cast
 
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from quoin_web import (
+    DEFAULT_PROBLEM_TYPE,
+    PROBLEM_MEDIA_TYPE,
+    LocationPolicy,
+    ProblemPolicy,
+    flatten_field_errors,
+    problem_payload,
+    status_code,
+    status_title,
+)
+from quoin_web.fastapi import FastAPIProblemConfig
+from quoin_web.fastapi import (
+    register_exception_handlers as register_shared_exception_handlers,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.schemas.errors import ErrorEnvelope
 from app.middleware.trace_id import get_request_id
 
-logger = logging.getLogger(__name__)
-
-PROBLEM_JSON = "application/problem+json"
-ABOUT_BLANK = "about:blank"
+PROBLEM_JSON = PROBLEM_MEDIA_TYPE
+ABOUT_BLANK = DEFAULT_PROBLEM_TYPE
 UNHANDLED_EXCEPTION_DETAIL = "internal server error"
 
-#: Statuses with a stable gateway code; anything else falls back to
-#: ``http_<status>`` so the code is always machine-readable.
-_STATUS_CODES: dict[int, str] = {
-    400: "bad_request",
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    405: "method_not_allowed",
-    409: "conflict",
-    422: "validation_error",
-    429: "rate_limited",
-    500: "internal_error",
-    502: "bad_gateway",
-    503: "service_unavailable",
-    504: "gateway_timeout",
-}
+#: Keep the gateway's established validation field paths (``body.name``,
+#: ``query.limit``) while adopting quoin-web's safe validation-detail allowlist
+#: and field-path masking for submitted extra/map-key segments.
+_LOCATION_POLICY = LocationPolicy(
+    prefixes=frozenset(),
+    fallback_field="request",
+    default_code="validation_error",
+)
+
+#: Existing gateway status codes: quoin-web owns the generic map, while the
+#: host explicitly keeps 413/415 and unknown-status fallbacks unchanged.
+_STATUS_POLICY = ProblemPolicy(
+    code_overrides={413: "http_413", 415: "http_415"},
+    default_code=lambda status: f"http_{status}",
+)
 
 #: Existing string details that are already stable machine codes
 #: (for example ``csrf_invalid`` or ``mcp_runtime_owner_changed``).
 _STABLE_CODE = re.compile(r"[a-z][a-z0-9_]*")
-
-
-def _title(status: int) -> str:
-    try:
-        return HTTPStatus(status).phrase
-    except ValueError:
-        return "Error"
-
-
-def _default_code(status: int) -> str:
-    return _STATUS_CODES.get(status, f"http_{status}")
 
 
 def _code_for(status: int, detail: Any) -> str:
@@ -85,7 +84,7 @@ def _code_for(status: int, detail: Any) -> str:
         candidate = detail.strip()
         if _STABLE_CODE.fullmatch(candidate):
             return candidate
-    return _default_code(status)
+    return status_code(status, policy=_STATUS_POLICY)
 
 
 def _stringify(value: Any) -> str:
@@ -151,7 +150,7 @@ def _split_detail(status: int, detail: Any) -> tuple[str | None, dict[str, Any]]
     treated as validation-style payloads and projected onto ``errors``.
     """
     if detail is None:
-        return _title(status), {}
+        return status_title(status), {}
     if isinstance(detail, str):
         return detail, {}
     if isinstance(detail, Mapping):
@@ -161,7 +160,9 @@ def _split_detail(status: int, detail: Any) -> tuple[str | None, dict[str, Any]]
         if message is None:
             message = nested_detail
         code = payload.get("code")
-        default_code = code if isinstance(code, str) and code else _default_code(status)
+        default_code = (
+            code if isinstance(code, str) and code else status_code(status, policy=_STATUS_POLICY)
+        )
         extensions: dict[str, Any] = {}
         errors = _normalize_errors(payload.pop("errors", None), default_code=default_code)
         if errors:
@@ -176,13 +177,13 @@ def _split_detail(status: int, detail: Any) -> tuple[str | None, dict[str, Any]]
             if key == "code":
                 continue
             extensions.setdefault(key, value)
-        canonical = message if isinstance(message, str) and message else _title(status)
+        canonical = message if isinstance(message, str) and message else status_title(status)
         return canonical, extensions
     if isinstance(detail, Sequence) and not isinstance(detail, (str, bytes, bytearray)):
         items = list(detail)
-        errors = _coerce_error_items(items, default_code=_default_code(status))
+        errors = _coerce_error_items(items, default_code=status_code(status, policy=_STATUS_POLICY))
         looks_like_validation = any(isinstance(item, Mapping) and "loc" in item for item in items)
-        canonical = "Request validation failed" if looks_like_validation else _title(status)
+        canonical = "Request validation failed" if looks_like_validation else status_title(status)
         return canonical, {"errors": errors} if errors else {}
     return _stringify(detail), {}
 
@@ -203,41 +204,42 @@ def build_error_envelope(
     by :func:`_split_detail`; the explicit keyword arguments stay
     authoritative over anything derived from the payload. Used by the
     exception handlers here and by the trace middleware's last-resort 500 so
-    both paths emit the same shape.
+    both paths emit the same shape. The final envelope is built by
+    ``quoin_web.problem_payload`` with an explicit request id (never the
+    package contextvar) and the gateway's structured-detail extensions.
     """
     canonical_detail, extensions = _split_detail(status, detail)
-    payload: dict[str, Any] = {
-        "type": ABOUT_BLANK,
-        "title": title or _title(status),
-        "status": status,
-        "detail": canonical_detail,
-        "code": code or _code_for(status, detail),
-    }
-    if instance is not None:
-        payload["instance"] = instance
-    if request_id:
-        payload["request_id"] = request_id
-    for key, value in extensions.items():
-        payload.setdefault(key, value)
-    if errors is not None:
-        payload["errors"] = errors
+    derived_errors = extensions.pop("errors", None)
+    envelope_errors = errors if errors is not None else derived_errors
+    payload = problem_payload(
+        status=status,
+        detail=canonical_detail,
+        code=code or _code_for(status, detail),
+        title=title or status_title(status),
+        instance=instance,
+        errors=envelope_errors,
+        request_id=request_id,
+        extensions=extensions,
+    )
+    # Preserve historical explicit-empty-key semantics: quoin-web omits an
+    # empty instance and an empty errors iterable, while the gateway contract
+    # kept caller-provided values.
+    if instance == "" and "instance" not in payload:
+        payload["instance"] = ""
+    if envelope_errors is not None and "errors" not in payload:
+        payload["errors"] = []
     return payload
 
 
 def field_errors(items: Sequence[Any]) -> list[dict[str, str]]:
-    """Project FastAPI validation items to canonical ``{field, code, detail}``."""
-    errors: list[dict[str, str]] = []
-    for item in items:
-        loc = item.get("loc")
-        field = ".".join(str(part) for part in loc) if isinstance(loc, (list, tuple)) else ""
-        errors.append(
-            {
-                "field": field or "request",
-                "code": str(item.get("type") or "validation_error"),
-                "detail": str(item.get("msg") or ""),
-            }
-        )
-    return errors
+    """Project FastAPI validation items to canonical ``{field, code, detail}``.
+
+    Validation flattening delegates to ``quoin_web.flatten_field_errors`` with
+    the host location policy: non-allowlisted parsing/custom-validator messages
+    become ``Invalid value``, allowlisted static messages stay
+    credential-redacted, and submitted extra/map-key path segments are masked.
+    """
+    return flatten_field_errors(items, location_policy=_LOCATION_POLICY)
 
 
 def error_response(
@@ -286,28 +288,34 @@ def _json_response(
     )
 
 
-async def _request_validation_handler(request: Request, exc: Exception) -> JSONResponse:
-    validation_exc = cast(RequestValidationError, exc)
-    return _json_response(
-        build_error_envelope(
-            422,
-            "Request validation failed",
-            code="validation_error",
-            errors=field_errors(validation_exc.errors()),
-            request_id=get_request_id(request) or None,
-            instance=request.url.path,
-        ),
-        status_code=422,
-    )
+def _request_id(request: Request) -> str | None:
+    return get_request_id(request) or None
+
+
+_PROBLEM_CONFIG = FastAPIProblemConfig(
+    validation_location_policy=_LOCATION_POLICY,
+    validation_detail="Request validation failed",
+    internal_error_detail=UNHANDLED_EXCEPTION_DETAIL,
+    unhandled_logger_name=__name__,
+    request_id_provider=_request_id,
+)
 
 
 async def _http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Host adapter for structured ``HTTPException`` details and extensions.
+
+    ``quoin_web.fastapi.http_error_handler`` does not lift historical mapping
+    details (``blockers``/``errors`` extensions, catalog codes) or preserve the
+    gateway's status-code fallbacks, so the gateway keeps this thin adapter
+    over the shared envelope builder while the shared validation/unhandled
+    handlers are registered below.
+    """
     http_exc = cast(StarletteHTTPException, exc)
     return _json_response(
         build_error_envelope(
             http_exc.status_code,
             http_exc.detail,
-            request_id=get_request_id(request) or None,
+            request_id=_request_id(request),
             instance=request.url.path,
         ),
         status_code=http_exc.status_code,
@@ -315,24 +323,14 @@ async def _http_exception_handler(request: Request, exc: Exception) -> JSONRespo
     )
 
 
-async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception(
-        "unhandled exception on %s %s", getattr(request, "method", ""), request.url.path
-    )
-    return _json_response(
-        build_error_envelope(
-            500,
-            UNHANDLED_EXCEPTION_DETAIL,
-            code="internal_error",
-            request_id=get_request_id(request) or None,
-            instance=request.url.path,
-        ),
-        status_code=500,
-    )
-
-
 def error_responses() -> dict[int | str, dict[str, Any]]:
-    """OpenAPI response docs for the canonical envelope on every operation."""
+    """OpenAPI response docs for the canonical envelope on every operation.
+
+    Kept host-owned because the gateway's documented ``ErrorEnvelope`` model
+    includes the ``blockers`` extension and documents the existing JSON
+    response content; ``quoin_web.fastapi.error_responses`` targets the
+    package's narrower ``ProblemDetail``/``problem+json`` schema.
+    """
     return {
         "default": {
             "model": ErrorEnvelope,
@@ -348,7 +346,12 @@ def error_responses() -> dict[int | str, dict[str, Any]]:
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    """Register the framework-error handlers on the gateway app."""
-    app.add_exception_handler(RequestValidationError, _request_validation_handler)
+    """Register the framework-error handlers on the gateway app.
+
+    Validation and unhandled failures use ``quoin_web.fastapi``'s handlers
+    with the gateway config (safe detail allowlist, fixed 500 body and
+    route-template/class log); the HTTP adapter above replaces the package's
+    HTTP handler to retain structured detail lifting and extension fields.
+    """
+    register_shared_exception_handlers(app, config=_PROBLEM_CONFIG)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
-    app.add_exception_handler(Exception, _unhandled_exception_handler)

@@ -21,6 +21,11 @@ errors, and `blockers` names resources that prevent an operation.
 `extra="forbid"` keeps the documented contract canonical: a removed legacy
 alias (`message`, `fields`, `error`, `validation_errors`, `error_code`) or a
 non-string `detail` fails schema validation instead of silently reappearing.
+
+Payload construction and FastAPI exception handlers come from ``quoin_web``;
+these Pydantic models stay the host-owned wire/OpenAPI schema because the
+shared FastAPI ``ProblemDetail`` model does not carry the gateway's
+``blockers`` extension.
 """
 
 from __future__ import annotations

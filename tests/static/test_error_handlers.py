@@ -21,10 +21,29 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.api.schemas.errors import ErrorEnvelope
 from app.error_handlers import register_error_handlers
 from app.middleware.trace_id import TraceIDMiddleware
+
+_SUBMITTED_SECRET = "planted-validation-secret-123"
+_SUBMITTED_EXTRA = "planted-extra-field-key"
+_SUBMITTED_MAP_KEY = "planted-tag-key"
+
+
+class _StrictBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def reject_secret_name(cls, value: str) -> str:
+        if "reject" in value:
+            raise ValueError(f"rejected value {value}")
+        return value
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Backend-only copy: the frontend contract test reads the shared
@@ -43,6 +62,14 @@ def _build_app() -> FastAPI:
     async def list_items(limit: int = Query(...)) -> dict[str, int]:
         return {"limit": limit}
 
+    @app.post("/strict")
+    async def strict(body: _StrictBody) -> dict[str, str]:
+        return {"name": body.name}
+
+    @app.post("/map")
+    async def map_body(payload: dict[str, int]) -> dict[str, int]:
+        return payload
+
     @app.get("/structured")
     async def structured() -> dict[str, str]:
         raise HTTPException(
@@ -51,6 +78,7 @@ def _build_app() -> FastAPI:
                 "code": "blocked",
                 "message": "blocked by a",
                 "blockers": ["a"],
+                "retryable": True,
             },
             headers={"X-Test": "1"},
         )
@@ -135,19 +163,49 @@ def test_validation_failure_returns_canonical_422_with_string_detail(
 
     errors = body["errors"]
     assert isinstance(errors, list) and errors
-    assert errors[0]["field"] == "query.limit"
-    assert errors[0]["code"]
-    assert errors[0]["detail"]
+    assert errors[0] == {"field": "query.limit", "code": "missing", "detail": "Field required"}
 
 
 def test_validation_wrong_type_returns_canonical_422(client: TestClient) -> None:
-    body = _assert_problem(
-        client.get("/items", params={"limit": "not-an-int"}),
-        status=422,
-        code="validation_error",
-    )
+    resp = client.get("/items", params={"limit": "not-an-int"})
+    body = _assert_problem(resp, status=422, code="validation_error")
     assert body["detail"] == "Request validation failed"
-    assert body["errors"][0]["field"] == "query.limit"
+    # Parsing errors are not in quoin-web's static detail allowlist, so the
+    # submitted input cannot be echoed back.
+    assert body["errors"] == [
+        {"field": "query.limit", "code": "int_parsing", "detail": "Invalid value"}
+    ]
+    assert "not-an-int" not in resp.text
+
+
+def test_validation_custom_validator_uses_safe_default_detail(client: TestClient) -> None:
+    resp = client.post("/strict", json={"name": f"reject-{_SUBMITTED_SECRET}"})
+    body = _assert_problem(resp, status=422, code="validation_error")
+    assert body["errors"] == [
+        {"field": "body.name", "code": "value_error", "detail": "Invalid value"}
+    ]
+    assert _SUBMITTED_SECRET not in resp.text
+
+
+def test_validation_masks_extra_forbidden_and_map_key_field_paths(client: TestClient) -> None:
+    extra = client.post("/strict", json={"name": "ok", _SUBMITTED_EXTRA: "value"})
+    extra_body = _assert_problem(extra, status=422, code="validation_error")
+    assert extra_body["errors"] == [
+        {
+            "field": "body.<extra>",
+            "code": "extra_forbidden",
+            "detail": "Extra inputs are not permitted",
+        }
+    ]
+    assert _SUBMITTED_EXTRA not in extra.text
+
+    map_resp = client.post("/map", json={_SUBMITTED_MAP_KEY: _SUBMITTED_SECRET})
+    map_body = _assert_problem(map_resp, status=422, code="validation_error")
+    assert map_body["errors"] == [
+        {"field": "body.<key>", "code": "int_parsing", "detail": "Invalid value"}
+    ]
+    assert _SUBMITTED_MAP_KEY not in map_resp.text
+    assert _SUBMITTED_SECRET not in map_resp.text
 
 
 def test_http_exception_lifts_structured_detail_into_extensions(client: TestClient) -> None:
@@ -157,6 +215,7 @@ def test_http_exception_lifts_structured_detail_into_extensions(client: TestClie
     # available as top-level extension members.
     assert body["detail"] == "blocked by a"
     assert body["blockers"] == ["a"]
+    assert body["retryable"] is True
     assert resp.headers["x-test"] == "1"
 
 
@@ -188,13 +247,15 @@ def test_unhandled_exception_returns_generic_500_and_logs(
     body = _assert_problem(resp, status=500, code="internal_error")
     assert body["detail"] == "internal server error"
     assert _SECRET not in resp.text
-    assert any(
-        record.name == "app.error_handlers"
-        and record.levelno == logging.ERROR
-        and record.exc_info is not None
-        and record.exc_info[0] is RuntimeError
-        for record in caplog.records
-    )
+    records = [record for record in caplog.records if record.name == "app.error_handlers"]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    # Shared quoin-web handler logs only the route template and exception
+    # class: no traceback, raw exception text or embedded secret.
+    assert record.getMessage() == "unhandled error on /boom (RuntimeError)"
+    assert record.exc_info is None
+    assert _SECRET not in caplog.text
 
 
 def test_request_id_is_correlated_in_envelope_and_header() -> None:
@@ -207,6 +268,42 @@ def test_request_id_is_correlated_in_envelope_and_header() -> None:
     assert resp.headers["x-request-id"] == "corr-test"
     assert body["request_id"] == "corr-test"
     assert body["code"] == "not_found"
+
+
+def test_trace_middleware_unhandled_logging_remains_raw(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Pin deployed behavior until logging/redaction migration.
+
+    With the registered middleware stack, TraceIDMiddleware catches an
+    escaping exception first and logs the raw method/path with the full
+    traceback and exception text (so secrets can currently appear in that log
+    line) before synthesizing the safe 500 body. The quoin-web unhandled
+    handler's own safe log line may also appear for the same exception.
+    """
+    app = _build_app()
+    app.add_middleware(TraceIDMiddleware)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    with caplog.at_level(logging.ERROR):
+        resp = client.get("/boom", headers={"X-Request-ID": "corr-stack"})
+    body = _assert_problem(resp, status=500, code="internal_error")
+    assert body["detail"] == "internal server error"
+    assert body["request_id"] == "corr-stack"
+    assert _SECRET not in resp.text
+
+    trace_records = [r for r in caplog.records if r.name == "app.middleware.trace_id"]
+    assert len(trace_records) == 1
+    record = trace_records[0]
+    assert record.exc_info is not None and record.exc_info[0] is RuntimeError
+    assert "/boom" in record.getMessage()
+    assert _SECRET in caplog.text
+    # The registered quoin-web handler's own log line is safe, but alongside
+    # the raw TraceIDMiddleware line it does not make deployed logging safe.
+    handler_records = [r for r in caplog.records if r.name == "app.error_handlers"]
+    assert len(handler_records) == 1
+    assert handler_records[0].exc_info is None
+    assert handler_records[0].getMessage() == "unhandled error on /boom (RuntimeError)"
 
 
 @pytest.mark.parametrize(

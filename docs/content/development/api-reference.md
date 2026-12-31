@@ -33,6 +33,19 @@ canonical extension members instead of inside `detail`: `code` and
 `request_id` identify the failure, `errors` carries field-level problems, and
 `blockers` names resources that prevent an operation.
 
+Validation `errors[].detail` follows a static allowlist: safe built-in
+messages are kept (credential-redacted), while parsing and custom-validator
+messages become `Invalid value` so submitted input is never echoed. Field
+paths keep identifier-like schema segments (`body.name`, `query.limit`) and
+mask submitted `extra_forbidden` keys as `<extra>` and non-identifier map-key
+segments as `<key>`. Unhandled failures return the fixed
+`internal server error` detail. When the registered quoin-web unhandled
+handler renders the response it logs only the matched route template and
+exception class; in the deployed middleware stack `TraceIDMiddleware` catches
+escaping exceptions first and also logs the raw request path plus full
+traceback/exception text, which the later logging/redaction migration will
+redact.
+
 ## Setup
 
 | Method | Path | Purpose |
