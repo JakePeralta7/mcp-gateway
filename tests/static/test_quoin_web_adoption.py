@@ -16,6 +16,7 @@ import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
+import pytest
 import quoin_web
 import quoin_web.fastapi
 from fastapi import FastAPI
@@ -300,3 +301,130 @@ def test_openapi_keeps_host_error_envelope_with_blockers() -> None:
     assert "ErrorEnvelope" in schemas
     assert "blockers" in schemas["ErrorEnvelope"]["properties"]
     assert "ProblemDetail" not in schemas
+
+
+# --- logging / redaction / request-id adoption -----------------------------
+
+LOGGING_QUOIN_SYMBOLS = {
+    "logging_config.py": {
+        "CORE_KEYS",
+        "MANAGED_LOGGERS",
+        "JsonFormatter",
+        "configure_logging",
+        "uvicorn_log_config",
+    },
+    "logging_redaction.py": {
+        "LogExemption",
+        "RedactionFilter",
+        "RedactionPolicy",
+        "RESERVED",
+        "redact_text",
+        "redact_value",
+    },
+    "middleware/trace_id.py": {
+        "ProblemResponse",
+        "RequestIdFilter",
+        "RequestIdMiddleware",
+        "build_problem_response",
+        "request_id_var",
+    },
+}
+FORBIDDEN_LOGGING_REIMPLEMENTATIONS = {
+    "logging_config.py": {
+        "_rfc3339_utc",
+    },
+    "logging_redaction.py": {
+        "_SENSITIVE_KEY",
+        "_SENSITIVE_VALUE",
+        "_URL_USERINFO",
+        "_BEARER",
+        "_QUOTED",
+        "_QUOTED_SECRET",
+        "_AUTH_SCHEME_LINE",
+        "_HEADER_KEY_VALUE",
+        "_KEY_VALUE",
+        "_redact_quoted",
+    },
+    "middleware/trace_id.py": {
+        "normalize_request_id",
+        "valid_request_id",
+        "default_error_responder",
+        "_unhandled_exception_body",
+    },
+}
+
+
+@pytest.mark.parametrize(("relative_path", "symbols"), sorted(LOGGING_QUOIN_SYMBOLS.items()))
+def test_logging_paths_use_shared_quoin_web_symbols(relative_path: str, symbols: set[str]) -> None:
+    tree = _tree(relative_path)
+    assert symbols <= _imported_from(tree, "quoin_web"), relative_path
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "names"), sorted(FORBIDDEN_LOGGING_REIMPLEMENTATIONS.items())
+)
+def test_logging_paths_do_not_reimplement_shared_primitives(
+    relative_path: str, names: set[str]
+) -> None:
+    assert not (_defined_names(_tree(relative_path)) & names), relative_path
+
+
+def test_host_logging_and_trace_types_subclass_shared_implementations() -> None:
+    import quoin_web
+
+    from app.logging_config import JsonFormatter
+    from app.logging_redaction import REDACTION_POLICY, RedactionFilter
+    from app.middleware.trace_id import (
+        TraceIDFilter,
+        TraceIDMiddleware,
+        request_id_var,
+        trace_id_var,
+    )
+
+    assert issubclass(JsonFormatter, quoin_web.JsonFormatter)
+    assert issubclass(RedactionFilter, quoin_web.RedactionFilter)
+    assert isinstance(REDACTION_POLICY, quoin_web.RedactionPolicy)
+    assert type(REDACTION_POLICY).__name__ == "_GatewayRedactionPolicy"
+    assert issubclass(TraceIDFilter, quoin_web.RequestIdFilter)
+    assert issubclass(TraceIDMiddleware, quoin_web.RequestIdMiddleware)
+    # quoin-web owns request-id correlation; the gateway keeps only trace id.
+    assert request_id_var is quoin_web.request_id_var
+    assert trace_id_var is not quoin_web.request_id_var
+
+
+def test_uvicorn_config_is_derived_from_shared_template_with_host_trace_filter() -> None:
+    import quoin_web
+
+    from app.logging_config import JsonFormatter, RedactionFilter, uvicorn_log_config
+    from app.middleware.trace_id import TraceIDFilter
+
+    config = uvicorn_log_config()
+    assert config["formatters"]["default"]["()"] == "app.logging_config.JsonFormatter"
+    assert isinstance(JsonFormatter(), quoin_web.JsonFormatter)
+    for name in ("default", "access"):
+        filters = config["filters"]
+        assert filters["redact"]["()"] == "app.logging_config.RedactionFilter"
+        assert filters["trace"]["()"] == "app.middleware.trace_id.TraceIDFilter"
+        assert {"request_id", "redact", "trace"} <= set(config["handlers"][name]["filters"])
+    # The dictConfig classes must construct host subclasses, not bare shared
+    # defaults (which would lose trace_id and the bootstrap exemption).
+    assert issubclass(RedactionFilter, quoin_web.RedactionFilter)
+    assert issubclass(TraceIDFilter, quoin_web.RequestIdFilter)
+
+
+def test_host_redaction_policy_restores_legacy_boundaries() -> None:
+    from app.logging_redaction import redact_text
+
+    assert quoin_web.redact_text("token=abc,def") == "token=[REDACTED],def"
+    assert redact_text("token=abc,def") == "token=[REDACTED]"
+    assert quoin_web.redact_text("password=o'brien") == "password=[REDACTED]'brien"
+    assert redact_text("password=o'brien") == "password=[REDACTED]"
+    assert quoin_web.redact_text("secret=a;b") == "secret=[REDACTED];b"
+    assert redact_text("secret=a;b") == "secret=[REDACTED]"
+    assert quoin_web.redact_text("token=a&b") == "token=[REDACTED]&b"
+    assert redact_text("token=a&b") == "token=[REDACTED]"
+    assert redact_text("password=tr0ub4dor&3") == "password=[REDACTED]"
+    raw_url = "connect postgres://user:pass?word@host/db"
+    assert "pass?word" in quoin_web.redact_text(raw_url)
+    assert redact_text(raw_url) == "connect postgres://user:[REDACTED]@host/db"
+    assert redact_text('{"password":[REDACTED]}') == '{"password":[REDACTED]}'

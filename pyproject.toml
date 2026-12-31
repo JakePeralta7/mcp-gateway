@@ -50,10 +50,12 @@ dependencies = [
     # the fail-open raw-ASGI middleware and the text render adopted under
     # ADR 0021; the gateway keeps its registry, domain metrics and /metrics.
     "quoin-metrics==0.1.1",
-    # Exact pin: quoin-web owns the RFC 9457 problem envelope helpers and
-    # FastAPI adapter adopted for the gateway error handlers; the gateway keeps
-    # its ErrorEnvelope/FieldError wire schema, codes, extensions and OpenAPI
-    # contract. Only the reviewed release may enter the lock.
+    # Exact pin: quoin-web owns the shared JSON logging/redaction policy
+    # mechanics, request-id validation/filter/middleware and RFC 9457 problem
+    # envelope helpers/FastAPI adapter adopted for the gateway error handlers;
+    # the gateway keeps its ErrorEnvelope/FieldError wire schema, codes,
+    # extensions, OpenAPI contract, trace-id resolution and thin host adapters.
+    # Only the reviewed release may enter the lock.
     "quoin-web[fastapi]==0.1.0",
     "joserfc>=1.8.0,<2",
     "clickhouse-connect>=1.13.0,<2",

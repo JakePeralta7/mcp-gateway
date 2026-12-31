@@ -8,22 +8,32 @@ context fields when a valid span context stamped them, and
 ``exception`` / ``stack`` when present. Caller extras can never
 overwrite the core vocabulary keys.
 
-Correlation reuses the existing carrier from
-``app.middleware.trace_id`` (``trace_id_var`` /
-``request_id_var``, stamped onto records by ``TraceIDFilter``): this
-module installs that same singleton filter on its handlers and only
-reads the bound values, never binding its own.
+The base formatter, shared vocabulary keys, managed-logger list, handler
+installation and uvicorn dictConfig template come from the exact-pinned
+``quoin-web`` package. Two host gaps stay here:
 
-Redaction runs at the source (handler filter plus formatter, adapted
-from the dispatch-mcp ``runtime.safe_message`` patterns via Dispatch
-T65a) so credential-shaped values in messages, extras, and exception
-text never reach an emitted line. The one scoped exemption is the
-first-run setup-token emission itself (``setup_token=%s`` on logger
-``app.auth.bootstrap``, ``auth/bootstrap.py``): the operator
-retrieves the token by grepping the logs, and it rotates per boot and
-dies once setup completes. The exemption matches that exact
-logger+template pair only (see ``_is_bootstrap_emission``); every
-other ``*_token=`` shape is redacted. Tests pin both directions.
+* the gateway's established ``trace_id`` field (the package ships only
+  ``request_id``) and the OTEL ``otel*`` trace-context fields, emitted only
+  while non-empty/valid; :class:`JsonFormatter` is a thin subclass that adds
+  them to the shared formatter's payload in the established order;
+* the additive installation policy: existing production/launcher root and
+  uvicorn handlers are routed through the host JSON formatter and filters
+  without being removed, while pytest capture and OTEL SDK logging handlers
+  are skipped (they keep their own rendering, and no handler is ever removed).
+  :func:`configure_logging` delegates handler reuse/creation and level
+  application to ``quoin_web.configure_logging`` and then applies the host
+  formatter/filter/additive-jsonify layer; :func:`uvicorn_log_config` starts
+  from the shared dictConfig and swaps in the host formatter and
+  :class:`~app.middleware.trace_id.TraceIDFilter`.
+
+Correlation reuses the existing carrier from ``app.middleware.trace_id``
+(``trace_id_var`` / the shared ``quoin_web`` ``request_id_var``, stamped onto
+records by ``TraceIDFilter``): this module installs that same singleton filter
+on its handlers and only reads the bound values, never binding its own.
+
+Redaction runs through the shared ``quoin_web`` redaction policy at the source
+(handler filter) and again in the formatter, with the one scoped setup-token
+exemption in :mod:`app.logging_redaction`.
 
 OTEL interplay: ``telemetry.init_telemetry`` instruments logging with
 ``set_logging_format=True``, whose record factory stamps
@@ -42,57 +52,77 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from collections.abc import Collection
 from typing import Any
+
+from quoin_web import (
+    CORE_KEYS as SHARED_CORE_KEYS,
+)
+from quoin_web import (
+    MANAGED_LOGGERS,
+)
+from quoin_web import (
+    JsonFormatter as SharedJsonFormatter,
+)
+from quoin_web import (
+    RedactionFilter as SharedRedactionFilter,
+)
+from quoin_web import (
+    RequestIdFilter as SharedRequestIdFilter,
+)
+from quoin_web import (
+    configure_logging as shared_configure_logging,
+)
+from quoin_web import (
+    uvicorn_log_config as shared_uvicorn_log_config,
+)
 
 from app import __version__
 from app.logging_redaction import (
+    REDACTION_POLICY,
     RESERVED,
     RedactionFilter,
-    _is_bootstrap_emission,
+    RedactionPolicy,
     redact_text,
     redact_value,
 )
 from app.middleware.trace_id import (
+    TraceIDFilter,
     install_trace_id_filter,
     request_id_var,
     trace_id_var,
 )
+
+__all__ = [
+    "CORE_KEYS",
+    "MANAGED_LOGGERS",
+    "REDACTION_POLICY",
+    "RESERVED",
+    "SERVICE",
+    "JsonFormatter",
+    "RedactionFilter",
+    "configure_logging",
+    "install_json_logging",
+    "redact_text",
+    "redact_value",
+    "uvicorn_log_config",
+]
 
 #: Established service identity: ``settings.app_name`` default
 #: (config.py), the compose project/hostname, and the OTEL resource
 #: ``service.name`` all use this value.
 SERVICE = "mcp-gateway"
 
-# Core vocabulary keys an ``extra=`` field may never overwrite. The
-# trace/request ids are additionally re-stamped unconditionally by
-# TraceIDFilter, and the OTEL keys are stamped by the logging
-# instrumentor's record factory, so a spoofed extra cannot win either way.
-CORE_KEYS = {
-    "timestamp",
-    "level",
-    "logger",
-    "service",
-    "version",
-    "message",
-    "trace_id",
-    "request_id",
-    "exception",
-    "stack",
-    "otelTraceID",
-    "otelSpanID",
-    "otelTraceSampled",
-    "otelServiceName",
-}
+_OTEL_KEYS = ("otelTraceID", "otelSpanID", "otelTraceSampled", "otelServiceName")
 
+#: Core vocabulary keys an ``extra=`` field may never overwrite. The shared
+#: set covers the fleet fields + ``request_id``; the gateway adds its
+#: established ``trace_id`` and OTEL trace-context keys (the shared formatter
+#: would otherwise treat them as ordinary caller extras).
+CORE_KEYS = frozenset(set(SHARED_CORE_KEYS) | {"trace_id", *_OTEL_KEYS})
 
-def _rfc3339_utc(epoch_seconds: float) -> str:
-    """RFC 3339 UTC timestamp for a record's creation time."""
-    return (
-        datetime.fromtimestamp(epoch_seconds, UTC)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
+_BASE_FIELDS = ("timestamp", "level", "logger", "service", "version", "message")
+_TRAILING_FIELDS = ("exception", "stack")
 
 
 def _is_valid_otel_trace_id(value: Any) -> bool:
@@ -103,8 +133,8 @@ def _is_valid_otel_trace_id(value: Any) -> bool:
     return text not in ("", "0") and set(text) != {"0"}
 
 
-class JsonFormatter(logging.Formatter):
-    """One JSON object per line, shared fleet field set.
+class JsonFormatter(SharedJsonFormatter):
+    """One JSON object per line, shared fleet field set plus gateway trace fields.
 
     ``timestamp``/``level``/``logger``/``service``/``version``/``message``
     are always present; ``trace_id``/``request_id`` only while bound
@@ -120,63 +150,52 @@ class JsonFormatter(logging.Formatter):
         *args: Any,
         service: str = SERVICE,
         version: str | None = None,
+        policy: RedactionPolicy = REDACTION_POLICY,
+        core_keys: Collection[str] = CORE_KEYS,
         **kwargs: Any,
     ) -> None:
-        # Uvicorn's Config.configure_logging injects ``use_colors`` into
-        # formatter dicts named default/access when a colour setting is
-        # explicit; JSON lines never carry colour, so accept and drop it.
-        kwargs.pop("use_colors", None)
-        super().__init__(*args, **kwargs)
-        self._service = service
-        self._version = __version__ if version is None else version
+        super().__init__(
+            *args,
+            service=service,
+            version=__version__ if version is None else version,
+            policy=policy,
+            core_keys=core_keys,
+            **kwargs,
+        )
 
     def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, Any] = {
-            "timestamp": _rfc3339_utc(record.created),
-            "level": record.levelname,
-            "logger": record.name,
-            "service": self._service,
-            "version": self._version,
-            "message": (
-                record.getMessage()
-                if _is_bootstrap_emission(record)
-                else redact_text(record.getMessage())
-            ),
-        }
-        for key, value in record.__dict__.items():
-            if key in CORE_KEYS or key in RESERVED or key.startswith("_"):
-                continue
-            payload[key] = redact_value(value, key)
+        # The shared formatter renders/redacts the base fields, extras,
+        # request_id, exception and stack. Re-order its payload to insert the
+        # host trace/OTEL fields in the established position while preserving
+        # all shared redaction and formatting behavior.
+        payload: dict[str, Any] = json.loads(super().format(record))
+        ordered: dict[str, Any] = {key: payload[key] for key in _BASE_FIELDS if key in payload}
+        special = set(CORE_KEYS) | set(_TRAILING_FIELDS)
+        for key, value in payload.items():
+            if key not in ordered and key not in special:
+                ordered[key] = value
         trace_id = getattr(record, "trace_id", None) or trace_id_var.get()
         if trace_id:
-            payload["trace_id"] = str(trace_id)
+            ordered["trace_id"] = str(trace_id)
         request_id = getattr(record, "request_id", None) or request_id_var.get()
         if request_id:
-            payload["request_id"] = str(request_id)
+            ordered["request_id"] = str(request_id)
         otel_trace_id = getattr(record, "otelTraceID", None)
         if _is_valid_otel_trace_id(otel_trace_id):
-            payload["otelTraceID"] = str(otel_trace_id)
+            ordered["otelTraceID"] = str(otel_trace_id)
             if hasattr(record, "otelSpanID"):
-                payload["otelSpanID"] = str(record.otelSpanID)
+                ordered["otelSpanID"] = str(record.otelSpanID)
             if hasattr(record, "otelTraceSampled"):
-                payload["otelTraceSampled"] = bool(record.otelTraceSampled)
+                ordered["otelTraceSampled"] = bool(record.otelTraceSampled)
             if hasattr(record, "otelServiceName"):
-                payload["otelServiceName"] = str(record.otelServiceName)
-        if record.exc_info and record.exc_info[0] is not None:
-            payload["exception"] = redact_text(self.formatException(record.exc_info))
-        if record.stack_info:
-            payload["stack"] = redact_text(self.formatStack(record.stack_info))
-        return json.dumps(payload, ensure_ascii=False, default=str)
+                ordered["otelServiceName"] = str(record.otelServiceName)
+        for key in _TRAILING_FIELDS:
+            if key in payload:
+                ordered[key] = payload[key]
+        return json.dumps(ordered, ensure_ascii=False, default=self._json_default)
 
 
 _REDACTION_FILTER = RedactionFilter()
-
-# Loggers uvicorn configures itself (its dictConfig runs before the app
-# module is imported under the bare ``uvicorn`` CLI, and replaces the
-# handlers again unless ``uvicorn_log_config`` is passed): their handlers
-# must not stay plain-text. They are non-propagating, so the root handler
-# alone would never see their records.
-_MANAGED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 # The single root handler this module has installed, if any. Re-creating
 # the app (every test does) must never clear root handlers: doing so
@@ -195,44 +214,76 @@ def _is_skippable_handler(handler: logging.Handler) -> bool:
     return module.startswith("_pytest") or module.startswith("opentelemetry")
 
 
+def _ensure_filters(handler: logging.Handler) -> None:
+    """Attach the singleton trace filter and host redaction filter once.
+
+    The shared installer adds bare quoin-web filters with the host policy;
+    replace those with the host subclasses (which keep the gateway defaults and
+    trace_id stamping) so each handler runs one trace/request-id filter and one
+    redaction filter.
+    """
+    trace_filter = install_trace_id_filter()
+    handler.filters = [
+        item
+        for item in handler.filters
+        if not (
+            isinstance(item, (SharedRequestIdFilter, SharedRedactionFilter))
+            and not isinstance(item, (TraceIDFilter, RedactionFilter))
+        )
+    ]
+    if not any(isinstance(item, TraceIDFilter) for item in handler.filters):
+        handler.addFilter(trace_filter)
+    if not any(isinstance(item, RedactionFilter) for item in handler.filters):
+        handler.addFilter(_REDACTION_FILTER)
+
+
 def _jsonify_handler(handler: logging.Handler) -> None:
     """Route one existing handler through the JSON formatter and filters."""
     if _is_skippable_handler(handler):
         return
     if not isinstance(handler.formatter, JsonFormatter):
         handler.setFormatter(JsonFormatter())
-    trace_filter = install_trace_id_filter()
-    for flt in (trace_filter, _REDACTION_FILTER):
-        if flt not in handler.filters:
-            handler.addFilter(flt)
+    _ensure_filters(handler)
+
+
+def _install_shared_handler(level: int, *, managed_loggers: tuple[str, ...]) -> logging.Handler:
+    """Create/reuse the root handler via quoin-web with host formatting."""
+    handler = shared_configure_logging(
+        level,
+        service=SERVICE,
+        version=__version__,
+        policy=REDACTION_POLICY,
+        managed_loggers=managed_loggers,
+    )
+    handler.setFormatter(JsonFormatter())
+    _ensure_filters(handler)
+    return handler
 
 
 def install_json_logging() -> logging.Handler:
     """Install JSON logging on the root handler and managed loggers.
 
-    Creates (once) a stderr handler on the root logger — the sink for
-    ``app.*`` and other propagating loggers — and routes every
-    existing non-skippable handler of the root and managed (uvicorn)
-    loggers through ``JsonFormatter`` with the trace and redaction
-    filters, preserving each handler's stream. Idempotent and safe to
-    re-run (app creation and per-request from ``TraceIDMiddleware``),
-    so handlers configured after import are picked up too. Never
-    removes a handler.
+    Creates (once) a stderr handler on the root logger through the shared
+    ``quoin-web`` installer — the sink for ``app.*`` and other propagating
+    loggers — and routes every existing non-skippable handler of the root and
+    managed (uvicorn) loggers through ``JsonFormatter`` with the trace and
+    redaction filters, preserving each handler's stream. Idempotent and safe
+    to re-run (app creation and per-request from ``TraceIDMiddleware``), so
+    handlers configured after import are picked up too. Never removes a
+    handler.
     """
     global _installed_handler
-    trace_filter = install_trace_id_filter()
+    install_trace_id_filter()
     if _installed_handler is None:
-        handler: logging.Handler = logging.StreamHandler()
-        handler.setFormatter(JsonFormatter())
-        handler.addFilter(trace_filter)
-        handler.addFilter(_REDACTION_FILTER)
-        _installed_handler = handler
+        # Keep the current root level (the shared installer also sets levels);
+        # managed loggers are left untouched on a bare install.
+        _installed_handler = _install_shared_handler(logging.getLogger().level, managed_loggers=())
     root = logging.getLogger()
     if _installed_handler not in root.handlers:
         root.addHandler(_installed_handler)
     for handler in list(root.handlers):
         _jsonify_handler(handler)
-    for name in _MANAGED_LOGGERS:
+    for name in MANAGED_LOGGERS:
         for handler in list(logging.getLogger(name).handlers):
             _jsonify_handler(handler)
     return _installed_handler
@@ -243,58 +294,43 @@ def configure_logging(level: str | None = None) -> logging.Handler:
 
     There is no console/plain-text opt-out setting: ``log_level`` only
     chooses the verbosity. The level is applied to the root logger and
-    the managed uvicorn loggers, mirroring uvicorn's own log-level
-    handling. Re-calling only re-applies the level (and re-jsonifies
-    any handlers configured since), so other root handlers survive.
+    the managed uvicorn loggers through the shared quoin-web installer,
+    mirroring uvicorn's own log-level handling. Re-calling only re-applies
+    the level (and re-jsonifies any handlers configured since), so other
+    root handlers survive.
     """
-    handler = install_json_logging()
+    global _installed_handler
     if level is not None:
-        numeric = getattr(logging, level.upper(), logging.INFO)
-        logging.getLogger().setLevel(numeric)
-        for name in _MANAGED_LOGGERS:
-            logging.getLogger(name).setLevel(numeric)
-    return handler
+        numeric = level if isinstance(level, int) else getattr(logging, level.upper(), logging.INFO)
+        _installed_handler = _install_shared_handler(numeric, managed_loggers=MANAGED_LOGGERS)
+    return install_json_logging()
 
 
 def uvicorn_log_config() -> dict[str, Any]:
     """dictConfig mirroring uvicorn's defaults, with JSON handlers.
 
-    Passed to ``uvicorn.run`` by ``app.main:main`` so the
-    ``python -m app.main`` path (where uvicorn configures
-    logging after this package is imported) emits JSON from the first
-    startup line. The bare ``uvicorn app.main:app`` CLI path
+    Built from the shared ``quoin_web.uvicorn_log_config`` and amended with
+    the host formatter (trace/OTEL fields) and ``TraceIDFilter`` so the
+    ``python -m app.main`` path (where uvicorn configures logging after this
+    package is imported) emits the gateway's full JSON vocabulary from the
+    first startup line. The bare ``uvicorn app.main:app`` CLI path
     (the shipped docker/app.Dockerfile CMD) configures uvicorn's plain defaults
     before importing the app; ``install_json_logging`` at import time
     then routes those handlers through the JSON formatter instead.
     """
-    return {
-        "version": 1,
-        "disable_existing_loggers": False,
-        "formatters": {
-            "default": {"()": "app.logging_config.JsonFormatter"},
-            "access": {"()": "app.logging_config.JsonFormatter"},
-        },
-        "filters": {
-            "trace": {"()": "app.middleware.trace_id.TraceIDFilter"},
-            "redact": {"()": "app.logging_config.RedactionFilter"},
-        },
-        "handlers": {
-            "default": {
-                "formatter": "default",
-                "class": "logging.StreamHandler",
-                "stream": "ext://sys.stderr",
-                "filters": ["trace", "redact"],
-            },
-            "access": {
-                "formatter": "access",
-                "class": "logging.StreamHandler",
-                "stream": "ext://sys.stdout",
-                "filters": ["trace", "redact"],
-            },
-        },
-        "loggers": {
-            "uvicorn": {"handlers": ["default"], "level": "INFO", "propagate": False},
-            "uvicorn.error": {"level": "INFO"},
-            "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
-        },
-    }
+    config = shared_uvicorn_log_config(
+        service=SERVICE,
+        version=__version__,
+        policy=REDACTION_POLICY,
+    )
+    for name in ("default", "access"):
+        config["formatters"][name]["()"] = "app.logging_config.JsonFormatter"
+    config["filters"]["redact"]["()"] = "app.logging_config.RedactionFilter"
+    config["filters"]["trace"] = {"()": "app.middleware.trace_id.TraceIDFilter"}
+    for name in ("default", "access"):
+        config["handlers"][name]["filters"].append("trace")
+    # Preserve the established dictConfig logger level spelling.
+    for logger_config in config["loggers"].values():
+        if "level" in logger_config:
+            logger_config["level"] = "INFO"
+    return config

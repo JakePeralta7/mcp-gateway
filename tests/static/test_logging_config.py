@@ -23,9 +23,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+import quoin_web
 
-from app import __version__
+from app import __version__, logging_config
 from app.logging_config import (
+    CORE_KEYS,
     SERVICE,
     JsonFormatter,
     RedactionFilter,
@@ -34,6 +36,7 @@ from app.logging_config import (
     redact_text,
     uvicorn_log_config,
 )
+from app.logging_redaction import REDACTION_POLICY
 from app.middleware.trace_id import (
     TraceIDFilter,
     TraceIDMiddleware,
@@ -470,3 +473,42 @@ def test_configure_logging_writes_json_lines(
     assert payload["message"] == "configured line"
     assert payload["k"] == 1
     assert set(payload) == SHARED_FIELDS | {"k"}
+
+
+def test_formatter_and_logging_install_are_thin_quoin_web_subclasses() -> None:
+    assert issubclass(JsonFormatter, quoin_web.JsonFormatter)
+    assert quoin_web.CORE_KEYS <= CORE_KEYS
+    assert {"trace_id", "otelTraceID", "otelSpanID", "otelTraceSampled", "otelServiceName"} <= (
+        CORE_KEYS
+    )
+    assert logging_config.MANAGED_LOGGERS is quoin_web.MANAGED_LOGGERS
+    assert isinstance(JsonFormatter(), quoin_web.JsonFormatter)
+    # Shared formatter/filter defaults carry the host redaction policy and
+    # setup-token exemption, not quoin-web's bare default policy.
+    assert JsonFormatter()._policy is REDACTION_POLICY
+    assert RedactionFilter()._policy is REDACTION_POLICY
+
+
+def test_formatter_parity_with_shared_formatter_without_gateway_trace_fields() -> None:
+    record = _record(msg="hello %s", args=("world",))
+    record.created = 1700000000.123
+    record.event_id = "evt-1"
+    host = json.loads(JsonFormatter().format(record))
+    shared = json.loads(
+        quoin_web.JsonFormatter(
+            service=SERVICE,
+            version=__version__,
+            policy=REDACTION_POLICY,
+            core_keys=CORE_KEYS,
+        ).format(record)
+    )
+    shared.pop("request_id", None)  # absent in this record
+    assert host == shared
+
+
+def test_configure_logging_uses_shared_handler_with_host_formatter() -> None:
+    handler = configure_logging("INFO")
+    assert getattr(handler, "_quoin_web_handler", False) is True
+    assert isinstance(handler.formatter, JsonFormatter)
+    assert any(isinstance(f, TraceIDFilter) for f in handler.filters)
+    assert any(isinstance(f, RedactionFilter) for f in handler.filters)

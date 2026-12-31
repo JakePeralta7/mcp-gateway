@@ -166,6 +166,13 @@ user-facing documentation lives under `docs/content/`.
 - Prometheus metrics (`metrics.py`) are always served at `/metrics` (no auth). HTTP metrics use a raw
   ASGI middleware (`middleware/metrics.py`) so the `/mcp/{guid}` streams are untouched, label
   `endpoint` with the route template, and exclude `/metrics`/static.
+- Logging/redaction/request-id (`logging_config.py`, `logging_redaction.py`, `middleware/trace_id.py`) are built
+  on the exact-pinned `quoin-web` package: the host `JsonFormatter` adds `trace_id`/OTEL fields the shared
+  formatter lacks, the host `RedactionPolicy`/`LogExemption` keeps only the exact setup-token exemption, and
+  `TraceIDMiddleware` wraps `quoin_web.RequestIdMiddleware` to add the established `x-trace-id` resolution while
+  reusing shared request-id validation/filter/header/error-bridge behavior. The two app-owned unhandled-exception
+  log lines record only method/route-template/exception class (no raw path, traceback or exception text); the
+  re-raised exception can still be logged with traceback by uvicorn's server-level ASGI handler outside the app.
 - OpenTelemetry (`telemetry.py`) auto-instruments FastAPI/SQLAlchemy/HTTPX/asyncio/logging and exports
   OTLP when `otel_exporter_otlp_endpoint` is set in Settings (traces dropped when unset — there is
   deliberately no console exporter). Protocol

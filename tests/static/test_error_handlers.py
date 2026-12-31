@@ -105,6 +105,10 @@ def _build_app() -> FastAPI:
     async def boom() -> dict[str, str]:
         raise RuntimeError(_SECRET)
 
+    @app.get("/items/{item_id}/boom")
+    async def item_boom(item_id: str) -> dict[str, str]:
+        raise RuntimeError(_SECRET)
+
     return app
 
 
@@ -270,23 +274,25 @@ def test_request_id_is_correlated_in_envelope_and_header() -> None:
     assert body["code"] == "not_found"
 
 
-def test_trace_middleware_unhandled_logging_remains_raw(
+def test_trace_middleware_unhandled_logging_is_safe(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Pin deployed behavior until logging/redaction migration.
+    """Both app-owned unhandled-exception log lines are secret-free.
 
-    With the registered middleware stack, TraceIDMiddleware catches an
-    escaping exception first and logs the raw method/path with the full
-    traceback and exception text (so secrets can currently appear in that log
-    line) before synthesizing the safe 500 body. The quoin-web unhandled
-    handler's own safe log line may also appear for the same exception.
+    With the registered middleware stack, TraceIDMiddleware catches the
+    escaping exception first and synthesizes the canonical 500 body; it logs
+    only the request method, matched route template and exception class (no
+    raw path, traceback or exception text). The registered quoin-web unhandled
+    handler's own safe log line may also appear for the same exception. The
+    exception is still re-raised, so uvicorn's server-level ASGI logger
+    outside this app can emit its own traceback record.
     """
     app = _build_app()
     app.add_middleware(TraceIDMiddleware)
     client = TestClient(app, raise_server_exceptions=False)
 
     with caplog.at_level(logging.ERROR):
-        resp = client.get("/boom", headers={"X-Request-ID": "corr-stack"})
+        resp = client.get("/items/planted-path-secret/boom", headers={"X-Request-ID": "corr-stack"})
     body = _assert_problem(resp, status=500, code="internal_error")
     assert body["detail"] == "internal server error"
     assert body["request_id"] == "corr-stack"
@@ -295,15 +301,21 @@ def test_trace_middleware_unhandled_logging_remains_raw(
     trace_records = [r for r in caplog.records if r.name == "app.middleware.trace_id"]
     assert len(trace_records) == 1
     record = trace_records[0]
-    assert record.exc_info is not None and record.exc_info[0] is RuntimeError
-    assert "/boom" in record.getMessage()
-    assert _SECRET in caplog.text
-    # The registered quoin-web handler's own log line is safe, but alongside
-    # the raw TraceIDMiddleware line it does not make deployed logging safe.
+    assert record.exc_info is None
+    assert record.getMessage() == (
+        "unhandled exception during request handling method=GET "
+        "path=/items/{item_id}/boom (RuntimeError)"
+    )
+    assert "planted-path-secret" not in caplog.text
+    assert _SECRET not in caplog.text
     handler_records = [r for r in caplog.records if r.name == "app.error_handlers"]
     assert len(handler_records) == 1
     assert handler_records[0].exc_info is None
-    assert handler_records[0].getMessage() == "unhandled error on /boom (RuntimeError)"
+    assert handler_records[0].getMessage() == (
+        "unhandled error on /items/{item_id}/boom (RuntimeError)"
+    )
+    assert "planted-path-secret" not in caplog.text
+    assert _SECRET not in caplog.text
 
 
 @pytest.mark.parametrize(

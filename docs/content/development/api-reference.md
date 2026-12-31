@@ -39,12 +39,16 @@ messages become `Invalid value` so submitted input is never echoed. Field
 paths keep identifier-like schema segments (`body.name`, `query.limit`) and
 mask submitted `extra_forbidden` keys as `<extra>` and non-identifier map-key
 segments as `<key>`. Unhandled failures return the fixed
-`internal server error` detail. When the registered quoin-web unhandled
-handler renders the response it logs only the matched route template and
-exception class; in the deployed middleware stack `TraceIDMiddleware` catches
-escaping exceptions first and also logs the raw request path plus full
-traceback/exception text, which the later logging/redaction migration will
-redact.
+`internal server error` detail. Both the registered quoin-web unhandled
+handler and the outer `TraceIDMiddleware` log only the matched route template
+and exception class (`TraceIDMiddleware` also records the request method);
+neither logs the raw request path, traceback or exception text. The synthesized
+500 envelope still carries the request path in `instance` and the request id
+per the envelope contract. Because the exception is re-raised after that safe
+body is sent, uvicorn's server-level ASGI exception logger outside the gateway
+can still emit its own traceback/exception record (credential-shape redaction
+applies, but arbitrary secret text should not be raised; see
+[Observability](../operations/observability.md#logs)).
 
 ## Setup
 

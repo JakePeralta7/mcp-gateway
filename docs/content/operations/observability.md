@@ -165,11 +165,48 @@ and `request_id` while a request is being handled, caller `extra=` fields
 (context such as `mcp_id` or `approval_id` rides along there),
 `exception`/`stack` when present, and the OTEL trace-context fields
 (`otelTraceID`, `otelSpanID`, `otelTraceSampled`, `otelServiceName`) when the
-logging instrumentor stamped a valid span. Credential-shaped values are
-redacted at the source (message, extras, and exception text); the one
-exception is the first-admin setup-token line logged once per boot while
-setup is pending, which is how the operator retrieves the token. There is no
-plain-text opt-out setting: `log_level` only chooses verbosity.
+logging instrumentor stamped a valid span. The formatter is a thin host
+subclass of the shared `quoin-web` JSON formatter (adding the gateway's
+`trace_id` and OTEL fields); credential-shape redaction, recursive value
+redaction, message/exception/stack redaction and the log-record filter come
+from the shared package, with a host policy subclass restoring the legacy
+credential boundaries (full sensitive-key values through comma/semicolon/
+ampersand/quote and punctuation suffixes to the next whitespace, raw `?`/`#`
+URL userinfo, and placeholder handling that only preserves exact placeholders
+or safe trailing punctuation so leaked suffixes are still redacted while
+repeated passes stay idempotent). Credential-shaped values are redacted at
+the source (message, extras, arguments, exception and stack text); the one
+exception is the exact first-admin setup-token emission
+(`app.auth.bootstrap` + template, logged once per boot while setup is
+pending), which is how the operator retrieves the token — only that token field
+is kept while any surrounding or other record fields stay redacted. There is
+no plain-text opt-out setting: `log_level` only chooses verbosity.
+
+Correlation ids come from the same migration: `request_id` is resolved and
+echoed by the shared `quoin-web` request-id middleware (an inbound
+`X-Request-ID` is accepted when it fits the bounded header-safe token contract
+— ASCII, no whitespace/control characters, at most 128 characters, matching
+`[A-Za-z0-9][A-Za-z0-9._:-]*` — otherwise a UUID is generated; leading and
+trailing whitespace is trimmed and blank values generate a UUID). That bounded
+validation applies only to `request_id`: `trace_id` intentionally keeps the
+established raw-header resolution (`x-trace-id`, then raw
+`mcp-session-id`/`x-request-id` fallback, then a generated hex UUID) so an
+invalid or oversized `x-request-id` used as the fallback can still become
+`trace_id`/the echoed `x-trace-id` (and an explicit `x-trace-id` is echoed
+verbatim). Both ids are echoed as `x-trace-id`/`x-request-id` on every HTTP
+response.
+
+The two app-owned unhandled-exception log lines — the trace middleware
+(request method, matched route template, exception class) and the shared
+unhandled-error handler (route template, exception class) — emit no raw path,
+traceback or exception text. The exception is still re-raised after the
+middleware synthesizes the safe canonical 500 body, so uvicorn's server-level
+ASGI exception logger (outside the gateway package) can still emit its own
+`Exception in ASGI application` record with full traceback/exception text
+through `uvicorn.error`. That record passes through the same JSON formatter and
+credential-shape redaction (which redacts credential-shaped values) but not
+arbitrary non-credential-shaped secret text, so application exceptions must
+not embed raw secret material.
 
 ## Related scaling behaviour
 

@@ -8,7 +8,9 @@ import logging
 import uuid
 
 import pytest
+import quoin_web
 
+from app.middleware import trace_id as trace_id_module
 from app.middleware.trace_id import (
     TraceIDFilter,
     TraceIDMiddleware,
@@ -369,3 +371,53 @@ def test_request_id_filter_drops_prestamped_none_outside_request() -> None:
     logger, handler = _test_logger()
     logger.info("prestamped", extra={"request_id": None})
     assert "request_id" not in handler.records[0].__dict__
+
+
+def test_shared_quoin_web_request_id_primitives_are_adopted() -> None:
+    assert trace_id_module.request_id_var is quoin_web.request_id_var
+    assert trace_id_module.get_current_request_id is not None
+    assert issubclass(TraceIDFilter, quoin_web.RequestIdFilter)
+    assert issubclass(TraceIDMiddleware, quoin_web.RequestIdMiddleware)
+    assert trace_id_var is not quoin_web.request_id_var
+    assert trace_id_var.get() is None
+
+
+async def test_invalid_or_oversized_request_id_is_replaced_by_shared_policy() -> None:
+    async def app(scope, receive, send) -> None:  # noqa: ANN202
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    for raw in (b"corr/with/slash", b"x" * 200, b"corr with spaces"):
+        scope, messages = await _run_with_headers([(b"x-request-id", raw)], app)
+        request_id = scope["state"]["request_id"]
+        # quoin-web's bounded validator generates a fresh UUID instead of
+        # echoing an unsafe/unbounded client value into headers and logs.
+        assert str(uuid.UUID(request_id)) == request_id
+        assert _response_header_values(messages, b"x-request-id") == [request_id.encode()]
+        assert request_id.encode() != raw
+
+
+async def test_trace_id_fallback_keeps_raw_x_request_id_while_request_id_is_bounded() -> None:
+    """Bounded validation applies only to request_id; trace_id stays raw."""
+
+    async def app(scope, receive, send) -> None:  # noqa: ANN202
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    raw = b"corr/with/slash"
+    scope, messages = await _run_with_headers([(b"x-request-id", raw)], app)
+    assert scope["state"]["trace_id"] == "corr/with/slash"
+    assert _response_header_values(messages, b"x-trace-id") == [raw]
+    request_id = scope["state"]["request_id"]
+    assert str(uuid.UUID(request_id)) == request_id
+    assert _response_header_values(messages, b"x-request-id") == [request_id.encode()]
+
+
+async def test_explicit_x_trace_id_is_echoed_verbatim() -> None:
+    async def app(scope, receive, send) -> None:  # noqa: ANN202
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    raw = b"trace/with/slash"
+    scope, messages = await _run_with_headers([(b"x-trace-id", raw)], app)
+    assert scope["state"]["trace_id"] == "trace/with/slash"
+    assert _response_header_values(messages, b"x-trace-id") == [raw]
+    request_id = scope["state"]["request_id"]
+    assert str(uuid.UUID(request_id)) == request_id
