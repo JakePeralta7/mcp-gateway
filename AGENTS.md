@@ -58,6 +58,9 @@ workflows gate release/publish).
   daemon plus Postgres and ClickHouse (`docker compose up -d db clickhouse`);
   there is no fake runtime. `conftest.py` sets `MCP_GATEWAY_DATABASE_URL` (test
   DSN) and `MCP_GATEWAY_MASTER_KEY` (fixed test key); `fresh_db` is not autouse.
+  The e2e test DSN is normalized to `postgresql+asyncpg` and guarded by the
+  exact-pinned `quoin-devtools`: the database name must end in `_test` unless
+  `GATEWAY_TEST_ALLOW_DESTRUCTIVE=1` explicitly acknowledges destruction.
 - Keep migrations in sync with the ORM models (`tests/e2e/test_migrations.py`
   checks drift and heads). Test DSNs/defaults, fixture rules, and fast
   dependency-upgrade validation live in `docs/content/development/testing.md`.

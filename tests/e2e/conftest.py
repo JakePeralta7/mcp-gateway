@@ -7,14 +7,44 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-_TEST_DB_URL = os.environ.get(
-    "GATEWAY_TEST_DATABASE_URL",
-    "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test",
+from quoin_devtools.pytest_helpers import require_destructive_database_url
+from quoin_devtools.testing import (
+    DestructiveDatabaseError,
+    ensure_destructive_database_name,
+    quote_identifier,
+)
+
+TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"
+DESTRUCTIVE_OVERRIDE_ENV = "GATEWAY_TEST_ALLOW_DESTRUCTIVE"
+DEFAULT_TEST_DATABASE_URL = "postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test"
+_GUARD_ERROR_CONTEXT = (
+    "the e2e suite drops and recreates every table and the migration tests drop the public schema"
+)
+# Shared fail-closed guard: normalize the PostgreSQL URL for asyncpg and require
+# a disposable database name ending in `_test` unless GATEWAY_TEST_ALLOW_DESTRUCTIVE=1
+# explicitly acknowledges destruction. The documented default applies only when
+# the URL variable is unset; an explicitly empty value fails closed.
+_GUARD_ENV = {
+    TEST_DATABASE_URL_ENV: os.environ.get(TEST_DATABASE_URL_ENV, DEFAULT_TEST_DATABASE_URL),
+    DESTRUCTIVE_OVERRIDE_ENV: os.environ.get(DESTRUCTIVE_OVERRIDE_ENV, ""),
+}
+_TEST_DB_URL = require_destructive_database_url(
+    TEST_DATABASE_URL_ENV,
+    override_env=DESTRUCTIVE_OVERRIDE_ENV,
+    match="endswith",
+    driver="asyncpg",
+    replace_driver=True,
+    environ=_GUARD_ENV,
+    missing_message=(
+        f"{TEST_DATABASE_URL_ENV} is not set. Point it at an empty PostgreSQL database "
+        "whose name ends in _test."
+    ),
+    error_context=_GUARD_ERROR_CONTEXT,
 )
 _TEST_CH_URL = os.environ.get("GATEWAY_TEST_CLICKHOUSE_URL", "http://127.0.0.1:8123")
 _TEST_SPOOL_DIR = str(Path(tempfile.gettempdir()) / f"mcp_gateway_audit_spool_test-{os.getpid()}")
@@ -117,6 +147,21 @@ async def _reset_clickhouse() -> None:
         spool_file.unlink(missing_ok=True)
 
 
+def _ensure_disposable_database_name(
+    database_name: str, *, environ: Mapping[str, str] | None = None
+) -> None:
+    try:
+        ensure_destructive_database_name(
+            database_name,
+            override_env=DESTRUCTIVE_OVERRIDE_ENV,
+            match="endswith",
+            environ=environ,
+            error_context=_GUARD_ERROR_CONTEXT,
+        )
+    except DestructiveDatabaseError as error:
+        raise pytest.UsageError(str(error)) from error
+
+
 async def _reset_db() -> None:
     from alembic.script import ScriptDirectory
 
@@ -129,10 +174,15 @@ async def _reset_db() -> None:
     enum_types = _native_enum_types()
 
     async with engine.begin() as conn:
+        # Re-check the live connection's database name before any destructive
+        # DDL, in case the URL and server-side database disagree.
+        database_name = str((await conn.execute(text("SELECT current_database()"))).scalar_one())
+        _ensure_disposable_database_name(database_name)
+
         # Drop enum types first (they persist after drop_all because the ORM
         # declares them with create_type=False).
         for name in enum_types:
-            await conn.execute(text(f'DROP TYPE IF EXISTS "{name}" CASCADE'))
+            await conn.execute(text(f"DROP TYPE IF EXISTS {quote_identifier(name)} CASCADE"))
 
         await conn.run_sync(models.Base.metadata.drop_all)
 
@@ -140,7 +190,7 @@ async def _reset_db() -> None:
         # metadata so this list can never drift from db/models.py.
         for name, enum_type in enum_types.items():
             labels = ", ".join(f"'{value}'" for value in enum_type.enums)
-            await conn.execute(text(f'CREATE TYPE "{name}" AS ENUM ({labels})'))
+            await conn.execute(text(f"CREATE TYPE {quote_identifier(name)} AS ENUM ({labels})"))
 
         await conn.run_sync(models.Base.metadata.create_all)
 

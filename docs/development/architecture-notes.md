@@ -23,7 +23,10 @@ user-facing documentation lives under `docs/content/`.
   Postgres and ClickHouse (`testpaths = tests/static, tests/e2e`, marker `e2e`). There is no fake
   runtime.
 - Test DB DSN: `GATEWAY_TEST_DATABASE_URL`, default
-  `postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test`. Start it with
+  `postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test`, normalized to
+  `postgresql+asyncpg` and held by the shared `quoin-devtools` destructive-name guard
+  (database name must end in `_test` unless `GATEWAY_TEST_ALLOW_DESTRUCTIVE=1`; empty or
+  non-PostgreSQL values fail closed without echoing credentials). Start it with
   `docker compose up -d db` (host :5433; init SQL creates `gateway_test`).
 - Test ClickHouse: `GATEWAY_TEST_CLICKHOUSE_URL`, default `http://127.0.0.1:8123`, database
   `gateway_test` (conftest truncates `audit_logs` per test). Start it with
@@ -32,9 +35,13 @@ user-facing documentation lives under `docs/content/`.
   (fixed test key) in the environment. No `GATEWAY_*` application env vars exist. It seeds DB
   config overrides (`frontend_mode=dist`, `agent_auth_mode=api_key`, 1s heartbeat, test audit
   store),
-  drops/recreates Postgres enum types **derived from ORM metadata** (models use
-  `create_type=False`), `create_all`s and stamps the current Alembic head. New enums need no
-  fixture edit.
+  re-checks the live `current_database()` name against the shared guard, drops/recreates
+  Postgres enum types **derived from ORM metadata** (models use `create_type=False`,
+  identifiers quoted by the shared helper), `create_all`s and stamps the current Alembic
+  head. New enums need no fixture edit. The guard, URL normalization and quoting come from
+  exact-pinned `quoin-devtools` (`quoin_devtools.pytest_helpers`/`quoin_devtools.testing`);
+  the gated real-PG backup test reuses the same guard/normalization and quotes its scratch
+  database identifiers.
 - The `fresh_db` reset fixture is **not** autouse: `client`/`app` depend on it transitively, and
   tests that use the DB without the app request it directly. Service-free tests live in
   `tests/static/` and never touch Postgres/ClickHouse/Docker.

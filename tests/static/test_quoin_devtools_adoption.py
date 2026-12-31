@@ -2,10 +2,11 @@
 
 The gateway keeps host-owned configuration (repo-root-anchored migration-lint
 paths, exemption discovery, its COMMANDS table and CI job/required-gate/
-mutation checks, service-free router composition, public allowlist/path map
-and client generator/contract policies); the generic AST rules,
-waivers/exemptions, CLI, workflow parsing, parity comparison, argv step
-runner, digest-pinned PostgreSQL container context, OpenAPI
+mutation checks, service-free router composition, public allowlist/path map,
+test fixtures/isolation and client generator/contract policies); the generic
+AST rules, waivers/exemptions, CLI, workflow parsing, parity comparison, argv
+step runner, digest-pinned PostgreSQL container context, test database
+URL/destructive-name guard, SQL identifier quoting, OpenAPI
 rendering/iteration/freshness/pruning/validation and client
 codegen/contract/distribution helpers come from the exact-pinned package.
 """
@@ -13,12 +14,17 @@ codegen/contract/distribution helpers come from the exact-pinned package.
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 from quoin_devtools import migration_lint as shared_migration_lint
 from quoin_devtools import openapi as shared_openapi
+from quoin_devtools import pytest_helpers as shared_pytest_helpers
+from quoin_devtools import testing as shared_testing
 from quoin_devtools import verify as shared_verify
 
 import scripts.export_openapi as gateway_export_openapi
@@ -31,6 +37,8 @@ EXPORT_OPENAPI_SCRIPT = ROOT / "scripts" / "export_openapi.py"
 EXPORT_PUBLIC_API_SCRIPT = ROOT / "scripts" / "export_public_api.py"
 CI_PARITY_TEST = ROOT / "tests" / "static" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
+E2E_CONFTEST = ROOT / "tests" / "e2e" / "conftest.py"
+BACKUP_TEST = ROOT / "tests" / "static" / "test_backup.py"
 
 
 def test_quoin_devtools_dev_pin_and_pypi_lock() -> None:
@@ -50,6 +58,250 @@ def test_quoin_devtools_dev_pin_and_pypi_lock() -> None:
     assert package["source"] == {"registry": "https://pypi.org/simple"}
     assert package.get("dependencies", []) == []
     assert package["wheels"], "uv.lock carries no hashed wheel for quoin-devtools"
+
+
+def test_testing_and_pytest_helpers_are_available_from_package() -> None:
+    assert issubclass(shared_testing.DestructiveDatabaseError, ValueError)
+    for name in (
+        "normalize_postgres_url",
+        "database_name_from_url",
+        "destructive_database_allowed",
+        "ensure_destructive_database_name",
+        "ensure_destructive_database_url",
+        "quote_identifier",
+        "truncate_sql",
+    ):
+        assert callable(getattr(shared_testing, name)), name
+    for name in (
+        "require_test_database_url",
+        "require_destructive_database_url",
+        "destructive_database_guard",
+        "database_name",
+    ):
+        assert callable(getattr(shared_pytest_helpers, name)), name
+
+
+def test_e2e_conftest_delegates_database_guard_and_quoting_to_package() -> None:
+    source = E2E_CONFTEST.read_text(encoding="utf-8")
+    assert "from quoin_devtools.pytest_helpers import require_destructive_database_url" in source
+    assert "require_destructive_database_url(" in source
+    assert "from quoin_devtools.testing import" in source
+    assert "ensure_destructive_database_name(" in source
+    assert "quote_identifier(" in source
+    for duplicate in (
+        "def _destructive_database_allowed",
+        "def normalize_postgres_url",
+        "def quote_identifier",
+        "def truncate_sql",
+        'DROP TYPE IF EXISTS "{name}"',
+        'CREATE TYPE "{name}"',
+        "_TEST_DB_URL = os.environ.get(",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_e2e_conftest_keeps_gateway_env_names_fixtures_and_reset() -> None:
+    source = E2E_CONFTEST.read_text(encoding="utf-8")
+    assert 'TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"' in source
+    assert 'DESTRUCTIVE_OVERRIDE_ENV = "GATEWAY_TEST_ALLOW_DESTRUCTIVE"' in source
+    assert (
+        'DEFAULT_TEST_DATABASE_URL = "postgresql+asyncpg://gateway:gateway'
+        '@127.0.0.1:5433/gateway_test"' in source
+    )
+    assert 'match="endswith"' in source
+    for host_owned in (
+        'os.environ["MCP_GATEWAY_DATABASE_URL"] = _TEST_DB_URL',
+        'os.environ["MCP_GATEWAY_MASTER_KEY"] = "RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4="',
+        'await conn.execute(text("SELECT current_database()"))',
+        "_ensure_disposable_database_name(database_name)",
+        "await conn.run_sync(models.Base.metadata.drop_all)",
+        "TRUNCATE TABLE audit_logs",
+        "def _reset_db(",
+        "def _reset_clickhouse(",
+        "def fresh_db(",
+        "def app(",
+        "def client(",
+        "def runtime_config(",
+        "def make_agent_stack(",
+        "def bootstrap_and_login(",
+        "class McpClient:",
+    ):
+        assert host_owned in source, host_owned
+
+
+def test_backup_real_pg_helper_uses_package_guard_normalization_and_quoter() -> None:
+    source = BACKUP_TEST.read_text(encoding="utf-8")
+    assert "from quoin_devtools.pytest_helpers import destructive_database_guard" in source
+    assert "from quoin_devtools.testing import normalize_postgres_url, quote_identifier" in source
+    assert '_TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"' in source
+    assert '_TEST_ALLOW_DESTRUCTIVE_ENV = "GATEWAY_TEST_ALLOW_DESTRUCTIVE"' in source
+    assert "quote_identifier(src_db)" in source
+    assert "quote_identifier(dst_db)" in source
+    for duplicate in (
+        'await conn.execute(text(f"CREATE DATABASE {src_db}"))',
+        'await conn.execute(text(f"DROP DATABASE IF EXISTS {src_db} WITH (FORCE)"))',
+        'if "+psycopg" in url.drivername:',
+    ):
+        assert duplicate not in source, duplicate
+
+
+_E2E_GUARD_ENV_KEYS = frozenset({"GATEWAY_TEST_DATABASE_URL", "GATEWAY_TEST_ALLOW_DESTRUCTIVE"})
+_E2E_GUARD_SCRIPT = (
+    "from urllib.parse import urlsplit\n"
+    "import tests.e2e.conftest as conftest\n"
+    "parts = urlsplit(conftest._TEST_DB_URL)\n"
+    "print(parts.scheme, parts.path.lstrip('/'))\n"
+)
+_E2E_LIVE_GUARD_SCRIPT = (
+    "import sys\n"
+    "import pytest\n"
+    "import tests.e2e.conftest as conftest\n"
+    "try:\n"
+    "    conftest._ensure_disposable_database_name(sys.argv[1])\n"
+    "except pytest.UsageError as error:\n"
+    "    print('rejected', error)\n"
+    "else:\n"
+    "    print('allowed')\n"
+)
+
+
+def _run_e2e_conftest(
+    script: str,
+    *args: str,
+    url: str | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = {key: value for key, value in os.environ.items() if key not in _E2E_GUARD_ENV_KEYS}
+    if url is not None:
+        env["GATEWAY_TEST_DATABASE_URL"] = url
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        [sys.executable, "-c", script, *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def _guarded_e2e_target(url: str | None, *, extra_env: dict[str, str] | None = None) -> str:
+    result = _run_e2e_conftest(_E2E_GUARD_SCRIPT, url=url, extra_env=extra_env)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (None, "postgresql+asyncpg gateway_test"),
+        (
+            "postgresql+asyncpg://guard:test-only-password@127.0.0.1:5432/gateway_test",
+            "postgresql+asyncpg gateway_test",
+        ),
+        (
+            "postgres://guard:test-only-password@127.0.0.1:5432/gateway_test",
+            "postgresql+asyncpg gateway_test",
+        ),
+        (
+            " postgresql+psycopg://guard:test-only-password@127.0.0.1:5432/gateway_test ",
+            "postgresql+asyncpg gateway_test",
+        ),
+    ],
+)
+def test_e2e_conftest_guard_normalizes_and_accepts_disposable_urls(
+    url: str | None, expected: str
+) -> None:
+    assert _guarded_e2e_target(url) == expected
+
+
+@pytest.mark.parametrize("url", ["", "   "])
+def test_e2e_conftest_guard_fails_closed_on_empty_test_database_url(url: str) -> None:
+    result = _run_e2e_conftest(_E2E_GUARD_SCRIPT, url=url)
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "GATEWAY_TEST_DATABASE_URL is not set" in combined
+    assert "ends in _test" in combined
+
+
+@pytest.mark.parametrize("name", ["gateway", "gateway_prod", "gateway_test_backup", "production"])
+def test_e2e_conftest_guard_rejects_non_disposable_database(name: str) -> None:
+    result = _run_e2e_conftest(
+        _E2E_GUARD_SCRIPT,
+        url=f"postgresql://guard:super-secret-password@127.0.0.1:5432/{name}",
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "Refusing destructive test fixtures" in combined
+    assert name in combined
+    assert "ends with '_test'" in combined
+    assert "GATEWAY_TEST_ALLOW_DESTRUCTIVE=1" in combined
+    assert "super-secret-password" not in combined
+    assert "guard:" not in combined
+
+
+def test_e2e_conftest_guard_requires_exact_override_acknowledgement() -> None:
+    url = "postgresql://guard:test-only-password@127.0.0.1:5432/gateway_custom"
+    for value in ("", "0", "true", "yes", "2"):
+        result = _run_e2e_conftest(
+            _E2E_GUARD_SCRIPT,
+            url=url,
+            extra_env={"GATEWAY_TEST_ALLOW_DESTRUCTIVE": value},
+        )
+        assert result.returncode != 0, value
+        assert "Refusing destructive test fixtures" in result.stdout + result.stderr
+
+    overridden = _run_e2e_conftest(
+        _E2E_GUARD_SCRIPT,
+        url=url,
+        extra_env={"GATEWAY_TEST_ALLOW_DESTRUCTIVE": "1"},
+    )
+    assert overridden.returncode == 0, overridden.stderr
+    assert overridden.stdout.strip() == "postgresql+asyncpg gateway_custom"
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        (
+            "mysql://guard:super-secret-password@127.0.0.1:3306/gateway_test",
+            "must be a PostgreSQL URL",
+        ),
+        ("not-a-postgres-url-super-secret-password", "is not a PostgreSQL URL"),
+    ],
+)
+def test_e2e_conftest_guard_rejects_non_postgres_urls_without_echoing_credentials(
+    url: str, message: str
+) -> None:
+    for extra_env in ({}, {"GATEWAY_TEST_ALLOW_DESTRUCTIVE": "1"}):
+        result = _run_e2e_conftest(_E2E_GUARD_SCRIPT, url=url, extra_env=extra_env)
+        assert result.returncode != 0
+        combined = result.stdout + result.stderr
+        assert message in combined
+        assert "super-secret-password" not in combined
+        assert "guard:" not in combined
+
+
+def test_e2e_live_database_name_guard_rejects_non_disposable_names() -> None:
+    for name in ("gateway", "gateway_prod", "gateway_test_backup"):
+        rejected = _run_e2e_conftest(_E2E_LIVE_GUARD_SCRIPT, name)
+        assert rejected.returncode == 0, rejected.stderr
+        assert rejected.stdout.startswith("rejected"), name
+        assert "Refusing destructive test fixtures" in rejected.stdout
+
+    allowed = _run_e2e_conftest(_E2E_LIVE_GUARD_SCRIPT, "gateway_test")
+    assert allowed.returncode == 0, allowed.stderr
+    assert allowed.stdout.strip() == "allowed"
+
+    overridden = _run_e2e_conftest(
+        _E2E_LIVE_GUARD_SCRIPT,
+        "gateway_custom",
+        extra_env={"GATEWAY_TEST_ALLOW_DESTRUCTIVE": "1"},
+    )
+    assert overridden.returncode == 0, overridden.stderr
+    assert overridden.stdout.strip() == "allowed"
 
 
 def test_migration_lint_script_delegates_to_shared_package() -> None:

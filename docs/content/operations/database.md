@@ -577,7 +577,12 @@ docker compose up -d db clickhouse
 ```
 
 The test `conftest.py` drops/recreates the schema, recreates enum types from the
-models, and stamps the Alembic head per test.
+models, and stamps the Alembic head per test. Because it is destructive, the
+test DSN is normalized to `postgresql+asyncpg` and must name a database ending
+in `_test` unless `GATEWAY_TEST_ALLOW_DESTRUCTIVE=1` is explicitly set; the
+guard and identifier quoting come from the exact-pinned `quoin-devtools`
+package, and the reset re-checks `current_database()` on the live connection
+before DDL.
 
 ## Connection pooling
 

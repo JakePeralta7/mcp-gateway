@@ -78,6 +78,16 @@ docker compose up -d db clickhouse
 | ClickHouse | `http://127.0.0.1:8123` (database `gateway_test`) |
 
 Override with `GATEWAY_TEST_DATABASE_URL` and `GATEWAY_TEST_CLICKHOUSE_URL`.
+The Postgres DSN is normalized to `postgresql+asyncpg` and guarded: because the
+e2e reset drops/recreates every table and the migration tests drop the `public`
+schema, the database name must end in `_test` unless
+`GATEWAY_TEST_ALLOW_DESTRUCTIVE=1` explicitly acknowledges destruction (the
+documented default applies only when `GATEWAY_TEST_DATABASE_URL` is unset; an
+empty value, non-`_test` name or non-PostgreSQL URL fails closed, and errors
+never echo credentials). URL normalization, the destructive-name guard and SQL
+identifier quoting come from exact-pinned `quoin-devtools`
+(`quoin_devtools.pytest_helpers`/`quoin_devtools.testing`); fixtures, isolation
+and the ClickHouse reset remain host-owned.
 
 ## Running tests
 
@@ -123,11 +133,14 @@ whenever an upgraded dependency changes a code path it does not already cover.
 
 The `fresh_db` fixture in `tests/e2e/conftest.py` does the per-test reset:
 
-1. Drops tables and Postgres enum types, then recreates enums **derived from ORM
-   metadata** (models use `create_type=False`; new enums need no fixture edit)
-2. `create_all()`s tables and stamps the current Alembic head (so the app's
+1. Re-checks the live connection's `current_database()` against the shared
+   disposable-name guard before any destructive DDL
+2. Drops tables and Postgres enum types (quoted via the shared identifier
+   helper), then recreates enums **derived from ORM metadata** (models use
+   `create_type=False`; new enums need no fixture edit)
+3. `create_all()`s tables and stamps the current Alembic head (so the app's
    startup migration is a no-op)
-3. Recreates ClickHouse `audit_logs` from the production DDL, truncates it, and
+4. Recreates ClickHouse `audit_logs` from the production DDL, truncates it, and
    removes stale JSONL spool rows
 
 `fresh_db` is **not autouse**: `app`/`client` depend on it transitively, and
@@ -150,9 +163,9 @@ and that the migration history has a single head.
 
 ## Test configuration
 
-The suite sets `MCP_GATEWAY_DATABASE_URL` (test Postgres DSN) and
-`MCP_GATEWAY_MASTER_KEY` (fixed test key) in the environment, then seeds the
-DB config rows directly:
+The suite sets `MCP_GATEWAY_DATABASE_URL` (the guarded/normalized test Postgres
+DSN) and `MCP_GATEWAY_MASTER_KEY` (fixed test key) in the environment, then
+seeds the DB config rows directly:
 
 - `frontend_mode = "dist"`
 - `agent_auth_mode = "api_key"`

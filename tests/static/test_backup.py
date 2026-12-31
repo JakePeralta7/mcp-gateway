@@ -22,11 +22,15 @@ from urllib.parse import quote
 
 import pytest
 import quoin_backup
+from quoin_devtools.pytest_helpers import destructive_database_guard
+from quoin_devtools.testing import normalize_postgres_url, quote_identifier
 
 from app import __version__
 from app import backup as backup_mod
 from app.backup import BackupError, create_backup, main, resolve_output_dir
 
+_TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"
+_TEST_ALLOW_DESTRUCTIVE_ENV = "GATEWAY_TEST_ALLOW_DESTRUCTIVE"
 _NOW = datetime(2026, 12, 15, 1, 2, 3, 456789, tzinfo=UTC)
 _DB_PASSWORD = "p@ss:w/rd!sentinel"
 _MASTER_KEY_SENTINEL = "MASTER-KEY-SENTINEL-DO-NOT-LEAK"
@@ -295,8 +299,27 @@ def test_resolve_output_dir_precedence(tmp_path, monkeypatch):
 
 
 def _pg_env_url() -> str | None:
-    raw = os.environ.get("GATEWAY_TEST_DATABASE_URL")
+    raw = os.environ.get(_TEST_DATABASE_URL_ENV, "").strip()
     return raw or None
+
+
+def _guarded_pg_base_url() -> str:
+    raw = _pg_env_url()
+    assert raw is not None
+    guarded = destructive_database_guard(
+        raw,
+        override_env=_TEST_ALLOW_DESTRUCTIVE_ENV,
+        match="endswith",
+        error_context=(
+            "the real-PG backup test creates and drops scratch databases on this server"
+        ),
+    )
+    return normalize_postgres_url(
+        guarded,
+        driver="asyncpg",
+        replace_driver=True,
+        label=_TEST_DATABASE_URL_ENV,
+    )
 
 
 @pytest.mark.skipif(
@@ -318,9 +341,7 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     from app.db.models import AppSecret, Mcp, Workspace
     from app.mcps.env_secrets import ENCRYPTED_ENV_KEY
 
-    raw = _pg_env_url()
-    assert raw is not None
-    base_url = make_url(raw)
+    base_url = make_url(_guarded_pg_base_url())
     suffix = uuid.uuid4().hex[:8]
     src_db = f"gw_bk_src_{suffix}"
     dst_db = f"gw_bk_dst_{suffix}"
@@ -329,10 +350,7 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     plain_env = "round-trip-env-value"
 
     def _url_for(database: str) -> str:
-        url = base_url.set(database=database)
-        if "+psycopg" in url.drivername:
-            url = url.set(drivername="postgresql+asyncpg")
-        return url.render_as_string(hide_password=False)
+        return base_url.set(database=database).render_as_string(hide_password=False)
 
     admin_url = _url_for("postgres")
     src_url = _url_for(src_db)
@@ -343,8 +361,8 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
         admin = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
         try:
             async with admin.connect() as conn:
-                await conn.execute(text(f"CREATE DATABASE {src_db}"))
-                await conn.execute(text(f"CREATE DATABASE {dst_db}"))
+                await conn.execute(text(f"CREATE DATABASE {quote_identifier(src_db)}"))
+                await conn.execute(text(f"CREATE DATABASE {quote_identifier(dst_db)}"))
         finally:
             await admin.dispose()
         src_engine = create_async_engine(src_url)
@@ -389,8 +407,12 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
         admin = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
         try:
             async with admin.connect() as conn:
-                await conn.execute(text(f"DROP DATABASE IF EXISTS {src_db} WITH (FORCE)"))
-                await conn.execute(text(f"DROP DATABASE IF EXISTS {dst_db} WITH (FORCE)"))
+                await conn.execute(
+                    text(f"DROP DATABASE IF EXISTS {quote_identifier(src_db)} WITH (FORCE)")
+                )
+                await conn.execute(
+                    text(f"DROP DATABASE IF EXISTS {quote_identifier(dst_db)} WITH (FORCE)")
+                )
         finally:
             await admin.dispose()
 
