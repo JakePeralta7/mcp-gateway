@@ -437,6 +437,12 @@ class SyncExecutor(_ExecutorCore):
                 attempts += 1
                 try:
                     response = self._transport.send(prepared)
+                except McpGatewayClientError as exc:
+                    # Preserve typed client errors raised by the transport layer
+                    # (e.g. mapped ResponseTooLargeError/ConfigurationError). They
+                    # are not transient transport failures and must not be retried.
+                    elapsed = self._clock() - started
+                    self._fail(ctx, exc, attempts=attempts, duration_ms=elapsed * 1000)
                 except Exception as exc:
                     elapsed = self._clock() - started
                     decision = self._retry_decision(
@@ -604,6 +610,12 @@ class AsyncExecutor(_ExecutorCore):
                 attempts += 1
                 try:
                     response = await self._transport.send(prepared)
+                except McpGatewayClientError as exc:
+                    # Preserve typed client errors raised by the transport layer
+                    # (e.g. mapped ResponseTooLargeError/ConfigurationError). They
+                    # are not transient transport failures and must not be retried.
+                    elapsed = self._clock() - started
+                    self._fail(ctx, exc, attempts=attempts, duration_ms=elapsed * 1000)
                 except Exception as exc:
                     elapsed = self._clock() - started
                     decision = self._retry_decision(

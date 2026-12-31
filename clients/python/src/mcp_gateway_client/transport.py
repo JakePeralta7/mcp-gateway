@@ -1,30 +1,48 @@
 """Transport protocols, httpx implementations and base-URL handling.
 
-The transport layer knows nothing about operations, retries or plugins: it
-sends a prepared request and returns a raw response. TLS verification is
-permanently on and redirects are permanently off in the httpx implementations;
-there is deliberately no constructor argument that can change either.
-
-``PreparedRequest`` and ``RawResponse`` redact credential-bearing headers in
-their reprs, so logging a request can never print the bearer token.
+The generic transport primitives come from ``quoin-client`` (redirects off,
+TLS verification on, ``trust_env`` off, cookies never replayed, bounded reads).
+mcp-gateway keeps its own base-URL normalization and public API surface.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from quoin_client.errors import ConfigurationError as _QuoinConfigurationError
+from quoin_client.errors import ResponseTooLargeError as _QuoinResponseTooLargeError
+from quoin_client.transport import (
+    DEFAULT_KEEPALIVE_EXPIRY,
+    DEFAULT_MAX_CONNECTIONS,
+    DEFAULT_MAX_KEEPALIVE_CONNECTIONS,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    MAX_RESPONSE_BYTES,
+    MAX_TIMEOUT_SECONDS,
+    SENSITIVE_HEADERS,
+    AsyncTransport,
+    PreparedRequest,
+    RawResponse,
+    SyncTransport,
+)
+from quoin_client.transport import HttpxAsyncTransport as _QuoinHttpxAsyncTransport
+from quoin_client.transport import HttpxSyncTransport as _QuoinHttpxSyncTransport
+from quoin_client.transport import Timeout as _QuoinTimeout
 
-from .errors import ConfigurationError
+from .errors import ConfigurationError, ProtocolError
 
 __all__ = [
+    "DEFAULT_KEEPALIVE_EXPIRY",
+    "DEFAULT_MAX_CONNECTIONS",
+    "DEFAULT_MAX_KEEPALIVE_CONNECTIONS",
+    "DEFAULT_MAX_RESPONSE_BYTES",
     "DEFAULT_TIMEOUT",
+    "MAX_RESPONSE_BYTES",
     "MAX_TIMEOUT_SECONDS",
+    "SENSITIVE_HEADERS",
     "AsyncTransport",
     "HttpxAsyncTransport",
     "HttpxSyncTransport",
@@ -35,18 +53,6 @@ __all__ = [
     "normalize_base_url",
 ]
 
-#: Hard ceiling for any single timeout value, including per-operation overrides.
-MAX_TIMEOUT_SECONDS = 120.0
-
-DEFAULT_MAX_CONNECTIONS = 10
-DEFAULT_MAX_KEEPALIVE_CONNECTIONS = 5
-DEFAULT_KEEPALIVE_EXPIRY = 30.0
-
-#: Headers whose values never appear in a repr or log line.
-SENSITIVE_HEADERS: frozenset[str] = frozenset(
-    {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
-)
-
 #: The /api marker only matches a real path segment: /api-gateway is a
 #: deployment prefix, not the unversioned API. The lookahead keeps the match
 #: from ending inside a longer segment (e.g. /apis or /api-v2).
@@ -54,7 +60,7 @@ _API_PATH_RE = re.compile(r"/api(?:/(?P<version>[^/]+))?(?=/|$)")
 
 
 @dataclass(frozen=True, slots=True)
-class Timeout:
+class Timeout(_QuoinTimeout):
     """Finite connect/read/write/pool timeouts, each bounded by ``MAX_TIMEOUT_SECONDS``.
 
     There is no "no timeout" option: every value must be a finite positive
@@ -95,74 +101,19 @@ class Timeout:
 DEFAULT_TIMEOUT = Timeout()
 
 
-def _redacted_headers(headers: Mapping[str, str]) -> dict[str, str]:
-    return {
-        name: "[REDACTED]" if name.lower() in SENSITIVE_HEADERS else value
-        for name, value in headers.items()
-    }
+def _map_quoin_error(exc: Exception) -> Exception:
+    if isinstance(exc, _QuoinResponseTooLargeError):
+        return ProtocolError(str(exc), retryable=False)
+    if isinstance(exc, _QuoinConfigurationError):
+        return ConfigurationError(str(exc))
+    return exc
 
 
-@dataclass(frozen=True, slots=True)
-class PreparedRequest:
-    """A fully rendered request, ready for a transport to send."""
-
-    method: str
-    url: str
-    headers: Mapping[str, str]
-    content: bytes | None
-    timeout: Timeout
-
-    def redacted_headers(self) -> dict[str, str]:
-        """The headers with every credential-bearing value replaced."""
-        return _redacted_headers(self.headers)
-
-    def __repr__(self) -> str:
-        size = len(self.content) if self.content is not None else 0
-        return (
-            f"PreparedRequest(method={self.method!r}, url={self.url!r},"
-            f" headers={self.redacted_headers()!r}, content=<{size} bytes>,"
-            f" timeout={self.timeout!r})"
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class RawResponse:
-    """An HTTP response before any mcp-gateway-specific interpretation."""
-
-    status_code: int
-    headers: Mapping[str, str]
-    content: bytes
-    request_id: str | None
-
-    def __repr__(self) -> str:
-        return (
-            f"RawResponse(status_code={self.status_code!r},"
-            f" headers={_redacted_headers(self.headers)!r},"
-            f" content=<{len(self.content)} bytes>, request_id={self.request_id!r})"
-        )
-
-
-class SyncTransport(Protocol):
-    """Blocking transport used by the synchronous client."""
-
-    def send(self, request: PreparedRequest) -> RawResponse: ...
-
-    def close(self) -> None: ...
-
-
-class AsyncTransport(Protocol):
-    """Awaitable transport used by the asynchronous client."""
-
-    async def send(self, request: PreparedRequest) -> RawResponse: ...
-
-    async def aclose(self) -> None: ...
-
-
-class HttpxSyncTransport:
+class HttpxSyncTransport(_QuoinHttpxSyncTransport):
     """Synchronous transport backed by ``httpx.Client``.
 
-    Connection pooling is enabled; redirects are never followed and TLS
-    verification is always on.
+    Delegates to quoin-client's transport for security defaults (redirects off,
+    TLS verification on, trust_env off, no cookies, bounded response reads).
     """
 
     def __init__(
@@ -171,44 +122,32 @@ class HttpxSyncTransport:
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         max_keepalive_connections: int = DEFAULT_MAX_KEEPALIVE_CONNECTIONS,
         keepalive_expiry: float = DEFAULT_KEEPALIVE_EXPIRY,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        httpx_transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._client = httpx.Client(
-            follow_redirects=False,
-            verify=True,
-            limits=httpx.Limits(
+        try:
+            super().__init__(
                 max_connections=max_connections,
                 max_keepalive_connections=max_keepalive_connections,
                 keepalive_expiry=keepalive_expiry,
-            ),
-        )
+                max_response_bytes=max_response_bytes,
+                httpx_transport=httpx_transport,
+            )
+        except _QuoinConfigurationError as exc:
+            raise ConfigurationError(str(exc)) from exc
 
     def send(self, request: PreparedRequest) -> RawResponse:
-        http_request = httpx.Request(
-            method=request.method,
-            url=request.url,
-            headers=dict(request.headers),
-            content=request.content,
-        )
-        http_request.extensions["timeout"] = request.timeout.as_httpx().as_dict()
-        # No cookies: the client is bearer-only. httpx always keeps a cookie
-        # jar, so clear it around every send; a Set-Cookie response can never
-        # be replayed on a later request.
-        self._client.cookies.clear()
         try:
-            response = self._client.send(http_request, follow_redirects=False)
-        finally:
-            self._client.cookies.clear()
-        return _raw_response(response)
-
-    def close(self) -> None:
-        self._client.close()
+            return super().send(request)
+        except (_QuoinResponseTooLargeError, _QuoinConfigurationError) as exc:
+            raise _map_quoin_error(exc) from exc
 
 
-class HttpxAsyncTransport:
+class HttpxAsyncTransport(_QuoinHttpxAsyncTransport):
     """Asynchronous transport backed by ``httpx.AsyncClient``.
 
-    Connection pooling is enabled; redirects are never followed and TLS
-    verification is always on.
+    Delegates to quoin-client's transport for security defaults (redirects off,
+    TLS verification on, trust_env off, no cookies, bounded response reads).
     """
 
     def __init__(
@@ -217,37 +156,25 @@ class HttpxAsyncTransport:
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         max_keepalive_connections: int = DEFAULT_MAX_KEEPALIVE_CONNECTIONS,
         keepalive_expiry: float = DEFAULT_KEEPALIVE_EXPIRY,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        httpx_async_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._client = httpx.AsyncClient(
-            follow_redirects=False,
-            verify=True,
-            limits=httpx.Limits(
+        try:
+            super().__init__(
                 max_connections=max_connections,
                 max_keepalive_connections=max_keepalive_connections,
                 keepalive_expiry=keepalive_expiry,
-            ),
-        )
+                max_response_bytes=max_response_bytes,
+                httpx_async_transport=httpx_async_transport,
+            )
+        except _QuoinConfigurationError as exc:
+            raise ConfigurationError(str(exc)) from exc
 
     async def send(self, request: PreparedRequest) -> RawResponse:
-        http_request = httpx.Request(
-            method=request.method,
-            url=request.url,
-            headers=dict(request.headers),
-            content=request.content,
-        )
-        http_request.extensions["timeout"] = request.timeout.as_httpx().as_dict()
-        # No cookies: the client is bearer-only. httpx always keeps a cookie
-        # jar, so clear it around every send; a Set-Cookie response can never
-        # be replayed on a later request.
-        self._client.cookies.clear()
         try:
-            response = await self._client.send(http_request, follow_redirects=False)
-        finally:
-            self._client.cookies.clear()
-        return _raw_response(response)
-
-    async def aclose(self) -> None:
-        await self._client.aclose()
+            return await super().send(request)
+        except (_QuoinResponseTooLargeError, _QuoinConfigurationError) as exc:
+            raise _map_quoin_error(exc) from exc
 
 
 def normalize_base_url(url: str, *, allow_insecure_http: bool = False) -> str:
@@ -297,12 +224,3 @@ def normalize_base_url(url: str, *, allow_insecure_http: bool = False) -> str:
         normalized_path = "/api/v1"
 
     return urlunsplit((parts.scheme, parts.netloc, normalized_path, "", ""))
-
-
-def _raw_response(response: httpx.Response) -> RawResponse:
-    return RawResponse(
-        status_code=response.status_code,
-        headers=dict(response.headers),
-        content=response.content,
-        request_id=response.headers.get("x-request-id"),
-    )

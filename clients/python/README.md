@@ -15,6 +15,11 @@ resources and the `McpGatewayClient`/`AsyncMcpGatewayClient` facades.
 The wire models are generated from `contracts/openapi-v1.json`, the versioned public
 contract exported by the gateway; the client never imports server code.
 
+Generic runtime primitives (bounded httpx transport, retry constants, redaction
+and testing doubles) come from the exact-pinned PyPI dependency
+`quoin-client==0.1.0`; host-owned models, operations, resources, facade, error
+taxonomy/messages and codegen/contract scripts remain in this package.
+
 ## Install
 
 Python 3.14 or newer is required.

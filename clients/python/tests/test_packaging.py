@@ -24,11 +24,12 @@ def test_distribution_identity() -> None:
     assert project["requires-python"] == ">=3.14"
 
 
-def test_only_httpx_and_pydantic_are_runtime_dependencies() -> None:
+def test_runtime_dependencies_are_exactly_pinned_runtime_set() -> None:
     dependencies = _pyproject()["project"]["dependencies"]
-    assert [dependency.split(">=")[0].split("=")[0] for dependency in dependencies] == [
-        "httpx",
-        "pydantic",
+    assert dependencies == [
+        "httpx>=0.28.1,<1",
+        "pydantic>=2.14.4,<3",
+        "quoin-client==0.1.0",
     ]
 
 
@@ -57,7 +58,7 @@ def test_wheel_check_delegates_generic_inspection_to_shared_package() -> None:
     assert check_wheel.VERSION == spec.version == _pyproject()["project"]["version"]
     assert spec.package == "mcp_gateway_client"
     assert spec.expected_python == ">=3.14"
-    assert set(spec.required_dependencies) == {"httpx", "pydantic"}
+    assert set(spec.required_dependencies) == {"httpx", "pydantic", "quoin-client"}
 
 
 def _sdist(tmp_path: Path, relative_names: list[str]) -> Path:
@@ -134,6 +135,7 @@ _WHEEL_METADATA = (
     "Requires-Python: >=3.14\n"
     "Requires-Dist: httpx>=0.28.1,<1\n"
     "Requires-Dist: pydantic>=2.14.4,<3\n"
+    "Requires-Dist: quoin-client==0.1.0\n"
 )
 
 

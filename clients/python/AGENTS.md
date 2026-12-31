@@ -72,6 +72,13 @@ never imports the rest of the package; `plugins` never imports `transport`.
   the client talks to a URL, never to in-process server code.
 - No network and no sleeps in unit tests; use `tests/fakes.py`-style scripted
   transports and `mcp_gateway_client.testing`.
+- Runtime generic primitives (transport/httpx security defaults, retry
+  constants, redaction primitives, testing doubles) come from the exact-pinned
+  PyPI dependency `quoin-client==0.1.0`; keep host-owned models, operations,
+  resources, facade, error taxonomy/messages, codegen/contract/wheel scripts,
+  CLI/`--check` and public API. Map quoin `ResponseTooLargeError`/
+  `ConfigurationError` into the client's taxonomy (non-retryable protocol /
+  configuration) in both sync and async paths.
 - TLS verification is always on and redirects are always off; do not add a
   switch for either.
 - The token is a `SecretStr`: never interpolate it into a message, log, repr

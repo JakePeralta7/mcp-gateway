@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The client now depends on the exact-pinned shared runtime
+  `quoin-client==0.1.0` from PyPI (not path/workspace/dev-only). Generic
+  transport/security defaults (httpx redirects off, TLS on, `trust_env` off,
+  bounded response reads), retry constants, redaction primitives and testing
+  doubles are delegated to quoin-client while keeping the host-owned
+  models, operations, resources, facade, error taxonomy/messages,
+  codegen/contract/wheel scripts, CLI/checks and public API. Transport maps
+  quoin `ResponseTooLargeError`/`ConfigurationError` into the client's
+  non-retryable/protocol and configuration error taxonomy, and the executor
+  preserves already-typed transport `McpGatewayClientError`s (no retry/wrap).
 
 - Client dev tooling (`scripts/generate_models.py`,
   `scripts/check_openapi_contract.py` and `scripts/check_wheel.py`) now uses

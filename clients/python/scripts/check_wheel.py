@@ -3,10 +3,11 @@
 Fails when the wheel is not exactly the ``mcp-gateway-client`` 0.1.0 wheel for
 ``mcp_gateway_client``, when it carries tests, caches, dotenv files, the
 lockfile or the scripts, when ``py.typed`` or the generated models are absent,
-or when its metadata does not declare Python >= 3.14 and the two runtime
-dependencies. The sdist is gated too (the publish workflow uploads the whole
-``dist/``): it must be the matching 0.1.0 archive, carry the package sources and
-metadata, and contain no caches, virtualenvs or dotenv files.
+or when its metadata does not declare Python >= 3.14 and the runtime
+dependencies (httpx, pydantic, quoin-client). The sdist is gated too (the
+publish workflow uploads the whole ``dist/``): it must be the matching 0.1.0
+archive, carry the package sources and metadata, and contain no caches,
+virtualenvs or dotenv files.
 
 Wheel/sdist inspection comes from the exact-pinned ``quoin_devtools.client``
 package; this script keeps the client's distribution/package identity, required
@@ -67,7 +68,7 @@ DIST_SPEC = replace(
         package=PACKAGE,
         required_wheel_entries=REQUIRED_ENTRIES,
         required_sdist_entries=REQUIRED_SDIST_ENTRIES,
-        required_dependencies=("httpx", "pydantic"),
+        required_dependencies=("httpx", "pydantic", "quoin-client"),
     ),
     forbidden_sdist=FORBIDDEN_SDIST_ENTRY,
 )
