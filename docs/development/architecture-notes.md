@@ -10,6 +10,17 @@ user-facing documentation lives under `docs/content/`.
   the gateway `COMMANDS` table and `GATEWAY_TEST_DATABASE_URL`/`compose.yaml` policy while the
   generic argv runner and throwaway PostgreSQL context come from exact-pinned
   `quoin-devtools` (`quoin_devtools.verify`).
+- Version bookkeeping (`tools/bump_version.py`) keeps the gateway's three-source target map
+  (PEP 440 `pyproject.toml` canonical plus SemVer `app/__init__.py` and `web/package.json`
+  mirrors), strict plain-`X.Y.Z` explicit-version rule and CLI output/exit codes while generic
+  target/check/bump/atomic-rollback helpers come from exact-pinned `quoin-devtools`
+  (`quoin_devtools.versioning`); explicit versions are canonicalized with the shared PEP 440
+  parser (`01.02.03` -> `1.2.3`) before comparison/display/writes, shared parity problems are
+  printed before failing `check`/post-bump errors, and `--dry-run`/`bump(..., dry_run=True)`
+  reports plans without writing. `.github/workflows/release.yml` pip-installs
+  `quoin-devtools==0.1.0` before running
+  `check` because that job uses setup-python rather than the locked uv project;
+  `tests/static/test_ci_integrity.py` guards the install-before-check ordering.
 - Service-free OpenAPI and client tooling helpers come from exact-pinned
   `quoin-devtools`: `scripts/export_openapi.py` and `scripts/export_public_api.py` delegate
   deterministic rendering/freshness, operation iteration, unreferenced-schema pruning and

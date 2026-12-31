@@ -8,173 +8,191 @@ a bump rewrites every location to match it:
     app/__init__.py                 __version__
     web/package.json                version
 
+Generic target-map parsing, parity checks, bump resolution, atomic
+all-or-nothing writes and rollback-on-failure come from the exact-pinned
+``quoin-devtools`` package (``quoin_devtools.versioning``); the gateway keeps
+its host target map, strict X.Y.Z explicit-version rule and CLI output/exit
+codes.
+
 Usage:
     python tools/bump_version.py 0.2.0     # Set an explicit version (X.Y.Z)
     python tools/bump_version.py minor     # Increment major | minor | patch
     python tools/bump_version.py check     # Verify all locations agree; edit nothing
 
-No git commit or tag is created.
+Optional ``--dry-run`` (with a bump target) reports the changes without
+writing any file. No git commit or tag is created.
 """
 
-import os
+from __future__ import annotations
+
 import re
 import sys
-import tempfile
-from contextlib import suppress
+from collections.abc import Sequence
 from pathlib import Path
 
+from quoin_devtools.versioning import (
+    VersionChange,
+    VersionTarget,
+    bump_version,
+    canonical_pep440,
+    check_versions,
+    increment_version,
+    init_version_target,
+    package_json_target,
+    pyproject_target,
+    read_version,
+    resolve_bump_spec,
+)
+
+__all__ = [
+    "CANONICAL_TARGET",
+    "REPO_ROOT",
+    "USAGE",
+    "VERSION_RE",
+    "VERSION_TARGETS",
+    "VersionChange",
+    "VersionTarget",
+    "bump",
+    "bump_version",
+    "canonical_pep440",
+    "check",
+    "check_versions",
+    "increment_version",
+    "init_version_target",
+    "main",
+    "package_json_target",
+    "pyproject_target",
+    "read_current",
+    "read_version",
+    "resolve_bump_spec",
+    "verify",
+]
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CANONICAL_TARGET = "pyproject.toml"
 
-VERSION_PATHS = {
-    "pyproject.toml": REPO_ROOT / "pyproject.toml",
-    "__init__.py": REPO_ROOT / "app" / "__init__.py",
-    "package.json": REPO_ROOT / "web" / "package.json",
-}
+# The host target map: canonical root pyproject version plus the app and web
+# mirrors. Paths are relative to REPO_ROOT so the root is configurable in
+# tests without editing the map.
+VERSION_TARGETS: tuple[VersionTarget, ...] = (
+    pyproject_target("pyproject.toml", name="pyproject.toml"),
+    init_version_target("app/__init__.py", name="__init__.py"),
+    package_json_target("web/package.json", name="package.json"),
+)
 
-VERSION_PATTERNS = {
-    "pyproject.toml": r'^version\s*=\s*"(?P<version>[^"]+)"',
-    "__init__.py": r'^__version__\s*=\s*"(?P<version>[^"]+)"',
-    "package.json": r'^\s*"version"\s*:\s*"(?P<version>[^"]+)"',
-}
-
+# The gateway release is plain X.Y.Z (PEP 440 and SemVer agree); major, minor
+# and patch increment or the explicit strict X.Y.Z spelling are accepted.
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 USAGE = "Usage: python tools/bump_version.py 0.2.0 | major | minor | patch | check"
 
+_NAME_WIDTH = 18
+
+
+def _target(name: str) -> VersionTarget:
+    for target in VERSION_TARGETS:
+        if target.name == name:
+            return target
+    raise KeyError(name)
+
 
 def read_current(name: str) -> str | None:
-    path = VERSION_PATHS[name]
-    text = path.read_text(encoding="utf-8")
-    match = re.search(VERSION_PATTERNS[name], text, re.MULTILINE)
-    return match.group("version") if match else None
-
-
-def atomic_write(path: Path, text: str) -> None:
-    """Write *text* to *path* atomically (temp file in the same directory +
-    ``os.replace``), preserving the file's previous permission bits.
-
-    A crash or I/O error mid-write can then never leave a truncated version
-    file behind: readers see either the complete old contents or the
-    complete new contents.
-    """
     try:
-        mode = path.stat().st_mode
-    except OSError:
-        mode = None
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-        raise
-
-
-def _render_version(name: str, version: str) -> tuple[str, str]:
-    """Return ``(current_text, new_text)`` for *name* with *version* applied."""
-    path = VERSION_PATHS[name]
-    text = path.read_text(encoding="utf-8")
-    match = re.search(VERSION_PATTERNS[name], text, re.MULTILINE)
-    if match is None:
-        raise RuntimeError(f"Could not locate the version field in {path}")
-    start, end = match.span("version")
-    return text, f"{text[:start]}{version}{text[end:]}"
-
-
-def write_version(name: str, version: str) -> None:
-    _, rendered = _render_version(name, version)
-    atomic_write(VERSION_PATHS[name], rendered)
-
-
-def increment(current: str, part: str) -> str:
-    major, minor, patch = (int(piece) for piece in current.split("."))
-    if part == "major":
-        major, minor, patch = major + 1, 0, 0
-    elif part == "minor":
-        minor, patch = minor + 1, 0
-    elif part == "patch":
-        patch += 1
-    return f"{major}.{minor}.{patch}"
+        return read_version(REPO_ROOT, _target(name))
+    except OSError, ValueError:
+        return None
 
 
 def verify(version: str) -> bool:
     ok = True
-    for name in VERSION_PATHS:
-        value = read_current(name)
+    for target in VERSION_TARGETS:
+        value = read_current(target.name)
         matches = value == version
         ok = ok and matches
         marker = "OK" if matches else "MISMATCH"
-        print(f"  {name:<18} {value or 'MISSING':<12} {marker}")
+        print(f"  {target.name:<{_NAME_WIDTH}} {value or 'MISSING':<12} {marker}")
     return ok
 
 
 def check() -> None:
-    current = read_current("pyproject.toml")
+    current = read_current(CANONICAL_TARGET)
     if current is None:
         print("Could not determine the current version from pyproject.toml.")
         sys.exit(1)
     print(f"Canonical version: {current}")
-    if not verify(current):
+    rows_ok = verify(current)
+    problems = check_versions(REPO_ROOT, VERSION_TARGETS, canonical=CANONICAL_TARGET)
+    for problem in problems:
+        print(problem)
+    if not rows_ok or problems:
         sys.exit(1)
 
 
-def bump(raw: str) -> None:
-    current = read_current("pyproject.toml")
+def bump(raw: str, *, dry_run: bool = False) -> None:
+    current = read_current(CANONICAL_TARGET)
     if current is None:
         print("Could not determine the current version from pyproject.toml.")
         sys.exit(1)
 
-    if raw in ("major", "minor", "patch"):
-        new = increment(current, raw)
-    elif VERSION_RE.match(raw):
-        new = raw
-    else:
+    if raw not in ("major", "minor", "patch") and not VERSION_RE.match(raw):
         print(f"Invalid version {raw!r}: expected X.Y.Z or major|minor|patch.")
         sys.exit(1)
+    # Shared PEP 440 canonicalization keeps comparison, display output, writes
+    # and verified targets aligned for explicit inputs such as 01.02.03.
+    new = canonical_pep440(resolve_bump_spec(current, raw))
 
     if new == current:
         print(f"Version is already {current}; nothing to change.")
         return
 
     print(f"Bumping version {current} -> {new}")
-    # Render every file first, then write each atomically. If a write fails
-    # part-way, roll the already-written files back to their previous
-    # contents so a crashed bump never leaves the three locations split
-    # between the old and new versions.
-    rendered = {name: _render_version(name, new) for name in VERSION_PATHS}
-    previous_by_name = {name: read_current(name) for name in VERSION_PATHS}
-    written: list[str] = []
-    try:
-        for name in VERSION_PATHS:
-            atomic_write(VERSION_PATHS[name], rendered[name][1])
-            written.append(name)
-            print(f"  {name:<18} {previous_by_name[name]} -> {new}")
-    except BaseException:
-        for name in written:
-            with suppress(OSError):
-                atomic_write(VERSION_PATHS[name], rendered[name][0])
-        raise
+    # The shared helper renders/validates every target before writing each
+    # file atomically and rolls already-written files back on a partial write
+    # failure.
+    changes: list[VersionChange] = bump_version(
+        REPO_ROOT,
+        VERSION_TARGETS,
+        new,
+        canonical=CANONICAL_TARGET,
+        dry_run=dry_run,
+    )
+    for change in changes:
+        print(f"  {change.target:<{_NAME_WIDTH}} {change.old} -> {change.new}")
+
+    if dry_run:
+        print("(dry run: nothing written)")
+        return
 
     print("Verifying...")
-    if not verify(new):
+    rows_ok = verify(new)
+    problems = check_versions(REPO_ROOT, VERSION_TARGETS, canonical=CANONICAL_TARGET)
+    for problem in problems:
+        print(problem)
+    if not rows_ok or problems:
         print(f"ERROR: not all locations were updated to {new}")
         sys.exit(1)
     print("Done.")
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    dry_run = "--dry-run" in arguments
+    positional = [argument for argument in arguments if argument != "--dry-run"]
+    if not positional:
         print(USAGE)
-        sys.exit(1)
+        return 1
     try:
-        check() if sys.argv[1] == "check" else bump(sys.argv[1])
-    except Exception as e:  # noqa: BLE001 - CLI top-level error report
-        print(f"Error: {e}")
-        sys.exit(1)
+        if positional[0] == "check":
+            check()
+        else:
+            bump(positional[0], dry_run=dry_run)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
+    except Exception as exc:  # noqa: BLE001 - CLI top-level error report
+        print(f"Error: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

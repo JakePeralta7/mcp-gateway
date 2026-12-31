@@ -51,6 +51,10 @@ jobs:
         with:
           python-version: "3.14"
 
+      # The version parity check imports the exact-pinned shared helper.
+      - name: Install quoin-devtools
+        run: python -m pip install --disable-pip-version-check "quoin-devtools==0.1.0"
+
       - name: Verify version files agree
         run: python tools/bump_version.py check
 

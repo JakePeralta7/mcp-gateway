@@ -32,7 +32,16 @@ argv runner and throwaway PostgreSQL context come from the exact-pinned
 `quoin-devtools` package while the gateway keeps its command table,
 `GATEWAY_TEST_DATABASE_URL` handling and `compose.yaml` image selection.
 `tests/static/test_ci_parity.py` fails when the workflows and
-`tools/verify.py` drift apart. The Alembic migration suite
+`tools/verify.py` drift apart. `tools/bump_version.py` uses the exact-pinned
+`quoin-devtools` package (`quoin_devtools.versioning`) for its generic
+target-map/parity/bump helpers while keeping the gateway's three version
+sources, strict `X.Y.Z` explicit-version rule and CLI output/exit codes.
+Explicit versions are canonicalized through the shared PEP 440 parser before
+comparison/display/writes, and shared parity problems are printed before a
+failing check; the release workflow pip-installs the same exact pin before
+running its version check because that job uses setup-python rather than the
+locked uv project.
+The Alembic migration suite
 (`tests/e2e/test_migrations.py`) runs in CI as its own job against a real
 Postgres service container; locally, `tools/verify.py` provisions a
 throwaway digest-pinned Postgres for that step unless

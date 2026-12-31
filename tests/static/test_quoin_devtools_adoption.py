@@ -26,10 +26,12 @@ from quoin_devtools import openapi as shared_openapi
 from quoin_devtools import pytest_helpers as shared_pytest_helpers
 from quoin_devtools import testing as shared_testing
 from quoin_devtools import verify as shared_verify
+from quoin_devtools import versioning as shared_versioning
 
 import scripts.export_openapi as gateway_export_openapi
 import scripts.export_public_api as gateway_export_public_api
 import scripts.migration_lint as gateway_migration_lint
+from tools import bump_version as gateway_bump_version
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
@@ -37,6 +39,7 @@ EXPORT_OPENAPI_SCRIPT = ROOT / "scripts" / "export_openapi.py"
 EXPORT_PUBLIC_API_SCRIPT = ROOT / "scripts" / "export_public_api.py"
 CI_PARITY_TEST = ROOT / "tests" / "static" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
+BUMP_VERSION_SCRIPT = ROOT / "tools" / "bump_version.py"
 E2E_CONFTEST = ROOT / "tests" / "e2e" / "conftest.py"
 BACKUP_TEST = ROOT / "tests" / "static" / "test_backup.py"
 
@@ -584,6 +587,63 @@ def test_verify_script_keeps_gateway_commands_and_database_env() -> None:
     assert shared_verify.read_postgres_image(ROOT / "compose.yaml") == (
         gateway_verify._compose_postgres_image()
     )
+
+
+def test_bump_version_script_delegates_generic_versioning_to_package() -> None:
+    source = BUMP_VERSION_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.versioning import" in source
+    for symbol in (
+        "VersionChange",
+        "VersionTarget",
+        "bump_version",
+        "canonical_pep440",
+        "check_versions",
+        "increment_version",
+        "init_version_target",
+        "package_json_target",
+        "pyproject_target",
+        "read_version",
+        "resolve_bump_spec",
+    ):
+        assert symbol in source, symbol
+    assert gateway_bump_version.VersionChange is shared_versioning.VersionChange
+    assert gateway_bump_version.VersionTarget is shared_versioning.VersionTarget
+    assert gateway_bump_version.bump_version is shared_versioning.bump_version
+    assert gateway_bump_version.canonical_pep440 is shared_versioning.canonical_pep440
+    assert gateway_bump_version.check_versions is shared_versioning.check_versions
+    assert gateway_bump_version.increment_version is shared_versioning.increment_version
+    assert gateway_bump_version.init_version_target is shared_versioning.init_version_target
+    assert gateway_bump_version.package_json_target is shared_versioning.package_json_target
+    assert gateway_bump_version.pyproject_target is shared_versioning.pyproject_target
+    assert gateway_bump_version.read_version is shared_versioning.read_version
+    assert gateway_bump_version.resolve_bump_spec is shared_versioning.resolve_bump_spec
+    for duplicate in (
+        "def atomic_write",
+        "def _render_version",
+        "def write_version",
+        "def increment",
+        "VERSION_PATTERNS",
+        "import tempfile",
+        "import os",
+        "from contextlib import suppress",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_bump_version_keeps_gateway_host_target_map() -> None:
+    targets = gateway_bump_version.VERSION_TARGETS
+    assert gateway_bump_version.REPO_ROOT == ROOT
+    assert gateway_bump_version.CANONICAL_TARGET == "pyproject.toml"
+    assert [(target.name, target.path, target.format) for target in targets] == [
+        ("pyproject.toml", "pyproject.toml", "pep440"),
+        ("__init__.py", "app/__init__.py", "semver"),
+        ("package.json", "web/package.json", "semver"),
+    ]
+    by_name = {target.name: target for target in targets}
+    assert by_name["pyproject.toml"].section == "project"
+    assert by_name["package.json"].root_json_key == "version"
+    assert gateway_bump_version.VERSION_RE.pattern == r"^\d+\.\d+\.\d+$"
+    assert gateway_bump_version.check_versions(ROOT, targets, canonical="pyproject.toml") == []
 
 
 def test_export_openapi_script_delegates_generic_helpers_to_shared_package() -> None:
