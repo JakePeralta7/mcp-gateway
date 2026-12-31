@@ -22,9 +22,10 @@ same commit.
 
 The standalone Python client (`clients/python`, hub ADR 0012/0022) is an
 independent uv project with its own `uv.lock`, its own Python floor
-(`>=3.14`) and its own pinned dev toolchain; Dependabot's `/clients/python`
-entry and the client CI job track them, so the rows above describe the app
-only.
+(`>=3.14`) and its own pinned dev toolchain (including the exact
+`quoin-devtools==0.1.0` pin for its codegen/contract/wheel scripts);
+Dependabot's `/clients/python` entry and the client CI job track them, so the
+rows above describe the app only.
 
 The admin MCP (`mcp/gateway-admin-mcp`, hub ADR 0022) is the same kind of
 independent uv project (own `uv.lock`, `>=3.14` floor, own pinned dev

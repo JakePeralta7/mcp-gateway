@@ -56,7 +56,13 @@ pnpm build
 
 Regenerate backend API artifacts with `uv run python scripts/export_openapi.py`
 after changing a route; `--check` and `--api` fail on stale snapshots. The
-checker scripts are also manually probed: introduce a synthetic violation,
+exporters delegate deterministic rendering/freshness, operation iteration,
+unreferenced-schema pruning and operation-ID/security validation to the
+exact-pinned `quoin-devtools` package (`quoin_devtools.openapi`) while keeping
+the gateway's composition, bootstrap, security and public allowlist policies;
+the standalone client's codegen, contract and wheel-check scripts use
+`quoin_devtools.client` with an exact dev pin in `clients/python/pyproject.toml`.
+The checker scripts are also manually probed: introduce a synthetic violation,
 observe the named failure, revert, and confirm green again before merging.
 
 ## Prerequisites

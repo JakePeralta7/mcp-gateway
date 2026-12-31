@@ -19,6 +19,11 @@ Reads ``contracts/openapi-v1.json`` (the versioned public contract exported by
 - method/scope consistency: safe methods are read-scoped, unsafe methods are
   write-scoped unless the operation records an explicit read-only reason.
 
+Generic report/schema-index/path-parameter/request-response/model-check
+building blocks and ``ContractReport`` come from the exact-pinned
+``quoin_devtools.client`` package; this script keeps the gateway client's
+registry, allowlist/exclusion policy, naming policy and operator report.
+
 Exit code 0 when there are no failures, 1 otherwise.
 """
 
@@ -26,12 +31,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
+
+from quoin_devtools.client import (
+    ContractReport,
+    check_generated_model,
+    check_operation_path_parameters,
+    normalize_schema_name,
+    request_schema,
+    schema_index,
+    success_schema,
+)
 
 from mcp_gateway_client.models import _generated
 from mcp_gateway_client.operations import default_registry
@@ -40,7 +53,6 @@ from mcp_gateway_client.registry import (
     Operation,
     OperationRegistry,
     Scope,
-    path_placeholders,
 )
 from mcp_gateway_client.resources import typed_operation_ids
 
@@ -71,26 +83,12 @@ EXCLUDED_FRAGMENTS: tuple[str, ...] = (
 )
 
 
-@dataclass(slots=True)
-class ContractReport:
-    """Failures block a release; warnings are the incremental-growth list."""
-
-    registered: int = 0
-    typed: frozenset[str] = frozenset()
-    failures: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return not self.failures
-
-
 def check_contract(registry: OperationRegistry, snapshot: Mapping[str, Any]) -> ContractReport:
     """Run every contract check for ``registry`` against ``snapshot``."""
     report = ContractReport(registered=len(registry), typed=typed_operation_ids())
     paths = snapshot.get("paths") or {}
     schemas = (snapshot.get("components") or {}).get("schemas") or {}
-    schema_index = _schema_index(schemas)
+    schema_index_map = schema_index(schemas)
     registered_routes: set[tuple[str, str]] = set()
 
     _check_security(snapshot, report)
@@ -119,9 +117,16 @@ def check_contract(registry: OperationRegistry, snapshot: Mapping[str, Any]) -> 
                 f"{operation.id}: contract operationId is {document.get('operationId')!r}"
             )
         _check_scope(operation, report)
-        _check_path_parameters(operation, key, document, snapshot, report)
-        _check_request(operation, document, schema_index, report)
-        _check_response(operation, document, schema_index, report)
+        check_operation_path_parameters(
+            report,
+            operation_id=operation.id,
+            path=key,
+            operation_params=operation.path_params,
+            document=document,
+            snapshot=snapshot,
+        )
+        _check_request(operation, document, schema_index_map, report)
+        _check_response(operation, document, schema_index_map, report)
 
     for path in sorted(paths):
         for method in sorted(m for m in paths[path] if m.lower() in HTTP_METHODS):
@@ -159,35 +164,10 @@ def _check_scope(operation: Operation, report: ContractReport) -> None:
         report.failures.append(f"{operation.id}: write scope on GET")
 
 
-def _check_path_parameters(
-    operation: Operation,
-    key: str,
-    document: Mapping[str, Any],
-    snapshot: Mapping[str, Any],
-    report: ContractReport,
-) -> None:
-    placeholders = path_placeholders(key)
-    declared_in_snapshot = _declared_path_parameters(document, snapshot)
-    for name in placeholders:
-        if name not in operation.path_params:
-            report.failures.append(
-                f"{operation.id}: contract path parameter {name!r} is not declared on the operation"
-            )
-        if name not in declared_in_snapshot:
-            report.failures.append(
-                f"{operation.id}: path parameter {name!r} is not declared in the contract operation"
-            )
-    for name in operation.path_params:
-        if name not in placeholders:
-            report.failures.append(
-                f"{operation.id}: operation path parameter {name!r} does not appear in {key}"
-            )
-
-
 def _check_request(
     operation: Operation,
     document: Mapping[str, Any],
-    schema_index: Mapping[str, Mapping[str, Any]],
+    schema_index_map: Mapping[str, Mapping[str, Any]],
     report: ContractReport,
 ) -> None:
     body = document.get("requestBody")
@@ -201,14 +181,17 @@ def _check_request(
     if operation.request_model is None:
         report.failures.append(f"{operation.id}: contract has a request body but no request model")
         return
-    schema = next(iter(body.get("content", {}).values()), {}).get("schema", {})
+    content = body.get("content", {}) if isinstance(body, Mapping) else {}
+    media_type = next(iter(content), "application/json")
+    schema = request_schema(document, media_type) or {}
     expected = _expected_model_name(operation.id, schema, "Request")
     _check_model(
         operation.id,
         "request",
         operation.request_model,
         expected,
-        _resolve_schema(schema, schema_index),
+        schema,
+        schema_index_map,
         report,
     )
 
@@ -216,7 +199,7 @@ def _check_request(
 def _check_response(
     operation: Operation,
     document: Mapping[str, Any],
-    schema_index: Mapping[str, Mapping[str, Any]],
+    schema_index_map: Mapping[str, Mapping[str, Any]],
     report: ContractReport,
 ) -> None:
     success = next(
@@ -238,7 +221,8 @@ def _check_response(
                 f"{operation.id}: registry declares a response model but {code} has no body"
             )
         return
-    schema = next(iter(content.values())).get("schema", {})
+    media_type = next(iter(content), "application/json")
+    schema = success_schema(document, media_type) or {}
     if _is_free_form_object(schema):
         if operation.response_model is not None:
             report.warnings.append(
@@ -254,7 +238,8 @@ def _check_response(
         "response",
         operation.response_model,
         expected,
-        _resolve_schema(schema, schema_index),
+        schema,
+        schema_index_map,
         report,
     )
 
@@ -267,11 +252,11 @@ def _expected_model_name(operation_id: str, schema: Mapping[str, Any], suffix: s
 
 
 def _resolve_schema(
-    schema: Mapping[str, Any], schema_index: Mapping[str, Mapping[str, Any]]
+    schema: Mapping[str, Any], schema_index_map: Mapping[str, Mapping[str, Any]]
 ) -> Mapping[str, Any] | None:
     ref = schema.get("$ref")
     if isinstance(ref, str):
-        return schema_index.get(_normalize(ref.rsplit("/", 1)[-1]))
+        return schema_index_map.get(normalize_schema_name(ref.rsplit("/", 1)[-1]))
     return schema
 
 
@@ -280,7 +265,8 @@ def _check_model(
     role: str,
     model: type,
     expected: str,
-    schema: Mapping[str, Any] | None,
+    schema: Mapping[str, Any],
+    schema_index_map: Mapping[str, Mapping[str, Any]],
     report: ContractReport,
 ) -> None:
     name = model.__name__
@@ -288,60 +274,20 @@ def _check_model(
         report.failures.append(
             f"{operation_id}: {role} model is {name}, contract implies {expected}"
         )
-    if getattr(_generated, name, None) is not model:
-        report.failures.append(f"{operation_id}: {role} model {name} is not a generated wire model")
-        return
-    if schema is None:
+    if _resolve_schema(schema, schema_index_map) is None:
         report.failures.append(
             f"{operation_id}: {role} model {name} has no schema in contracts/openapi-v1.json"
         )
         return
-    _check_root_items(operation_id, role, model, schema, report)
-    if _is_root_model(model):
-        return
-    generated_required = {
-        field_name for field_name, info in model.model_fields.items() if info.is_required()
-    }
-    contract_required = set(schema.get("required") or ())
-    extra = sorted(generated_required - contract_required)
-    if extra:
-        report.failures.append(
-            f"{operation_id}: {role} model {name} requires {extra} but the contract schema does not"
-        )
-
-
-def _check_root_items(
-    operation_id: str,
-    role: str,
-    model: type,
-    schema: Mapping[str, Any],
-    report: ContractReport,
-) -> None:
-    if not _is_root_model(model):
-        return
-    root_field = model.model_fields.get("root")
-    if root_field is None:
-        return
-    args = get_args(root_field.annotation)
-    items = schema.get("items") if isinstance(schema, Mapping) else None
-    if not args or not isinstance(items, Mapping):
-        return
-    ref = items.get("$ref")
-    if not isinstance(ref, str):
-        return
-    expected_item = ref.rsplit("/", 1)[-1]
-    actual = args[0]
-    if getattr(actual, "__name__", None) != expected_item:
-        report.failures.append(
-            f"{operation_id}: {role} model {model.__name__} wraps {actual!r},"
-            f" contract items are {expected_item}"
-        )
-
-
-def _is_root_model(model: type) -> bool:
-    from pydantic import RootModel
-
-    return issubclass(model, RootModel)
+    check_generated_model(
+        report,
+        operation_id=operation_id,
+        role=role,
+        model=model,
+        schema=schema,
+        schema_index_map=schema_index_map,
+        generated_module=_generated,
+    )
 
 
 def _is_free_form_object(schema: Mapping[str, Any]) -> bool:
@@ -350,37 +296,6 @@ def _is_free_form_object(schema: Mapping[str, Any]) -> bool:
         and schema.get("additionalProperties") is True
         and not schema.get("properties")
     )
-
-
-def _declared_path_parameters(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> set[str]:
-    names: set[str] = set()
-    for parameter in document.get("parameters") or ():
-        resolved = _resolve_ref(parameter, snapshot)
-        if resolved.get("in") == "path" and resolved.get("name"):
-            names.add(resolved["name"])
-    return names
-
-
-def _resolve_ref(value: Any, snapshot: Mapping[str, Any]) -> Any:
-    ref = value.get("$ref") if isinstance(value, Mapping) else None
-    if not ref:
-        return value
-    target: Any = snapshot
-    for part in ref.lstrip("#/").split("/"):
-        target = target[part]
-    return target
-
-
-def _normalize(name: str) -> str:
-    return re.sub(r"[^0-9A-Za-z]", "", name)
-
-
-def _schema_index(schemas: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    index: dict[str, Mapping[str, Any]] = {}
-    for name, schema in schemas.items():
-        if isinstance(schema, Mapping):
-            index.setdefault(_normalize(name), schema)
-    return index
 
 
 def format_report(report: ContractReport, registry: OperationRegistry) -> str:

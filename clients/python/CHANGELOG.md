@@ -5,6 +5,21 @@ All notable changes to `mcp-gateway-client` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Client dev tooling (`scripts/generate_models.py`,
+  `scripts/check_openapi_contract.py` and `scripts/check_wheel.py`) now uses
+  the exact-pinned `quoin-devtools==0.1.0` package from PyPI for generic
+  codegen/freshness, contract-check building blocks and wheel/sdist
+  inspection. The client keeps its repository paths, generator options/model
+  policy, operation registry, contract checks/naming and distribution policy;
+  generated models and the public contract are unchanged. The model generator
+  now uses the shared CLI's generic help description and stale hint
+  (`regenerate with the repository's generate_models script`) while keeping
+  the `--output` default, `--check` behavior and exit codes.
+
 ## [0.1.0]
 
 ### Added

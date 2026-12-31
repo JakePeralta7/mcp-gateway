@@ -8,6 +8,11 @@ dependencies. The sdist is gated too (the publish workflow uploads the whole
 ``dist/``): it must be the matching 0.1.0 archive, carry the package sources and
 metadata, and contain no caches, virtualenvs or dotenv files.
 
+Wheel/sdist inspection comes from the exact-pinned ``quoin_devtools.client``
+package; this script keeps the client's distribution/package identity, required
+entries, metadata dependencies, the stricter sdist exclusion of the transient
+``_generated.check.py`` file and the repository-anchored ``dist`` default.
+
 Usage::
 
     uv build --no-sources
@@ -19,37 +24,32 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import tarfile
-import zipfile
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
+
+from quoin_devtools.client import (
+    DEFAULT_FORBIDDEN_SDIST,
+    spec_from_pyproject,
+)
+from quoin_devtools.client import check_sdist as shared_check_sdist
+from quoin_devtools.client import check_wheel as shared_check_wheel
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DIST = PROJECT_DIR / "dist"
 
-DISTRIBUTION = "mcp-gateway-client"
-VERSION = "0.1.0"
 PACKAGE = "mcp_gateway_client"
 
 REQUIRED_ENTRIES = (
-    f"{PACKAGE}/__init__.py",
-    f"{PACKAGE}/py.typed",
     f"{PACKAGE}/client.py",
     f"{PACKAGE}/models/_generated.py",
     f"{PACKAGE}/registry.py",
 )
 
-FORBIDDEN_ENTRY = re.compile(
-    r"(^|/)(tests?|scripts)/|__pycache__|[.]env|uv[.]lock|pyproject[.]toml$"
-)
-
-#: Paths that must never reach a source archive either: local caches, the
-#: virtualenv, dotenv files and anything the build wrote into the tree.
+#: The shared sdist policy plus the client's transient check file, which must
+#: never enter a source archive.
 FORBIDDEN_SDIST_ENTRY = re.compile(
-    r"(^|/)([.]import_linter_cache|[.]mypy_cache|[.]pytest_cache|[.]ruff_cache"
-    r"|[.]venv|__pycache__|dist|build)(/|$)"
-    r"|(^|/)[.]env([.]|$)"
-    r"|(^|/)_generated[.]check[.]py$"
+    rf"{DEFAULT_FORBIDDEN_SDIST.pattern}|(^|/)_generated[.]check[.]py$"
 )
 
 REQUIRED_SDIST_ENTRIES = (
@@ -61,68 +61,29 @@ REQUIRED_SDIST_ENTRIES = (
     f"src/{PACKAGE}/models/_generated.py",
 )
 
+DIST_SPEC = replace(
+    spec_from_pyproject(
+        PROJECT_DIR,
+        package=PACKAGE,
+        required_wheel_entries=REQUIRED_ENTRIES,
+        required_sdist_entries=REQUIRED_SDIST_ENTRIES,
+        required_dependencies=("httpx", "pydantic"),
+    ),
+    forbidden_sdist=FORBIDDEN_SDIST_ENTRY,
+)
+
+DISTRIBUTION = DIST_SPEC.distribution
+VERSION = DIST_SPEC.version
+
 
 def check_wheel(wheel: Path) -> list[str]:
     """Every problem with ``wheel``; empty means it is publishable."""
-    problems: list[str] = []
-    expected_name = f"{PACKAGE.replace('_', '_')}-{VERSION}"
-    if wheel.suffix != ".whl":
-        problems.append(f"not a wheel: {wheel.name}")
-    if not wheel.name.startswith(f"{PACKAGE}-{VERSION}-"):
-        problems.append(f"unexpected wheel name {wheel.name!r} (want {expected_name}-*)")
-    with zipfile.ZipFile(wheel) as archive:
-        names = archive.namelist()
-        bad = sorted(name for name in names if FORBIDDEN_ENTRY.search(name))
-        if bad:
-            problems.append(f"forbidden wheel entries: {bad}")
-        missing = [entry for entry in REQUIRED_ENTRIES if entry not in names]
-        if missing:
-            problems.append(f"missing wheel entries: {missing}")
-        metadata_name = next((name for name in names if name.endswith(".dist-info/METADATA")), None)
-        if metadata_name is None:
-            problems.append("wheel has no .dist-info/METADATA")
-            return problems
-        metadata = archive.read(metadata_name).decode("utf-8")
-    if f"Name: {DISTRIBUTION}" not in metadata:
-        problems.append(f"METADATA does not name {DISTRIBUTION}")
-    if f"Version: {VERSION}" not in metadata:
-        problems.append(f"METADATA does not declare version {VERSION}")
-    if "Requires-Python: >=3.14" not in metadata:
-        problems.append("METADATA does not declare Requires-Python: >=3.14")
-    for dependency in ("httpx", "pydantic"):
-        if not re.search(
-            rf"^Requires-Dist: {dependency}([^A-Za-z0-9_-]|$)", metadata, re.MULTILINE
-        ):
-            problems.append(f"METADATA does not require {dependency}")
-    return problems
+    return shared_check_wheel(wheel, DIST_SPEC)
 
 
 def check_sdist(sdist: Path) -> list[str]:
     """Every problem with ``sdist``; empty means it is publishable."""
-    problems: list[str] = []
-    expected_name = f"{PACKAGE}-{VERSION}.tar.gz"
-    if not sdist.name.endswith(".tar.gz"):
-        problems.append(f"not a gzipped source archive: {sdist.name}")
-    if sdist.name != expected_name:
-        problems.append(f"unexpected sdist name {sdist.name!r} (want {expected_name!r})")
-    with tarfile.open(sdist, "r:gz") as archive:
-        names = archive.getnames()
-    if not names:
-        problems.append("sdist is empty")
-        return problems
-    # Every entry lives under the single top-level mcp_gateway_client-0.1.0/.
-    prefix = names[0].split("/", 1)[0] + "/"
-    root = prefix.rstrip("/")
-    relative = [name[len(prefix) :] for name in names if name.startswith(prefix)]
-    if any(name != root and not name.startswith(prefix) for name in names):
-        problems.append("sdist has entries outside its top-level directory")
-    bad = sorted(name for name in relative if FORBIDDEN_SDIST_ENTRY.search(name))
-    if bad:
-        problems.append(f"forbidden sdist entries: {bad}")
-    missing = [entry for entry in REQUIRED_SDIST_ENTRIES if entry not in relative]
-    if missing:
-        problems.append(f"missing sdist entries: {missing}")
-    return problems
+    return shared_check_sdist(sdist, DIST_SPEC)
 
 
 def wheels_in(directory: Path) -> list[Path]:

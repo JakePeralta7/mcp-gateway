@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from mcp_gateway_client.operations import default_registry
+from scripts import check_openapi_contract
 from scripts.check_openapi_contract import (
     API_PREFIX,
     EXCLUDED_FRAGMENTS,
@@ -68,3 +69,41 @@ def test_a_non_bearer_operation_fails() -> None:
     snapshot["paths"]["/api/v1/me"]["get"]["security"] = []
     report = check_contract(default_registry(), snapshot)
     assert any("not bearerAuth-only" in failure for failure in report.failures)
+
+
+def test_a_missing_path_parameter_declaration_fails() -> None:
+    snapshot = _snapshot()
+    operation = snapshot["paths"]["/api/v1/workspaces/{workspace_id}"]["get"]
+    operation.pop("parameters", None)
+    report = check_contract(default_registry(), snapshot)
+    assert any(
+        "path parameter 'workspace_id' is not declared in the contract operation" in failure
+        for failure in report.failures
+    )
+
+
+def test_a_missing_request_body_fails_for_a_registered_request_model() -> None:
+    snapshot = _snapshot()
+    for item in snapshot["paths"].values():
+        for operation in item.values():
+            operation.pop("requestBody", None)
+    report = check_contract(default_registry(), snapshot)
+    assert any(
+        "registry declares a request model but the contract has no request body" in failure
+        for failure in report.failures
+    )
+
+
+def test_a_missing_success_response_fails() -> None:
+    snapshot = _snapshot()
+    operation = snapshot["paths"]["/api/v1/me"]["get"]
+    for code in [code for code in operation["responses"] if str(code).startswith("2")]:
+        del operation["responses"][code]
+    report = check_contract(default_registry(), snapshot)
+    assert any("contract declares no 2xx response" in failure for failure in report.failures)
+
+
+def test_contract_report_comes_from_shared_package() -> None:
+    from quoin_devtools import client as shared_client
+
+    assert check_openapi_contract.ContractReport is shared_client.ContractReport

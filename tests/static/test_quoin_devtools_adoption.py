@@ -2,9 +2,12 @@
 
 The gateway keeps host-owned configuration (repo-root-anchored migration-lint
 paths, exemption discovery, its COMMANDS table and CI job/required-gate/
-mutation checks); the generic AST rules, waivers/exemptions, CLI, workflow
-parsing, parity comparison, argv step runner and digest-pinned PostgreSQL
-container context come from the exact-pinned package.
+mutation checks, service-free router composition, public allowlist/path map
+and client generator/contract policies); the generic AST rules,
+waivers/exemptions, CLI, workflow parsing, parity comparison, argv step
+runner, digest-pinned PostgreSQL container context, OpenAPI
+rendering/iteration/freshness/pruning/validation and client
+codegen/contract/distribution helpers come from the exact-pinned package.
 """
 
 from __future__ import annotations
@@ -15,12 +18,17 @@ from pathlib import Path
 
 import pytest
 from quoin_devtools import migration_lint as shared_migration_lint
+from quoin_devtools import openapi as shared_openapi
 from quoin_devtools import verify as shared_verify
 
+import scripts.export_openapi as gateway_export_openapi
+import scripts.export_public_api as gateway_export_public_api
 import scripts.migration_lint as gateway_migration_lint
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
+EXPORT_OPENAPI_SCRIPT = ROOT / "scripts" / "export_openapi.py"
+EXPORT_PUBLIC_API_SCRIPT = ROOT / "scripts" / "export_public_api.py"
 CI_PARITY_TEST = ROOT / "tests" / "static" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
 
@@ -323,4 +331,85 @@ def test_verify_script_keeps_gateway_commands_and_database_env() -> None:
     assert migration.command == "uv run pytest tests/e2e/test_migrations.py -q"
     assert shared_verify.read_postgres_image(ROOT / "compose.yaml") == (
         gateway_verify._compose_postgres_image()
+    )
+
+
+def test_export_openapi_script_delegates_generic_helpers_to_shared_package() -> None:
+    source = EXPORT_OPENAPI_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.openapi import" in source
+    assert "iter_operations as _shared_iter_operations" in source
+    assert gateway_export_openapi.render is shared_openapi.render_json
+    assert gateway_export_openapi._shared_iter_operations is shared_openapi.iter_operations
+    assert gateway_export_openapi.HTTP_METHODS == (
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "head",
+        "options",
+    )
+    for duplicate in (
+        "def render(",
+        "json.dumps(",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_export_openapi_filters_the_gateway_seven_method_policy_and_order() -> None:
+    schema = {
+        "paths": {
+            "/a": {
+                "trace": {"operationId": "traceA", "tags": ["t"]},
+                "put": {"operationId": "putA", "tags": ["t"]},
+                "post": {"operationId": "postA", "tags": ["t"]},
+                "get": {"operationId": "getA", "tags": ["t"]},
+            }
+        }
+    }
+    methods = [method for _, method, _ in gateway_export_openapi.iter_operations(schema)]
+    assert methods == ["get", "post", "put"]
+    descriptor = gateway_export_openapi.build_operations(schema)
+    assert [operation["id"] for operation in descriptor["operations"]] == [
+        "getA",
+        "postA",
+        "putA",
+    ]
+
+
+def test_export_openapi_keeps_gateway_bootstrap_security_and_layout() -> None:
+    import scripts.export_openapi as exporter
+
+    assert exporter.ROOT == ROOT
+    assert exporter.DEFAULT_OUTPUT == ROOT / "web" / "src" / "api" / "openapi.json"
+    assert exporter.scope_registry_output() == ROOT / "app" / "auth" / "token_scope_registry.json"
+    assert exporter.operation_ids_output(exporter.DEFAULT_OUTPUT) == (
+        exporter.DEFAULT_OUTPUT.parent / "operation-ids.json"
+    )
+    assert exporter.operations_output(exporter.DEFAULT_OUTPUT) == (
+        exporter.DEFAULT_OUTPUT.parent / "generated" / "operations.json"
+    )
+    assert {"build_schema", "apply_security", "snapshot_drift", "main"} <= set(dir(exporter))
+
+
+def test_export_public_api_script_delegates_generic_helpers_to_shared_package() -> None:
+    source = EXPORT_PUBLIC_API_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.openapi import" in source
+    assert "prune_unreferenced_schemas" in source
+    assert "validate_openapi" in source
+    assert gateway_export_public_api.render is shared_openapi.render_json
+    for duplicate in (
+        "def _schema_refs(",
+        "def _pruned_schemas(",
+        "def render(",
+        "json.dumps(",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_export_public_api_keeps_gateway_allowlist_and_contract_path() -> None:
+    assert gateway_export_public_api.ROOT == ROOT
+    assert gateway_export_public_api.DEFAULT_OUTPUT == ROOT / "contracts" / "openapi-v1.json"
+    assert gateway_export_public_api.ids_output(gateway_export_public_api.DEFAULT_OUTPUT) == (
+        ROOT / "contracts" / "operation-ids.json"
     )

@@ -82,9 +82,11 @@ dev = [
     "mypy>=2.4,<3",
     "pytest>=9.2.0,<10",
     "pytest-asyncio>=1.5.0,<2",
-    # Shared dev/CI tooling: Alembic expand/contract migration lint and
-    # workflow/verify parity parsing, exact-pinned (zero core dependencies).
-    # The gateway keeps its repo-root path config and verify COMMANDS table.
+    # Shared dev/CI tooling: Alembic expand/contract migration lint,
+    # workflow/verify parity parsing, OpenAPI snapshot helpers and client
+    # codegen/contract/distribution helpers, exact-pinned (zero core
+    # dependencies). The gateway keeps its repo-root path config, verify
+    # COMMANDS table, bootstrap/router composition and client policies.
     "quoin-devtools==0.1.0",
     "ruff>=0.17.6,<1",
 ]

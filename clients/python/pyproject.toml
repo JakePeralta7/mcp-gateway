@@ -30,6 +30,10 @@ dev = [
     "mypy>=2.4,<3",
     "import-linter>=2.17,<3",
     "datamodel-code-generator",
+    # Shared dev tooling: deterministic codegen/freshness, contract-check
+    # building blocks and wheel/sdist inspection from quoin-devtools; the
+    # client keeps its paths, generator options, registry and model policies.
+    "quoin-devtools==0.1.0",
 ]
 
 [build-system]

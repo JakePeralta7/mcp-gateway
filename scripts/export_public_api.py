@@ -7,6 +7,12 @@ only security scheme, carries stable explicit operation IDs pinned in
 ``contracts/operation-ids.json``, and prunes component schemas to the ones the
 allowlisted operations actually reference.
 
+Deterministic rendering, freshness comparison, unreferenced-schema pruning,
+operation-ID/security validation and file writing come from the exact-pinned
+``quoin_devtools.openapi`` package. This script keeps the gateway's
+allowlist, path remapping, bearer policy, contract metadata and fail-closed
+unknown-schema check.
+
 Run after an intentional contract change::
 
     uv run python scripts/export_public_api.py
@@ -21,6 +27,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from quoin_devtools.openapi import (
+    check_rendered,
+    prune_unreferenced_schemas,
+    render_json,
+    validate_openapi,
+    write_rendered,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -34,6 +48,7 @@ _OPERATION_FIELDS = (
     "responses",
     "deprecated",
 )
+render = render_json
 
 
 def ids_output(openapi_output: Path) -> Path:
@@ -49,34 +64,25 @@ def _internal_operations(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
-def _schema_refs(node: Any, refs: set[str]) -> set[str]:
-    if isinstance(node, dict):
-        ref = node.get("$ref")
-        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
-            refs.add(ref.removeprefix("#/components/schemas/"))
-        for value in node.values():
-            _schema_refs(value, refs)
-    elif isinstance(node, list):
-        for value in node:
-            _schema_refs(value, refs)
-    return refs
+def _unknown_schema_refs(document: Any, schemas: dict[str, Any]) -> list[str]:
+    """Schema names referenced by ``document`` that are absent from ``schemas``."""
+    missing: set[str] = set()
 
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                name = ref.removeprefix("#/components/schemas/")
+                if name not in schemas:
+                    missing.add(name)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
 
-def _pruned_schemas(
-    operations: list[dict[str, Any]], all_schemas: dict[str, Any]
-) -> dict[str, Any]:
-    pending = _schema_refs(operations, set())
-    kept: dict[str, Any] = {}
-    while pending:
-        name = pending.pop()
-        if name in kept:
-            continue
-        schema = all_schemas.get(name)
-        if schema is None:
-            raise ValueError(f"public contract references unknown schema {name!r}")
-        kept[name] = schema
-        pending |= _schema_refs(schema, set()) - kept.keys()
-    return dict(sorted(kept.items()))
+    walk(document)
+    return sorted(missing)
 
 
 def build_public_contract(
@@ -126,6 +132,7 @@ def build_public_contract(
     bearer = schemes.get(PUBLIC_SECURITY_SCHEME)
     if not isinstance(bearer, dict):
         raise ValueError(f"internal contract does not declare {PUBLIC_SECURITY_SCHEME}")
+    all_schemas = (internal.get("components") or {}).get("schemas") or {}
     contract: dict[str, Any] = {
         "openapi": internal.get("openapi", "3.1.0"),
         "info": {
@@ -143,21 +150,33 @@ def build_public_contract(
         },
         "paths": dict(sorted(paths.items())),
         "components": {
-            "schemas": _pruned_schemas(
-                public_operations, (internal.get("components") or {}).get("schemas") or {}
-            ),
+            "schemas": dict(all_schemas),
             "securitySchemes": {PUBLIC_SECURITY_SCHEME: bearer},
         },
     }
+    expected_routes = {
+        f"{method} {public_path(path)}": ids[f"{method} {path}"]
+        for method, path in PUBLIC_OPERATIONS
+    }
+    problems = validate_openapi(
+        contract,
+        expected_operation_ids=expected_routes,
+        expected_exhaustive=True,
+        required_schemes=(PUBLIC_SECURITY_SCHEME,),
+        allowed_schemes=(PUBLIC_SECURITY_SCHEME,),
+        require_operation_security=True,
+    )
+    if problems:
+        raise ValueError("invalid public contract: " + "; ".join(problems))
+    prune_unreferenced_schemas(contract)
+    unknown = _unknown_schema_refs(contract, contract["components"]["schemas"])
+    if unknown:
+        raise ValueError(f"public contract references unknown schema {unknown[0]!r}")
     return contract, dict(sorted(ids.items()))
 
 
-def render(contract: dict[str, Any]) -> str:
-    return json.dumps(contract, indent=2, sort_keys=True) + "\n"
-
-
 def render_ids(ids: dict[str, str]) -> str:
-    return json.dumps(ids, indent=2, sort_keys=True) + "\n"
+    return render_json(ids)
 
 
 def contract_drift(output: Path = DEFAULT_OUTPUT) -> list[str]:
@@ -175,7 +194,7 @@ def contract_drift(output: Path = DEFAULT_OUTPUT) -> list[str]:
     drift: list[str] = []
     if not output.exists():
         drift.append(f"public API contract missing: {output}")
-    elif output.read_text(encoding="utf-8") != render(contract):
+    elif not check_rendered(output, render(contract)):
         drift.append(
             f"public API contract is stale: {output} "
             "(regenerate with uv run python scripts/export_public_api.py)"
@@ -215,9 +234,8 @@ def main() -> int:
     if ids_path.exists():
         pinned = json.loads(ids_path.read_text(encoding="utf-8"))
     contract, ids = build_public_contract(internal, pinned)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render(contract), encoding="utf-8", newline="\n")
-    ids_path.write_text(render_ids(ids), encoding="utf-8", newline="\n")
+    write_rendered(args.output, render(contract))
+    write_rendered(ids_path, render_ids(ids))
     print(f"Wrote {args.output} and {ids_path} ({len(ids)} public operations).")
     return 0
 

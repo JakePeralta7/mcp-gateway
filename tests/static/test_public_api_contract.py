@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.api.public_contract import (
     PUBLIC_API_PREFIX,
     PUBLIC_OPERATIONS,
@@ -86,13 +88,40 @@ def test_public_path_remap() -> None:
     assert public_path("/api/health") == "/api/v1/health"
 
 
+def _schema_refs(node: object, refs: set[str]) -> set[str]:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            refs.add(ref.removeprefix("#/components/schemas/"))
+        for value in node.values():
+            _schema_refs(value, refs)
+    elif isinstance(node, list):
+        for value in node:
+            _schema_refs(value, refs)
+    return refs
+
+
 def test_component_schemas_are_pruned_to_referenced_ones() -> None:
     contract = _contract()
     schemas = contract["components"]["schemas"]
-    pending = export_public_api._schema_refs(list(contract["paths"].values()), set())
+    pending = _schema_refs(list(contract["paths"].values()), set())
     kept: set[str] = set()
     while pending - kept:
         name = (pending - kept).pop()
         kept.add(name)
-        pending |= export_public_api._schema_refs(schemas[name], set())
+        pending |= _schema_refs(schemas[name], set())
     assert set(schemas) == kept
+
+
+def test_the_public_contract_rejects_an_unknown_schema_reference() -> None:
+    from scripts import export_openapi
+    from scripts.bootstrap_env import temporary_bootstrap
+
+    with temporary_bootstrap():
+        internal = export_openapi.build_schema()
+    operation = internal["paths"]["/api/me"]["get"]
+    operation["responses"]["200"]["content"]["application/json"]["schema"] = {
+        "$ref": "#/components/schemas/DoesNotExist"
+    }
+    with pytest.raises(ValueError, match="unknown schema 'DoesNotExist'"):
+        export_public_api.build_public_contract(internal, None)

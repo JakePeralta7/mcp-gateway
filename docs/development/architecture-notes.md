@@ -10,6 +10,15 @@ user-facing documentation lives under `docs/content/`.
   the gateway `COMMANDS` table and `GATEWAY_TEST_DATABASE_URL`/`compose.yaml` policy while the
   generic argv runner and throwaway PostgreSQL context come from exact-pinned
   `quoin-devtools` (`quoin_devtools.verify`).
+- Service-free OpenAPI and client tooling helpers come from exact-pinned
+  `quoin-devtools`: `scripts/export_openapi.py` and `scripts/export_public_api.py` delegate
+  deterministic rendering/freshness, operation iteration, unreferenced-schema pruning and
+  operation-ID/security validation to `quoin_devtools.openapi` while keeping router composition,
+  bootstrap env, security policy, committed descriptor order, public allowlist/path remap and the
+  fail-closed unknown-schema check. The standalone client's `scripts/generate_models.py`,
+  `scripts/check_openapi_contract.py` and `scripts/check_wheel.py` use `quoin_devtools.client`
+  codegen/contract/distribution helpers while keeping its paths, generator options, registry,
+  contract policy and distribution metadata (the client dev group pins the same exact package).
 - E2E tests run the **real `DockerContainerRuntime`** and need a running Docker daemon plus
   Postgres and ClickHouse (`testpaths = tests/static, tests/e2e`, marker `e2e`). There is no fake
   runtime.

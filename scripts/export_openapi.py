@@ -4,6 +4,12 @@ The snapshot intentionally includes the routers registered by
 ``composition.py`` but not the frontend catch-all or the environment-dependent
 OAuth facade routes added by ``main.py``. It is generated without Postgres,
 ClickHouse, Docker, or ``create_app()`` so it can gate merges in CI.
+
+Deterministic rendering, freshness comparison, operation iteration and file
+writing come from the exact-pinned ``quoin_devtools.openapi`` package. This
+script keeps the gateway's service-free router composition, bootstrap helper,
+security policy and snapshot layout (OpenAPI, operation descriptors, pinned
+operation IDs and token-scope registry).
 """
 
 from __future__ import annotations
@@ -11,8 +17,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+
+from quoin_devtools.openapi import (
+    check_rendered,
+    render_json,
+    write_rendered,
+)
+from quoin_devtools.openapi import iter_operations as _shared_iter_operations
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -21,7 +34,24 @@ if str(ROOT) not in sys.path:
 from scripts.bootstrap_env import temporary_bootstrap  # noqa: E402
 
 DEFAULT_OUTPUT = ROOT / "web" / "src" / "api" / "openapi.json"
+render = render_json
+
+#: The gateway exporter intentionally supports these seven methods (no TRACE)
+#: in the committed path/method order used by operations.json.
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+_METHOD_ORDER = {method: index for index, method in enumerate(HTTP_METHODS)}
+
+
+def iter_operations(
+    schema: dict[str, object],
+) -> Iterator[tuple[str, str, Mapping[str, object]]]:
+    """Shared iteration filtered to the gateway's seven-method policy."""
+    supported = [
+        (path, method, operation)
+        for path, method, operation in _shared_iter_operations(schema)
+        if method in _METHOD_ORDER
+    ]
+    yield from sorted(supported, key=lambda item: (item[0], _METHOD_ORDER[item[1]]))
 
 
 def build_schema() -> dict[str, object]:
@@ -41,10 +71,6 @@ def build_schema() -> dict[str, object]:
         seen.add(id(router))
         app.include_router(router, responses=error_responses())
     return apply_security(app.openapi())
-
-
-def render(schema: dict[str, object]) -> str:
-    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
 #: Operations that need no gateway credential (session or bearer).
@@ -153,7 +179,7 @@ def build_scope_registry(schema: dict[str, object]) -> dict[str, str]:
 
 
 def render_scope_registry(registry: dict[str, str]) -> str:
-    return json.dumps({"operations": registry}, indent=2, sort_keys=True) + "\n"
+    return render_json({"operations": registry})
 
 
 def build_operation_ids(schema: dict[str, object]) -> list[str]:
@@ -165,27 +191,11 @@ def build_operation_ids(schema: dict[str, object]) -> list[str]:
 
 
 def render_operation_ids(ids: list[str]) -> str:
-    return json.dumps(ids, indent=2) + "\n"
+    return render_json(ids)
 
 
 def operations_output(openapi_output: Path) -> Path:
     return openapi_output.parent / "generated" / "operations.json"
-
-
-def iter_operations(
-    schema: dict[str, object],
-) -> Iterator[tuple[str, str, dict[str, object]]]:
-    """Yield ``(path, method, operation)`` in canonical path/method order."""
-    paths = schema.get("paths", {})
-    if not isinstance(paths, dict):
-        raise ValueError("OpenAPI schema has no paths object")
-    for path, methods in sorted(paths.items()):
-        if not isinstance(methods, dict):
-            continue
-        for method in HTTP_METHODS:
-            operation = methods.get(method)
-            if isinstance(operation, dict):
-                yield path, method, operation
 
 
 def build_operations(schema: dict[str, object]) -> dict[str, object]:
@@ -202,7 +212,7 @@ def build_operations(schema: dict[str, object]) -> dict[str, object]:
 
 
 def render_operations(descriptor: dict[str, object]) -> str:
-    return json.dumps(descriptor, indent=2, sort_keys=True) + "\n"
+    return render_json(descriptor)
 
 
 def _display_path(path: Path) -> str:
@@ -235,7 +245,7 @@ def snapshot_drift(
     ):
         if not path.exists():
             drift.append(f"API snapshot missing: {_display_path(path)}")
-        elif path.read_text(encoding="utf-8") != expected:
+        elif not check_rendered(path, expected):
             drift.append(
                 f"API snapshot is stale: {_display_path(path)} "
                 "(regenerate with uv run python scripts/export_openapi.py)"
@@ -274,16 +284,11 @@ def main() -> int:
     operations_path = operations_output(args.output)
     ids_path = operation_ids_output(args.output)
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    operations_path.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(expected_openapi, encoding="utf-8", newline="\n")
-    operations_path.write_text(expected_operations, encoding="utf-8", newline="\n")
-    ids_path.write_text(expected_ids, encoding="utf-8", newline="\n")
+    write_rendered(args.output, expected_openapi)
+    write_rendered(operations_path, expected_operations)
+    write_rendered(ids_path, expected_ids)
     scope_path = scope_registry_output()
-    scope_path.parent.mkdir(parents=True, exist_ok=True)
-    scope_path.write_text(
-        render_scope_registry(build_scope_registry(schema)), encoding="utf-8", newline="\n"
-    )
+    write_rendered(scope_path, render_scope_registry(build_scope_registry(schema)))
     print(
         f"Wrote {args.output} and {operations_path} ({build_path_count(expected_openapi)} paths)."
     )

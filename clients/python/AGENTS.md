@@ -51,9 +51,16 @@ run uv commands from this directory.
   `AsyncMcpGatewayClient`.
 - `src/mcp_gateway_client/testing.py` -- fake transports for consumers' tests.
 - `scripts/generate_models.py` -- reads `../../contracts/openapi-v1.json`, writes
-  `models/_generated.py`, `--check` for freshness.
-- `scripts/check_openapi_contract.py` -- registry vs public contract coverage.
-- `scripts/check_wheel.py` -- wheel shape and metadata gate.
+  `models/_generated.py`, `--check` for freshness; generic codegen/freshness
+  mechanics come from `quoin_devtools.client`, while the contract path,
+  generator options and model policy stay client-owned.
+- `scripts/check_openapi_contract.py` -- registry vs public contract coverage;
+  generic report/schema/path-parameter/model-check helpers come from
+  `quoin_devtools.client`, while the registry, exclusion/security/scope
+  policies and report shape stay client-owned.
+- `scripts/check_wheel.py` -- wheel shape and metadata gate; generic
+  wheel/sdist inspection comes from `quoin_devtools.client` with the client's
+  required entries, dependencies and sdist exclusions.
 
 Layering (enforced by import-linter): models at the bottom, then errors,
 transport, registry/plugins/pagination, executor, resources, client. `models`
