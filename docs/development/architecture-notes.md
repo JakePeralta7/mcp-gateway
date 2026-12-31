@@ -6,7 +6,10 @@ user-facing documentation lives under `docs/content/`.
 
 ## Tests and architecture notes
 - `tests/static/` runs without services and holds architecture/registry checks; CI runs it on
-  every push/PR together with Ruff and `scripts/check_architecture.py`.
+  every push/PR together with Ruff and `scripts/check_architecture.py`. `tools/verify.py` keeps
+  the gateway `COMMANDS` table and `GATEWAY_TEST_DATABASE_URL`/`compose.yaml` policy while the
+  generic argv runner and throwaway PostgreSQL context come from exact-pinned
+  `quoin-devtools` (`quoin_devtools.verify`).
 - E2E tests run the **real `DockerContainerRuntime`** and need a running Docker daemon plus
   Postgres and ClickHouse (`testpaths = tests/static, tests/e2e`, marker `e2e`). There is no fake
   runtime.

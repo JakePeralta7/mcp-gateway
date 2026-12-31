@@ -1,24 +1,28 @@
 """Adoption contract for shared ``quoin-devtools`` dev/CI tooling.
 
 The gateway keeps host-owned configuration (repo-root-anchored migration-lint
-paths, exemption discovery and its CI job/required-gate/mutation checks); the
-generic AST rules, waivers/exemptions, CLI, workflow parsing and parity
-comparison come from the exact-pinned package.
+paths, exemption discovery, its COMMANDS table and CI job/required-gate/
+mutation checks); the generic AST rules, waivers/exemptions, CLI, workflow
+parsing, parity comparison, argv step runner and digest-pinned PostgreSQL
+container context come from the exact-pinned package.
 """
 
 from __future__ import annotations
 
+import ast
 import tomllib
 from pathlib import Path
 
 import pytest
 from quoin_devtools import migration_lint as shared_migration_lint
+from quoin_devtools import verify as shared_verify
 
 import scripts.migration_lint as gateway_migration_lint
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
 CI_PARITY_TEST = ROOT / "tests" / "static" / "test_ci_parity.py"
+VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
 
 
 def test_quoin_devtools_dev_pin_and_pypi_lock() -> None:
@@ -260,3 +264,63 @@ def test_ci_parity_tests_delegate_generic_parsing_to_package() -> None:
         "def _normalize(",
     ):
         assert duplicate not in source, duplicate
+
+
+def _verify_tree() -> ast.Module:
+    return ast.parse(VERIFY_SCRIPT.read_text(encoding="utf-8"), filename="tools/verify.py")
+
+
+def _imported_verify_symbols(tree: ast.Module) -> set[str]:
+    symbols: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "quoin_devtools.verify":
+            symbols.update(alias.name for alias in node.names)
+    return symbols
+
+
+def test_verify_script_delegates_generic_helpers_to_shared_package() -> None:
+    assert {
+        "docker_available",
+        "parse_steps",
+        "postgres_database",
+        "read_postgres_image",
+        "run_step",
+    } <= _imported_verify_symbols(_verify_tree())
+
+
+def test_verify_script_does_not_redefine_shared_helpers() -> None:
+    tree = _verify_tree()
+    defined = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert not (
+        defined
+        & {
+            "_docker_command",
+            "_docker_available",
+            "_mapped_port",
+            "_postgres_database",
+            "_postgres_image",
+            "_run_step",
+            "_wait_until_ready",
+        }
+    )
+    assert {"_compose_postgres_image", "main"} <= defined
+    source = VERIFY_SCRIPT.read_text(encoding="utf-8")
+    assert "_POSTGRES_IMAGE" not in source
+
+
+def test_verify_script_keeps_gateway_commands_and_database_env() -> None:
+    import tools.verify as gateway_verify
+
+    assert gateway_verify.TEST_DATABASE_URL_ENV == "GATEWAY_TEST_DATABASE_URL"
+    assert gateway_verify.ROOT == ROOT
+    steps = shared_verify.parse_steps(gateway_verify.COMMANDS)
+    assert steps
+    migration = next(step for step in steps if step.name == "Migration tests")
+    assert migration.command == "uv run pytest tests/e2e/test_migrations.py -q"
+    assert shared_verify.read_postgres_image(ROOT / "compose.yaml") == (
+        gateway_verify._compose_postgres_image()
+    )

@@ -5,9 +5,16 @@
 Each command below is copied verbatim from the matching run step in
 .github/workflows/backend.yml and .github/workflows/frontend.yml;
 tests/static/test_ci_parity.py fails when CI gains a step that is not
-mirrored here (and when this list gains one CI does not have). Commands
-run as argv lists via subprocess.run with no shell, so the script
-behaves identically on Windows and Linux.
+mirrored here (and when this list gains one CI does not have). Commands run
+as argv lists with no shell, so the script behaves identically on Windows and
+Linux.
+
+The generic argv step runner, digest-pinned PostgreSQL container context and
+compose image extraction come from the exact-pinned ``quoin_devtools.verify``
+package. This file keeps the gateway-owned COMMANDS table, its
+GATEWAY_TEST_DATABASE_URL environment variable and bootstrap message, the
+compose.yaml digest-pinned image selection and the per-step database cleanup
+wiring.
 
 The migration-test step needs PostgreSQL. When GATEWAY_TEST_DATABASE_URL
 is set it is used as-is (CI passes its service container). Otherwise this
@@ -30,16 +37,16 @@ nothing to mirror for it.
 from __future__ import annotations
 
 import os
-import re
-import secrets
-import shlex
-import shutil
-import subprocess
 import sys
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
+
+from quoin_devtools.verify import (
+    docker_available,
+    parse_steps,
+    postgres_database,
+    read_postgres_image,
+    run_step,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -117,10 +124,13 @@ COMMANDS: list[tuple[str, ...]] = [
 TEST_DATABASE_URL_ENV = "GATEWAY_TEST_DATABASE_URL"
 _TEST_STEP = "Migration tests"
 _READY_TIMEOUT_SECONDS = 90
-
-_POSTGRES_IMAGE = re.compile(
-    r"^\s*image:\s*(postgres:[\w.-]+@sha256:[0-9a-f]{64})\s*$",
-    re.MULTILINE,
+_TEST_DATABASE_USER = "gateway"
+_TEST_DATABASE_NAME = "gateway_test"
+_TEST_DATABASE_SCHEME = "postgresql+asyncpg"
+_POSTGRES_CONTAINER_PREFIX = "gateway-test-postgres"
+_EXAMPLE_DATABASE_URL = (
+    f"{_TEST_DATABASE_SCHEME}://{_TEST_DATABASE_USER}:{_TEST_DATABASE_USER}"
+    "@127.0.0.1:5433/gateway_test"
 )
 
 _NO_DATABASE_MESSAGE = (
@@ -128,173 +138,57 @@ _NO_DATABASE_MESSAGE = (
     "is not available.\n\n"
     "Start Docker (verify.py provisions a throwaway postgres container), "
     f"or set {TEST_DATABASE_URL_ENV} to an empty PostgreSQL database, for example:\n"
-    "  postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test"
+    f"  {_EXAMPLE_DATABASE_URL}"
 )
 
 
-def _docker_command() -> str | None:
-    return shutil.which("docker")
+def _echo(message: str) -> None:
+    print(message, flush=True)
 
 
-def _docker_available() -> bool:
-    docker = _docker_command()
-    if docker is None:
-        return False
-    result = subprocess.run([docker, "info"], capture_output=True)
-    return result.returncode == 0
-
-
-def _postgres_image() -> str:
-    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
-    match = _POSTGRES_IMAGE.search(compose)
-    if match is None:
-        raise RuntimeError("compose.yaml has no digest-pinned postgres image to reuse")
-    return match.group(1)
-
-
-def _mapped_port(docker: str, container: str) -> int:
-    for _ in range(20):
-        result = subprocess.run(
-            [docker, "port", container, "5432/tcp"], capture_output=True, text=True
-        )
-        mapping = result.stdout.strip().splitlines()
-        if result.returncode == 0 and mapping:
-            return int(mapping[-1].rsplit(":", 1)[1])
-        time.sleep(0.25)
-    raise RuntimeError(f"could not determine the host port of container {container}")
-
-
-def _wait_until_ready(docker: str, container: str) -> None:
-    deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        ready = subprocess.run(
-            [docker, "exec", container, "pg_isready", "-U", "gateway", "-d", "gateway_test"],
-            capture_output=True,
-            text=True,
-        )
-        if ready.returncode == 0:
-            return
-        state = subprocess.run(
-            [docker, "inspect", "--format", "{{.State.Running}}", container],
-            capture_output=True,
-            text=True,
-        )
-        if state.stdout.strip() != "true":
-            logs = subprocess.run(
-                [docker, "logs", "--tail", "30", container],
-                capture_output=True,
-                text=True,
-            )
-            raise RuntimeError(
-                "the test database container exited before it was ready:\n"
-                f"{logs.stdout}{logs.stderr}".strip()
-            )
-        time.sleep(0.5)
-    raise RuntimeError(f"the test database did not become ready within {_READY_TIMEOUT_SECONDS}s")
-
-
-@contextmanager
-def _postgres_database() -> Iterator[str]:
-    """Yield a Postgres URL, provisioning a throwaway container if needed."""
-    configured = os.environ.get(TEST_DATABASE_URL_ENV, "").strip()
-    if configured:
-        print(f"==> Test database: using {TEST_DATABASE_URL_ENV} from the environment", flush=True)
-        yield configured
-        return
-
-    docker = _docker_command()
-    if docker is None or not _docker_available():
-        raise RuntimeError(_NO_DATABASE_MESSAGE)
-
-    image = _postgres_image()
-    container = f"gateway-test-postgres-{secrets.token_hex(4)}"
-    password = secrets.token_urlsafe(18)
-    print(f"==> Test database: starting a throwaway {image}", flush=True)
-    started = subprocess.run(
-        [
-            docker,
-            "run",
-            "--detach",
-            "--rm",
-            "--name",
-            container,
-            "--env",
-            "POSTGRES_USER=gateway",
-            "--env",
-            f"POSTGRES_PASSWORD={password}",
-            "--env",
-            "POSTGRES_DB=gateway_test",
-            "--publish",
-            "127.0.0.1::5432",
-            image,
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if started.returncode != 0:
-        raise RuntimeError(
-            f"could not start the test database container:\n{started.stderr.strip()}"
-        )
+def _compose_postgres_image() -> str:
     try:
-        port = _mapped_port(docker, container)
-        _wait_until_ready(docker, container)
-        print(f"==> Test database: ready on 127.0.0.1:{port}", flush=True)
-        yield f"postgresql+asyncpg://gateway:{password}@127.0.0.1:{port}/gateway_test"
-    finally:
-        print(f"==> Test database: removing container {container}", flush=True)
-        subprocess.run([docker, "rm", "--force", container], capture_output=True)
-
-
-def _run_step(
-    name: str,
-    command: str,
-    cwd: Path = ROOT,
-    env: dict[str, str] | None = None,
-) -> int:
-    # Multi-line commands run one logical line at a time, stopping at the
-    # first failure so a failing line cannot be masked by a later passing one.
-    print(f"==> {name}", flush=True)
-    for segment in [line.strip() for line in command.splitlines() if line.strip()]:
-        argv = shlex.split(segment)
-        # Resolve through PATH explicitly: on Windows the npm-global pnpm
-        # is a pnpm.CMD shim that bare CreateProcess cannot find by name,
-        # while the resolved .CMD path launches fine. The displayed
-        # command stays verbatim.
-        resolved = shutil.which(argv[0])
-        if resolved is not None:
-            argv[0] = resolved
-        print(f"$ {segment}  (cwd={cwd})", flush=True)
-        result = subprocess.run(argv, cwd=cwd, env=env)
-        if result.returncode != 0:
-            print(f"FAILED ({result.returncode}): {name}", file=sys.stderr, flush=True)
-            return result.returncode
-    return 0
+        return read_postgres_image(ROOT / "compose.yaml")
+    except ValueError as error:
+        raise RuntimeError("compose.yaml has no digest-pinned postgres image to reuse") from error
 
 
 def main() -> int:
-    if not os.environ.get(TEST_DATABASE_URL_ENV, "").strip() and not _docker_available():
+    if not os.environ.get(TEST_DATABASE_URL_ENV, "").strip() and not docker_available():
         print(_NO_DATABASE_MESSAGE, file=sys.stderr, flush=True)
         return 1
 
-    for entry in COMMANDS:
-        if len(entry) == 3:
-            name, cwd, command = entry
-            step_cwd = ROOT / cwd
-        else:
-            name, command = entry
-            step_cwd = ROOT
-        if name == _TEST_STEP:
+    for step in parse_steps(COMMANDS):
+        if step.name == _TEST_STEP:
             try:
-                with _postgres_database() as url:
-                    env = {**os.environ, TEST_DATABASE_URL_ENV: url}
-                    code = _run_step(name, command, cwd=step_cwd, env=env)
-            except RuntimeError as error:
+                # A configured URL is used as-is; the shared context ignores
+                # the image argument and skips compose.yaml parsing.
+                image = (
+                    ""
+                    if os.environ.get(TEST_DATABASE_URL_ENV, "").strip()
+                    else _compose_postgres_image()
+                )
+                with postgres_database(
+                    image,
+                    user=_TEST_DATABASE_USER,
+                    database=_TEST_DATABASE_NAME,
+                    scheme=_TEST_DATABASE_SCHEME,
+                    env_var=TEST_DATABASE_URL_ENV,
+                    container_prefix=_POSTGRES_CONTAINER_PREFIX,
+                    ready_timeout=_READY_TIMEOUT_SECONDS,
+                    purpose="migration tests",
+                    example_url=_EXAMPLE_DATABASE_URL,
+                    echo=_echo,
+                ) as database:
+                    env = {**os.environ, TEST_DATABASE_URL_ENV: database.url}
+                    result = run_step(step, root=ROOT, env=env, echo=_echo)
+            except (RuntimeError, ValueError) as error:
                 print(f"FAILED: {error}", file=sys.stderr, flush=True)
                 return 1
         else:
-            code = _run_step(name, command, cwd=step_cwd)
-        if code != 0:
-            return code
+            result = run_step(step, root=ROOT, echo=_echo)
+        if not result.ok:
+            return result.returncode
     print("All checks passed.")
     return 0
 

@@ -27,7 +27,10 @@ gate. Pre-commit hooks are deliberately not used; the same commands gate every
 push/PR in CI, so run them locally before committing.
 
 `uv run python tools/verify.py` runs every CI step locally in CI order
-(backend and frontend workflows), stopping at the first failure;
+(backend and frontend workflows), stopping at the first failure; its generic
+argv runner and throwaway PostgreSQL context come from the exact-pinned
+`quoin-devtools` package while the gateway keeps its command table,
+`GATEWAY_TEST_DATABASE_URL` handling and `compose.yaml` image selection.
 `tests/static/test_ci_parity.py` fails when the workflows and
 `tools/verify.py` drift apart. The Alembic migration suite
 (`tests/e2e/test_migrations.py`) runs in CI as its own job against a real
