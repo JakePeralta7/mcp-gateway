@@ -222,7 +222,7 @@ for (const operation of operations) {
 }
 
 const wrappers = [];
-for (const file of ["endpoints.ts", "skills.ts"]) {
+for (const file of ["endpoints.ts"]) {
   const source = readFileSync(join(apiDir, file), "utf8");
   const pattern = /export async function\s+(\w+)\s*\(/g;
   for (const match of source.matchAll(pattern)) {
