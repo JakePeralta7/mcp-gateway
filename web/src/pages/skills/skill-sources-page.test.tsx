@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock("../../api/skills", () => ({
+vi.mock("../../api/hooks", () => ({
+  useWorkspaces: () => ({ data: [{ id: 1, name: "Alpha" }] }),
   useSkillSources: () => ({
     data: mocks.sourcesData,
     isLoading: false,
@@ -55,10 +56,6 @@ vi.mock("../../api/skills", () => ({
     isPending: false,
     variables: undefined,
   }),
-}));
-
-vi.mock("../../api/hooks", () => ({
-  useWorkspaces: () => ({ data: [{ id: 1, name: "Alpha" }] }),
 }));
 
 vi.mock("../../contexts/workspace-context", () => ({

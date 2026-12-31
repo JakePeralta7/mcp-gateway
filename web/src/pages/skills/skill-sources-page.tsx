@@ -13,13 +13,7 @@ import { History, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } fr
 import { useState } from "react";
 import { toast } from "sonner";
 import { formatApiError, isConflict, isNotFound } from "../../api/errors";
-import { useWorkspaces } from "../../api/hooks";
 import {
-  type SkillSourceIn,
-  type SkillSourceOut,
-  type SkillSourceRevisionOut,
-  type SkillSourceSyncOut,
-  type SkillSourceUpdate,
   useApplySkillSourceRevision,
   useCreateSkillSource,
   useDeleteSkillSource,
@@ -30,7 +24,15 @@ import {
   useSkillSources,
   useSyncSkillSource,
   useUpdateSkillSource,
-} from "../../api/skills";
+  useWorkspaces,
+} from "../../api/hooks";
+import type {
+  SkillSourceIn,
+  SkillSourceOut,
+  SkillSourceRevisionOut,
+  SkillSourceSyncOut,
+  SkillSourceUpdate,
+} from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { formatDateTime, truncate } from "../../lib/format";

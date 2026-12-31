@@ -5,7 +5,7 @@ import {
   rollbackSkillSource,
   rotateSkillSourceCredential,
   syncSkillSource,
-} from "./skills";
+} from "./endpoints";
 
 const fetchMock = vi.fn();
 

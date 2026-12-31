@@ -23,19 +23,21 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { errorDetail, isConflict, isNotFound } from "../../api/errors";
-import { useWorkspaces } from "../../api/hooks";
 import {
-  type SkillCatalogEntryIn,
-  type SkillCatalogEntryOut,
-  type SkillCatalogMutationOut,
-  type SkillCatalogOut,
   useCreateSkillCatalogEntry,
   useDeleteSkillCatalogEntry,
   useReloadSkillCatalog,
   useRotateSkillCatalogToken,
   useSkillCatalog,
   useUpdateSkillCatalogEntry,
-} from "../../api/skills";
+  useWorkspaces,
+} from "../../api/hooks";
+import type {
+  SkillCatalogEntryIn,
+  SkillCatalogEntryOut,
+  SkillCatalogMutationOut,
+  SkillCatalogOut,
+} from "../../api/types";
 import { MobileRecordCard } from "../../components/ui/mobile-record-card";
 import { useWorkspace } from "../../contexts/workspace-context";
 import { truncateMiddle } from "../../lib/format";

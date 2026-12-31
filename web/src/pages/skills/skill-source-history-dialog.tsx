@@ -7,7 +7,7 @@ import { formatFileSize } from "@ui/ui/FileTree";
 import { LoadingSpinner } from "@ui/ui/LoadingSpinner";
 import { StatusBadge } from "@ui/ui/StatusBadge";
 import { useState } from "react";
-import type { SkillSourceOut, SkillSourceRevisionOut } from "../../api/skills";
+import type { SkillSourceOut, SkillSourceRevisionOut } from "../../api/types";
 import { formatDateTime, truncateMiddle } from "../../lib/format";
 import {
   diffCount,

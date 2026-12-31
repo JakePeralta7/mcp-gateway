@@ -15,6 +15,8 @@ import type {
   McpIn,
   PolicyIn,
   SettingIn,
+  SkillCatalogEntryIn,
+  SkillSourceUpdate,
   UserUpdateIn,
   WorkspaceIn,
 } from "./types";
@@ -1040,5 +1042,177 @@ export function useRotateApiToken() {
     onSuccess: () => {
       client.invalidateQueries({ queryKey: QUERY_KEYS.apiTokens });
     },
+  });
+}
+
+// --- Skill catalog ---
+
+interface SkillRevisionedArgs {
+  expectedRevision: number;
+}
+
+interface SkillSaveArgs extends SkillRevisionedArgs {
+  body: SkillCatalogEntryIn;
+}
+
+interface SkillEntryArgs extends SkillRevisionedArgs {
+  id: number;
+}
+
+export function useSkillCatalog() {
+  return useQuery({
+    queryKey: QUERY_KEYS.skillCatalog,
+    queryFn: ({ signal }) => api.listSkillCatalog(signal),
+    retry: false,
+  });
+}
+
+function useInvalidateSkillCatalog() {
+  const client = useQueryClient();
+  return () => client.invalidateQueries({ queryKey: QUERY_KEYS.skillCatalog });
+}
+
+export function useCreateSkillCatalogEntry() {
+  const invalidate = useInvalidateSkillCatalog();
+  return useMutation({
+    mutationFn: ({ body, expectedRevision }: SkillSaveArgs) =>
+      api.createSkillCatalogEntry(body, expectedRevision),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateSkillCatalogEntry() {
+  const invalidate = useInvalidateSkillCatalog();
+  return useMutation({
+    mutationFn: ({ id, body, expectedRevision }: SkillSaveArgs & { id: number }) =>
+      api.updateSkillCatalogEntry(id, body, expectedRevision),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteSkillCatalogEntry() {
+  const invalidate = useInvalidateSkillCatalog();
+  return useMutation({
+    mutationFn: ({ id, expectedRevision }: SkillEntryArgs) =>
+      api.deleteSkillCatalogEntry(id, expectedRevision),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRotateSkillCatalogToken() {
+  const invalidate = useInvalidateSkillCatalog();
+  return useMutation({
+    mutationFn: ({ id, expectedRevision }: SkillEntryArgs) =>
+      api.rotateSkillCatalogToken(id, expectedRevision),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReloadSkillCatalog() {
+  const invalidate = useInvalidateSkillCatalog();
+  return useMutation({
+    mutationFn: api.reloadSkillCatalog,
+    onSuccess: invalidate,
+  });
+}
+
+// --- Git-backed skill sources ---
+
+export function useSkillSources() {
+  return useQuery({
+    queryKey: QUERY_KEYS.skillSources,
+    queryFn: ({ signal }) => api.listSkillSources(signal),
+    retry: false,
+  });
+}
+
+export function useSkillSource(id: number | null) {
+  return useQuery({
+    queryKey: id == null ? QUERY_KEYS.skillSourceNone : QUERY_KEYS.skillSource(id),
+    queryFn: ({ signal }) => api.getSkillSource(id as number, signal),
+    enabled: id != null,
+    retry: false,
+  });
+}
+
+export function useSkillSourceRevisions(id: number | null) {
+  return useQuery({
+    queryKey:
+      id == null ? QUERY_KEYS.skillSourceRevisionsNone : QUERY_KEYS.skillSourceRevisions(id),
+    queryFn: ({ signal }) => api.listSkillSourceRevisions(id as number, signal),
+    enabled: id != null,
+    retry: false,
+  });
+}
+
+function useInvalidateSkillSources() {
+  const client = useQueryClient();
+  return (id?: number) => {
+    void client.invalidateQueries({ queryKey: QUERY_KEYS.skillSources });
+    if (id !== undefined) {
+      void client.invalidateQueries({ queryKey: QUERY_KEYS.skillSource(id) });
+      void client.invalidateQueries({ queryKey: QUERY_KEYS.skillSourceRevisions(id) });
+    }
+    void client.invalidateQueries({ queryKey: QUERY_KEYS.skillCatalog });
+  };
+}
+
+export function useCreateSkillSource() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: api.createSkillSource,
+    onSuccess: (row) => invalidate(row.id),
+  });
+}
+
+export function useUpdateSkillSource() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: SkillSourceUpdate }) =>
+      api.updateSkillSource(id, body),
+    onSuccess: (row) => invalidate(row.id),
+  });
+}
+
+export function useDeleteSkillSource() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id }: { id: number }) => api.deleteSkillSource(id),
+    onSuccess: (_data, { id }) => invalidate(id),
+  });
+}
+
+export function useSyncSkillSource() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id, apply }: { id: number; apply?: boolean }) => api.syncSkillSource(id, apply),
+    onSuccess: (_data, { id }) => invalidate(id),
+  });
+}
+
+export function useApplySkillSourceRevision() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id, revisionId }: { id: number; revisionId: number }) =>
+      api.applySkillSourceRevision(id, revisionId),
+    onSuccess: (_data, { id }) => invalidate(id),
+  });
+}
+
+export function useRollbackSkillSource() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id, revisionId }: { id: number; revisionId: number }) =>
+      api.rollbackSkillSource(id, revisionId),
+    onSuccess: (_data, { id }) => invalidate(id),
+  });
+}
+
+export function useRotateSkillSourceCredential() {
+  const invalidate = useInvalidateSkillSources();
+  return useMutation({
+    mutationFn: ({ id, credential }: { id: number; credential: string }) =>
+      api.rotateSkillSourceCredential(id, credential),
+    onSuccess: (row) => invalidate(row.id),
   });
 }

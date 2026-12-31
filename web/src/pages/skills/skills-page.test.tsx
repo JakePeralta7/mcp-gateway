@@ -7,17 +7,14 @@ const mocks = vi.hoisted(() => ({
   refetch: vi.fn(),
 }));
 
-vi.mock("../../api/skills", () => ({
+vi.mock("../../api/hooks", () => ({
+  useWorkspaces: () => ({ data: [{ id: 1, name: "Alpha" }] }),
   useSkillCatalog: () => mocks.catalog,
   useCreateSkillCatalogEntry: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateSkillCatalogEntry: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteSkillCatalogEntry: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRotateSkillCatalogToken: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useReloadSkillCatalog: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
-
-vi.mock("../../api/hooks", () => ({
-  useWorkspaces: () => ({ data: [{ id: 1, name: "Alpha" }] }),
 }));
 
 vi.mock("../../contexts/workspace-context", () => ({

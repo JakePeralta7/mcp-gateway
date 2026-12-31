@@ -6,8 +6,7 @@ import { FormSection } from "@ui/ui/Form";
 import { Field, Input, Select, Textarea } from "@ui/ui/FormField";
 import { Switch } from "@ui/ui/Switch";
 import { useRef, useState } from "react";
-import type { SkillCatalogEntryIn } from "../../api/skills";
-import type { WorkspaceOut } from "../../api/types";
+import type { SkillCatalogEntryIn, WorkspaceOut } from "../../api/types";
 import {
   readSkillFolder,
   readSkillZip,

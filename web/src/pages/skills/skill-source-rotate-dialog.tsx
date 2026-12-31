@@ -3,7 +3,7 @@ import { Dialog } from "@ui/ui/Dialog";
 import { Field, Input } from "@ui/ui/FormField";
 import { useState } from "react";
 import { formatApiError } from "../../api/errors";
-import type { SkillSourceOut } from "../../api/skills";
+import type { SkillSourceOut } from "../../api/types";
 
 export function SkillSourceRotateDialog({
   source,

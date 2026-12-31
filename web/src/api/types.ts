@@ -188,7 +188,7 @@ export type ConfigEntryOut = Schemas["ConfigEntryOut"];
 export type ConfigListOut = Schemas["ConfigListOut"];
 export type ConfigUpdateOut = Schemas["ConfigUpdateOut"];
 
-// --- Skill catalog (historically declared in api/skills.ts) ---
+// --- Skill catalog ---
 
 export type SkillFileOut = Schemas["SkillFileOut"];
 export type SkillFileIn = Schemas["SkillFileIn"];

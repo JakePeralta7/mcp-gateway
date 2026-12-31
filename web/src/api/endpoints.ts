@@ -48,6 +48,17 @@ import type {
   SettingOut,
   SetupStatusOut,
   ShareGroupIn,
+  SkillCatalogEntryIn,
+  SkillCatalogEntryOut,
+  SkillCatalogListOut,
+  SkillCatalogMutationOut,
+  SkillCatalogReloadOut,
+  SkillSourceIn,
+  SkillSourceListOut,
+  SkillSourceOut,
+  SkillSourceRevisionsOut,
+  SkillSourceSyncOut,
+  SkillSourceUpdate,
   TrustedCADetailOut,
   TrustedCAIn,
   TrustedCAOut,
@@ -732,4 +743,132 @@ export async function revokeApiToken(id: number): Promise<void> {
 
 export async function rotateApiToken(id: number): Promise<ApiTokenCreatedOut> {
   return apiFetch(`/api/auth/tokens/${id}/rotate`, { method: "POST" });
+}
+
+// --- Skill catalog ---
+
+function revisionQuery(expectedRevision: number): string {
+  return `expected_revision=${expectedRevision}`;
+}
+
+export async function listSkillCatalog(signal?: AbortSignal): Promise<SkillCatalogListOut> {
+  return apiFetch("/api/admin/skills", { signal });
+}
+
+export async function getSkillCatalogEntry(
+  id: number,
+  signal?: AbortSignal,
+): Promise<SkillCatalogEntryOut> {
+  return apiFetch(`/api/admin/skills/${id}`, { signal });
+}
+
+export async function createSkillCatalogEntry(
+  body: SkillCatalogEntryIn,
+  expectedRevision: number,
+): Promise<SkillCatalogMutationOut> {
+  return apiFetch(`/api/admin/skills?${revisionQuery(expectedRevision)}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateSkillCatalogEntry(
+  id: number,
+  body: SkillCatalogEntryIn,
+  expectedRevision: number,
+): Promise<SkillCatalogMutationOut> {
+  return apiFetch(`/api/admin/skills/${id}?${revisionQuery(expectedRevision)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteSkillCatalogEntry(id: number, expectedRevision: number): Promise<void> {
+  return apiFetch(`/api/admin/skills/${id}?${revisionQuery(expectedRevision)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function rotateSkillCatalogToken(
+  id: number,
+  expectedRevision: number,
+): Promise<SkillCatalogMutationOut> {
+  return apiFetch(`/api/admin/skills/${id}/rotate-token?${revisionQuery(expectedRevision)}`, {
+    method: "POST",
+  });
+}
+
+export async function reloadSkillCatalog(): Promise<SkillCatalogReloadOut> {
+  return apiFetch("/api/admin/skills/reload", { method: "POST" });
+}
+
+// --- Git-backed skill sources ---
+
+export async function listSkillSources(signal?: AbortSignal): Promise<SkillSourceListOut> {
+  return apiFetch("/api/admin/skills/sources", { signal });
+}
+
+export async function getSkillSource(id: number, signal?: AbortSignal): Promise<SkillSourceOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}`, { signal });
+}
+
+export async function createSkillSource(body: SkillSourceIn): Promise<SkillSourceOut> {
+  return apiFetch("/api/admin/skills/sources", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateSkillSource(
+  id: number,
+  body: SkillSourceUpdate,
+): Promise<SkillSourceOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteSkillSource(id: number): Promise<void> {
+  return apiFetch(`/api/admin/skills/sources/${id}`, { method: "DELETE" });
+}
+
+export async function syncSkillSource(id: number, apply?: boolean): Promise<SkillSourceSyncOut> {
+  const query = apply === undefined ? "" : `?apply=${apply}`;
+  return apiFetch(`/api/admin/skills/sources/${id}/sync${query}`, { method: "POST" });
+}
+
+export async function listSkillSourceRevisions(
+  id: number,
+  signal?: AbortSignal,
+): Promise<SkillSourceRevisionsOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}/revisions`, { signal });
+}
+
+export async function applySkillSourceRevision(
+  id: number,
+  revisionId: number,
+): Promise<SkillSourceSyncOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}/revisions/${revisionId}/apply`, {
+    method: "POST",
+  });
+}
+
+export async function rollbackSkillSource(
+  id: number,
+  revisionId: number,
+): Promise<SkillSourceSyncOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}/rollback?revision_id=${revisionId}`, {
+    method: "POST",
+  });
+}
+
+export async function rotateSkillSourceCredential(
+  id: number,
+  credential: string,
+): Promise<SkillSourceOut> {
+  return apiFetch(`/api/admin/skills/sources/${id}/rotate-credential`, {
+    method: "POST",
+    body: JSON.stringify({ credential }),
+  });
 }

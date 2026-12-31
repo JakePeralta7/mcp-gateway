@@ -7,8 +7,7 @@ import { Switch } from "@ui/ui/Switch";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatApiError } from "../../api/errors";
-import type { SkillCatalogEntryIn, SkillCatalogEntryOut } from "../../api/skills";
-import type { WorkspaceOut } from "../../api/types";
+import type { SkillCatalogEntryIn, SkillCatalogEntryOut, WorkspaceOut } from "../../api/types";
 
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FRONTMATTER_PATTERN = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;

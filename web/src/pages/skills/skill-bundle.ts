@@ -1,5 +1,5 @@
 import { unzipSync } from "fflate";
-import type { SkillCatalogEntryIn, SkillFileIn } from "../../api/skills";
+import type { SkillCatalogEntryIn, SkillFileIn } from "../../api/types";
 
 const SKILL_FILE = "SKILL.md";
 const MAX_FILES = 512;
