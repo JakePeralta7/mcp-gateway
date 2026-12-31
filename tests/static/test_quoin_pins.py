@@ -25,6 +25,7 @@ LOCKFILE = ROOT / "uv.lock"
 QUOIN_PINS = {
     "quoin-auth": "0.1.0",
     "quoin-backup": "0.1.0",
+    "quoin-devtools": "0.1.0",
     "quoin-metrics": "0.1.1",
     "quoin-net": "0.1.0",
 }

@@ -111,7 +111,8 @@ drop old).
 
 ### Migration lint rules
 
-`scripts/migration_lint.py` (run standalone with
+`scripts/migration_lint.py` (a thin wrapper over the exact-pinned
+`quoin-devtools` shared rules; run standalone with
 `uv run python scripts/migration_lint.py` and service-free by
 `tests/static/test_migration_expand_contract.py`) statically checks each
 revision's `upgrade()` (and local helpers it calls) and fails on:
@@ -143,6 +144,17 @@ any additive new-table revision — are exempt from `MIG009`: the index cannot
 block writes on pre-existing rows, so plain in-transaction `create_index` is
 correct there.
 
+An existence-guarded non-batch `op.drop_column` is not flagged under `MIG001`
+when it executes only after a membership test on the very column being dropped,
+against a `get_columns(...)`-derived container for the drop's table at the
+guard (directly or through a module helper whose non-None returns derive from
+its own `get_columns(...)`). Positive-branch, else-of-absence and
+early-exit-absence membership shapes qualify; non-column containers (such as
+`get_table_names()`/`get_indexes()` results, a literal set or a parameter),
+reassignments after the guard and wrong-table containers do not. The guard does
+not exempt any other rule: `create_index` (`MIG009`) still requires the
+concurrent/autocommit pattern or a shipped-revision exemption.
+
 A destructive operation that is genuinely intentional (for example, a
 contract-stage revision after the old code is gone) must carry a line-scoped
 waiver with the rule id and a non-blank reason on the call's line or on the
@@ -154,9 +166,29 @@ op.drop_column("agents", "legacy")
 ```
 
 Unknown rule ids, malformed or blank-reason waivers, and stale waivers that
-do not suppress a flagged operation all fail. `downgrade()` is out of scope
-(it is not executed during a rolling upgrade), and raw SQL inside
-`op.execute(...)` is not parsed by the static check.
+do not suppress a flagged operation all fail. Shipped revisions cannot be
+edited, so a repo-level registry is auto-discovered next to the versions
+directory as `alembic/migration_lint_exemptions.toml` (or pass
+`--exemptions PATH`). Each `[[exemptions]]` entry carries exactly a revision
+basename `file`, a known `rule` and a non-blank, non-placeholder `reason`, and
+suppresses every violation of that rule in that file:
+
+```toml
+[[exemptions]]
+file = "0004_legacy_cleanup.py"
+rule = "MIG001"
+reason = "contract-stage cleanup shipped after the old release was removed"
+```
+
+Malformed TOML, unknown keys or rule ids, duplicate entries, blank or
+placeholder reasons, and stale entries that match no violation fail as
+`EXEMPTION`; invalid entries never suppress a violation. Use the registry only
+for already-shipped revisions; new revisions use the concurrent pattern or a
+line-scoped waiver. The default versions directory is anchored at the repo
+root, and `--repo-root PATH` selects another checkout (relative `--exemptions`
+resolve against it). `downgrade()` is out of scope (it is not executed during a
+rolling upgrade), and raw SQL inside `op.execute(...)` is not parsed by the
+static check.
 
 ### Two heads
 

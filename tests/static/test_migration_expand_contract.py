@@ -1,8 +1,9 @@
 """Service-free guard: Alembic revisions follow expand/contract discipline.
 
-Exercises ``scripts/migration_lint.py`` on tmp_path revision fixtures (mutation
-proof) and checks the repository's real ``alembic/versions`` tree passes
-untouched.
+Exercises ``scripts/migration_lint.py`` (a thin wrapper over the shared
+``quoin_devtools.migration_lint`` rules) on tmp_path revision fixtures
+(mutation proof) and checks the repository's real ``alembic/versions`` tree
+passes untouched.
 """
 
 from __future__ import annotations

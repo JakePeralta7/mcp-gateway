@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1499,6 +1499,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "quoin-devtools" },
     { name = "ruff" },
 ]
 
@@ -1542,6 +1543,7 @@ dev = [
     { name = "mypy", specifier = ">=2.4,<3" },
     { name = "pytest", specifier = ">=9.2.0,<10" },
     { name = "pytest-asyncio", specifier = ">=1.5.0,<2" },
+    { name = "quoin-devtools", specifier = "==0.1.0" },
     { name = "ruff", specifier = ">=0.17.6,<1" },
 ]
 
@@ -2435,6 +2437,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/42/7a/440cfda5bef524f112c37e4afcf37f26fddf3a9c16b0cda74e889ca8eb13/quoin_backup-0.1.0.tar.gz", hash = "sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84", size = 12469, upload-time = "2026-12-20T07:43:34.325Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d3/db/c48e87ed2ade35647711ad5736f4b0e3963b34ebb751a46caf794a878434/quoin_backup-0.1.0-py3-none-any.whl", hash = "sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081", size = 16488, upload-time = "2026-12-20T07:43:33.335Z" },
+]
+
+[[package]]
+name = "quoin-devtools"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/a5/092c03d88ef23b851f26859a7445343a52c18bfe31cbe08cda37ad4213a1/quoin_devtools-0.1.0.tar.gz", hash = "sha256:785ff5c57aa84acc91ad36ebeb7a5aa2477987ec57e91a44c44ca72a7f0acbc2", size = 51109, upload-time = "2026-12-30T23:01:22.06Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/9a/d9f10f337eb6c1091428dd14f370f18f6d5341a70661dcee5babc299aa7f/quoin_devtools-0.1.0-py3-none-any.whl", hash = "sha256:2475df95a42c1e2f793225ce7522ed4ff9b7e78955f7f11a63e53da558aa5e44", size = 55820, upload-time = "2026-12-30T23:01:20.891Z" },
 ]
 
 [[package]]
