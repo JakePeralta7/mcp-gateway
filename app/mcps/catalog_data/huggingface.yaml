@@ -1,7 +1,7 @@
 key: huggingface
 name: Hugging Face
 description: "Hugging Face Hub (read-only): model, dataset and Space search and details, repo files/commits/refs, users, collections, and dataset-viewer rows."
-image: ghcr.io/jakeperalta7/huggingface-mcp:latest@sha256:2f7a10d6831b43b842777298b57c71dcdaf1808a95e226ad6e976a7158c36032
+image: ghcr.io/jakeperalta7/huggingface-mcp:latest
 # Tier: egress -- OPEN (T24a/T24b, deliberate). Candidate for the proxied
 # tier pending proof: destinations are fixed by default
 # (huggingface.co + datasets-server.huggingface.co:443, see HF_ENDPOINT

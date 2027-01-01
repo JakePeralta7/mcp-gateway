@@ -105,7 +105,12 @@ runtime; retry shortly.
 
 ## Pull image
 
-Forces a fresh pull of the MCP image (overrides `docker_default_pull_policy`).
+Forces a fresh pull of the MCP image (overrides `docker_default_pull_policy`
+with `pull_policy=always`). Because shipped catalog images are tag-only
+(`repo:tag`, no `@sha256` digest), this pulls the movable tag from the
+registry — for example the current `:latest` contents — instead of reusing a
+local copy. The default `docker_default_pull_policy=missing` still avoids
+auto re-pulling on every launch unless set to `always`.
 
 ```bash
 curl -X POST http://localhost:8001/api/admin/mcps/1/pull-image \

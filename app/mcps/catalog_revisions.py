@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,8 +45,6 @@ STATE_SUPERSEDED = "superseded"
 #: Snapshot provenance keys stored alongside ``entry_payload`` fields. They
 #: are stripped before ``CatalogEntryModel`` validation (extra=forbid).
 SNAPSHOT_META_KEYS = ("source", "seed_hash")
-
-_DIGEST_PIN_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def snapshot_item(entry: McpCatalogEntry, *, source: str, seed_hash: str | None) -> dict[str, Any]:
@@ -128,26 +125,6 @@ class PreflightResult:
     errors: list[str]
 
 
-def _image_tag(image: str) -> str | None:
-    """Tag of ``repo[:tag][@digest]``; a tag only counts after the last ``/``."""
-    without_digest = image.partition("@")[0]
-    colon = without_digest.rfind(":")
-    if colon > without_digest.rfind("/"):
-        return without_digest[colon + 1 :]
-    return None
-
-
-def _digest_pin_error(key: str, image: str) -> str | None:
-    """T21a rule for shipped (builtin) entries: explicit tag + sha256 pin."""
-    digest = image.partition("@")[2] if "@" in image else ""
-    if not _image_tag(image) or _DIGEST_PIN_RE.fullmatch(digest) is None:
-        return (
-            f"{key}: shipped image must carry an explicit tag and a "
-            f"@sha256:<64 lowercase hex> digest pin (T21a): {image!r}"
-        )
-    return None
-
-
 def preflight_snapshot(payload: list[dict[str, Any]]) -> PreflightResult:
     """Validate every snapshot entry with the existing write-path validators.
 
@@ -157,9 +134,10 @@ def preflight_snapshot(payload: list[dict[str, Any]]) -> PreflightResult:
     network-tier allowlisting, http field rules, secret-default rejection
     and image/data_path validation all apply), ``entry_config`` (network
     tier *resolution*, incl. http+egress rejection), T24b proxied-env
-    sanity via ``apply_egress_proxy_env``, the T21a digest-pin rule for
-    builtin (shipped) entries, and env-default reference sanity via
-    ``diagnostics.missing_env_refs``. No Docker, DB, or network access.
+    sanity via ``apply_egress_proxy_env``, and env-default reference sanity
+    via ``diagnostics.missing_env_refs``. Builtin tag-only image references
+    are validated like any other image by ``validate_and_build``. No Docker,
+    DB, or network access.
     """
     # Local import: catalog_store imports this module at top level.
     from app.mcps.catalog_store import validate_and_build
@@ -182,10 +160,6 @@ def preflight_snapshot(payload: list[dict[str, Any]]) -> PreflightResult:
         except Exception as exc:  # noqa: BLE001 - collect every entry's errors
             errors.append(f"{label}: {exc}")
             continue
-        if item.get("source") == "builtin":
-            pin_error = _digest_pin_error(entry.key, entry.image)
-            if pin_error is not None:
-                errors.append(pin_error)
         try:
             cfg = entry_config(entry)
         except Exception as exc:  # noqa: BLE001 - tier resolution failure is a rejection

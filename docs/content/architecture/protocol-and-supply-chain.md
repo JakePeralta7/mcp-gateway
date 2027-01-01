@@ -63,12 +63,15 @@ inventory but worth re-checking on any httpx bump.
 
 ## Container image supply chain
 
-Every shipped catalog image is digest-pinned (`repo:tag@sha256:...`),
-enforced by `tests/static/test_catalog_hardening.py`; a floating `:latest`
-tag is allowed only via that test's explicit allowlist. Note that
+Every shipped catalog image is a tag-only reference with an explicit tag
+(`repo:tag`, no `@sha256` digest pin), enforced by
+`tests/static/test_catalog_hardening.py`. `clickhouse` and `github` pin
+version tags; latest-track entries stay `:latest`. Because catalog images
+are tag-only, the **Pull image** action (which forces
+`pull_policy=always`) pulls the movable tag fresh. Note that
 `docker_default_pull_policy` defaults to `missing`, so an existing image is
-not re-pulled automatically — remove the local image or change the pull
-policy to force an update.
+not re-pulled on every launch automatically — use **Pull image**, remove the
+local image, or change the pull policy to force an update.
 
 The gateway launches every MCP with dropped capabilities, no-new-privileges,
 `--init`, a read-only root filesystem, resource limits, and a bounded CLI

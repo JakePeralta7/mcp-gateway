@@ -28,13 +28,12 @@ from app.mcps.catalog_revisions import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DIGEST = "sha256:" + "a" * 64
 
 
 def _entry(
     key: str,
     *,
-    image: str = f"example/test:v1@{_DIGEST}",
+    image: str = "example/test:v1",
     name: str | None = None,
     network: str | None = None,
     transport: str = "stdio",
@@ -81,8 +80,8 @@ def test_tombstoned_shipped_key_stays_absent() -> None:
 
 
 def test_untouched_builtin_follows_shipped_update() -> None:
-    live_entry = _entry("alpha", image="example/test:v1@" + _DIGEST)
-    shipped_entry = _entry("alpha", image="example/test:v2@" + "b" * 64)
+    live_entry = _entry("alpha", image="example/test:v1")
+    shipped_entry = _entry("alpha", image="example/test:v2")
     payload = build_snapshot_payload(
         shipped={"alpha": shipped_entry}, live={"alpha": live_entry}, tombstoned_keys=set()
     )
@@ -91,10 +90,8 @@ def test_untouched_builtin_follows_shipped_update() -> None:
 
 
 def test_drifted_builtin_is_preserved_over_shipped() -> None:
-    live_entry = replace(
-        _entry("alpha", image="example/test:v1@" + _DIGEST), name="Locally customized"
-    )
-    shipped_entry = _entry("alpha", image="example/test:v2@" + "b" * 64)
+    live_entry = replace(_entry("alpha", image="example/test:v1"), name="Locally customized")
+    shipped_entry = _entry("alpha", image="example/test:v2")
     payload = build_snapshot_payload(
         shipped={"alpha": shipped_entry}, live={"alpha": live_entry}, tombstoned_keys=set()
     )
@@ -122,7 +119,7 @@ def test_snapshot_hash_is_deterministic_and_content_sensitive() -> None:
     alpha = _payload(_entry("alpha"))
     beta = _payload(_entry("beta"))
     assert snapshot_hash([alpha, beta]) == snapshot_hash([alpha, beta])
-    changed = _payload(_entry("alpha", image="example/test:v2@" + "b" * 64))
+    changed = _payload(_entry("alpha", image="example/test:v2"))
     assert snapshot_hash([alpha, beta]) != snapshot_hash([changed, beta])
 
 
@@ -167,14 +164,13 @@ def test_preflight_accepts_proxied_stdio_entry() -> None:
     assert result.ok, result.errors
 
 
-def test_preflight_digest_pin_applies_to_builtin_only() -> None:
-    floating_builtin = _entry("float-builtin", image="example/test:latest")
-    result = preflight_snapshot([_payload(floating_builtin)])
-    assert not result.ok
-    assert any("float-builtin" in error and "digest" in error for error in result.errors)
+def test_preflight_accepts_builtin_tag_only_image() -> None:
+    tag_only_builtin = _entry("tag-only-builtin", image="example/test:latest")
+    result = preflight_snapshot([_payload(tag_only_builtin)])
+    assert result.ok, result.errors
 
-    floating_custom = _entry("float-custom", image="example/test:latest", source="custom")
-    assert preflight_snapshot([_payload(floating_custom)]).ok
+    tag_only_custom = _entry("tag-only-custom", image="example/test:latest", source="custom")
+    assert preflight_snapshot([_payload(tag_only_custom)]).ok
 
 
 def test_preflight_rejects_duplicate_keys() -> None:
@@ -208,7 +204,7 @@ def test_diff_added_removed_changed_with_field_and_env_summary() -> None:
         _payload(
             _entry(
                 "alpha",
-                image="example/test:v1@" + _DIGEST,
+                image="example/test:v1",
                 env=(token_v1, EnvVarSpec(name="OLD_ONLY")),
             )
         ),
@@ -219,7 +215,7 @@ def test_diff_added_removed_changed_with_field_and_env_summary() -> None:
         _payload(
             _entry(
                 "alpha",
-                image="example/test:v2@" + "b" * 64,
+                image="example/test:v2",
                 network="egress",
                 env=(token_v2, extra),
             )
@@ -230,7 +226,7 @@ def test_diff_added_removed_changed_with_field_and_env_summary() -> None:
     assert diff["removed"] == ["gone"]
     assert [c["key"] for c in diff["changed"]] == ["alpha"]
     changed = diff["changed"][0]
-    assert changed["fields"]["image"]["to"].startswith("example/test:v2@")
+    assert changed["fields"]["image"]["to"] == "example/test:v2"
     assert changed["fields"]["network"] == {"from": None, "to": "egress"}
     assert changed["env_changes"] == {
         "added": ["EXTRA"],

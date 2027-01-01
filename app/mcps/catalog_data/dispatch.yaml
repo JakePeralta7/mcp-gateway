@@ -1,10 +1,10 @@
 key: dispatch
 name: Dispatch
 description: "Dispatch task boards access: workspaces, projects, boards, statuses, tasks, comments, tags, search, inbox, and saved filters."
-# Digest-pinned: published to GHCR by the Dispatch repo's release
+# Tag-only latest track: published to GHCR by the Dispatch repo's release
 # workflow (.github/workflows/release.yml, on pushes touching
-# mcp/dispatch-mcp/**). Refresh this digest after every publish.
-image: ghcr.io/jakeperalta7/dispatch-mcp:latest@sha256:5475c680175855e26cb16a2cea6e97a559ddc141d3266e4e5fe6384ba3d544f2
+# mcp/dispatch-mcp/**). Pull image fetches the current :latest tag.
+image: ghcr.io/jakeperalta7/dispatch-mcp:latest
 # Tier: egress -- OPEN (T24a/T24b, deliberate exception). DISPATCH_URL
 # points at an operator-run instance, typically host-published
 # (host.docker.internal:8888, plain HTTP): a host-local destination the

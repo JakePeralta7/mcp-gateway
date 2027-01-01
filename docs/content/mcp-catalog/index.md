@@ -50,9 +50,8 @@ Lifecycle:
 2. **Preflight** — before anything is applied, every snapshot entry is
    validated with the existing write-path validators (`CatalogEntryModel`
    schema shared by YAML, the admin API and DB rows; network-tier rules
-   including proxied-tier env sanity; the T21a digest-pin rule —
-   explicit tag + `@sha256:` pin — for shipped/builtin entries; env
-   reference sanity). The preflight also records a diff vs the currently
+   including proxied-tier env sanity; env reference sanity). The preflight
+   also records a diff vs the currently
    promoted revision (added/removed keys, field-level
    image/network/command changes, env additions/removals/changes by name)
    and a **HITL-impact list**: MCPs changed or removed by the snapshot that
@@ -247,7 +246,7 @@ do not move the promoted pointer by themselves.
 | `key` | Stable catalog identifier (filename stem for shipped presets) |
 | `name` | Display name |
 | `description` | Short description shown in the UI |
-| `image` | Container image (digest-pinned `repo:tag@sha256:...`; `:latest` only via test allowlist) |
+| `image` | Container image (explicit tag; shipped presets are tag-only `repo:tag` with no `@sha256` digest) |
 | `command` | Override the image command |
 | `env` | Environment variables: `name`, `description`, `required`, `default`, `secret` |
 | `persistent` + `data_path` | Mount a named data volume |
@@ -304,17 +303,16 @@ that MCP, not in the catalog. Never commit real tokens to docs or YAML.
 
 ## Images and updates
 
-Digest pinning is mandatory for shipped catalog presets: every `image:` in
-`catalog_data/*.yaml` carries an explicit tag and a `@sha256:<digest>` pin
-(`repo:tag@sha256:...`), enforced by `tests/static/test_catalog_hardening.py`
-so a registry tag move can never silently change what the gateway launches.
-A floating `:latest` tag is allowed only for entries in that test's explicit
-allowlist, each with a stated reason — a new or retagged entry that floats on
-`:latest` without an allowlist entry fails the static suite. `clickhouse` and
-`github` pin version tags; allowlisted entries keep their `:latest` track but
-launch the pinned digest until a deliberate bump refreshes it. The default
-pull policy is `missing`, so an existing image is not re-pulled — to bump,
-remove the local image or change `docker_default_pull_policy` in **Settings**.
+Shipped catalog presets are tag-only: every `image:` in
+`catalog_data/*.yaml` carries an explicit tag and no `@sha256:<digest>` pin
+(`repo:tag`), enforced by `tests/static/test_catalog_hardening.py`.
+`clickhouse` and `github` pin version tags; latest-track entries stay
+`:latest`. Because the references are tag-only, the **Pull image** action
+forces a registry pull (`pull_policy=always`) of the movable tag, fetching
+its current contents. The default pull policy is `missing`, so an existing
+image is not re-pulled on every launch — use **Pull image**, remove the
+local image, or change `docker_default_pull_policy` in **Settings** to force
+an update.
 
 ## Adding an entry
 
@@ -348,7 +346,8 @@ marks edited built-ins as `drifted: true`.
 ## ClickHouse preset
 
 The shipped `clickhouse` preset runs
-`ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0` (digest-pinned) over stdio. It
+`ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0` (explicit version tag, tag-only)
+over stdio. It
 connects with `CLICKHOUSE_HOST` and `CLICKHOUSE_USER` (plus an optional
 secret `CLICKHOUSE_PASSWORD`); `CLICKHOUSE_PORT`, `CLICKHOUSE_SECURE`,
 `CLICKHOUSE_VERIFY`, `CLICKHOUSE_TIMEOUT` and `CLICKHOUSE_MAX_ROWS` tune

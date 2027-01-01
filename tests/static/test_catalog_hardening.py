@@ -161,14 +161,12 @@ def test_clickhouse_catalog_user_requires_dedicated_least_privilege() -> None:
     assert "SELECT-only" in spec.description
 
 
-def test_clickhouse_image_is_version_tag_digest_pinned() -> None:
+def test_clickhouse_image_is_explicit_version_tag() -> None:
     entry = get_catalog("clickhouse")
     assert entry is not None
     assert ":latest" not in entry.image
-    assert re.fullmatch(
-        r"ghcr\.io/jakeperalta7/clickhouse-mcp:0\.1\.0@sha256:[0-9a-f]{64}",
-        entry.image,
-    )
+    assert entry.image == "ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0"
+    assert "@sha256" not in entry.image
 
 
 def test_github_catalog_toolsets_default_is_the_explicit_t16_list() -> None:
@@ -200,14 +198,12 @@ def test_github_catalog_token_description_targets_fine_grained_pat() -> None:
     assert "deprecated" in spec.description.lower()
 
 
-def test_github_image_remains_digest_pinned_v230() -> None:
+def test_github_image_is_explicit_v230_tag() -> None:
     entry = get_catalog("github")
     assert entry is not None
     assert ":latest" not in entry.image
-    assert entry.image == (
-        "ghcr.io/github/github-mcp-server:v2.3.0@sha256:"
-        "f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"
-    )
+    assert entry.image == "ghcr.io/github/github-mcp-server:v2.3.0"
+    assert "@sha256" not in entry.image
 
 
 def test_s3_catalog_read_only_is_visible_and_defaults_false() -> None:
@@ -326,76 +322,40 @@ def test_every_shipped_catalog_image_is_valid(image: str) -> None:
     assert CatalogEntryModel.model_validate(_payload(image=image)).image == image
 
 
-# -- shipped catalog digest enforcement (T21a) ------------------------------
+# -- shipped catalog image policy -------------------------------------------
 #
-# Every shipped catalog image must be repo:tag@sha256:<64 lowercase hex>.
-# A floating :latest tag is allowed only for keys in the explicit
-# allowlist below, each with its reason; floating one without an entry
-# (or retagging an entry to latest) fails this suite.
-
-_FLOATING_LATEST_ALLOWLIST: dict[str, str] = {
-    "dispatch": "own GHCR latest track; digest-pinned, versioned tag deferred",
-    "duckduckgo": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "everything": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "fetch": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "forgejo": "own GHCR latest track; digest-pinned, versioned tag deferred",
-    "huggingface": "own GHCR latest track; digest pinned at T21a, tag deferred",
-    "memory": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "playwright": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "poznote": "third-party GHCR latest track; digest-pinned, retag out of scope",
-    "s3": "own GHCR latest track; digest-pinned, versioned tag deferred",
-    "searxng": "own GHCR latest track; digest pinned at T21a, tag deferred",
-    "sequential-thinking": "Docker Hub mcp/* image; pinned latest+digest at T21a",
-    "time": "Docker Hub mcp/* image; explicit latest+digest pinned at T21a",
-    "truenas": "own GHCR latest track; digest-pinned, versioned tag deferred",
-    "youtube-transcript": "Docker Hub mcp/* image; pinned latest+digest at T21a",
-}
+# Every shipped catalog image must be a tag-only reference with an explicit
+# valid tag: Pull image can then refresh the tag from the registry.
 
 _CATALOG_DATA_DIR = Path(resources.files("app.mcps.catalog_data"))
 _SHIPPED_CATALOG_KEYS = sorted(load_catalog())
+_IMAGE_TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
 
 
-def _image_tag_and_digest(image: str) -> tuple[str | None, str | None]:
-    """Split repo[:tag][@digest]; a tag only counts after the last /."""
-    without_digest, at, digest = image.partition("@")
-    last_colon = without_digest.rfind(":")
-    tag = None
-    if last_colon > without_digest.rfind("/"):
-        tag = without_digest[last_colon + 1 :]
-    return tag, digest if at else None
+def _image_tag(image: str) -> str | None:
+    """Tag of ``repo[:tag]``; a tag only counts after the last ``/``."""
+    colon = image.rfind(":")
+    if colon > image.rfind("/"):
+        return image[colon + 1 :]
+    return None
 
 
 def test_every_shipped_catalog_yaml_file_loads() -> None:
     # load_catalog() silently skips invalid files; require file/catalog parity
-    # so the parametrized pinning test below cannot miss a shipped entry.
+    # so the parametrized tag-policy test below cannot miss a shipped entry.
     files = {p.stem for p in _CATALOG_DATA_DIR.glob("*.y*ml")}
     assert files == set(load_catalog())
 
 
 @pytest.mark.parametrize("key", _SHIPPED_CATALOG_KEYS)
-def test_every_shipped_catalog_image_is_tag_and_digest_pinned(key: str) -> None:
+def test_every_shipped_catalog_image_is_tag_only_with_explicit_tag(key: str) -> None:
     entry = get_catalog(key)
     assert entry is not None
-    tag, digest = _image_tag_and_digest(entry.image)
+    assert "@" not in entry.image, f"{key}: image must not carry a digest: {entry.image}"
+    assert "sha256:" not in entry.image, f"{key}: image must not carry a digest: {entry.image}"
+    tag = _image_tag(entry.image)
     assert tag, f"{key}: image must carry an explicit tag: {entry.image}"
-    assert digest is not None and re.fullmatch(r"sha256:[0-9a-f]{64}", digest), (
-        f"{key}: image must carry @sha256:<64 lowercase hex>: {entry.image}"
-    )
-    if tag == "latest":
-        assert key in _FLOATING_LATEST_ALLOWLIST, (
-            f"{key}: floating :latest is only allowed via the T21a allowlist "
-            f"in this test (add a reasoned entry or pin a version tag): {entry.image}"
-        )
-
-
-def test_floating_latest_allowlist_has_no_stale_keys() -> None:
-    catalog = load_catalog()
-    for key, reason in sorted(_FLOATING_LATEST_ALLOWLIST.items()):
-        assert reason.strip(), f"{key}: allowlist entry must carry a reason"
-        entry = catalog.get(key)
-        assert entry is not None, f"{key}: allowlisted key not in shipped catalog"
-        tag, _digest = _image_tag_and_digest(entry.image)
-        assert tag == "latest", f"{key}: allowlisted as floating latest but image is {entry.image}"
+    assert _IMAGE_TAG_RE.fullmatch(tag), f"{key}: image tag is invalid: {entry.image}"
 
 
 # -- data_path / mount / volume path validation ------------------------------

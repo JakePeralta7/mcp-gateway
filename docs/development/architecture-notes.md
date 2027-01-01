@@ -251,11 +251,12 @@ user-facing documentation lives under `docs/content/`.
   the catalog; `container_json` snapshots mask every env value (keys kept, values blank), secret or
   not.
 - Invalid shipped files are logged and skipped (one bad entry can't stop startup).
-- Images float on `:latest` by design. Upstream drift is accepted and tracked out of band
-  (Poznote `has_update` check + post-bump re-verify), not by pinning.
-  `docker_default_pull_policy` defaults to `missing`, so an existing `:latest` is never
-  re-pulled — bump by removing the local image or changing the pull policy. Pin an exact tag/digest
-  per catalog entry where reproducibility matters.
+- Catalog image references are tag-only (`repo:tag`, explicit tag, no `@sha256` digest pin),
+  so **Pull image** (`pull_policy=always`) fetches the current movable tag; `clickhouse` and
+  `github` use version tags, other entries stay on `:latest`. Upstream drift is accepted and
+  tracked out of band (Poznote `has_update` check + post-bump re-verify), not by pinning.
+  `docker_default_pull_policy` defaults to `missing`, so an existing image is never re-pulled
+  on launch unless the policy is changed to `always` or **Pull image** is used.
 
 ## Frontend registries
 - `web/src/lib/routes.json` is the primary route, sidebar, and workspace-scope manifest.

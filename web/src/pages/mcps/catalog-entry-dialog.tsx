@@ -348,14 +348,14 @@ export function CatalogEntryDialog({
             label="Image"
             htmlFor="catalog-image"
             error={errors.image}
-            hint="Digest-pinned references are required for shipped presets; the backend validates the reference."
+            hint="Shipped presets use a tag-only reference with an explicit tag (no digest pin); the backend validates the reference."
           >
             <Input
               id="catalog-image"
               value={draft.image}
               disabled={saving}
               onChange={(event) => patch({ image: event.target.value })}
-              placeholder="ghcr.io/example/server:1.2.3@sha256:..."
+              placeholder="ghcr.io/example/server:1.2.3"
             />
           </Field>
           <Field

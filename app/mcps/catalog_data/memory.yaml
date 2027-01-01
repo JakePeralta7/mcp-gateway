@@ -1,7 +1,7 @@
 key: memory
 name: Memory
 description: "Knowledge-graph style persistent memory for agents."
-image: mcp/memory:latest@sha256:db0c2db07a44b6797eba7a832b1bda142ffc899588aae82c92780cbb2252407f
+image: mcp/memory:latest
 # Tier: none (T24a): local-only stdio; no network needed (unset resolves
 # to --network none).
 # No default readOnlyHint: the tools mix reads (read_graph, search_nodes) with

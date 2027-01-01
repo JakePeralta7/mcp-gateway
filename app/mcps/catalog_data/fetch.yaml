@@ -1,7 +1,7 @@
 key: fetch
 name: Fetch
 description: "Fetch a URL from the internet and extract its contents as markdown."
-image: mcp/fetch:latest@sha256:1a7a0996a565a0b8ca5c41b42830d4e5f334d33f851596bbd9debb2beedb22d3
+image: mcp/fetch:latest
 # Tier: egress -- OPEN (T24a/T24b, deliberate exception). Arbitrary-URL
 # fetcher by design: destinations cannot be enumerated, so it stays on
 # the open NAT egress tier (its function IS arbitrary fetch). The app

@@ -227,7 +227,7 @@ toolsets in-repo only.
 GITHUB_TOOLSETS in catalog_data/github.yaml is now the explicit list
 context,repos,issues,pull_requests,users,copilot,actions (50
 agent-visible tools on ghcr.io/github/github-mcp-server:v2.3.0,
-digest-pinned, image unchanged). This is the upstream v2.3.0 default
+explicit version tag / tag-only reference, image unchanged). This is the upstream v2.3.0 default
 toolset expansion plus actions, spelled out. Two upstream facts behind
 the count, both from the v2.3.0 source rather than the README prose:
 
