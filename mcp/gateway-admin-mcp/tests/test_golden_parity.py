@@ -120,6 +120,10 @@ def _golden(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _serialize_golden(value: Any) -> str:
+    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
 def test_tool_schemas_match_the_golden_snapshot() -> None:
     assert tool_snapshot() == _golden(TOOLS_GOLDEN)
 
@@ -128,14 +132,24 @@ def test_error_codes_match_the_golden_snapshot() -> None:
     assert error_snapshot() == _golden(ERRORS_GOLDEN)
 
 
+def test_generated_golden_matches_committed_files_deterministically() -> None:
+    assert _serialize_golden(tool_snapshot()) == TOOLS_GOLDEN.read_text(encoding="utf-8")
+    assert _serialize_golden(error_snapshot()) == ERRORS_GOLDEN.read_text(encoding="utf-8")
+
+
 def test_tool_snapshot_is_deterministic() -> None:
-    first = json.dumps(tool_snapshot(), sort_keys=True)
-    second = json.dumps(tool_snapshot(), sort_keys=True)
-    assert first == second
+    committed = TOOLS_GOLDEN.read_text(encoding="utf-8")
+    assert _serialize_golden(tool_snapshot()) == committed
+    assert _serialize_golden(tool_snapshot()) == committed
 
 
 def test_error_snapshot_is_deterministic() -> None:
-    assert error_snapshot() == error_snapshot()
+    committed = _golden(ERRORS_GOLDEN)
+    snapshot = error_snapshot()
+    assert set(snapshot) == set(ERROR_CASES)
+    assert set(committed) == set(ERROR_CASES)
+    assert snapshot == committed
+    assert _serialize_golden(snapshot) == ERRORS_GOLDEN.read_text(encoding="utf-8")
 
 
 def test_no_timestamp_like_fields_in_the_golden_snapshot() -> None:
@@ -149,7 +163,8 @@ def test_no_timestamp_like_fields_in_the_golden_snapshot() -> None:
                 yield from keys(item)
 
     forbidden = {"timestamp", "generated_at", "time", "duration_ms"}
-    assert not forbidden & set(keys(tool_snapshot()))
+    assert not forbidden & set(keys(_golden(TOOLS_GOLDEN)))
+    assert not forbidden & set(keys(_golden(ERRORS_GOLDEN)))
 
 
 def test_every_registered_tool_carries_annotations() -> None:
@@ -162,12 +177,12 @@ def test_every_registered_tool_carries_annotations() -> None:
 if __name__ == "__main__":
     GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     TOOLS_GOLDEN.write_text(
-        json.dumps(tool_snapshot(), indent=2, sort_keys=True) + "\n",
+        _serialize_golden(tool_snapshot()),
         encoding="utf-8",
         newline="\n",
     )
     ERRORS_GOLDEN.write_text(
-        json.dumps(error_snapshot(), indent=2, sort_keys=True) + "\n",
+        _serialize_golden(error_snapshot()),
         encoding="utf-8",
         newline="\n",
     )

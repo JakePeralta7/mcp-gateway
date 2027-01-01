@@ -167,28 +167,57 @@ class TestEnvFileValidation:
         validate_env_vars(env_vars)
 
 
-def test_container_resource_limits_in_docker_run() -> None:
-    """Verify resource limits are included in docker run command."""
+def _assert_resource_limits(argv: list[str], *, memory_mb: int, cpus: float, pids: int) -> None:
+    assert "--memory" in argv
+    assert argv[argv.index("--memory") + 1] == f"{memory_mb}m"
+    assert "--cpus" in argv
+    assert argv[argv.index("--cpus") + 1] == str(cpus)
+    assert "--pids-limit" in argv
+    assert argv[argv.index("--pids-limit") + 1] == str(pids)
+
+
+def _set_resource_limits(
+    monkeypatch: pytest.MonkeyPatch, *, memory_mb: int, cpus: float, pids: int
+) -> None:
     from app.config import settings
 
-    runtime = DockerContainerRuntime()
-    cfg = ContainerConfig(image="test:latest")
-    argv = runtime.run_argv(cfg, "test-container")
+    monkeypatch.setattr(settings, "mcp_memory_limit_mb", memory_mb)
+    monkeypatch.setattr(settings, "mcp_cpus_limit", cpus)
+    monkeypatch.setattr(settings, "mcp_pids_limit", pids)
 
-    if settings.mcp_memory_limit_mb > 0:
-        assert "--memory" in argv
-        mem_idx = argv.index("--memory")
-        assert f"{settings.mcp_memory_limit_mb}m" == argv[mem_idx + 1]
 
-    if settings.mcp_cpus_limit > 0:
-        assert "--cpus" in argv
-        cpus_idx = argv.index("--cpus")
-        assert str(settings.mcp_cpus_limit) == argv[cpus_idx + 1]
+def test_container_resource_limits_in_docker_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify configured resource limits are always included in docker run."""
+    _set_resource_limits(monkeypatch, memory_mb=512, cpus=1.5, pids=256)
 
-    if settings.mcp_pids_limit > 0:
-        assert "--pids-limit" in argv
-        pids_idx = argv.index("--pids-limit")
-        assert str(settings.mcp_pids_limit) == argv[pids_idx + 1]
+    argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
+    _assert_resource_limits(argv, memory_mb=512, cpus=1.5, pids=256)
+
+
+def test_container_resource_limits_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Negative case: zero limits omit the corresponding docker flags."""
+    _set_resource_limits(monkeypatch, memory_mb=0, cpus=0, pids=0)
+
+    argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
+    assert "--memory" not in argv
+    assert "--cpus" not in argv
+    assert "--pids-limit" not in argv
+
+
+@pytest.mark.parametrize("flag", ["--memory", "--cpus", "--pids-limit"])
+def test_resource_limit_assertions_are_non_vacuous(
+    flag: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Break probe: a missing limit flag is rejected by the assertions."""
+    _set_resource_limits(monkeypatch, memory_mb=512, cpus=1.5, pids=256)
+
+    argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
+    _assert_resource_limits(argv, memory_mb=512, cpus=1.5, pids=256)
+    broken = list(argv)
+    index = broken.index(flag)
+    del broken[index : index + 2]
+    with pytest.raises(AssertionError, match=flag):
+        _assert_resource_limits(broken, memory_mb=512, cpus=1.5, pids=256)
 
 
 class TestSessionPurgeOnAccess:
