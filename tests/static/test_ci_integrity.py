@@ -9,6 +9,7 @@ concurrency group.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +26,12 @@ CONCURRENCY_SUFFIXES = {
 # module lists in sync with the e2e matrix in backend.yml; removing a suite or
 # module from gating must fail this guard.
 REQUIRED_E2E_SUITES = ("auth", "security", "rbac", "hitl", "ha")
+EXPECTED_SECURITY_MARKED_MODULES = frozenset({"tests/e2e/test_security.py"})
 REQUIRED_E2E_GATING_MODULES = frozenset(
     {
         "tests/e2e/test_auth.py",
         "tests/e2e/test_api_tokens.py",
+        "tests/e2e/test_mcp_endpoint.py",
         "tests/e2e/test_oauth.py",
         "tests/e2e/test_oidc_groups_gate.py",
         "tests/e2e/test_setup.py",
@@ -91,10 +94,26 @@ def test_workflow_concurrency_groups_cancel_stale_runs() -> None:
         workflow = _workflow(name)
         concurrency = workflow["concurrency"]
         suffix = CONCURRENCY_SUFFIXES[name]
-        assert (
-            concurrency["group"] == f"${{{{ github.workflow }}}}-{suffix}-${{{{ github.ref }}}}"
-        ), name
+        expected = (
+            f"${{{{ github.workflow }}}}-{suffix}-"
+            "${{ github.event_name }}-${{ github.ref }}"
+        )
+        assert concurrency["group"] == expected, name
         assert concurrency["cancel-in-progress"] is True, name
+
+
+def test_schedule_and_manual_runs_do_not_share_push_concurrency_group() -> None:
+    group = _workflow("backend.yml")["concurrency"]["group"]
+    ref = "refs/heads/main"
+
+    def evaluated(event_name: str) -> str:
+        return (
+            group.replace("${{ github.workflow }}", "Backend")
+            .replace("${{ github.event_name }}", event_name)
+            .replace("${{ github.ref }}", ref)
+        )
+
+    assert len({evaluated("push"), evaluated("schedule"), evaluated("workflow_dispatch")}) == 3
 
 
 def test_every_workflow_step_is_a_run_or_a_uses_step() -> None:
@@ -134,17 +153,16 @@ def test_release_concurrency_groups_cannot_deadlock() -> None:
     assert release["concurrency"]["cancel-in-progress"] is False
 
     ref = "refs/heads/main"
+    event_name = "push"
     evaluated: set[str] = {release_group.replace("${{ github.ref }}", ref)}
     for name, workflow_name in (("backend.yml", "Backend"), ("frontend.yml", "Frontend")):
         group = _workflow(name)["concurrency"]["group"]
-        evaluated.add(
-            group.replace("${{ github.workflow }}", workflow_name).replace("${{ github.ref }}", ref)
-        )
-        evaluated.add(
-            group.replace("${{ github.workflow }}", "Build and Release").replace(
-                "${{ github.ref }}", ref
+        for caller in (workflow_name, "Build and Release"):
+            evaluated.add(
+                group.replace("${{ github.workflow }}", caller)
+                .replace("${{ github.event_name }}", event_name)
+                .replace("${{ github.ref }}", ref)
             )
-        )
     assert len(evaluated) == 5
 
 
@@ -220,6 +238,41 @@ def _e2e_matrix_paths(workflow: dict[str, Any]) -> list[str]:
     return paths
 
 
+def _security_marked_modules() -> set[str]:
+    """Modules that carry pytest's ``security`` marker, via AST resolution.
+
+    Detects ``pytest.mark.security``/``mark.security`` (including ``mark``
+    import aliases) and ``from pytest.mark import security [as alias]`` so a
+    renamed or aliased marker cannot silently bypass the gating guard.
+    """
+    marked: set[str] = set()
+    for path in (REPO_ROOT / "tests" / "e2e").glob("test_*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        mark_aliases: set[str] = {"mark"}
+        security_aliases: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            for alias in node.names:
+                if node.module == "pytest" and alias.name == "mark":
+                    mark_aliases.add(alias.asname or alias.name)
+                if node.module == "pytest.mark" and alias.name == "security":
+                    security_aliases.add(alias.asname or alias.name)
+        uses_marker = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "security":
+                value = node.value
+                if isinstance(value, ast.Attribute) and value.attr in mark_aliases:
+                    uses_marker = True
+                elif isinstance(value, ast.Name) and value.id in mark_aliases:
+                    uses_marker = True
+            elif isinstance(node, ast.Name) and node.id in security_aliases:
+                uses_marker = True
+        if uses_marker:
+            marked.add(f"tests/e2e/{path.name}")
+    return marked
+
+
 def test_backend_e2e_gating_and_nightly_triggers_are_present() -> None:
     workflow = _workflow("backend.yml")
     trigger = workflow.get("on", workflow.get(True))
@@ -272,14 +325,10 @@ def test_e2e_gating_matrix_covers_required_suites_and_modules() -> None:
     for path in paths:
         assert (REPO_ROOT / path).is_file(), path
         assert path.startswith("tests/e2e/test_")
-    # Every module carrying an explicit security marker must be in the
-    # gating matrix, not only the nightly full run.
-    security_marked = {
-        f"tests/e2e/{path.name}"
-        for path in (REPO_ROOT / "tests" / "e2e").glob("test_*.py")
-        if "pytest.mark.security" in path.read_text(encoding="utf-8")
-    }
-    assert security_marked
+    # Every module carrying the security marker must be in the gating matrix,
+    # not only the nightly full run; the pin makes a new marked module explicit.
+    security_marked = _security_marked_modules()
+    assert security_marked == EXPECTED_SECURITY_MARKED_MODULES
     assert security_marked <= set(paths)
 
 

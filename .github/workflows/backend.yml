@@ -12,12 +12,14 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
-# Distinct per-workflow suffix: when release.yml calls both backend.yml and
-# frontend.yml as reusable gates, github.workflow resolves to the caller
-# ("Build and Release") for both, so the suffixes keep the two gate runs
-# from cancelling each other. Standalone runs still include their own name.
+# Distinct per-workflow suffix and event name: when release.yml calls both
+# backend.yml and frontend.yml as reusable gates, github.workflow resolves to
+# the caller ("Build and Release") for both, so the suffixes keep the two gate
+# runs from cancelling each other. The event name keeps a push on main from
+# cancelling the schedule/workflow_dispatch full e2e run on the same ref (and
+# vice versa). Standalone runs still include their own name.
 concurrency:
-  group: ${{ github.workflow }}-backend-${{ github.ref }}
+  group: ${{ github.workflow }}-backend-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -183,6 +185,7 @@ jobs:
             paths: >-
               tests/e2e/test_auth.py
               tests/e2e/test_api_tokens.py
+              tests/e2e/test_mcp_endpoint.py
               tests/e2e/test_oauth.py
               tests/e2e/test_oidc_groups_gate.py
               tests/e2e/test_setup.py

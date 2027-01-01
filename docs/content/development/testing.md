@@ -63,7 +63,7 @@ the visible `E2E <suite> (gating)` matrix runs the security-critical suites:
 
 | Suite | Modules |
 | --- | --- |
-| `auth` | `test_auth.py`, `test_api_tokens.py`, `test_oauth.py`, `test_oidc_groups_gate.py`, `test_setup.py`, `test_setup_token.py`, `test_user_auth_audit.py` |
+| `auth` | `test_auth.py`, `test_api_tokens.py`, `test_mcp_endpoint.py`, `test_oauth.py`, `test_oidc_groups_gate.py`, `test_setup.py`, `test_setup_token.py`, `test_user_auth_audit.py` |
 | `security` | `test_security.py`, `test_secret_env.py`, `test_config_core.py`, `test_trusted_cas.py`, `test_user_agent_self_service.py`, `test_user_resource_access.py` |
 | `rbac` | `test_rbac.py`, `test_user_group_workspaces.py`, `test_policies.py`, `test_workspaces.py` |
 | `hitl` | `test_hitl_approvals.py`, `test_hitl_recheck.py`, `test_approval_expiry_cas.py`, `test_approval_notifier.py` |
