@@ -72,7 +72,8 @@ from app.mcps.runtime import (
     runs_in_container,
 )
 from app.mcps.runtime.registry import (
-    resolve_transport_adapter,
+    TransportBuildContext,
+    resolve_transport_spec,
     validate_transport_registry,
 )
 from app.mcps.subscriptions import DownstreamSubscriptions
@@ -521,8 +522,8 @@ class McpManager:
 
     def _validate_transport(self, mcp: Mcp, cfg: ContainerConfig) -> None:
         """Fail fast on an unregistered transport, listing registered names."""
-        del cfg  # transport-specific targets are validated by the adapter factory
-        resolve_transport_adapter(mcp.transport)
+        del cfg  # transport-specific targets are validated by the adapter/spec
+        resolve_transport_spec(mcp.transport)
 
     def _create_connection(
         self,
@@ -539,21 +540,22 @@ class McpManager:
         """Create the connection for ``Mcp.transport`` via the adapter spec.
 
         ``tools_list_changed_handler`` (run-path only) is attached after
-        construction so transport adapter factories keep their existing
-        signatures; the connection template turns downstream
+        construction so transport adapter factories keep a small typed
+        build-context contract; the connection template turns downstream
         ``notifications/tools/list_changed`` messages into invocations.
         """
-        factory = resolve_transport_adapter(mcp.transport)
-        conn = factory(
-            self.runtime,
-            cfg,
-            name,
-            ws_slug,
+        spec = resolve_transport_spec(mcp.transport)
+        ctx = TransportBuildContext(
+            runtime=self.runtime,
+            cfg=cfg,
+            name=name,
+            ws_slug=ws_slug,
             ca_bundle_path=self.ca_bundle_path,
             skip_preflight=True,
             address_mode=self._http_address_mode(),
             in_container=self._runs_in_container(),
         )
+        conn = spec.resolve_adapter()(ctx)
         if tools_list_changed_handler is not None:
             conn.tools_list_changed_handler = tools_list_changed_handler
         if resources_list_changed_handler is not None:

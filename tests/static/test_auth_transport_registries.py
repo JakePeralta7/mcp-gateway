@@ -26,7 +26,10 @@ from app.mcps.manager import McpManager
 from app.mcps.runtime import registry as runtime_registry
 from app.mcps.runtime.base import ContainerConfig, HttpTarget
 from app.mcps.runtime.docker import DockerContainerRuntime
-from app.mcps.runtime.registry import UnknownTransportAdapterError
+from app.mcps.runtime.registry import (
+    TransportBuildContext,
+    UnknownTransportAdapterError,
+)
 from app.proxy.auth_strategies import (
     ApiKeyStrategy,
     AuthStrategyFactory,
@@ -140,21 +143,27 @@ def test_builtin_transports_resolve_unchanged() -> None:
 def test_fake_transport_needs_no_core_edit(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
-    def fake_factory(runtime, cfg, name, ws_slug="", **kwargs):
-        seen.update(kwargs)
+    def fake_factory(ctx: TransportBuildContext) -> McpConnection:
+        seen["ctx"] = ctx
         return _FakeConnection(
-            runtime, cfg, name, ws_slug, skip_preflight=kwargs.get("skip_preflight", False)
+            ctx.runtime, ctx.cfg, ctx.name, ctx.ws_slug, skip_preflight=ctx.skip_preflight
         )
 
-    monkeypatch.setitem(runtime_registry.TRANSPORT_ADAPTERS, "fake", fake_factory)
+    monkeypatch.setitem(
+        runtime_registry.TRANSPORT_ADAPTERS,
+        "fake",
+        runtime_registry.TransportSpec(name="fake", adapter=fake_factory),
+    )
     manager = _manager()
     conn = manager._create_connection(
         SimpleNamespace(transport="fake"), _stdio_config(), "mcp-a", "ws"
     )
     assert isinstance(conn, _FakeConnection)
-    assert seen["skip_preflight"] is True
-    assert seen["address_mode"] in ("auto", "network", "published")
-    assert isinstance(seen["in_container"], bool)
+    ctx = seen["ctx"]
+    assert isinstance(ctx, TransportBuildContext)
+    assert ctx.skip_preflight is True
+    assert ctx.address_mode in ("auto", "network", "published")
+    assert isinstance(ctx.in_container, bool)
 
 
 def test_unknown_transport_lists_registered_transports() -> None:
@@ -172,7 +181,7 @@ def test_manager_boot_fails_on_broken_transport_adapter(
     monkeypatch.setitem(
         runtime_registry.TRANSPORT_ADAPTERS,
         "broken",
-        "app.mcps.connection.NoSuchFactory",
+        runtime_registry.TransportSpec(name="broken", adapter="app.mcps.connection.NoSuchFactory"),
     )
     with pytest.raises(RuntimeError, match="transport adapter 'broken' failed to resolve"):
         _manager()
@@ -198,7 +207,13 @@ def test_http_without_target_fails_fast_in_factory() -> None:
     with pytest.raises(
         ValueError, match="declares transport 'http' but its launch spec has no HTTP target"
     ):
-        make_http_connection(DockerContainerRuntime(), _stdio_config(), "mcp-a")
+        make_http_connection(
+            TransportBuildContext(
+                runtime=DockerContainerRuntime(),
+                cfg=_stdio_config(),
+                name="mcp-a",
+            )
+        )
 
 
 def test_manager_has_no_transport_branch() -> None:

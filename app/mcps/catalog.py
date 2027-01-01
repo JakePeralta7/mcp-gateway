@@ -116,7 +116,9 @@ class McpCatalogEntry:
 
     @property
     def is_http(self) -> bool:
-        return self.transport == "http"
+        from app.mcps.runtime.registry import resolve_transport_spec
+
+        return resolve_transport_spec(self.transport).is_http
 
     @property
     def secret_env(self) -> frozenset[str]:
@@ -193,29 +195,11 @@ def resolve_catalog_network(network: str | None, *, is_http: bool) -> str:
     container); asking for one raises instead of silently widening the
     tier or stranding the MCP.
     """
-    if is_http:
-        if network is None:
-            return gateway_network_name()
-        value = network.strip()
-        if value == "none":
-            return "none"
-        if _is_egress_literal(value) or _is_proxied_literal(value):
-            raise ValueError(
-                "network 'egress'/'proxied' is not supported for http transport: "
-                "the gateway app is not attached to the egress-tier networks "
-                "and could not reach the container; use the gateway network"
-            )
-        return gateway_network_name()
-    if network is None:
-        return "none"
-    value = network.strip()
-    if value == "none":
-        return "none"
-    if _is_proxied_literal(value):
-        return proxied_network_name()
-    if _is_egress_literal(value):
-        return egress_network_name()
-    return gateway_network_name()
+    # Compatibility wrapper: transport specs own the rule.
+    from app.mcps.runtime.registry import TRANSPORT_ADAPTERS
+
+    spec = TRANSPORT_ADAPTERS["http" if is_http else "stdio"]
+    return spec.resolve_network(network)
 
 
 # --- YAML loader ---------------------------------------------------------
@@ -314,24 +298,10 @@ class _EntryModel(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _http_fields_present(self) -> _EntryModel:
-        if self.transport == "http" and self.container_port is None:
-            raise ValueError("container_port is required when transport is 'http'")
-        if self.transport == "http" and self.disable_network:
-            raise ValueError("disable_network is not supported for http transport")
-        if (
-            self.transport == "http"
-            and self.network is not None
-            and (
-                _is_egress_literal(self.network.strip())
-                or _is_proxied_literal(self.network.strip())
-            )
-        ):
-            raise ValueError(
-                "network 'egress'/'proxied' is not supported for http transport: "
-                "the gateway app is not attached to the egress-tier networks "
-                "and could not reach the container; use the gateway network"
-            )
+    def _transport_fields_present(self) -> _EntryModel:
+        from app.mcps.runtime.registry import resolve_transport_spec
+
+        resolve_transport_spec(self.transport).validate_catalog_model(self)
         return self
 
 
@@ -587,22 +557,22 @@ def entry_config(entry: McpCatalogEntry, env: dict[str, str] | None = None) -> C
 
     Shared by the admin API (which snapshots the spec onto the row) and the
     manager (which re-resolves it on every launch) so the two always agree.
-    The catalog ``network`` literal resolves through
-    :func:`resolve_catalog_network` to exactly one tier network: stdio
-    entries default to no network, gateway-tier entries join the shared
-    gateway network, egress-tier entries join the isolated (open NAT)
-    egress network, proxied-tier entries join the internal proxied network,
-    and http entries join the gateway network (the only network kind that
-    resolves container names for the gateway to dial); ``disable_network``
-    remains an explicit opt-out.
+    The catalog ``network`` literal resolves through the transport spec to
+    exactly one tier network: stdio entries default to no network,
+    gateway-tier entries join the shared gateway network, egress-tier
+    entries join the isolated (open NAT) egress network, proxied-tier
+    entries join the internal proxied network, and http entries join the
+    gateway network (the only network kind that resolves container names
+    for the gateway to dial); ``disable_network`` remains an explicit opt-out.
     """
+    from app.mcps.runtime.registry import resolve_transport_spec
+
+    spec = resolve_transport_spec(entry.transport)
     cfg = ContainerConfig(
         image=entry.image,
         command=list(entry.command),
         env=merge_env(entry, env or {}),
-        network=resolve_catalog_network(entry.network, is_http=entry.is_http),
+        network=spec.resolve_network(entry.network),
         disable_network=entry.disable_network,
     )
-    if not entry.is_http:
-        return cfg
-    return cfg.model_copy(update={"http": http_target(entry)})
+    return spec.build_runtime_config(cfg, entry)
