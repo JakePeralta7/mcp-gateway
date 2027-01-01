@@ -132,24 +132,20 @@ def test_error_codes_match_the_golden_snapshot() -> None:
     assert error_snapshot() == _golden(ERRORS_GOLDEN)
 
 
-def test_generated_golden_matches_committed_files_deterministically() -> None:
-    assert _serialize_golden(tool_snapshot()) == TOOLS_GOLDEN.read_text(encoding="utf-8")
-    assert _serialize_golden(error_snapshot()) == ERRORS_GOLDEN.read_text(encoding="utf-8")
-
-
 def test_tool_snapshot_is_deterministic() -> None:
     committed = TOOLS_GOLDEN.read_text(encoding="utf-8")
-    assert _serialize_golden(tool_snapshot()) == committed
-    assert _serialize_golden(tool_snapshot()) == committed
+    first = _serialize_golden(tool_snapshot())
+    second = _serialize_golden(tool_snapshot())
+    assert first == second == committed
 
 
 def test_error_snapshot_is_deterministic() -> None:
+    committed_text = ERRORS_GOLDEN.read_text(encoding="utf-8")
+    first = _serialize_golden(error_snapshot())
+    second = _serialize_golden(error_snapshot())
+    assert first == second == committed_text
     committed = _golden(ERRORS_GOLDEN)
-    snapshot = error_snapshot()
-    assert set(snapshot) == set(ERROR_CASES)
     assert set(committed) == set(ERROR_CASES)
-    assert snapshot == committed
-    assert _serialize_golden(snapshot) == ERRORS_GOLDEN.read_text(encoding="utf-8")
 
 
 def test_no_timestamp_like_fields_in_the_golden_snapshot() -> None:
