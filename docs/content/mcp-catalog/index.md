@@ -270,7 +270,7 @@ drift and seed badges in the catalog browser.
 key: github
 name: GitHub
 description: "GitHub API access: issues, PRs, repos, and more."
-image: ghcr.io/github/github-mcp-server:latest
+image: ghcr.io/github/github-mcp-server:v2.3.0
 # command: []  # optional override
 env:
   - name: GITHUB_PERSONAL_ACCESS_TOKEN

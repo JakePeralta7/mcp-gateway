@@ -82,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - OIDC groups-claim allowlist gate for human login; group membership is evaluated from validated `id_token` claims only (T71).
 - Signed, session-bound double-submit CSRF protection for cookie writes (D6).
-- Catalog and infra images digest-pinned, with a floating-`latest` allowlist; ClickHouse pinned by digest with its write flags surfaced in the catalog (T21a/D3).
+- Shipped catalog MCP images are tag-only explicit-tag references (`repo:tag`, no `@sha256` digest pin; T21a digest-pin enforcement and its floating-latest allowlist removed). Explicit **Pull image** forces `pull_policy=always` to fetch the current tag; `clickhouse` keeps `:0.1.0` and `github` `:v2.3.0` as manually bumped version tags. Infrastructure, egress-proxy, gateway/admin and Compose/Dockerfile images remain digest-pinned, and ClickHouse write flags remain surfaced in the catalog (D3).
 - LAN-direct deployment hardening: non-root app user and read-only rootfs.
 - Framework errors no longer leak internal exception detail (`str(exc)` dropped from error responses).
 - Cross-owner resource template leak fixed in resources serving (T30b fix).

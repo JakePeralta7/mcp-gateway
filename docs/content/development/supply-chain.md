@@ -36,7 +36,8 @@ seed — expected, and how the new reference propagates.
 
 ## Fetching a digest
 
-Never invent or copy a digest from memory. Resolve it live:
+For infrastructure image pins (Compose services and Dockerfile bases), never
+invent or copy a digest from memory. Resolve it live:
 
 ```bash
 docker buildx imagetools inspect <image>:<tag>   # prints the index Digest:
@@ -44,8 +45,9 @@ docker pull <image>:<tag>                          # then cross-check:
 docker image inspect <image>:<tag> --format '{{json .RepoDigests}}'
 ```
 
-The two must agree. Record the date and source in the YAML/Compose comment
-next to the pin.
+The two must agree. Record the date and source in the Compose/Dockerfile
+comment next to the pin. Shipped catalog YAML entries are tag-only and carry
+no digest pin, so this does not apply to `catalog_data/*.yaml`.
 
 ## Bumping rules
 
@@ -59,6 +61,13 @@ next to the pin.
 - **Docker CLI** in the runtime image is pinned to an explicit version
   (`29.10.1-cli`) matching the supported daemon version — not floating
   `docker:cli`.
+- **Catalog version tags (ClickHouse MCP, GitHub MCP)**: `clickhouse`
+  (`ghcr.io/jakeperalta7/clickhouse-mcp:0.1.0`) and `github`
+  (`ghcr.io/github/github-mcp-server:v2.3.0`) are tag-only references with no
+  Renovate manager, so their version tags are bumped manually in
+  `catalog_data/*.yaml` (then re-verify the ClickHouse MCP or GitHub MCP
+  tools/toolsets and update the static tests). Other catalog entries stay on
+  their upstream `:latest` track.
 - **GitHub catalog entry**: shipped on the official
   `ghcr.io/github/github-mcp-server:v2.3.0` tag-only reference. The rename
   from the archived `mcp/github` image (`create_issue` → `issue_write`,
