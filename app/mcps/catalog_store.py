@@ -34,12 +34,9 @@ from app.db.models import McpCatalogEntry as CatalogEntryRow
 from app.db.revisioned import (
     CATALOG_RESOURCE,
     STATE_ID,
-    LoopBoundLock,
-    bump_revision,
-    load_revisioned_snapshot,
-    lock_revision,
     reload_on_revision_notification,
 )
+from app.db.revisioned_store import RevisionedSnapshotStore
 from app.mcps.catalog import (
     CatalogEntryModel,
     EnvVarSpec,
@@ -398,68 +395,43 @@ def _row_values(
     }
 
 
-class CatalogStore:
+class CatalogStore(RevisionedSnapshotStore[dict[str, McpCatalogEntry]]):
+    resource = CATALOG_RESOURCE
+    reload_label = "MCP catalog"
+    reload_log = logger
+    reload_without_factory_message = "CatalogStore has no session factory"
+
     def __init__(self) -> None:
-        self._factory: async_sessionmaker[AsyncSession] | None = None
-        self._revision = 0
-        self._loaded = False
-        # Serialises concurrent reloads so a slow reader cannot overwrite a
-        # newer snapshot applied by another NOTIFY/writer. The lock is rebound
-        # whenever the running event loop changes (tests, asyncio.run preloads).
-        self._reload_lock = LoopBoundLock()
+        super().__init__()
 
-    @property
-    def revision(self) -> int:
-        return self._revision
+    def _missing_state_error(self) -> Exception:
+        return _missing_catalog()
 
-    @property
-    def loaded(self) -> bool:
-        return self._loaded
+    def _conflict_error(self, expected: int, actual: int) -> Exception:
+        return _catalog_conflict(expected, actual)
 
-    async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
-        self._factory = factory
+    def _changed_reload_error(self) -> Exception:
+        return CatalogError("catalog changed repeatedly while reloading")
+
+    async def prepare_startup(self, factory: async_sessionmaker[AsyncSession]) -> None:
         await self.sync_on_startup(factory)
-        await self.reload(factory)
 
-    async def reload(self, factory: async_sessionmaker[AsyncSession] | None = None) -> None:
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("CatalogStore has no session factory")
-        async with self._reload_lock.for_current_loop():
+    async def _load_snapshot(self, db: AsyncSession) -> dict[str, McpCatalogEntry]:
+        entries: dict[str, McpCatalogEntry] = {}
+        rows = (
+            (await db.execute(select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))))
+            .scalars()
+            .all()
+        )
+        for row in rows:
+            try:
+                entries[row.key] = entry_from_row(row)
+            except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
+        return entries
 
-            async def _load_snapshot(db: AsyncSession) -> dict[str, McpCatalogEntry]:
-                entries: dict[str, McpCatalogEntry] = {}
-                rows = (
-                    (
-                        await db.execute(
-                            select(CatalogEntryRow).where(CatalogEntryRow.deleted.is_(False))
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                for row in rows:
-                    try:
-                        entries[row.key] = entry_from_row(row)
-                    except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                        logger.warning("Ignoring invalid catalog row %s", row.key, exc_info=True)
-                return entries
-
-            # A revision is only meaningful when it describes the rows just
-            # read; the shared helper re-reads until before/after match (see
-            # ``db.revisioned.load_revisioned_snapshot``).
-            entries, revision = await load_revisioned_snapshot(
-                factory,
-                CATALOG_RESOURCE,
-                _load_snapshot,
-                changed_error=lambda: CatalogError("catalog changed repeatedly while reloading"),
-                label="MCP catalog",
-                log=logger,
-            )
-
-            replace_catalog(entries)
-            self._revision = revision
-            self._loaded = True
+    def _publish_snapshot(self, entries: dict[str, McpCatalogEntry]) -> None:
+        replace_catalog(entries)
 
     async def sync_on_startup(self, factory: async_sessionmaker[AsyncSession] | None = None) -> str:
         """Resolve the catalog, stage a revision if changed, maybe promote.
@@ -558,7 +530,7 @@ class CatalogStore:
                         revision_row.hitl_recheck_status = str(fresh_report["status"])
                         revision_row.hitl_recheck_at = datetime.now(UTC)
                         revision_row.hitl_recheck_report = fresh_report
-                        await bump_revision(db, CATALOG_RESOURCE, int(state.revision))
+                        await self._bump_state(db, int(state.revision))
                         logger.info(
                             "Promoted initial catalog revision %d (%d entries)",
                             revision_row.id,
@@ -854,18 +826,7 @@ class CatalogStore:
         expected_promoted_revision_id: int | None,
     ) -> tuple[int, CatalogState]:
         """Lock the singleton row and check the optimistic expectations."""
-        if expected_revision is None:
-            current = await lock_revision(
-                db, CATALOG_RESOURCE, None, missing_error=_missing_catalog
-            )
-        else:
-            current = await lock_revision(
-                db,
-                CATALOG_RESOURCE,
-                expected_revision,
-                missing_error=_missing_catalog,
-                conflict_error=_catalog_conflict,
-            )
+        current = await self._lock_state(db, expected_revision)
         state = await db.get(CatalogState, STATE_ID)
         if state is None:
             raise CatalogError("catalog has not been initialised")
@@ -957,7 +918,7 @@ class CatalogStore:
         state.promoted_revision_id = revision_id
         revision_row.state = STATE_PROMOTED
         revision_row.promoted_at = datetime.now(UTC)
-        new_revision = await bump_revision(db, CATALOG_RESOURCE, current)
+        new_revision = await self._bump_state(db, current)
         return (
             PromoteOutcome(
                 revision_id=revision_id,
@@ -1132,31 +1093,18 @@ class CatalogStore:
     ) -> McpCatalogEntry:
         entry = validate_and_build(payload)
         entry = replace(entry, source="custom", seed_hash=None)
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_catalog,
-                    conflict_error=_catalog_conflict,
-                )
-                row = await _row_by_key(db, entry.key)
-                if row is not None and not row.deleted:
-                    raise CatalogDuplicateError(f"catalog entry {entry.key!r} already exists")
-                values = _row_values(entry, revision=current + 1, source="custom", actor=actor)
-                if row is None:
-                    db.add(CatalogEntryRow(**values))
-                else:
-                    # Reuse a tombstone instead of deleting it: a shipped preset
-                    # must stay deleted across restarts.
-                    for key, value in values.items():
-                        setattr(row, key, value)
-                await bump_revision(db, CATALOG_RESOURCE, current)
-        await self.reload(factory)
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_key(db, entry.key)
+            if row is not None and not row.deleted:
+                raise CatalogDuplicateError(f"catalog entry {entry.key!r} already exists")
+            values = _row_values(entry, revision=current + 1, source="custom", actor=actor)
+            if row is None:
+                db.add(CatalogEntryRow(**values))
+            else:
+                # Reuse a tombstone instead of deleting it: a shipped preset
+                # must stay deleted across restarts.
+                for key, value in values.items():
+                    setattr(row, key, value)
         return entry
 
     async def update(
@@ -1173,34 +1121,21 @@ class CatalogStore:
             raise CatalogKeyError("catalog entry key is immutable")
         payload["key"] = key
         entry = validate_and_build(payload)
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_catalog,
-                    conflict_error=_catalog_conflict,
-                )
-                row = await _row_by_key(db, key)
-                if row is None or row.deleted:
-                    raise CatalogNotFoundError(f"catalog entry {key!r} not found")
-                values = _row_values(
-                    entry,
-                    revision=current + 1,
-                    source=row.source,
-                    actor=actor,
-                )
-                # Keep the fingerprint of the shipped default so drift can be
-                # reported even after a built-in entry has been edited.
-                values["seed_hash"] = row.seed_hash
-                for field_name, value in values.items():
-                    setattr(row, field_name, value)
-                await bump_revision(db, CATALOG_RESOURCE, current)
-        await self.reload(factory)
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_key(db, key)
+            if row is None or row.deleted:
+                raise CatalogNotFoundError(f"catalog entry {key!r} not found")
+            values = _row_values(
+                entry,
+                revision=current + 1,
+                source=row.source,
+                actor=actor,
+            )
+            # Keep the fingerprint of the shipped default so drift can be
+            # reported even after a built-in entry has been edited.
+            values["seed_hash"] = row.seed_hash
+            for field_name, value in values.items():
+                setattr(row, field_name, value)
         return entry
 
     async def delete(
@@ -1211,40 +1146,24 @@ class CatalogStore:
         expected_revision: int,
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_catalog,
-                    conflict_error=_catalog_conflict,
-                )
-                row = await _row_by_key(db, key)
-                if row is None or row.deleted:
-                    raise CatalogNotFoundError(f"catalog entry {key!r} not found")
-                blockers = (
-                    (
-                        await db.execute(
-                            select(Mcp.name)
-                            .where(Mcp.catalog_key == key)
-                            .order_by(Mcp.name)
-                            .limit(20)
-                        )
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_key(db, key)
+            if row is None or row.deleted:
+                raise CatalogNotFoundError(f"catalog entry {key!r} not found")
+            blockers = (
+                (
+                    await db.execute(
+                        select(Mcp.name).where(Mcp.catalog_key == key).order_by(Mcp.name).limit(20)
                     )
-                    .scalars()
-                    .all()
                 )
-                if blockers:
-                    raise CatalogInUseError(list(blockers))
-                row.deleted = True
-                row.revision = current + 1
-                row.updated_by = actor
-                await bump_revision(db, CATALOG_RESOURCE, current)
-        await self.reload(factory)
+                .scalars()
+                .all()
+            )
+            if blockers:
+                raise CatalogInUseError(list(blockers))
+            row.deleted = True
+            row.revision = current + 1
+            row.updated_by = actor
 
 
 def _revision_info(row: CatalogRevision) -> CatalogRevisionInfo:

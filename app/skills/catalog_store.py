@@ -24,12 +24,9 @@ from app.db.models import SkillCatalogState, Workspace
 from app.db.revisioned import (
     SKILL_CATALOG_RESOURCE,
     STATE_ID,
-    LoopBoundLock,
-    bump_revision,
-    load_revisioned_snapshot,
-    lock_revision,
     reload_on_revision_notification,
 )
+from app.db.revisioned_store import RevisionedSnapshotStore
 from app.skills.catalog import (
     SKILL_FILE,
     SkillCatalogError,
@@ -127,25 +124,25 @@ class SourceSnapshotResult:
     entry_ids: tuple[int, ...]
 
 
-class SkillCatalogStore:
+class SkillCatalogStore(RevisionedSnapshotStore[dict[int, HostedSkill]]):
+    resource = SKILL_CATALOG_RESOURCE
+    reload_label = "Skill catalog"
+    reload_log = logger
+    reload_without_factory_message = "SkillCatalogStore has no session factory"
+
     def __init__(self) -> None:
-        self._factory: async_sessionmaker[AsyncSession] | None = None
-        self._revision = 0
-        self._loaded = False
+        super().__init__()
         self._by_token: dict[str, HostedCatalog] = {}
         self._by_id: dict[int, HostedSkill] = {}
-        # Serialises concurrent reloads so a slow reader cannot overwrite a
-        # newer snapshot applied by another NOTIFY/writer. The lock is bound to
-        # its event loop; tests (and asyncio.run preloads) use several loops.
-        self._reload_lock = LoopBoundLock()
 
-    @property
-    def revision(self) -> int:
-        return self._revision
+    def _missing_state_error(self) -> Exception:
+        return _missing_skill_catalog()
 
-    @property
-    def loaded(self) -> bool:
-        return self._loaded
+    def _conflict_error(self, expected: int, actual: int) -> Exception:
+        return _skill_catalog_conflict(expected, actual)
+
+    def _changed_reload_error(self) -> Exception:
+        return SkillCatalogError("skill catalog changed repeatedly while reloading")
 
     def get_by_token(self, token: str) -> HostedCatalog | None:
         return self._by_token.get(token)
@@ -175,108 +172,78 @@ class SkillCatalogStore:
             items = [item for item in items if item.enabled]
         return items
 
-    async def start(self, factory: async_sessionmaker[AsyncSession]) -> None:
-        self._factory = factory
+    async def prepare_startup(self, factory: async_sessionmaker[AsyncSession]) -> None:
         await self._ensure_state(factory)
-        await self.reload(factory)
 
-    async def reload(self, factory: async_sessionmaker[AsyncSession] | None = None) -> None:
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("SkillCatalogStore has no session factory")
-
-        async with self._reload_lock.for_current_loop():
-
-            async def _load_snapshot(db: AsyncSession) -> dict[int, HostedSkill]:
-                by_id: dict[int, HostedSkill] = {}
-                rows = (
-                    (
-                        await db.execute(
-                            select(SkillCatalogEntryRow).where(
-                                SkillCatalogEntryRow.deleted.is_(False)
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
+    async def _load_snapshot(self, db: AsyncSession) -> dict[int, HostedSkill]:
+        by_id: dict[int, HostedSkill] = {}
+        rows = (
+            (
+                await db.execute(
+                    select(SkillCatalogEntryRow).where(SkillCatalogEntryRow.deleted.is_(False))
                 )
-                file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
-                files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
-                for file_row in file_rows:
-                    files_by_entry[file_row.entry_id].append(
-                        {"path": file_row.path, "content": file_row.content}
-                    )
-                for row in rows:
-                    payload = {
-                        "workspace_id": row.workspace_id,
-                        "is_global": row.is_global,
-                        "name": row.name,
-                        "description": row.description,
-                        "manifest": row.manifest,
-                        "enabled": row.enabled,
-                        "files": sorted(
-                            files_by_entry.get(row.id, []), key=lambda item: item["path"]
-                        ),
-                    }
-                    try:
-                        validated = validate_and_build(payload)
-                    except Exception:  # noqa: BLE001 - one bad row must not stop startup
-                        logger.warning(
-                            "Ignoring invalid skill catalog row %s", row.id, exc_info=True
-                        )
-                        continue
-                    entry = entry_from_validated(
-                        validated,
-                        token=row.catalog_token,
-                        id=row.id,
-                        revision=row.revision,
-                        updated_at=row.updated_at.isoformat() if row.updated_at else None,
-                        updated_by=row.updated_by,
-                    )
-                    by_id[entry.id] = entry
-                return by_id
-
-            # A revision is only meaningful when it describes the rows just
-            # read; the shared helper re-reads until before/after match (see
-            # ``db.revisioned.load_revisioned_snapshot``).
-            by_id, revision = await load_revisioned_snapshot(
-                factory,
-                SKILL_CATALOG_RESOURCE,
-                _load_snapshot,
-                changed_error=lambda: SkillCatalogError(
-                    "skill catalog changed repeatedly while reloading"
-                ),
-                label="Skill catalog",
-                log=logger,
             )
+            .scalars()
+            .all()
+        )
+        file_rows = (await db.execute(select(SkillCatalogFileRow))).scalars().all()
+        files_by_entry: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for file_row in file_rows:
+            files_by_entry[file_row.entry_id].append(
+                {"path": file_row.path, "content": file_row.content}
+            )
+        for row in rows:
+            payload = {
+                "workspace_id": row.workspace_id,
+                "is_global": row.is_global,
+                "name": row.name,
+                "description": row.description,
+                "manifest": row.manifest,
+                "enabled": row.enabled,
+                "files": sorted(files_by_entry.get(row.id, []), key=lambda item: item["path"]),
+            }
+            try:
+                validated = validate_and_build(payload)
+            except Exception:  # noqa: BLE001 - one bad row must not stop startup
+                logger.warning("Ignoring invalid skill catalog row %s", row.id, exc_info=True)
+                continue
+            entry = entry_from_validated(
+                validated,
+                token=row.catalog_token,
+                id=row.id,
+                revision=row.revision,
+                updated_at=row.updated_at.isoformat() if row.updated_at else None,
+                updated_by=row.updated_by,
+            )
+            by_id[entry.id] = entry
+        return by_id
 
-            grouped: dict[int | None, list[HostedSkill]] = defaultdict(list)
-            for entry in by_id.values():
-                scope_id = None if entry.is_global else entry.workspace_id
-                grouped[scope_id].append(entry)
-            by_token: dict[str, HostedCatalog] = {}
-            for workspace_id, items in grouped.items():
-                items.sort(key=lambda item: item.id)
-                owner = items[0]
-                visible = _visible_skills(by_id.values(), workspace_id)
-                catalog = HostedCatalog(
-                    token=owner.catalog_token,
-                    workspace_id=workspace_id,
-                    entry_id=owner.id,
-                    skill_count=len(visible),
-                    enabled_skill_count=sum(1 for item in visible if item.enabled),
+    def _publish_snapshot(self, by_id: dict[int, HostedSkill]) -> None:
+        grouped: dict[int | None, list[HostedSkill]] = defaultdict(list)
+        for entry in by_id.values():
+            scope_id = None if entry.is_global else entry.workspace_id
+            grouped[scope_id].append(entry)
+        by_token: dict[str, HostedCatalog] = {}
+        for workspace_id, items in grouped.items():
+            items.sort(key=lambda item: item.id)
+            owner = items[0]
+            visible = _visible_skills(by_id.values(), workspace_id)
+            catalog = HostedCatalog(
+                token=owner.catalog_token,
+                workspace_id=workspace_id,
+                entry_id=owner.id,
+                skill_count=len(visible),
+                enabled_skill_count=sum(1 for item in visible if item.enabled),
+            )
+            if catalog.token in by_token:
+                logger.warning(
+                    "Multiple skill catalog scopes share token suffix %s",
+                    catalog.token[-4:],
                 )
-                if catalog.token in by_token:
-                    logger.warning(
-                        "Multiple skill catalog scopes share token suffix %s",
-                        catalog.token[-4:],
-                    )
-                by_token[catalog.token] = catalog
+            by_token[catalog.token] = catalog
 
-            self._by_token = by_token
-            self._by_id = by_id
-            self._revision = revision
-            self._loaded = True
+        self._by_token = by_token
+        self._by_id = by_id
 
     async def create(
         self,
@@ -287,57 +254,42 @@ class SkillCatalogStore:
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> HostedSkill:
         validated = validate_and_build(payload)
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    SKILL_CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_skill_catalog,
-                    conflict_error=_skill_catalog_conflict,
-                )
-                await _check_workspace(db, validated.workspace_id)
-                await _check_name_available(
-                    db,
-                    validated.name,
-                    validated.workspace_id,
-                    is_global=validated.is_global,
-                )
-                token = await _scope_token(
-                    db, validated.workspace_id, is_global=validated.is_global
-                )
-                row = SkillCatalogEntryRow(
-                    workspace_id=validated.workspace_id,
-                    is_global=validated.is_global,
-                    name=validated.name,
-                    description=validated.description,
-                    manifest=validated.manifest,
-                    enabled=validated.enabled,
-                    catalog_token=token,
-                    version=validated.version,
-                    revision=current + 1,
-                    updated_by=actor,
-                )
-                db.add(row)
-                await db.flush()
-                entry_id = row.id
-                for file in validated.contents:
-                    if file.path == SKILL_FILE:
-                        continue
-                    db.add(
-                        SkillCatalogFileRow(
-                            entry_id=row.id,
-                            path=file.path,
-                            content=file.content,
-                            digest=file.digest,
-                            size=file.size,
-                        )
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            await _check_workspace(db, validated.workspace_id)
+            await _check_name_available(
+                db,
+                validated.name,
+                validated.workspace_id,
+                is_global=validated.is_global,
+            )
+            token = await _scope_token(db, validated.workspace_id, is_global=validated.is_global)
+            row = SkillCatalogEntryRow(
+                workspace_id=validated.workspace_id,
+                is_global=validated.is_global,
+                name=validated.name,
+                description=validated.description,
+                manifest=validated.manifest,
+                enabled=validated.enabled,
+                catalog_token=token,
+                version=validated.version,
+                revision=current + 1,
+                updated_by=actor,
+            )
+            db.add(row)
+            await db.flush()
+            entry_id = row.id
+            for file in validated.contents:
+                if file.path == SKILL_FILE:
+                    continue
+                db.add(
+                    SkillCatalogFileRow(
+                        entry_id=row.id,
+                        path=file.path,
+                        content=file.content,
+                        digest=file.digest,
+                        size=file.size,
                     )
-                await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
-        await self.reload(factory)
+                )
         entry = self.get_by_id(entry_id)
         if entry is None:
             raise RuntimeError("catalog entry is missing after reload")
@@ -353,66 +305,50 @@ class SkillCatalogStore:
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> HostedSkill:
         validated = validate_and_build(payload)
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    SKILL_CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_skill_catalog,
-                    conflict_error=_skill_catalog_conflict,
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_id(db, entry_id)
+            if row is None or row.deleted:
+                raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
+            if row.source_id is not None:
+                raise SkillCatalogManagedError(
+                    f"skill {row.name!r} is managed by git source {row.source_id}; "
+                    "edit the repository or detach the source"
                 )
-                row = await _row_by_id(db, entry_id)
-                if row is None or row.deleted:
-                    raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
-                if row.source_id is not None:
-                    raise SkillCatalogManagedError(
-                        f"skill {row.name!r} is managed by git source {row.source_id}; "
-                        "edit the repository or detach the source"
-                    )
-                if (
-                    row.workspace_id != validated.workspace_id
-                    or row.is_global != validated.is_global
-                ):
-                    raise SkillCatalogError(
-                        "skill owner workspace and Global flag are fixed after creation; "
-                        "delete and recreate the skill to move it"
-                    )
-                await _check_workspace(db, validated.workspace_id)
-                await _check_name_available(
-                    db,
-                    validated.name,
-                    validated.workspace_id,
-                    is_global=validated.is_global,
-                    exclude_id=entry_id,
+            if row.workspace_id != validated.workspace_id or row.is_global != validated.is_global:
+                raise SkillCatalogError(
+                    "skill owner workspace and Global flag are fixed after creation; "
+                    "delete and recreate the skill to move it"
                 )
-                row.name = validated.name
-                row.description = validated.description
-                row.manifest = validated.manifest
-                row.enabled = validated.enabled
-                row.version = validated.version
-                row.revision = current + 1
-                row.updated_by = actor
-                await db.execute(
-                    delete(SkillCatalogFileRow).where(SkillCatalogFileRow.entry_id == row.id)
-                )
-                for file in validated.contents:
-                    if file.path == SKILL_FILE:
-                        continue
-                    db.add(
-                        SkillCatalogFileRow(
-                            entry_id=row.id,
-                            path=file.path,
-                            content=file.content,
-                            digest=file.digest,
-                            size=file.size,
-                        )
+            await _check_workspace(db, validated.workspace_id)
+            await _check_name_available(
+                db,
+                validated.name,
+                validated.workspace_id,
+                is_global=validated.is_global,
+                exclude_id=entry_id,
+            )
+            row.name = validated.name
+            row.description = validated.description
+            row.manifest = validated.manifest
+            row.enabled = validated.enabled
+            row.version = validated.version
+            row.revision = current + 1
+            row.updated_by = actor
+            await db.execute(
+                delete(SkillCatalogFileRow).where(SkillCatalogFileRow.entry_id == row.id)
+            )
+            for file in validated.contents:
+                if file.path == SKILL_FILE:
+                    continue
+                db.add(
+                    SkillCatalogFileRow(
+                        entry_id=row.id,
+                        path=file.path,
+                        content=file.content,
+                        digest=file.digest,
+                        size=file.size,
                     )
-                await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
-        await self.reload(factory)
+                )
         entry = self.get_by_id(entry_id)
         if entry is None:
             raise RuntimeError("catalog entry is missing after reload")
@@ -426,31 +362,18 @@ class SkillCatalogStore:
         expected_revision: int,
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    SKILL_CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_skill_catalog,
-                    conflict_error=_skill_catalog_conflict,
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_id(db, entry_id)
+            if row is None or row.deleted:
+                raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
+            if row.source_id is not None:
+                raise SkillCatalogManagedError(
+                    f"skill {row.name!r} is managed by git source {row.source_id}; "
+                    "edit the repository or detach the source"
                 )
-                row = await _row_by_id(db, entry_id)
-                if row is None or row.deleted:
-                    raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
-                if row.source_id is not None:
-                    raise SkillCatalogManagedError(
-                        f"skill {row.name!r} is managed by git source {row.source_id}; "
-                        "edit the repository or detach the source"
-                    )
-                row.deleted = True
-                row.revision = current + 1
-                row.updated_by = actor
-                await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
-        await self.reload(factory)
+            row.deleted = True
+            row.revision = current + 1
+            row.updated_by = actor
 
     async def rotate_token(
         self,
@@ -460,40 +383,27 @@ class SkillCatalogStore:
         expected_revision: int,
         factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> HostedSkill:
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    SKILL_CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_skill_catalog,
-                    conflict_error=_skill_catalog_conflict,
-                )
-                row = await _row_by_id(db, entry_id)
-                if row is None or row.deleted:
-                    raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
-                old_token = row.catalog_token
-                new_token = await _new_token(db)
-                affected = (
-                    (
-                        await db.execute(
-                            select(SkillCatalogEntryRow).where(
-                                SkillCatalogEntryRow.catalog_token == old_token
-                            )
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            row = await _row_by_id(db, entry_id)
+            if row is None or row.deleted:
+                raise SkillCatalogNotFoundError(f"skill catalog {entry_id} not found")
+            old_token = row.catalog_token
+            new_token = await _new_token(db)
+            affected = (
+                (
+                    await db.execute(
+                        select(SkillCatalogEntryRow).where(
+                            SkillCatalogEntryRow.catalog_token == old_token
                         )
                     )
-                    .scalars()
-                    .all()
                 )
-                for catalog_row in affected:
-                    catalog_row.catalog_token = new_token
-                    catalog_row.revision = current + 1
-                    catalog_row.updated_by = actor
-                await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
-        await self.reload(factory)
+                .scalars()
+                .all()
+            )
+            for catalog_row in affected:
+                catalog_row.catalog_token = new_token
+                catalog_row.revision = current + 1
+                catalog_row.updated_by = actor
         entry = self.get_by_id(entry_id)
         if entry is None:
             raise RuntimeError("catalog entry is missing after reload")
@@ -520,9 +430,9 @@ class SkillCatalogStore:
         conflict aborts the whole snapshot; the previously served catalog is
         untouched.
         """
-        factory = factory or self._factory
-        if factory is None:
-            raise RuntimeError("session factory is not configured")
+        # Resolve before the pure-input validation below so a missing factory
+        # fails with the same ordering as the previous explicit check.
+        factory = self._require_factory(factory, self.write_without_factory_message)
         incoming = {validated.name: (path, validated) for path, validated in skills}
         if len(incoming) != len(skills):
             raise SkillCatalogError("source snapshot contains duplicate skill names")
@@ -530,108 +440,94 @@ class SkillCatalogStore:
             if validated.workspace_id != workspace_id or validated.is_global != is_global:
                 raise SkillCatalogError("source snapshot scope does not match the source")
 
-        async with factory() as db:
-            async with db.begin():
-                current = await lock_revision(
-                    db,
-                    SKILL_CATALOG_RESOURCE,
-                    expected_revision,
-                    missing_error=_missing_skill_catalog,
-                    conflict_error=(
-                        _skill_catalog_conflict if expected_revision is not None else None
-                    ),
-                )
-                owned_rows = (
-                    (
-                        await db.execute(
-                            select(SkillCatalogEntryRow).where(
-                                SkillCatalogEntryRow.source_id == source_id
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                owned_by_name = {row.name: row for row in owned_rows}
-                added: list[str] = []
-                updated: list[str] = []
-                entry_ids: list[int] = []
-
-                for name, (source_path, validated) in sorted(incoming.items()):
-                    row = owned_by_name.get(name)
-                    if row is not None and (
-                        row.workspace_id != workspace_id or row.is_global != is_global
-                    ):
-                        raise SkillCatalogError(
-                            f"source-owned skill {name!r} changed catalog scope"
-                        )
-                    await _check_name_available(
-                        db,
-                        name,
-                        workspace_id,
-                        is_global=is_global,
-                        exclude_id=row.id if row is not None else None,
-                    )
-                    if row is None:
-                        row = SkillCatalogEntryRow(
-                            workspace_id=workspace_id,
-                            is_global=is_global,
-                            name=name,
-                            description=validated.description,
-                            manifest=validated.manifest,
-                            enabled=validated.enabled,
-                            catalog_token=await _scope_token(db, workspace_id, is_global=is_global),
-                            version=validated.version,
-                            source_id=source_id,
-                            source_path=source_path,
-                            source_commit=commit,
-                            revision=current + 1,
-                            updated_by=actor,
-                        )
-                        db.add(row)
-                        await db.flush()
-                        added.append(name)
-                    else:
-                        if row.deleted:
-                            added.append(name)
-                        elif row.version != validated.version:
-                            updated.append(name)
-                        row.deleted = False
-                        row.description = validated.description
-                        row.manifest = validated.manifest
-                        row.version = validated.version
-                        row.source_path = source_path
-                        row.source_commit = commit
-                        row.revision = current + 1
-                        row.updated_by = actor
-                    entry_ids.append(row.id)
+        async with self._write_transaction(expected_revision, factory) as (db, current):
+            owned_rows = (
+                (
                     await db.execute(
-                        delete(SkillCatalogFileRow).where(SkillCatalogFileRow.entry_id == row.id)
-                    )
-                    for file in validated.contents:
-                        if file.path == SKILL_FILE:
-                            continue
-                        db.add(
-                            SkillCatalogFileRow(
-                                entry_id=row.id,
-                                path=file.path,
-                                content=file.content,
-                                digest=file.digest,
-                                size=file.size,
-                            )
+                        select(SkillCatalogEntryRow).where(
+                            SkillCatalogEntryRow.source_id == source_id
                         )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            owned_by_name = {row.name: row for row in owned_rows}
+            added: list[str] = []
+            updated: list[str] = []
+            entry_ids: list[int] = []
 
-                removed: list[str] = []
-                for name, row in owned_by_name.items():
-                    if name in incoming or row.deleted:
-                        continue
-                    row.deleted = True
+            for name, (source_path, validated) in sorted(incoming.items()):
+                row = owned_by_name.get(name)
+                if row is not None and (
+                    row.workspace_id != workspace_id or row.is_global != is_global
+                ):
+                    raise SkillCatalogError(f"source-owned skill {name!r} changed catalog scope")
+                await _check_name_available(
+                    db,
+                    name,
+                    workspace_id,
+                    is_global=is_global,
+                    exclude_id=row.id if row is not None else None,
+                )
+                if row is None:
+                    row = SkillCatalogEntryRow(
+                        workspace_id=workspace_id,
+                        is_global=is_global,
+                        name=name,
+                        description=validated.description,
+                        manifest=validated.manifest,
+                        enabled=validated.enabled,
+                        catalog_token=await _scope_token(db, workspace_id, is_global=is_global),
+                        version=validated.version,
+                        source_id=source_id,
+                        source_path=source_path,
+                        source_commit=commit,
+                        revision=current + 1,
+                        updated_by=actor,
+                    )
+                    db.add(row)
+                    await db.flush()
+                    added.append(name)
+                else:
+                    if row.deleted:
+                        added.append(name)
+                    elif row.version != validated.version:
+                        updated.append(name)
+                    row.deleted = False
+                    row.description = validated.description
+                    row.manifest = validated.manifest
+                    row.version = validated.version
+                    row.source_path = source_path
+                    row.source_commit = commit
                     row.revision = current + 1
                     row.updated_by = actor
-                    removed.append(name)
+                entry_ids.append(row.id)
+                await db.execute(
+                    delete(SkillCatalogFileRow).where(SkillCatalogFileRow.entry_id == row.id)
+                )
+                for file in validated.contents:
+                    if file.path == SKILL_FILE:
+                        continue
+                    db.add(
+                        SkillCatalogFileRow(
+                            entry_id=row.id,
+                            path=file.path,
+                            content=file.content,
+                            digest=file.digest,
+                            size=file.size,
+                        )
+                    )
 
-                await bump_revision(db, SKILL_CATALOG_RESOURCE, current)
-        await self.reload(factory)
+            removed: list[str] = []
+            for name, row in owned_by_name.items():
+                if name in incoming or row.deleted:
+                    continue
+                row.deleted = True
+                row.revision = current + 1
+                row.updated_by = actor
+                removed.append(name)
+
         return SourceSnapshotResult(
             revision=self.revision,
             diff={"added": added, "updated": updated, "removed": removed},
