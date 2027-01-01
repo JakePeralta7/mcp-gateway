@@ -257,33 +257,39 @@ def app(fresh_db):
     return create_app(container_runtime=DockerContainerRuntime())
 
 
+def install_csrf_hook(c: TestClient) -> None:
+    """Mirror the SPA's D6 double-submit hook on a raw ``TestClient``.
+
+    Mutating requests echo the ``mcp_csrf`` cookie as the ``X-CSRF-Token``
+    header. The helper works headers-direct (httpx bakes the Cookie header
+    before hooks run) so fixtures that plant a bare session cookie also pass;
+    see ``tests/e2e/csrf_hook.py``. Requests without a session cookie (bearer
+    MCP, public, session-establishing) are untouched.
+    """
+    import httpx
+
+    from app.auth.csrf import mint_for_session
+    from app.auth.runtime import AuthRuntime
+    from app.config_store import ConfigStore
+    from tests.e2e.csrf_hook import attach_csrf_header
+
+    runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
+
+    def _attach_csrf(request: httpx.Request) -> None:
+        attach_csrf_header(
+            request,
+            c.cookies,
+            session_cookie_name=runtime.session_cookie_name,
+            mint=lambda raw: mint_for_session(raw, runtime),
+        )
+
+    c.event_hooks = {"request": [_attach_csrf]}
+
+
 @pytest.fixture
 def client(app):
     with TestClient(app) as c:
-        # Mirror the SPA's D6 double-submit: mutating requests echo the
-        # mcp_csrf cookie as the X-CSRF-Token header. The helper works
-        # headers-direct (httpx bakes the Cookie header before hooks run)
-        # so fixtures that plant a bare session cookie also pass; see
-        # tests/e2e/csrf_hook.py. Requests without a session cookie
-        # (bearer MCP, public, session-establishing) are untouched.
-        import httpx
-
-        from app.auth.csrf import mint_for_session
-        from app.auth.runtime import AuthRuntime
-        from app.config_store import ConfigStore
-        from tests.e2e.csrf_hook import attach_csrf_header
-
-        runtime = AuthRuntime.from_reader(ConfigStore.instance().runtime_snapshot())
-
-        def _attach_csrf(request: httpx.Request) -> None:
-            attach_csrf_header(
-                request,
-                c.cookies,
-                session_cookie_name=runtime.session_cookie_name,
-                mint=lambda raw: mint_for_session(raw, runtime),
-            )
-
-        c.event_hooks = {"request": [_attach_csrf]}
+        install_csrf_hook(c)
         yield c
 
 
@@ -582,13 +588,14 @@ def add_workspace_member(
 @contextmanager
 def as_user(client: TestClient, user_id: int) -> Iterator[None]:
     """Run the block authenticated as ``user_id``, restoring cookies after."""
-    saved = dict(client.cookies)
+    saved = list(client.cookies.jar)
     try:
         login_oidc_user(client, user_id)
         yield
     finally:
         client.cookies.clear()
-        client.cookies.update(saved)
+        for cookie in saved:
+            client.cookies.jar.set_cookie(cookie)
 
 
 @pytest.fixture

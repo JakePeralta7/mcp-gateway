@@ -33,6 +33,7 @@ from tests.e2e.conftest import (
     create_mcp,
     create_policy,
     create_workspace,
+    install_csrf_hook,
     wait_mcp_status,
 )
 
@@ -130,6 +131,7 @@ def seeded():
     suffix = uuid4().hex[:8]
     app = create_app(container_runtime=DockerContainerRuntime())
     with TestClient(app) as client:
+        install_csrf_hook(client)
         bootstrap_and_login(client)
         ws = create_workspace(client, f"flt-{suffix}-ws")
         mcp = create_mcp(client, f"flt-{suffix}-mcp", ws["id"])
@@ -261,7 +263,8 @@ def test_filter_workspace_scope_isolates_rows(seeded) -> None:
 
 def test_filter_timestamps_with_inserted_rows(seeded) -> None:
     # Deterministic windows over directly inserted old/new ClickHouse rows.
-    base = 1_700_000_000
+    # Anchor within the audit TTL (90 days) so the table does not drop them.
+    base = int(time.time()) - 7200
     old_id = _insert_ch_row(seeded.workspace_id, base)
     new_id = _insert_ch_row(seeded.workspace_id, base + 3600)
 

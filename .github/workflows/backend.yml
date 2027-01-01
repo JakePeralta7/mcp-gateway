@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Nightly full e2e run (including the Playwright MCP and container suites
+  # that are not in the pull-request gating matrix). Manual dispatch runs the
+  # same full job.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 # Distinct per-workflow suffix: when release.yml calls both backend.yml and
 # frontend.yml as reusable gates, github.workflow resolves to the caller
@@ -155,6 +161,169 @@ jobs:
 
       - run: uv sync --frozen
       - run: uv run pytest tests/e2e/test_migrations.py -q
+
+  # Security-critical e2e coverage runs on every push/PR (and through the
+  # release reusable-workflow gate) as a visible, independently required check
+  # per suite. Each matrix entry gets a real Postgres + ClickHouse service
+  # container and the runner's Docker daemon for the real DockerContainerRuntime
+  # (there is no fake runtime). The scheduled e2e-full job below runs the whole
+  # tests/e2e tree nightly instead. These steps are CI-only and deliberately
+  # excluded by name from tools/verify.py parity (see tests/static/
+  # test_ci_parity.py and test_ci_integrity.py).
+  e2e:
+    name: E2E ${{ matrix.suite }} (gating)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: auth
+            paths: >-
+              tests/e2e/test_auth.py
+              tests/e2e/test_api_tokens.py
+              tests/e2e/test_oauth.py
+              tests/e2e/test_oidc_groups_gate.py
+              tests/e2e/test_setup.py
+              tests/e2e/test_setup_token.py
+              tests/e2e/test_user_auth_audit.py
+          - suite: security
+            paths: >-
+              tests/e2e/test_security.py
+              tests/e2e/test_secret_env.py
+              tests/e2e/test_config_core.py
+              tests/e2e/test_trusted_cas.py
+              tests/e2e/test_user_agent_self_service.py
+              tests/e2e/test_user_resource_access.py
+          - suite: rbac
+            paths: >-
+              tests/e2e/test_rbac.py
+              tests/e2e/test_user_group_workspaces.py
+              tests/e2e/test_policies.py
+              tests/e2e/test_workspaces.py
+          - suite: hitl
+            paths: >-
+              tests/e2e/test_hitl_approvals.py
+              tests/e2e/test_hitl_recheck.py
+              tests/e2e/test_approval_expiry_cas.py
+              tests/e2e/test_approval_notifier.py
+          - suite: ha
+            paths: >-
+              tests/e2e/test_ha_safety.py
+              tests/e2e/test_rate_limits.py
+          - suite: audit
+            paths: >-
+              tests/e2e/test_audit.py
+              tests/e2e/test_audit_filters.py
+              tests/e2e/test_audit_gaps.py
+              tests/e2e/test_audit_query.py
+              tests/e2e/test_audit_drift.py
+              tests/e2e/test_retention.py
+          - suite: catalog
+            paths: >-
+              tests/e2e/test_catalog_management.py
+              tests/e2e/test_catalog_revisions.py
+              tests/e2e/test_skill_catalog.py
+    services:
+      postgres:
+        image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+          POSTGRES_DB: gateway_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gateway -d gateway_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      clickhouse:
+        # Digest matches compose.yaml's clickhouse service. Access management
+        # is enabled so the image configures the passwordless default user for
+        # network access (without it the image disables network login and the
+        # conftest's database reset cannot connect from the runner).
+        image: clickhouse/clickhouse-server:26.11.18.10@sha256:4ad0a49e59049a6a1782b8ab586f3e90597f4b2c20386a3bb62c6e9b9b484aea
+        env:
+          CLICKHOUSE_DB: gateway
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+          CLICKHOUSE_PASSWORD: ""
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      GATEWAY_TEST_DATABASE_URL: postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway_test
+      GATEWAY_TEST_CLICKHOUSE_URL: http://127.0.0.1:8123
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - run: uv sync --frozen
+      - name: Pre-pull e2e catalog images
+        run: docker pull mcp/everything:latest
+      - name: Run e2e tests (CI services)
+        run: uv run pytest -q ${{ matrix.paths }}
+
+  e2e-full:
+    name: E2E full suite (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    services:
+      postgres:
+        image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+          POSTGRES_DB: gateway_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gateway -d gateway_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.11.18.10@sha256:4ad0a49e59049a6a1782b8ab586f3e90597f4b2c20386a3bb62c6e9b9b484aea
+        env:
+          CLICKHOUSE_DB: gateway
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+          CLICKHOUSE_PASSWORD: ""
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      GATEWAY_TEST_DATABASE_URL: postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway_test
+      GATEWAY_TEST_CLICKHOUSE_URL: http://127.0.0.1:8123
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - run: uv sync --frozen
+      - name: Pre-pull e2e catalog images
+        run: |
+          docker pull mcp/everything:latest
+          docker pull mcp/fetch:latest
+          docker pull mcp/playwright:latest
+      - name: Run e2e tests (CI services)
+        run: uv run pytest tests/e2e -q
 
   osv:
     name: OSV vulnerability scan (uv.lock + web lockfiles)

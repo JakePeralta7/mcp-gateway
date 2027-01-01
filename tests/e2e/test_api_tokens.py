@@ -107,7 +107,9 @@ def test_read_scope_reads_but_cannot_write(client: TestClient) -> None:
 def test_write_scope_can_write(client: TestClient) -> None:
     bootstrap_and_login(client)
     token = _mint(client, scopes=["write"])["token"]
-    response = client.post("/api/workspaces", json={"name": "token-ws"}, headers=_headers(token))
+    response = client.post(
+        "/api/admin/workspaces", json={"name": "token-ws"}, headers=_headers(token)
+    )
     assert response.status_code == 201, response.text
 
 
@@ -163,13 +165,13 @@ def test_admin_token_and_v1_alias(client: TestClient) -> None:
 
 def test_csrf_waived_only_for_a_valid_bearer(client: TestClient) -> None:
     bootstrap_and_login(client)
-    token = _mint(client)["token"]
+    token = _mint(client, scopes=["read", "write"])["token"]
     hooks = client.event_hooks
     client.event_hooks = {"request": []}
     try:
         # Valid bearer + session cookie: CSRF is waived after DB validation.
         waived = client.post(
-            "/api/workspaces", json={"name": "csrf-waived"}, headers=_headers(token)
+            "/api/admin/workspaces", json={"name": "csrf-waived"}, headers=_headers(token)
         )
         assert waived.status_code == 201, waived.text
         # Invalid bearer + session cookie: no waiver, no fallback.

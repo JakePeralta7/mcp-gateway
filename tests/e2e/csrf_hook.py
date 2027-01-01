@@ -62,10 +62,18 @@ def _jar_first(cookies: httpx.Cookies, name: str) -> str | None:
 
 def sync_csrf_cookie(cookies: httpx.Cookies, value: str) -> None:
     """Leave exactly one CSRF cookie in the jar, on the response domain."""
+    # Newer http.cookiejar versions rewrite the single-label TestClient host
+    # ``testserver`` to ``testserver.local``; mirror the session cookie's
+    # domain so the helper's cookie and response-issued cookies share a jar
+    # slot instead of lingering as duplicates.
+    domain = next(
+        (cookie.domain for cookie in cookies.jar if cookie.domain and cookie.name != CSRF_COOKIE),
+        _JAR_DOMAIN,
+    )
     for cookie in list(cookies.jar):
         if cookie.name == CSRF_COOKIE:
             cookies.delete(CSRF_COOKIE, domain=cookie.domain or "", path=cookie.path or "/")
-    cookies.set(CSRF_COOKIE, value, domain=_JAR_DOMAIN, path="/")
+    cookies.set(CSRF_COOKIE, value, domain=domain, path="/")
 
 
 def attach_csrf_header(

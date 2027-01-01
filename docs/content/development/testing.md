@@ -12,6 +12,8 @@ Tests are split in two layers:
   unit tests run everywhere, including CI.
 - `tests/e2e/` uses the **real `DockerContainerRuntime`** — there is no fake
   runtime. Tests spin up real containers, talk to real Postgres and ClickHouse.
+  CI provides digest-pinned Postgres and ClickHouse service containers plus the
+  runner's Docker daemon (see [CI e2e gating](#ci-e2e-gating)).
 
 Run the service-free layer with:
 
@@ -26,13 +28,16 @@ Each architecture checker has a deliberately failing synthetic probe in
 gate. Pre-commit hooks are deliberately not used; the same commands gate every
 push/PR in CI, so run them locally before committing.
 
-`uv run python tools/verify.py` runs every CI step locally in CI order
-(backend and frontend workflows), stopping at the first failure; its generic
-argv runner and throwaway PostgreSQL context come from the exact-pinned
+`uv run python tools/verify.py` runs every service-free/local CI step in CI
+order (backend and frontend workflows), stopping at the first failure; its
+generic argv runner and throwaway PostgreSQL context come from the exact-pinned
 `quoin-devtools` package while the gateway keeps its command table,
 `GATEWAY_TEST_DATABASE_URL` handling and `compose.yaml` image selection.
-`tests/static/test_ci_parity.py` fails when the workflows and
-`tools/verify.py` drift apart. `tools/bump_version.py` uses the exact-pinned
+The e2e jobs additionally need ClickHouse and the Docker container runtime
+(which `verify.py` does not provision), so their explicitly named steps are
+excluded from parity and pinned by `tests/static/test_ci_parity.py` and
+`tests/static/test_ci_integrity.py`. `tests/static/test_ci_parity.py` fails
+when the workflows and `tools/verify.py` drift apart. `tools/bump_version.py` uses the exact-pinned
 `quoin-devtools` package (`quoin_devtools.versioning`) for its generic
 target-map/parity/bump helpers while keeping the gateway's three version
 sources, strict `X.Y.Z` explicit-version rule and CLI output/exit codes.
@@ -46,6 +51,35 @@ The Alembic migration suite
 Postgres service container; locally, `tools/verify.py` provisions a
 throwaway digest-pinned Postgres for that step unless
 `GATEWAY_TEST_DATABASE_URL` is set.
+
+### CI e2e gating
+
+The `Backend` workflow provisions digest-pinned Postgres and ClickHouse service
+containers (the same images as `compose.yaml`, with
+`CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1` so the passwordless default user
+accepts network connections) and uses the runner's Docker daemon for the real
+`DockerContainerRuntime`. On push, pull request, and the reusable release gate,
+the visible `E2E <suite> (gating)` matrix runs the security-critical suites:
+
+| Suite | Modules |
+| --- | --- |
+| `auth` | `test_auth.py`, `test_api_tokens.py`, `test_oauth.py`, `test_oidc_groups_gate.py`, `test_setup.py`, `test_setup_token.py`, `test_user_auth_audit.py` |
+| `security` | `test_security.py`, `test_secret_env.py`, `test_config_core.py`, `test_trusted_cas.py`, `test_user_agent_self_service.py`, `test_user_resource_access.py` |
+| `rbac` | `test_rbac.py`, `test_user_group_workspaces.py`, `test_policies.py`, `test_workspaces.py` |
+| `hitl` | `test_hitl_approvals.py`, `test_hitl_recheck.py`, `test_approval_expiry_cas.py`, `test_approval_notifier.py` |
+| `ha` | `test_ha_safety.py`, `test_rate_limits.py` |
+| `audit` | `test_audit.py`, `test_audit_filters.py`, `test_audit_gaps.py`, `test_audit_query.py`, `test_audit_drift.py`, `test_retention.py` |
+| `catalog` | `test_catalog_management.py`, `test_catalog_revisions.py`, `test_skill_catalog.py` |
+
+Each suite is a separate check that fails on regression and can be required
+independently in branch protection. The nightly `schedule` (03:17 UTC) and
+manual `workflow_dispatch` run `E2E full suite (scheduled)`, which executes the
+whole `tests/e2e` tree (including the Playwright, agent/MCP lifecycle, cache,
+metrics, and generic container suites) after pre-pulling the catalog images.
+The migration job stays separate and runs on every event. The real-Postgres
+backup/restore integration test remains skipped in `tests/static/test_backup.py`
+until its dedicated backup/restore job provides `pg_dump`/`pg_restore`; do not
+install those client tools in the e2e job.
 
 Frontend gates run from `web/` without a browser or backend service:
 

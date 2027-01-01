@@ -41,6 +41,17 @@ REQUIRED_BACKEND_COMMANDS = (
     "uv run mypy app",
 )
 
+# The e2e jobs need ClickHouse and the Docker container runtime in addition to
+# Postgres, which tools/verify.py does not provision. Their steps are
+# explicitly named so the parity check excludes only those known CI-only
+# steps; tests/static/test_ci_integrity.py pins their presence and config.
+CI_ONLY_STEP_NAMES = frozenset(
+    {
+        "Pre-pull e2e catalog images",
+        "Run e2e tests (CI services)",
+    }
+)
+
 _JOB_KEY = re.compile(r"^  (?P<name>[A-Za-z0-9_-]+):[ ]*$")
 
 
@@ -79,7 +90,7 @@ def test_verify_and_ci_commands_match() -> None:
     assert ci_commands, "parsed no run: commands from the workflows"
     assert verify_steps, "parsed no commands from tools/verify.py"
 
-    report = assert_ci_parity(CI_PATHS, VERIFY_PATH)
+    report = assert_ci_parity(CI_PATHS, VERIFY_PATH, exclude_names=CI_ONLY_STEP_NAMES)
     assert report.ok
 
 
@@ -213,7 +224,7 @@ def test_added_ci_command_is_reported_missing(tmp_path: Path) -> None:
         CI_PATHS[0].read_text(encoding="utf-8") + "\n      - run: uv run a-brand-new-step\n",
         encoding="utf-8",
     )
-    report = check_ci_parity([mutated, CI_PATHS[1]], VERIFY_PATH)
+    report = check_ci_parity([mutated, CI_PATHS[1]], VERIFY_PATH, exclude_names=CI_ONLY_STEP_NAMES)
     assert not report.ok
     assert [step.command for step in report.missing_in_verify] == ["uv run a-brand-new-step"]
     assert report.missing_in_workflow == ()
@@ -230,7 +241,7 @@ def test_verify_command_without_ci_step_is_reported_missing(tmp_path: Path) -> N
         original.replace('"uv lock --check"', '"uv lock --check --brand-new"', 1),
         encoding="utf-8",
     )
-    report = check_ci_parity(CI_PATHS, mutated)
+    report = check_ci_parity(CI_PATHS, mutated, exclude_names=CI_ONLY_STEP_NAMES)
     assert not report.ok
     assert [step.command for step in report.missing_in_workflow] == ["uv lock --check --brand-new"]
 
@@ -259,3 +270,14 @@ def test_required_gate_removal_is_reported_missing() -> None:
             if normalize_command(command) != normalize_command(gate)
         ]
         assert missing_required(reduced, REQUIRED_BACKEND_COMMANDS) == [gate]
+
+
+def test_ci_only_exclusions_are_live_named_workflow_steps() -> None:
+    named = {
+        step.name
+        for path in CI_PATHS
+        for step in parse_workflow_steps(path.read_text(encoding="utf-8"))
+        if step.name is not None
+    }
+    assert CI_ONLY_STEP_NAMES
+    assert CI_ONLY_STEP_NAMES <= named, sorted(CI_ONLY_STEP_NAMES - named)

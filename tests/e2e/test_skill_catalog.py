@@ -20,7 +20,12 @@ from app.skills.catalog_store import (
     reload_on_skill_catalog_notification,
     skill_catalog_store,
 )
-from tests.e2e.conftest import bootstrap_and_login, create_workspace, get_workspace
+from tests.e2e.conftest import (
+    _clickhouse_target,
+    bootstrap_and_login,
+    create_workspace,
+    get_workspace,
+)
 
 
 class _BumpAfterRowsSession:
@@ -106,7 +111,8 @@ def _catalog_path(mutation: dict) -> str:
 
 
 def _audit_rows() -> list[dict[str, object]]:
-    client = clickhouse_connect.get_client(host="127.0.0.1", port=8123, database="gateway_test")
+    host, port, database = _clickhouse_target()
+    client = clickhouse_connect.get_client(host=host, port=port, database=database)
     try:
         result = client.query(
             "SELECT operation, details, dataset, category, action, object_type, "
@@ -504,7 +510,9 @@ def test_skill_scope_is_fixed_after_creation(client: TestClient) -> None:
         params={"expected_revision": _revision(client)},
     )
     assert made_global.status_code == 400, made_global.text
-    assert "fixed after creation" in made_global.text
+    # Domain-error text is logged server-side, not echoed (leak removal).
+    assert "invalid skill catalog entry" in made_global.text
+    assert "fixed after creation" not in made_global.text
 
     moved_workspace = client.put(
         f"/api/admin/skills/{created['id']}",

@@ -133,9 +133,9 @@ def test_member_mcp_view_redacts_all_env_values_and_headers(client: TestClient) 
         "https://notes.example.internal/api/v1"
     )
     assert "POZNOTE_MCP_AUTH_TOKEN" not in admin_poznote["container"]["env"]
-    assert admin_poznote["container"]["http"]["headers"] == {
-        "Authorization": "Bearer ${POZNOTE_MCP_AUTH_TOKEN}"
-    }
+    # Http headers are stripped from every view: a header may be a literal
+    # credential rather than an ${ENV} template.
+    assert admin_poznote["container"]["http"]["headers"] == {}
 
     with as_user(client, user["id"]):
         resp = client.get(f"/api/workspaces/{ws['id']}/mcps")

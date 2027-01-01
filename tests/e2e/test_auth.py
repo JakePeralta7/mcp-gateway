@@ -75,7 +75,7 @@ def test_readyz_is_public_and_ready_when_db_and_manager_up(client: TestClient) -
 
 
 def test_readyz_503_when_manager_not_started(client: TestClient, app, monkeypatch) -> None:
-    monkeypatch.setattr(app.state.manager, "_started", False)
+    monkeypatch.setattr(app.state.manager._lifecycle, "_started", False)
     resp = client.get("/readyz")
     assert resp.status_code == 503
     assert resp.json() == {

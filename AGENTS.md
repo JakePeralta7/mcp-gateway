@@ -56,8 +56,13 @@ workflows gate release/publish).
   gates); CI runs it with Ruff, mypy `app`, and `check_architecture.py --all`.
 - `tests/e2e/` runs the **real `DockerContainerRuntime`** and needs a Docker
   daemon plus Postgres and ClickHouse (`docker compose up -d db clickhouse`);
-  there is no fake runtime. `conftest.py` sets `MCP_GATEWAY_DATABASE_URL` (test
-  DSN) and `MCP_GATEWAY_MASTER_KEY` (fixed test key); `fresh_db` is not autouse.
+  there is no fake runtime. CI provisions digest-pinned Postgres/ClickHouse
+  service containers and runs the visible gating matrix
+  (`auth`/`security`/`rbac`/`hitl`/`ha`/`audit`/`catalog`) on push/PR/release,
+  with the full `tests/e2e` tree on the nightly schedule and manual dispatch
+  (see `docs/content/development/testing.md`). `conftest.py` sets
+  `MCP_GATEWAY_DATABASE_URL` (test DSN) and `MCP_GATEWAY_MASTER_KEY` (fixed
+  test key); `fresh_db` is not autouse.
   The e2e test DSN is normalized to `postgresql+asyncpg` and guarded by the
   exact-pinned `quoin-devtools`: the database name must end in `_test` unless
   `GATEWAY_TEST_ALLOW_DESTRUCTIVE=1` explicitly acknowledges destruction.

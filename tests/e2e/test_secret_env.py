@@ -27,6 +27,7 @@ CREDENTIAL_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|KEY_ID|C
 
 EXPECTED_SECRETS = {
     ("clickhouse", "CLICKHOUSE_PASSWORD"),
+    ("dispatch", "DISPATCH_API_TOKEN"),
     ("forgejo", "FORGEJO_ACCESS_TOKEN"),
     ("github", "GITHUB_PERSONAL_ACCESS_TOKEN"),
     ("huggingface", "HF_TOKEN"),

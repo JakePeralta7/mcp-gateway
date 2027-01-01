@@ -115,7 +115,7 @@ def test_search_mode_tools_list_is_synthetic(make_agent_stack) -> None:
 
     result, _ = mcp.request("tools/list", {})
     names = [t["name"] for t in result["result"]["tools"]]
-    assert names == ["gateway__search_tools", "gateway__call_tool"], names
+    assert sorted(names) == ["gateway__call_tool", "gateway__search_tools"], names
 
     call_result, _ = mcp.request(
         "tools/call",

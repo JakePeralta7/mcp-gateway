@@ -21,6 +21,47 @@ CONCURRENCY_SUFFIXES = {
     "frontend.yml": "frontend",
 }
 
+# Visible, independently requireable pull-request e2e checks. Keep these
+# module lists in sync with the e2e matrix in backend.yml; removing a suite or
+# module from gating must fail this guard.
+REQUIRED_E2E_SUITES = ("auth", "security", "rbac", "hitl", "ha")
+REQUIRED_E2E_GATING_MODULES = frozenset(
+    {
+        "tests/e2e/test_auth.py",
+        "tests/e2e/test_api_tokens.py",
+        "tests/e2e/test_oauth.py",
+        "tests/e2e/test_oidc_groups_gate.py",
+        "tests/e2e/test_setup.py",
+        "tests/e2e/test_setup_token.py",
+        "tests/e2e/test_user_auth_audit.py",
+        "tests/e2e/test_security.py",
+        "tests/e2e/test_secret_env.py",
+        "tests/e2e/test_config_core.py",
+        "tests/e2e/test_trusted_cas.py",
+        "tests/e2e/test_user_agent_self_service.py",
+        "tests/e2e/test_user_resource_access.py",
+        "tests/e2e/test_rbac.py",
+        "tests/e2e/test_user_group_workspaces.py",
+        "tests/e2e/test_policies.py",
+        "tests/e2e/test_workspaces.py",
+        "tests/e2e/test_hitl_approvals.py",
+        "tests/e2e/test_hitl_recheck.py",
+        "tests/e2e/test_approval_expiry_cas.py",
+        "tests/e2e/test_approval_notifier.py",
+        "tests/e2e/test_ha_safety.py",
+        "tests/e2e/test_rate_limits.py",
+        "tests/e2e/test_audit.py",
+        "tests/e2e/test_audit_filters.py",
+        "tests/e2e/test_audit_gaps.py",
+        "tests/e2e/test_audit_query.py",
+        "tests/e2e/test_audit_drift.py",
+        "tests/e2e/test_retention.py",
+        "tests/e2e/test_catalog_management.py",
+        "tests/e2e/test_catalog_revisions.py",
+        "tests/e2e/test_skill_catalog.py",
+    }
+)
+
 
 def _workflow(name: str) -> dict[str, Any]:
     text = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
@@ -169,3 +210,87 @@ def test_release_installs_exact_quoin_devtools_before_version_check() -> None:
         'python -m pip install --disable-pip-version-check "quoin-devtools==0.1.0"'
     )
     assert steps[check_index]["run"] == "python tools/bump_version.py check"
+
+
+def _e2e_matrix_paths(workflow: dict[str, Any]) -> list[str]:
+    includes = workflow["jobs"]["e2e"]["strategy"]["matrix"]["include"]
+    paths: list[str] = []
+    for entry in includes:
+        paths.extend(str(entry["paths"]).split())
+    return paths
+
+
+def test_backend_e2e_gating_and_nightly_triggers_are_present() -> None:
+    workflow = _workflow("backend.yml")
+    trigger = workflow.get("on", workflow.get(True))
+    assert isinstance(trigger, dict)
+    assert trigger["schedule"], "backend.yml has no scheduled full e2e trigger"
+    assert trigger["schedule"][0]["cron"]
+    assert "workflow_dispatch" in trigger
+
+    jobs = workflow["jobs"]
+    assert jobs["e2e"]["if"] == (
+        "github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'"
+    )
+    assert jobs["e2e-full"]["if"] == (
+        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    )
+
+
+def test_e2e_jobs_provision_real_services_and_docker_runtime() -> None:
+    workflow = _workflow("backend.yml")
+    compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    assert isinstance(compose, dict)
+    compose_services = compose["services"]
+    for job_name in ("e2e", "e2e-full"):
+        job = workflow["jobs"][job_name]
+        services = job["services"]
+        assert services["postgres"]["image"] == compose_services["db"]["image"]
+        assert services["clickhouse"]["image"] == compose_services["clickhouse"]["image"]
+        assert "@sha256:" in services["postgres"]["image"]
+        assert "@sha256:" in services["clickhouse"]["image"]
+        # The ClickHouse image disables network login for the default user
+        # unless access management is enabled; conftest connects over HTTP.
+        assert services["clickhouse"]["env"]["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT"] == "1"
+        assert job["env"]["GATEWAY_TEST_DATABASE_URL"].endswith("/gateway_test")
+        assert job["env"]["GATEWAY_TEST_CLICKHOUSE_URL"] == "http://127.0.0.1:8123"
+        names = [step.get("name") for step in job["steps"]]
+        assert "Pre-pull e2e catalog images" in names
+        assert "Run e2e tests (CI services)" in names
+        assert any(step["run"] == "uv sync --frozen" for step in job["steps"] if "run" in step)
+        # The runner's real Docker daemon is the container runtime for e2e.
+        assert job["runs-on"] == "ubuntu-latest"
+
+
+def test_e2e_gating_matrix_covers_required_suites_and_modules() -> None:
+    workflow = _workflow("backend.yml")
+    includes = workflow["jobs"]["e2e"]["strategy"]["matrix"]["include"]
+    assert set(REQUIRED_E2E_SUITES) <= {entry["suite"] for entry in includes}
+    paths = _e2e_matrix_paths(workflow)
+    assert len(paths) == len(set(paths)), "a module is duplicated across e2e suites"
+    assert REQUIRED_E2E_GATING_MODULES <= set(paths)
+    for path in paths:
+        assert (REPO_ROOT / path).is_file(), path
+        assert path.startswith("tests/e2e/test_")
+    # Every module carrying an explicit security marker must be in the
+    # gating matrix, not only the nightly full run.
+    security_marked = {
+        f"tests/e2e/{path.name}"
+        for path in (REPO_ROOT / "tests" / "e2e").glob("test_*.py")
+        if "pytest.mark.security" in path.read_text(encoding="utf-8")
+    }
+    assert security_marked
+    assert security_marked <= set(paths)
+
+
+def test_scheduled_e2e_full_job_runs_whole_e2e_tree() -> None:
+    workflow = _workflow("backend.yml")
+    steps = workflow["jobs"]["e2e-full"]["steps"]
+    run = next(step["run"] for step in steps if step.get("name") == "Run e2e tests (CI services)")
+    assert run == "uv run pytest tests/e2e -q"
+    matrix_run = next(
+        step["run"]
+        for step in workflow["jobs"]["e2e"]["steps"]
+        if step.get("name") == "Run e2e tests (CI services)"
+    )
+    assert "${{ matrix.paths }}" in matrix_run

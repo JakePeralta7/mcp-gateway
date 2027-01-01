@@ -9,7 +9,12 @@ user-facing documentation lives under `docs/content/`.
   every push/PR together with Ruff and `scripts/check_architecture.py`. `tools/verify.py` keeps
   the gateway `COMMANDS` table and `GATEWAY_TEST_DATABASE_URL`/`compose.yaml` policy while the
   generic argv runner and throwaway PostgreSQL context come from exact-pinned
-  `quoin-devtools` (`quoin_devtools.verify`).
+  `quoin-devtools` (`quoin_devtools.verify`). CI also runs a visible per-suite e2e gating matrix
+  (`auth`, `security`, `rbac`, `hitl`, `ha`, `audit`, `catalog`) on push/PR/release with
+  digest-pinned Postgres + ClickHouse service containers and the runner Docker daemon; its
+  explicitly named steps are excluded from verify parity and pinned by
+  `tests/static/test_ci_integrity.py`. The nightly schedule and manual dispatch run the full
+  `tests/e2e` tree after pre-pulling catalog images.
 - Version bookkeeping (`tools/bump_version.py`) keeps the gateway's three-source target map
   (PEP 440 `pyproject.toml` canonical plus SemVer `app/__init__.py` and `web/package.json`
   mirrors), strict plain-`X.Y.Z` explicit-version rule and CLI output/exit codes while generic
@@ -32,7 +37,11 @@ user-facing documentation lives under `docs/content/`.
   contract policy and distribution metadata (the client dev group pins the same exact package).
 - E2E tests run the **real `DockerContainerRuntime`** and need a running Docker daemon plus
   Postgres and ClickHouse (`testpaths = tests/static, tests/e2e`, marker `e2e`). There is no fake
-  runtime.
+  runtime. CI provisions both services and runs the gating matrix described above; the scheduled
+  full job runs `tests/e2e` and pre-pulls `mcp/everything:latest`, `mcp/fetch:latest`, and
+  `mcp/playwright:latest` (movable tag-only catalog images). ClickHouse service env must set
+  `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1` (as compose does); otherwise the image disables
+  network login for its default user and the conftest reset cannot connect.
 - Test DB DSN: `GATEWAY_TEST_DATABASE_URL`, default
   `postgresql+asyncpg://gateway:gateway@127.0.0.1:5433/gateway_test`, normalized to
   `postgresql+asyncpg` and held by the shared `quoin-devtools` destructive-name guard
@@ -52,7 +61,8 @@ user-facing documentation lives under `docs/content/`.
   head. New enums need no fixture edit. The guard, URL normalization and quoting come from
   exact-pinned `quoin-devtools` (`quoin_devtools.pytest_helpers`/`quoin_devtools.testing`);
   the gated real-PG backup test reuses the same guard/normalization and quotes its scratch
-  database identifiers.
+  database identifiers; it remains skipped in the e2e CI jobs until its dedicated backup/restore
+  job provides `pg_dump`/`pg_restore`.
 - The `fresh_db` reset fixture is **not** autouse: `client`/`app` depend on it transitively, and
   tests that use the DB without the app request it directly. Service-free tests live in
   `tests/static/` and never touch Postgres/ClickHouse/Docker.
