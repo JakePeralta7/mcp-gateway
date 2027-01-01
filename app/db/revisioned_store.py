@@ -190,6 +190,6 @@ class RevisionedSnapshotStore[SnapshotT]:
             async with db.begin():
                 current = await self._lock_state(db, expected_revision)
                 yield db, current
-                await bump_revision(db, self.resource, current)
+                await self._bump_state(db, current)
         if reload_after_commit:
             await self.reload(resolved)

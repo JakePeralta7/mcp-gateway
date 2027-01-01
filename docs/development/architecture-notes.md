@@ -166,8 +166,10 @@ user-facing documentation lives under `docs/content/`.
   singleton-revision polling, exported as `gateway_notifier_healthy` and
   `gateway_notifier_reconnects_total`. `db/revisioned.py` is the source of truth for the three
   revisioned snapshots (config, MCP catalog, skill catalog): it owns the state model, NOTIFY
-  channel, derived poller SQL, and row-locked revision helpers; all notifier instances and
-  lifecycle loops derive from `REVISIONED_RESOURCES`. Catalog notifications trigger
+  channel, derived poller SQL, and row-locked revision helpers; `db/revisioned_store.py` composes
+  those primitives into the shared revision/lock/reload/CRUD snapshot-store base subclassed by
+  both catalog stores (`mcps/catalog_store.py`, `skills/catalog_store.py`); all notifier instances
+  and lifecycle loops derive from `REVISIONED_RESOURCES`. Catalog notifications trigger
   `manager.tick()` so existing MCPs reconcile immediately on a remote catalog change.
   `scripts/check_architecture.py --resources` fails on channel/poller drift, hardcoded revision
   SQL, or a notifier/reloader that is not in the registry.

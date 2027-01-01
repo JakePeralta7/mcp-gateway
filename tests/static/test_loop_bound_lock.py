@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from app.db.revisioned import LoopBoundLock
+from app.db.revisioned_store import RevisionedSnapshotStore
+from app.mcps.catalog_store import CatalogStore
+from app.skills.catalog_store import SkillCatalogStore
 
 _SRC = Path(__file__).resolve().parents[2] / "app"
 
@@ -90,4 +93,16 @@ def test_migrated_stores_use_shared_loop_bound_lock(relative: str) -> None:
     assert "_reload_lock.for_current_loop()" in source
     assert "_lock_for_current_loop" not in source
     assert "_reload_lock_loop" not in source
+    assert "asyncio.Lock()" not in source
+
+
+@pytest.mark.parametrize("store_cls", [SkillCatalogStore, CatalogStore])
+def test_catalog_stores_subclass_shared_revisioned_store(store_cls: type) -> None:
+    assert issubclass(store_cls, RevisionedSnapshotStore)
+
+
+@pytest.mark.parametrize("relative", ["skills/catalog_store.py", "mcps/catalog_store.py"])
+def test_catalog_stores_do_not_copy_loop_bound_lock(relative: str) -> None:
+    source = (_SRC / relative).read_text(encoding="utf-8")
+    assert "LoopBoundLock" not in source
     assert "asyncio.Lock()" not in source
