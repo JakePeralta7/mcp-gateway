@@ -41,7 +41,7 @@ CI_PARITY_TEST = ROOT / "tests" / "static" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
 BUMP_VERSION_SCRIPT = ROOT / "tools" / "bump_version.py"
 E2E_CONFTEST = ROOT / "tests" / "e2e" / "conftest.py"
-BACKUP_TEST = ROOT / "tests" / "static" / "test_backup.py"
+BACKUP_TEST = ROOT / "tests" / "e2e" / "test_backup.py"
 
 
 def test_quoin_devtools_dev_pin_and_pypi_lock() -> None:

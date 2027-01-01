@@ -24,9 +24,10 @@ until it accepts connections, runs the tests against it, and always
 removes the container afterwards. No Docker and no URL is a hard failure
 with instructions, never a silent test skip. The e2e jobs in backend.yml are
 not mirrored: they need ClickHouse and the Docker container runtime in
-addition to Postgres. Their explicitly named steps are excluded from the CI
-parity check by tests/static/test_ci_parity.py and pinned by
-tests/static/test_ci_integrity.py.
+addition to Postgres. The dedicated backup-restore job is not mirrored either
+because it needs matching-major PostgreSQL 19 client tools on PATH. Their
+explicitly named steps are excluded from the CI parity check by
+tests/static/test_ci_parity.py and pinned by tests/static/test_ci_integrity.py.
 
 Entries are (name, command) or (name, cwd, command) where cwd is a path
 relative to the repo root (the frontend steps run in web/, matching the

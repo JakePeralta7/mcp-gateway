@@ -332,11 +332,53 @@ def test_e2e_gating_matrix_covers_required_suites_and_modules() -> None:
     assert security_marked <= set(paths)
 
 
+def test_backup_restore_job_runs_real_pg_round_trip_fail_closed() -> None:
+    workflow = _workflow("backend.yml")
+    compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    assert isinstance(compose, dict)
+    job = workflow["jobs"]["backup-restore"]
+    assert job["runs-on"] == "ubuntu-latest"
+    # Dedicated visible gating lane: runs on every event, no schedule-only gate.
+    assert "if" not in job
+    services = job["services"]
+    assert services["postgres"]["image"] == compose["services"]["db"]["image"]
+    assert "@sha256:" in services["postgres"]["image"]
+    assert job["env"]["GATEWAY_TEST_DATABASE_URL"] == (
+        "postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway_test"
+    )
+    steps = job["steps"]
+    install = next(
+        step for step in steps if step.get("name") == "Install PostgreSQL 19 client tools"
+    )
+    assert "postgresql-client-19" in install["run"]
+    assert "/usr/lib/postgresql/19/bin/pg_dump --version" in install["run"]
+    assert "/usr/lib/postgresql/19/bin/pg_restore --version" in install["run"]
+    assert 'echo "/usr/lib/postgresql/19/bin" >> "$GITHUB_PATH"' in install["run"]
+    run_step = next(
+        step for step in steps if step.get("name") == "Run real-PG backup/restore round-trip"
+    )
+    assert run_step["run"] == "uv run pytest tests/e2e/test_backup.py -q"
+    assert any(step.get("run") == "uv sync --frozen" for step in steps)
+
+
+def test_real_pg_backup_restore_test_is_out_of_static_and_never_skips() -> None:
+    static_source = (REPO_ROOT / "tests" / "static" / "test_backup.py").read_text(encoding="utf-8")
+    e2e_source = (REPO_ROOT / "tests" / "e2e" / "test_backup.py").read_text(encoding="utf-8")
+    assert "test_real_postgres_dump_restore_round_trip" not in static_source
+    assert "test_real_postgres_dump_restore_round_trip" in e2e_source
+    assert "pytest.mark.skipif" not in e2e_source
+    assert "pytest.skip(" not in e2e_source
+    assert "pytest.fail(" in e2e_source
+    assert "pg_dump" in e2e_source and "pg_restore" in e2e_source
+
+
 def test_scheduled_e2e_full_job_runs_whole_e2e_tree() -> None:
     workflow = _workflow("backend.yml")
     steps = workflow["jobs"]["e2e-full"]["steps"]
     run = next(step["run"] for step in steps if step.get("name") == "Run e2e tests (CI services)")
-    assert run == "uv run pytest tests/e2e -q"
+    # The dedicated backup-restore job owns the pg_dump/pg_restore round-trip
+    # (the e2e job deliberately does not install those client tools).
+    assert run == "uv run pytest tests/e2e -q --ignore=tests/e2e/test_backup.py"
     matrix_run = next(
         step["run"]
         for step in workflow["jobs"]["e2e"]["steps"]

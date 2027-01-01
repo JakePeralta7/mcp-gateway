@@ -59,8 +59,11 @@ workflows gate release/publish).
   there is no fake runtime. CI provisions digest-pinned Postgres/ClickHouse
   service containers and runs the visible gating matrix
   (`auth`/`security`/`rbac`/`hitl`/`ha`/`audit`/`catalog`) on push/PR/release,
-  with the full `tests/e2e` tree on the nightly schedule and manual dispatch
-  (see `docs/content/development/testing.md`). `conftest.py` sets
+  plus a dedicated fail-closed `backup-restore` job (PG19 service +
+  `postgresql-client-19`) that runs `tests/e2e/test_backup.py`'s real
+  `pg_dump`→`pg_restore` round-trip; the nightly schedule and manual dispatch
+  run the rest of the full `tests/e2e` tree (see
+  `docs/content/development/testing.md`). `conftest.py` sets
   `MCP_GATEWAY_DATABASE_URL` (test DSN) and `MCP_GATEWAY_MASTER_KEY` (fixed
   test key); `fresh_db` is not autouse.
   The e2e test DSN is normalized to `postgresql+asyncpg` and guarded by the

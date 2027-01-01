@@ -13,7 +13,10 @@ Tests are split in two layers:
 - `tests/e2e/` uses the **real `DockerContainerRuntime`** — there is no fake
   runtime. Tests spin up real containers, talk to real Postgres and ClickHouse.
   CI provides digest-pinned Postgres and ClickHouse service containers plus the
-  runner's Docker daemon (see [CI e2e gating](#ci-e2e-gating)).
+  runner's Docker daemon (see [CI e2e gating](#ci-e2e-gating)). The real-PG
+  backup/restore round-trip in `tests/e2e/test_backup.py` also needs matching
+  PG19 `pg_dump`/`pg_restore` client tools; CI runs it in the dedicated
+  `backup-restore` job rather than the e2e jobs.
 
 Run the service-free layer with:
 
@@ -77,9 +80,13 @@ manual `workflow_dispatch` run `E2E full suite (scheduled)`, which executes the
 whole `tests/e2e` tree (including the Playwright, agent/MCP lifecycle, cache,
 metrics, and generic container suites) after pre-pulling the catalog images.
 The migration job stays separate and runs on every event. The real-Postgres
-backup/restore integration test remains skipped in `tests/static/test_backup.py`
-until its dedicated backup/restore job provides `pg_dump`/`pg_restore`; do not
-install those client tools in the e2e job.
+backup/restore round-trip lives in `tests/e2e/test_backup.py` and runs on every
+event in its own visible `Real-PG backup/restore round-trip` job: it provisions
+the digest-pinned PostgreSQL 19 service, installs matching-major
+`postgresql-client-19` tools from PGDG, and verifies the manifest hash, restored
+Alembic stamp, rows, and encrypted secret/env values. The test is fail-closed
+(missing prerequisites fail, never skip); the nightly full e2e run deliberately
+ignores that module because the e2e job does not install the client tools.
 
 Frontend gates run from `web/` without a browser or backend service:
 
@@ -146,6 +153,10 @@ uv run pytest -m e2e
 
 # Single test
 uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list
+
+# Real-PG backup/restore round-trip (needs GATEWAY_TEST_DATABASE_URL and PG19
+# pg_dump/pg_restore on PATH; missing prerequisites fail, never skip)
+uv run pytest tests/e2e/test_backup.py -q
 
 # With verbose output
 uv run pytest -v -s

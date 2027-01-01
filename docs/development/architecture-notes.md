@@ -61,8 +61,10 @@ user-facing documentation lives under `docs/content/`.
   head. New enums need no fixture edit. The guard, URL normalization and quoting come from
   exact-pinned `quoin-devtools` (`quoin_devtools.pytest_helpers`/`quoin_devtools.testing`);
   the gated real-PG backup test reuses the same guard/normalization and quotes its scratch
-  database identifiers; it remains skipped in the e2e CI jobs until its dedicated backup/restore
-  job provides `pg_dump`/`pg_restore`.
+  database identifiers; it now lives in `tests/e2e/test_backup.py`, runs fail-closed (missing
+  prerequisites fail, never skip) in the dedicated CI `backup-restore` job with a digest-pinned
+  PostgreSQL 19 service and matching-major `pg_dump`/`pg_restore`, and is explicitly ignored by
+  the nightly full e2e run because the e2e jobs do not install the client tools.
 - The `fresh_db` reset fixture is **not** autouse: `client`/`app` depend on it transitively, and
   tests that use the DB without the app request it directly. Service-free tests live in
   `tests/static/` and never touch Postgres/ClickHouse/Docker.

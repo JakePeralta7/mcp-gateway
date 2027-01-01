@@ -49,6 +49,8 @@ CI_ONLY_STEP_NAMES = frozenset(
     {
         "Pre-pull e2e catalog images",
         "Run e2e tests (CI services)",
+        "Install PostgreSQL 19 client tools",
+        "Run real-PG backup/restore round-trip",
     }
 )
 
@@ -132,6 +134,7 @@ def test_workflow_defaults_working_directory_is_parsed() -> None:
     assert backend_cwds["python-client"] == {"clients/python"}
     assert backend_cwds["gateway-admin-mcp"] == {"mcp/gateway-admin-mcp"}
     assert backend_cwds["migrations"] == {""}
+    assert backend_cwds["backup-restore"] == {""}
     assert {
         "clients/python",
         "mcp/gateway-admin-mcp",

@@ -283,6 +283,13 @@ re-runs never clobber an earlier set.
 > production or shared deployment. The producer backs up whatever DSN is
 > configured; it does not change these credentials.
 
+CI exercises the real PostgreSQL backup→restore round-trip in the dedicated
+`backup-restore` job (`tests/e2e/test_backup.py`) against the digest-pinned
+PG19 service with matching-major `pg_dump`/`pg_restore`, verifying the manifest
+hash, restored Alembic head, rows, and encrypted secret/env decryption with the
+same master key (and failure with a different key). Missing prerequisites fail
+the test; it never skips.
+
 ### What is (and is not) in the set
 
 | In the backup set | Out of the backup set (and why) |

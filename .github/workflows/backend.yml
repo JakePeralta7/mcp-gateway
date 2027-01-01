@@ -164,6 +164,58 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest tests/e2e/test_migrations.py -q
 
+  backup-restore:
+    name: Real-PG backup/restore round-trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Dedicated real-PostgreSQL backup -> restore drill. The service container
+    # matches compose.yaml's db image and the job installs matching-major
+    # (19) pg_dump/pg_restore client tools from PGDG. The integration test is
+    # fail-closed: missing prerequisites fail, never skip. Its CI-only named
+    # steps are excluded from tools/verify.py parity
+    # (tests/static/test_ci_parity.py) and pinned by
+    # tests/static/test_ci_integrity.py.
+    services:
+      postgres:
+        image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+          POSTGRES_DB: gateway_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gateway -d gateway_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GATEWAY_TEST_DATABASE_URL: postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - name: Install PostgreSQL 19 client tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-19
+          /usr/lib/postgresql/19/bin/pg_dump --version | grep -Eq '\) 19\.'
+          /usr/lib/postgresql/19/bin/pg_restore --version | grep -Eq '\) 19\.'
+          echo "/usr/lib/postgresql/19/bin" >> "$GITHUB_PATH"
+
+      - run: uv sync --frozen
+      - name: Run real-PG backup/restore round-trip
+        run: uv run pytest tests/e2e/test_backup.py -q
+
   # Security-critical e2e coverage runs on every push/PR (and through the
   # release reusable-workflow gate) as a visible, independently required check
   # per suite. Each matrix entry gets a real Postgres + ClickHouse service
@@ -326,7 +378,7 @@ jobs:
           docker pull mcp/fetch:latest
           docker pull mcp/playwright:latest
       - name: Run e2e tests (CI services)
-        run: uv run pytest tests/e2e -q
+        run: uv run pytest tests/e2e -q --ignore=tests/e2e/test_backup.py
 
   osv:
     name: OSV vulnerability scan (uv.lock + web lockfiles)
