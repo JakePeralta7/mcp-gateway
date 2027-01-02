@@ -109,7 +109,31 @@ pythonpath = ["."]
 markers = [
   "e2e: end-to-end tests requiring Docker, Postgres and ClickHouse",
   "security: security regression tests",
+  "slow: long-running test assigned to the nightly slow lane (hub ADR 0023)",
 ]
+
+# Mutation-check configuration for the critical-module floors in
+# docs/development/suite-health.json (hub ADR 0023). Run from the repo root:
+#   uv run --with mutmut mutmut run
+# Results are evidence for the periodic mutation-floor review, not a per-PR
+# gate; tests/static/test_suite_health.py enforces the configured floors.
+[tool.mutmut]
+source_paths = ["app"]
+only_mutate = [
+  "app/mcps/filtering.py",
+  "app/security/ssrf.py",
+  "app/api/public_contract.py",
+]
+also_copy = ["docs/development", "scripts", "contracts", "web/src/api"]
+pytest_add_cli_args_test_selection = [
+  "tests/static/test_mcp_filtering.py",
+  "tests/static/test_security_unit.py",
+  "tests/static/test_public_api_contract.py::test_contract_is_bearer_only_and_versioned",
+  "tests/static/test_public_api_contract.py::test_operation_ids_are_pinned_and_match_paths",
+  "tests/static/test_public_api_contract.py::test_public_path_remap",
+  "tests/static/test_public_api_contract.py::test_component_schemas_are_pruned_to_referenced_ones",
+]
+mutants_dir = "mutants"
 
 [tool.ruff]
 line-length = 100

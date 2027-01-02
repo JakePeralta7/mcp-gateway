@@ -5,6 +5,14 @@ application. The root `AGENTS.md` is the concise map and command reference;
 user-facing documentation lives under `docs/content/`.
 
 ## Tests and architecture notes
+- Suite health (hub ADR 0023): `docs/development/suite-health.md` +
+  `docs/development/suite-health.json` record the baseline, runtime budget (enforced by a
+  `tests/conftest.py` static-suite hook), slow lane, flake/quarantine owner+expiry rules,
+  diff-coverage threshold, critical-module mutation floors (`[tool.mutmut]` in
+  `pyproject.toml`), invariants register, contract-surface map and new-test gate; the
+  service-free checks run via `scripts/check_suite_health.py --check` from
+  `tests/static/test_suite_health.py`. Existing contract/architecture/CI-integrity gates are
+  unchanged.
 - `tests/static/` runs without services and holds architecture/registry checks; CI runs it on
   every push/PR together with Ruff and `scripts/check_architecture.py`. `tools/verify.py` keeps
   the gateway `COMMANDS` table and `GATEWAY_TEST_DATABASE_URL`/`compose.yaml` policy while the

@@ -43,6 +43,7 @@ workflows gate release/publish).
 - Backend dev: `uv run uvicorn app.main:app --reload --port 8000` (UI `http://127.0.0.1:8000`, Vite `:5173`).
 - Lint/format/types: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app`.
 - Architecture/static tests: `uv run python scripts/check_architecture.py --all` (service-free), `uv run pytest tests/static -q`.
+- Suite-health ratchets (hub ADR 0023): `uv run python scripts/check_suite_health.py --check` (also run by `tests/static`); policy, baseline, thresholds, critical-module mutation floors and registers live in `docs/development/suite-health.md` and `docs/development/suite-health.json`.
 - Tests: `uv run pytest` (full suite; e2e needs Docker, Postgres, ClickHouse — see Tests), `uv run pytest tests/e2e/test_migrations.py -q`, single test `uv run pytest tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list`.
 - Migrations: `uv run alembic revision --autogenerate -m "describe change"` (never edit applied revisions).
 - API artifacts: `uv run python scripts/export_openapi.py` regenerate / `--check` verify; public contract: `uv run python scripts/export_public_api.py` (`contracts/openapi-v1.json`, `contracts/operation-ids.json`).

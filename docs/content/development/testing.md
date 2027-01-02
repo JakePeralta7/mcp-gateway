@@ -115,6 +115,30 @@ the standalone client's codegen, contract and wheel-check scripts use
 The checker scripts are also manually probed: introduce a synthetic violation,
 observe the named failure, revert, and confirm green again before merging.
 
+## Suite health ratchets (hub ADR 0023)
+
+The suite-right-sizing baseline, thresholds, invariants register,
+quarantine register and contract-surface map live in
+[`docs/development/suite-health.md`](../../development/suite-health.md) and
+[`docs/development/suite-health.json`](../../development/suite-health.json).
+`tests/static/test_suite_health.py` runs the validation
+(`uv run python scripts/check_suite_health.py --check`) in CI and
+`tools/verify.py`; it enforces the runtime budget, slow lane, owner+expiry
+quarantine rules, invariant test existence, contract-surface test map and the
+new-test justification gate (new tests need a behaviour/failure docstring and
+an observable assertion, checked against the resolved `origin/main`
+merge-base). The static suite runtime is additionally enforced by a
+`pytest_sessionfinish` hook in `tests/conftest.py` against the JSON budget.
+
+Mutation floors for the 3-5 critical modules are configured in
+`pyproject.toml` `[tool.mutmut]`; mutate with
+`uv run --with mutmut mutmut run`. Diff coverage can be checked from a
+coverage.py JSON report with
+`uv run python scripts/check_suite_health.py --diff-coverage origin/main coverage.json`
+(80% of changed executable lines). Existing gates (public API contract,
+pins, CI parity/integrity, version trains, golden MCP snapshots, migration and
+backup-restore jobs) are unchanged.
+
 ## Prerequisites
 
 ```bash

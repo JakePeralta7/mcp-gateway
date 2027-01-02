@@ -1,0 +1,399 @@
+{
+  "adr": "hub ADR 0023 (docs/decisions/0023-test-suite-right-sizing.md)",
+  "baseline": {
+    "commit": "7e94665",
+    "recorded": "2027-01-02",
+    "environment": "Linux, Python 3.15.3 via uv, shared host with concurrent test workloads (see docs/development/suite-health.md)",
+    "measurements": {
+      "tests/static": {
+        "command": "uv run pytest tests/static -q --durations=25",
+        "collected_tests": 2140,
+        "test_functions": 1568,
+        "wall_seconds": 573.15,
+        "cpu_user_seconds": 160.29,
+        "outcome": "2138 passed, 2 subprocess-timeout failures under shared-host contention (environmental, not known repository flakes)",
+        "slowest": [
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_live_database_name_guard_rejects_non_disposable_names",
+            "seconds": 148.32
+          },
+          {
+            "test": "tests/static/test_tool_namespace_sites.py::test_namespace_encoding_sites_are_frozen",
+            "seconds": 74.17
+          },
+          {
+            "test": "tests/static/test_import_smoke.py::test_import_main_without_reachable_database",
+            "seconds": 30.87
+          },
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_conftest_guard_requires_exact_override_acknowledgement",
+            "seconds": 26.69
+          },
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_conftest_guard_normalizes_and_accepts_disposable_urls[ postgresql+psycopg://guard:test-only-password@127.0.0.1:5432/gateway_test -postgresql+asyncpg gateway_test]",
+            "seconds": 20.07
+          },
+          {
+            "test": "tests/static/test_skill_source_unit.py::test_fetch_snapshot_from_local_repo_and_pin",
+            "seconds": 18.0
+          },
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_conftest_guard_normalizes_and_accepts_disposable_urls[postgres://guard:test-only-password@127.0.0.1:5432/gateway_test-postgresql+asyncpg gateway_test]",
+            "seconds": 17.05
+          },
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_conftest_guard_normalizes_and_accepts_disposable_urls[None-postgresql+asyncpg gateway_test]",
+            "seconds": 14.9
+          },
+          {
+            "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_conftest_guard_normalizes_and_accepts_disposable_urls[postgresql+asyncpg://guard:test-only-password@127.0.0.1:5432/gateway_test-postgresql+asyncpg gateway_test]",
+            "seconds": 10.79
+          },
+          {
+            "test": "tests/static/test_db_import_boundary.py::test_db_models_import_is_service_free_and_config_free",
+            "seconds": 10.08
+          }
+        ]
+      },
+      "tests/e2e": {
+        "command": "uv run pytest tests/e2e -q --durations=25 (requires Docker, Postgres and ClickHouse; not executed in this baseline snapshot)",
+        "test_functions": 284,
+        "gating_suites": [
+          "auth",
+          "security",
+          "rbac",
+          "hitl",
+          "ha",
+          "audit",
+          "catalog"
+        ],
+        "nightly_lane": "e2e-full (schedule 03:17 UTC + workflow_dispatch)",
+        "note": "Existing CI matrix and timeout-minutes are the runtime budget evidence; the nightly full lane already isolates non-gating suites."
+      },
+      "clients/python": {
+        "command": "cd clients/python && uv run pytest -q",
+        "test_functions": 158,
+        "note": "Suite runtime covered by the python-client CI job (timeout 20 minutes); measured separately from the root static suite."
+      },
+      "mcp/gateway-admin-mcp": {
+        "command": "cd mcp/gateway-admin-mcp && uv run pytest -q",
+        "test_functions": 119,
+        "note": "Suite runtime covered by the gateway-admin-mcp CI job (timeout 20 minutes); golden tool/error JSON snapshots are reviewed."
+      },
+      "web": {
+        "command": "cd web && pnpm test",
+        "test_functions": 616,
+        "note": "pnpm/node tooling was not available on the baseline host; web gates (typecheck/lint/test/build/bundle/api/docs/icons/resources/routes/tokens/contrast) run in frontend.yml with a 20 minute timeout."
+      },
+      "critical_modules": {
+        "command": "uv run --with coverage python -m coverage run --branch --data-file=/tmp/opencode/mcp5-coverage -m pytest <critical-module tests> -q && uv run --with coverage python -m coverage report --data-file=/tmp/opencode/mcp5-coverage --include=app/mcps/filtering.py,app/mcps/tool_inventory.py,app/auth/api_tokens.py,app/security/ssrf.py,app/api/public_contract.py",
+        "mutation_command": "uv run --with mutmut mutmut run && uv run --with mutmut mutmut results",
+        "note": "Recorded per-module coverage/mutation values live in critical_modules below.",
+        "mutation_result": {
+          "command": "uv run --with mutmut mutmut run --max-children 4",
+          "killed": 147,
+          "survived": 75,
+          "no_tests": 58,
+          "total_mutants": 280,
+          "duration_seconds": 65.0,
+          "note": "Per-module score = killed / (killed + survived); no-tests mutants are excluded and listed per module."
+        }
+      }
+    }
+  },
+  "ratchets": {
+    "runtime_budget_seconds": {
+      "tests/static": 900
+    },
+    "slow_test_threshold_seconds": 30,
+    "slow_lane": {
+      "pytest_marker": "slow",
+      "nightly_job": "e2e-full",
+      "nightly_tests": [],
+      "policy": "The PR gate runs tests/static and the security-critical e2e matrix only; the full tests/e2e tree runs in the nightly e2e-full job. A test slower than 30s or marked @pytest.mark.slow moves to the nightly lane and is listed in nightly_tests with an owner."
+    },
+    "flake_budget": {
+      "new_flakes_allowed": 0,
+      "quarantine_max_days": 90,
+      "policy": "Zero new flaky tests. Any quarantine entry in the quarantine register needs a named owner, a reason, a named test and an ISO expiry no more than 90 days out; expired entries fail the suite-health check."
+    },
+    "diff_coverage": {
+      "percent": 80,
+      "include": [
+        "app/",
+        "clients/python/src/",
+        "mcp/gateway-admin-mcp/src/",
+        "web/src/"
+      ],
+      "policy": "Changed executable lines under the included roots must be at least 80% covered by the matching layer tests. Run scripts/check_suite_health.py --diff-coverage BASE coverage.json with coverage.py JSON for Python layers; web changes use the equivalent Vitest coverage report when enabled."
+    },
+    "mutation_floor_percent": {
+      "app/mcps/filtering.py": 65,
+      "app/security/ssrf.py": 50,
+      "app/api/public_contract.py": 55
+    },
+    "soft_test_count_ceiling": {
+      "tests/static": 1700,
+      "tests/e2e": 320,
+      "clients/python": 190,
+      "mcp/gateway-admin-mcp": 150,
+      "web": 700
+    }
+  },
+  "critical_modules": [
+    {
+      "path": "app/mcps/filtering.py",
+      "tests": [
+        "tests/static/test_mcp_filtering.py"
+      ],
+      "coverage_percent": 100.0,
+      "mutation_percent": 70.3,
+      "mutation_killed": 102,
+      "mutation_evaluated": 145
+    },
+    {
+      "path": "app/security/ssrf.py",
+      "tests": [
+        "tests/static/test_security_unit.py"
+      ],
+      "coverage_percent": 55.0,
+      "mutation_percent": 56.2,
+      "mutation_killed": 18,
+      "mutation_evaluated": 32,
+      "mutation_no_tests": 58
+    },
+    {
+      "path": "app/api/public_contract.py",
+      "tests": [
+        "tests/static/test_public_api_contract.py"
+      ],
+      "coverage_percent": 100.0,
+      "mutation_percent": 60.0,
+      "mutation_killed": 27,
+      "mutation_evaluated": 45
+    }
+  ],
+  "invariants": [
+    {
+      "id": "tenant-isolation",
+      "property": "A user or agent cannot reach another workspace's resources or audit rows.",
+      "test": "tests/e2e/test_rbac.py::test_cross_workspace_isolation",
+      "layer": "e2e"
+    },
+    {
+      "id": "agent-workspace-isolation",
+      "property": "A namespaced tool call whose workspace differs from the agent's workspace is terminal-denied.",
+      "test": "tests/static/test_tool_call_policy.py::test_resolve_target_workspace_mismatch_is_terminal",
+      "layer": "static"
+    },
+    {
+      "id": "authorization-matrix",
+      "property": "A specific RBAC grant never authorises a tool outside the named grant.",
+      "test": "tests/e2e/test_rbac.py::test_specific_permission_only_grants_named_tool",
+      "layer": "e2e"
+    },
+    {
+      "id": "tool-call-policy-order",
+      "property": "RBAC denial precedes client-IP and quota checks so denied calls never consume quotas or leak policy state.",
+      "test": "tests/static/test_tool_call_policy.py::test_authorize_rbac_denial_precedes_ip_and_quota",
+      "layer": "static"
+    },
+    {
+      "id": "public-token-boundary",
+      "property": "Public API tokens can never call credential-minting or token-management routes for any owner.",
+      "test": "tests/static/test_api_tokens.py::test_credential_minting_routes_are_forbidden_for_every_owner",
+      "layer": "static"
+    },
+    {
+      "id": "public-contract-bearer-only",
+      "property": "The /api/v1 public contract is bearer-only, versioned and pinned to allowlisted operations.",
+      "test": "tests/static/test_public_api_contract.py::test_contract_is_bearer_only_and_versioned",
+      "layer": "static"
+    },
+    {
+      "id": "hitl-single-use",
+      "property": "an approval link approves once; replaying it after use cannot execute again.",
+      "test": "tests/e2e/test_hitl_approvals.py::test_approve_happy_path_and_single_use",
+      "layer": "e2e"
+    },
+    {
+      "id": "hitl-expiry",
+      "property": "An expired approval row is gone (410) even with a valid signed link.",
+      "test": "tests/e2e/test_hitl_approvals.py::test_expired_approval_row_is_410_even_with_valid_token",
+      "layer": "e2e"
+    },
+    {
+      "id": "multi-replica-lease",
+      "property": "Runtime leases are exclusive and expire so only one replica starts or stops a container.",
+      "test": "tests/e2e/test_ha_safety.py::test_runtime_leases_are_exclusive_and_expiring",
+      "layer": "e2e"
+    },
+    {
+      "id": "audit-spool-idempotency",
+      "property": "Spool replay is idempotent against real ClickHouse so retries never duplicate audit rows.",
+      "test": "tests/e2e/test_ha_safety.py::test_spool_replay_is_idempotent_against_real_clickhouse",
+      "layer": "e2e"
+    },
+    {
+      "id": "audit-spool-poison-durability",
+      "property": "A poison spool row is quarantined after bounded attempts without blocking later rows.",
+      "test": "tests/static/test_audit_spool.py::test_poison_row_quarantined_after_max_attempts",
+      "layer": "static"
+    },
+    {
+      "id": "migration-no-data-loss",
+      "property": "An upgrade from the oldest preserved fixture to head preserves existing data.",
+      "test": "tests/e2e/test_migrations.py::test_upgrade_preserves_data_0007_to_head",
+      "layer": "e2e"
+    },
+    {
+      "id": "backup-restore-roundtrip",
+      "property": "A real pg_dump to pg_restore round-trip preserves the manifest hash, Alembic stamp, rows and encrypted values.",
+      "test": "tests/e2e/test_backup.py::test_real_postgres_dump_restore_round_trip",
+      "layer": "e2e"
+    },
+    {
+      "id": "retention-caps",
+      "property": "Fresh settings carry finite audit/spool/catalog retention caps and cap-drop behaviour is bounded.",
+      "test": "tests/static/test_retention_caps.py::test_fresh_settings_have_finite_retention_caps",
+      "layer": "static"
+    },
+    {
+      "id": "audit-redaction",
+      "property": "Quoted secrets in log values are redacted before reaching audit/log output.",
+      "test": "tests/static/test_logging_redaction.py::test_redact_text_redacts_quoted_secret",
+      "layer": "static"
+    },
+    {
+      "id": "audit-token-redaction",
+      "property": "Token audit details never carry plaintext or hash values.",
+      "test": "tests/static/test_api_token_limits.py::test_token_audit_details_never_carry_plaintext_or_hash",
+      "layer": "static"
+    },
+    {
+      "id": "ssrf-guard",
+      "property": "Webhook URLs targeting loopback or reserved addresses are rejected.",
+      "test": "tests/static/test_security_unit.py::TestSSRFProtection::test_check_webhook_url_rejects_127_0_0_1",
+      "layer": "static"
+    }
+  ],
+  "quarantine": [],
+  "contract_map": [
+    {
+      "id": "public_api_operations",
+      "source": "contracts/openapi-v1.json",
+      "require_item_mention": true,
+      "test_roots": [
+        "tests",
+        "clients/python/tests",
+        "mcp/gateway-admin-mcp/tests",
+        "web/src"
+      ],
+      "tests": [
+        "tests/static/test_public_api_contract.py::test_contract_is_bearer_only_and_versioned",
+        "tests/static/test_public_api_contract.py::test_operation_ids_are_pinned_and_match_paths",
+        "clients/python/tests/test_openapi_contract.py::test_the_registry_matches_the_public_contract",
+        "mcp/gateway-admin-mcp/tests/test_contract.py::test_tools_cover_exactly_the_public_operations_minus_exclusions"
+      ],
+      "item_overrides": {
+        "postWorkspacesByWorkspaceIdTransfer": [
+          "tests/e2e/test_user_group_workspaces.py::test_transfer_ownership"
+        ]
+      }
+    },
+    {
+      "id": "admin_mcp_tools",
+      "source": "mcp/gateway-admin-mcp/tests/golden/tools.json",
+      "require_item_mention": true,
+      "test_roots": [
+        "mcp/gateway-admin-mcp/tests"
+      ],
+      "tests": [
+        "mcp/gateway-admin-mcp/tests/test_contract.py::test_tools_cover_exactly_the_public_operations_minus_exclusions",
+        "mcp/gateway-admin-mcp/tests/test_golden_parity.py::test_tool_schemas_match_the_golden_snapshot",
+        "mcp/gateway-admin-mcp/tests/test_server_surface.py::test_write_mode_registers_every_allowlisted_tool"
+      ]
+    },
+    {
+      "id": "client_public_exports",
+      "source": "clients/python/src/mcp_gateway_client/__init__.py",
+      "require_item_mention": true,
+      "test_roots": [
+        "clients/python/tests"
+      ],
+      "tests": [
+        "clients/python/tests/test_public_api.py::test_every_export_resolves",
+        "clients/python/tests/test_public_api.py::test_all_has_no_duplicates",
+        "clients/python/tests/test_client.py::test_client_normalizes_the_base_url_and_exposes_resources"
+      ],
+      "item_overrides": {
+        "CorrelationPlugin": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "OperationResult": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "PluginIssue": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "PluginSlot": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "RequestMetric": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "RetryDecision": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ],
+        "TelemetryPlugin": [
+          "clients/python/tests/test_public_api.py::test_every_export_resolves"
+        ]
+      }
+    },
+    {
+      "id": "client_generated_models",
+      "source": "clients/python/src/mcp_gateway_client/models/__init__.py",
+      "require_item_mention": false,
+      "tests": [
+        "clients/python/tests/test_public_api.py::test_every_export_resolves",
+        "clients/python/tests/test_models_generation.py::test_the_committed_models_are_current",
+        "clients/python/tests/test_resources.py::test_every_registered_operation_is_typed",
+        "clients/python/scripts/generate_models.py"
+      ],
+      "gate": "clients/python/scripts/generate_models.py"
+    },
+    {
+      "id": "web_api_operations",
+      "source": "web/src/api/operation-ids.json",
+      "require_item_mention": false,
+      "tests": [
+        "web/src/api/paths.test.ts",
+        "web/src/architecture.test.ts",
+        "web/scripts/check-api.mjs"
+      ],
+      "gate": "web/scripts/check-api.mjs"
+    },
+    {
+      "id": "internal_openapi",
+      "source": "web/src/api/openapi.json",
+      "require_item_mention": false,
+      "tests": [
+        "tests/static/test_architecture.py::test_api_check_rejects_stale_snapshot",
+        "tests/static/test_public_api_contract.py::test_public_contract_and_ratchet_are_current",
+        "scripts/check_architecture.py"
+      ],
+      "gate": "scripts/check_architecture.py"
+    },
+    {
+      "id": "agent_mcp_protocol",
+      "source": "app/proxy/gateway_server.py",
+      "require_item_mention": false,
+      "tests": [
+        "tests/e2e/test_mcp_endpoint.py::test_initialize_and_tools_list",
+        "tests/e2e/test_mcp_endpoint.py::test_tools_call_granted",
+        "tests/static/test_fastmcp_contract.py::test_mcp_server_swap_actually_serves_gateway_handlers",
+        "tests/static/test_tools_list.py::test_cursor_invalidated_by_catalog_change"
+      ]
+    }
+  ]
+}

@@ -32,6 +32,9 @@ MANIFEST
 *.manifest
 *.spec
 
+# Mutmut working copies/results (hub ADR 0023 critical-module runs)
+mutants/
+
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
