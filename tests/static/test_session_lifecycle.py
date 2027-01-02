@@ -6,6 +6,7 @@ admin and user twins are proven to share one implementation.
 
 from __future__ import annotations
 
+import copy
 import inspect
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -35,12 +36,16 @@ class _Result:
 
 
 class _FakeSession:
-    """In-memory session store: commit persists staged rows, delete clears tables."""
+    """In-memory session store: writes/deletes stage until commit flushes them."""
 
     def __init__(self, *, found: object = None, owner: object = None) -> None:
         self.owner = owner
-        self._staged: list[Any] = []
+        self._staged_adds: list[Any] = []
+        self._staged_deletes: list[str] = []
+        self._selected: list[tuple[str, Any, Any]] = []
         self._rows: dict[str, list[Any]] = {}
+        self.commits = 0
+        self.selects = 0
         if found is not None:
             self.seed(found)
 
@@ -52,20 +57,40 @@ class _FakeSession:
         return list(self._rows.get(model.__tablename__, []))
 
     def add(self, obj: Any) -> None:
-        self._staged.append(obj)
+        self._staged_adds.append(obj)
 
     async def commit(self) -> None:
-        for obj in self._staged:
+        self.commits += 1
+        for table in self._staged_deletes:
+            self._rows[table] = []
+        deleted = set(self._staged_deletes)
+        for table, original, working in self._selected:
+            if table in deleted:
+                continue
+            rows = self._rows.get(table, [])
+            for index, row in enumerate(rows):
+                if row is original:
+                    rows[index] = working
+                    break
+        for obj in self._staged_adds:
             self._rows.setdefault(type(obj).__tablename__, []).append(obj)
-        self._staged.clear()
+        self._staged_adds.clear()
+        self._staged_deletes.clear()
+        self._selected.clear()
 
     async def execute(self, stmt: Any) -> _Result:
         if getattr(stmt, "is_delete", False):
-            self._rows[stmt.table.name] = []
+            self._staged_deletes.append(stmt.table.name)
             return _Result(None)
+        self.selects += 1
         entity = stmt.column_descriptions[0]["entity"]
         rows = self._rows.get(entity.__tablename__, [])
-        return _Result(rows[0] if rows else None)
+        if not rows:
+            return _Result(None)
+        original = rows[0]
+        working = copy.copy(original)
+        self._selected.append((entity.__tablename__, original, working))
+        return _Result(working)
 
     async def get(self, model: object, pk: object) -> object:
         return self.owner
@@ -127,6 +152,7 @@ async def test_create_hashes_the_token_and_commits_once(kind: _Kind, fixed_now: 
     raw = await kind.create(db, owner, "203.0.113.9", "unit-agent", ttl_hours=_TTL_HOURS)
 
     assert raw
+    assert db.commits == 1
     stored_rows = db.stored(kind.spec.model)
     assert len(stored_rows) == 1
     stored = stored_rows[0]
@@ -157,7 +183,8 @@ async def test_verify_rejects_empty_token_without_querying(kind: _Kind) -> None:
     db = _FakeSession(found=kind.spec.model(**{kind.owner_attr: 5}))
 
     assert await kind.verify(db, "") is None
-    assert db.stored(kind.spec.model)  # the stored session was never consumed
+    assert db.selects == 0  # empty tokens fail before touching the database
+    assert db.stored(kind.spec.model)
 
 
 async def test_verify_rejects_missing_revoked_and_expired(kind: _Kind, fixed_now: datetime) -> None:
@@ -196,7 +223,8 @@ async def test_verify_returns_the_owner_and_purges(kind: _Kind, fixed_now: datet
 
     assert await kind.verify(db, "raw-token") is owner
 
-    # Valid access sweeps the table lazily after resolving the owner.
+    # Valid access commits the lazy purge sweep after resolving the owner.
+    assert db.commits == 1
     assert db.stored(kind.spec.model) == []
 
 
@@ -205,17 +233,23 @@ async def test_revoke_marks_only_an_active_session(kind: _Kind, fixed_now: datet
     active_row = kind.spec.model(**{kind.owner_attr: 9})
     active = _FakeSession(found=active_row)
     assert await kind.revoke(active, "raw") == 9
-    assert active_row.revoked_at == fixed_now
-    assert active.stored(kind.spec.model) == [active_row]
+    assert active_row.revoked_at is None  # only the committed row reflects the revoke
+    assert active.commits == 1
+    committed = active.stored(kind.spec.model)
+    assert len(committed) == 1
+    assert committed[0] is not active_row
+    assert committed[0].revoked_at == fixed_now
 
     already_row = kind.spec.model(revoked_at=fixed_now, **{kind.owner_attr: 9})
     already = _FakeSession(found=already_row)
     assert await kind.revoke(already, "raw") is None
+    assert already.commits == 0
     assert already_row.revoked_at == fixed_now
     assert already.stored(kind.spec.model) == [already_row]
 
     missing = _FakeSession(found=None)
     assert await kind.revoke(missing, "raw") is None
+    assert missing.commits == 0
     assert missing.stored(kind.spec.model) == []
 
 
@@ -230,6 +264,7 @@ async def test_purge_deletes_both_tables_and_commits_once() -> None:
 
     await purge_expired_sessions(db)
 
+    assert db.commits == 1
     assert db.stored(AdminSession) == []
     assert db.stored(UserSession) == []
 

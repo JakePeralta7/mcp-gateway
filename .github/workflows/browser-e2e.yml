@@ -102,3 +102,14 @@ jobs:
       - name: Run browser E2E critical journeys
         run: pnpm exec playwright test --reporter=line
         working-directory: web
+
+      - name: Upload browser E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-e2e-artifacts
+          path: |
+            web/test-results
+            web/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore

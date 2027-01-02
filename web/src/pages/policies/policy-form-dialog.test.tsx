@@ -888,11 +888,34 @@ describe("buildPolicySchema (rule parity with the draft form)", () => {
         allowedIps: [{ label: "x", cidr: " ", enabled: true }],
       }),
     ).toEqual([{ path: ["allowedIps", 0, "cidr"], message: "CIDR is required for IP range." }]);
+    const invalidIpCases = [
+      { name: "invalid IPv4 octet", cidr: "999.0.0.0/8" },
+      { name: "IPv6 prefix above 128", cidr: "2001:db8::/129" },
+      { name: "too-broad /0 prefix", cidr: "10.0.0.0/0" },
+    ];
+    for (const { name, cidr } of invalidIpCases) {
+      expect(
+        issuesOf({
+          ...valid,
+          useIpRestriction: true,
+          allowedIps: [{ label: "x", cidr, enabled: true }],
+        }),
+        name,
+      ).toEqual([
+        {
+          path: ["allowedIps", 0, "cidr"],
+          message: `Invalid CIDR (or too broad /0): ${cidr}`,
+        },
+      ]);
+    }
     expect(
       schema.safeParse({
         ...valid,
         useIpRestriction: true,
-        allowedIps: [{ label: "v6", cidr: "2001:db8::/32", enabled: true }],
+        allowedIps: [
+          { label: "v4", cidr: "192.168.0.0/24", enabled: true },
+          { label: "v6", cidr: "2001:db8::/32", enabled: true },
+        ],
       }).success,
     ).toBe(true);
   });

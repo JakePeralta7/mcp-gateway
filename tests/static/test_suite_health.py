@@ -202,12 +202,23 @@ def test_contract_map_detects_unmapped_public_operation(tmp_path: Path) -> None:
 def test_browser_journey_contract_map_requires_mentions_and_reports_unmapped(
     tmp_path: Path,
 ) -> None:
-    """Browser journey ids must be mentioned in e2e specs; fails on unmapped journeys."""
+    """Browser journey ids need spec mentions and real operations; fails on drift."""
     e2e = tmp_path / "web" / "e2e"
     e2e.mkdir(parents=True)
-    (e2e / "journeys.json").write_text(
-        json.dumps({"journeys": [{"id": "first-run-setup"}]}), encoding="utf-8"
+    api = tmp_path / "web" / "src" / "api"
+    api.mkdir(parents=True)
+    (api / "operation-ids.json").write_text(
+        json.dumps(["setup_status_api_setup_status_get"]), encoding="utf-8"
     )
+    manifest = e2e / "journeys.json"
+
+    def write_journey(operations: list[str]) -> None:
+        manifest.write_text(
+            json.dumps({"journeys": [{"id": "first-run-setup", "operations": operations}]}),
+            encoding="utf-8",
+        )
+
+    write_journey(["setup_status_api_setup_status_get"])
     spec = e2e / "critical-journeys.spec.ts"
     spec.write_text('test("smoke", () => {});\n', encoding="utf-8")
     surface = {
@@ -221,6 +232,13 @@ def test_browser_journey_contract_map_requires_mentions_and_reports_unmapped(
     assert any("first-run-setup" in message for message in violations)
     spec.write_text('test("first-run-setup", () => {});\n', encoding="utf-8")
     assert suite_health.contract_surface_violations(surface, root=tmp_path) == []
+
+    write_journey(["not_a_real_operation"])
+    violations = suite_health.contract_surface_violations(surface, root=tmp_path)
+    assert any("not_a_real_operation" in message for message in violations)
+    write_journey([])
+    violations = suite_health.contract_surface_violations(surface, root=tmp_path)
+    assert any("lists no operations" in message for message in violations)
 
 
 def test_slow_lane_flags_slow_test_left_in_pr_gate(tmp_path: Path) -> None:

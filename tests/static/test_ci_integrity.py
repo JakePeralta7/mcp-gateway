@@ -1,8 +1,8 @@
 """CI integrity guards.
 
 Adapted from Ampy3's ``tests/test_ci_integrity.py``: the gateway splits CI
-into ``backend.yml`` and ``frontend.yml``, so each guard applies to both
-workflows. These tests fail if someone drops the top-level
+into ``backend.yml``, ``frontend.yml`` and ``browser-e2e.yml``, so each guard
+applies to all three workflows. These tests fail if someone drops the top-level
 ``permissions`` restriction or a job timeout, or removes the workflow
 concurrency group.
 """
@@ -16,10 +16,11 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOWS = ("backend.yml", "frontend.yml")
+WORKFLOWS = ("backend.yml", "frontend.yml", "browser-e2e.yml")
 CONCURRENCY_SUFFIXES = {
     "backend.yml": "backend",
     "frontend.yml": "frontend",
+    "browser-e2e.yml": "browser",
 }
 
 # Visible, independently requireable pull-request e2e checks. Keep these

@@ -233,7 +233,7 @@ inventory so new routes and tools cannot ship untested:
 | Web admin API surface | `web/src/api/operation-ids.json` | `web/src/api/paths.test.ts`, `web/src/architecture.test.ts` and `web/scripts/check-api.mjs` (`pnpm check:api`) |
 | Internal OpenAPI snapshot | `web/src/api/openapi.json` | architecture `--api` stale-snapshot probe and public-contract freshness test |
 | Agent MCP protocol | `app/proxy/gateway_server.py` | e2e endpoint tests plus `test_fastmcp_contract.py` and `test_tools_list.py` |
-| Browser critical journeys | `web/e2e/journeys.json` | every journey id must appear in `web/e2e/critical-journeys.spec.ts`; the visible `browser-e2e` workflow runs them against the built SPA and real gateway |
+| Browser critical journeys | `web/e2e/journeys.json` | every journey id must appear in `web/e2e/critical-journeys.spec.ts` and every listed operation id must exist in `web/src/api/operation-ids.json`; the visible `browser-e2e` workflow runs them against the built SPA and real gateway |
 
 The checker fails when a surface source gains an item with no mapped test
 mention (or when a mapped test/override disappears), and reports stale

@@ -3,17 +3,36 @@
     {
       "id": "first-run-setup",
       "route": "/setup",
-      "operations": ["getSetupStatus", "postAdminBootstrap", "putAdminConfig", "postSetupComplete"]
+      "operations": [
+        "setup_status_api_setup_status_get",
+        "bootstrap_status_api_admin_bootstrap_status_get",
+        "bootstrap_api_admin_bootstrap_post",
+        "list_config_api_admin_config_get",
+        "update_config_api_admin_config_put",
+        "complete_setup_api_setup_complete_post"
+      ]
     },
     {
       "id": "session-login",
       "route": "/login",
-      "operations": ["postAuthLogout", "postAuthLogin", "getMe"]
+      "operations": [
+        "oidc_config_api_auth_oidc_config_get",
+        "login_api_auth_login_post",
+        "logout_api_auth_logout_post",
+        "me_api_me_get"
+      ]
     },
     {
       "id": "admin-navigation",
       "route": "/",
-      "operations": ["getAdminConfig", "listMcps", "listPolicies", "listAuditEntries"]
+      "operations": [
+        "me_api_me_get",
+        "list_config_api_admin_config_get",
+        "list_mcps_api_admin_mcps_get",
+        "list_policies_api_admin_policies_get",
+        "list_audit_api_admin_audit_get",
+        "audit_columns_api_admin_audit_columns_get"
+      ]
     }
   ]
 }

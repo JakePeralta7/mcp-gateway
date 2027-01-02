@@ -3,8 +3,8 @@
 Each package's adoption test keeps its migration/behaviour contract
 (shared symbols, forbidden local re-implementations, parity oracles); this
 module owns the one pin contract they all repeated: the dependency is
-exactly pinned in pyproject, the lock resolves that version, and the
-installed distribution is that version.
+exactly pinned in pyproject, the lock resolves that version with PyPI
+provenance and hashed wheels, and the installed distribution is that version.
 
 For quoin-metrics the installed distribution metadata is authoritative:
 ``quoin_metrics.__version__`` is a stale module constant in 0.1.1.
@@ -13,6 +13,7 @@ For quoin-metrics the installed distribution metadata is authoritative:
 from __future__ import annotations
 
 import re
+import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
@@ -34,6 +35,7 @@ QUOIN_PINS = {
 
 @pytest.mark.parametrize(("package", "pinned"), QUOIN_PINS.items())
 def test_quoin_pin_is_exact_everywhere(package: str, pinned: str) -> None:
+    """Exact pins, lock provenance/hashes and installed versions agree; fails on drift."""
     # Optional extras are allowed in the pin (for example quoin-web[fastapi]).
     assert re.search(
         rf'"{re.escape(package)}(?:\[[^\]]+\])?=={re.escape(pinned)}"',
@@ -44,4 +46,9 @@ def test_quoin_pin_is_exact_everywhere(package: str, pinned: str) -> None:
         f"uv.lock does not resolve {package} {pinned}"
     )
     assert f'specifier = "=={pinned}"' in lock
+    lock_packages = tomllib.loads(lock)["package"]
+    resolved = [entry for entry in lock_packages if entry["name"] == package]
+    assert len(resolved) == 1, f"uv.lock has {len(resolved)} entries for {package}"
+    assert resolved[0]["source"] == {"registry": "https://pypi.org/simple"}
+    assert resolved[0]["wheels"], f"uv.lock carries no hashed wheel for {package}"
     assert version(package) == pinned

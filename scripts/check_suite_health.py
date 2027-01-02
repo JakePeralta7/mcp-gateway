@@ -716,6 +716,41 @@ def contract_surface_violations(surface: dict[str, Any], *, root: Path = ROOT) -
     gate = surface.get("gate")
     if gate and not (root / gate).exists():
         violations.append(f"contract surface {surface_id!r} gate script is missing: {gate}")
+    if surface_id == "browser_critical_journeys":
+        ids_path = root / "web" / "src" / "api" / "operation-ids.json"
+        if not ids_path.is_file():
+            violations.append(
+                "contract surface 'browser_critical_journeys' cannot read "
+                "web/src/api/operation-ids.json"
+            )
+        else:
+            known = set(json.loads(_read(ids_path)))
+            manifest = json.loads(_read(root / source))
+            journeys = manifest.get("journeys") if isinstance(manifest, dict) else None
+            if not isinstance(journeys, list):
+                violations.append(
+                    "contract surface 'browser_critical_journeys' manifest has no journeys list"
+                )
+                journeys = []
+            for journey in journeys:
+                if not isinstance(journey, dict):
+                    violations.append(
+                        "contract surface 'browser_critical_journeys' has a malformed journey"
+                    )
+                    continue
+                journey_id = journey.get("id", "<missing id>")
+                operations = journey.get("operations")
+                if not isinstance(operations, list) or not operations:
+                    violations.append(
+                        f"browser critical journey {journey_id!r} lists no operations"
+                    )
+                    continue
+                for operation in operations:
+                    if not isinstance(operation, str) or operation not in known:
+                        violations.append(
+                            f"browser critical journey {journey_id!r} references unknown "
+                            f"operation {operation!r}"
+                        )
     if not surface.get("require_item_mention"):
         return violations
     items = _extract_surface_items(str(surface_id), root)

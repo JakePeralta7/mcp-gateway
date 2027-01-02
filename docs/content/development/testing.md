@@ -59,7 +59,8 @@ throwaway digest-pinned Postgres for that step unless
 
 Browser E2E critical journeys live in `web/e2e/` (Playwright, pinned
 `@playwright/test` in `web/pnpm-lock.yaml`), with the journey/operation manifest
-in `web/e2e/journeys.json` mapped by the suite-health contract-surface gate.
+in `web/e2e/journeys.json` (operation ids validated against
+`web/src/api/operation-ids.json`) mapped by the suite-health contract-surface gate.
 They run in the visible `.github/workflows/browser-e2e.yml` job against a real
 gateway serving the built SPA (`pnpm build` + `uvicorn app.main:app`, fresh
 Postgres/ClickHouse service containers, boot-minted setup token exported as
