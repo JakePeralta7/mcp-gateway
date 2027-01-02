@@ -89,20 +89,18 @@
       "critical_modules": {
         "command": "uv run --with coverage python -m coverage run --branch --data-file=/tmp/opencode/mcp5-coverage -m pytest <critical-module tests> -q && uv run --with coverage python -m coverage report --data-file=/tmp/opencode/mcp5-coverage --include=app/mcps/filtering.py,app/mcps/tool_inventory.py,app/auth/api_tokens.py,app/security/ssrf.py,app/api/public_contract.py",
         "mutation_command": "uv run --with mutmut mutmut run && uv run --with mutmut mutmut results",
-        "note": "Per-module score = killed / (killed + survived); no-tests mutants are excluded and listed per module. generation/stats/execution are separate measured phases (total is their sum, excluding process overhead); execution is 280 mutants at the 4.31 mutations/second reported by mutmut.",
+        "note": "Per-module score = killed / (killed + survived); no-tests mutants are excluded and listed per module.",
         "mutation_result": {
           "command": "uv run --with mutmut mutmut run --max-children 4",
           "killed": 147,
           "survived": 75,
           "no_tests": 58,
           "total_mutants": 280,
-          "duration_seconds": 65.0,
-          "note": "Per-module score = killed / (killed + survived); no-tests mutants are excluded and listed per module."
-        },
-        "generation_seconds": 65.5,
-        "stats_seconds": 11.1,
-        "execution_seconds": 65.0,
-        "total_phase_seconds": 141.6
+          "generation_seconds": 89.9,
+          "execution_seconds": 65.0,
+          "total_phase_seconds": 154.9,
+          "timing_note": "generation_seconds from evidence/baseline-mutation.log 'done in 89862ms' (89.862s); execution_seconds = 280 mutants / 4.31 mutations/second logged rate (64.97s); stats collection was not separately timed in the preserved evidence and is excluded from total_phase_seconds; phases exclude process startup overhead."
+        }
       }
     }
   },

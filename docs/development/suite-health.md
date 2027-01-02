@@ -143,9 +143,12 @@ The baseline run produced 280 mutants: 147 killed, 75 survived and 58
 `no tests` (all 58 in the SSRF `resolve_webhook_host` paths not exercised by
 the selected static tests, excluded from the score denominator;
 `mutants/mutmut-cicd-stats.json` recorded `killed: 147, survived: 75,
-no_tests: 58, suspicious: 0, timeout: 0`). Measured run phases were 65.5s
-mutant generation, 11.1s stats collection and 65.0s mutant execution (4.31
-mutations/second; 141.6s phase sum, excluding process overhead). Mutation is a
+no_tests: 58, suspicious: 0, timeout: 0`). Logged timing evidence records
+89.9s mutant generation (`done in 89862ms` in the mutation log) and 65.0s
+mutant execution derived from the logged 4.31 mutations/second over 280
+mutants; stats collection was not separately timed in the preserved evidence,
+so the supported phase sum is 154.9s (excluding untimed stats collection and
+process startup overhead). Mutation is a
 periodic-review
 ratchet (not a per-PR gate because a full mutant run is expensive);
 `tests/static/test_suite_health.py` enforces that 3-5 critical modules are
