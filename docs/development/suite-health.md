@@ -1,10 +1,10 @@
 # Suite health baseline and ratchets
 
 This document records mcp-gateway's test-suite right-sizing baseline and
-ratchets under the ecosystem policy in
-[hub ADR 0023 `0023-test-suite-right-sizing`](../../docs/decisions/0023-test-suite-right-sizing.md)
-(ecosystem ADRs live in the master hub, not in this repository; the path is
-shown for readers of the hub tree). It follows the existing architecture gates
+ratchets under the ecosystem policy in hub ADR 0023
+(`0023-test-suite-right-sizing`, the master hub's
+`docs/decisions/0023-test-suite-right-sizing.md`; ecosystem ADRs live in the
+master hub, not in this repository). It follows the existing architecture gates
 and does **not** weaken any of them:
 
 - public API allowlist, operation-ID ratchet and OpenAPI snapshot checks
@@ -24,10 +24,15 @@ and does **not** weaken any of them:
 
 Machine-readable thresholds, floors, registers and the contract-surface map
 live in [`docs/development/suite-health.json`](suite-health.json).
-`scripts/check_suite_health.py --check` validates them and is called by
-`tests/static/test_suite_health.py`, so every check runs in CI and
+`scripts/check_suite_health.py --check` validates the service-free ratchets and
+is called by `tests/static/test_suite_health.py`, so those checks run in CI and
 `tools/verify.py`. The static runtime budget is also enforced by a
-`pytest_sessionfinish` hook in `tests/conftest.py`.
+`pytest_sessionfinish` hook in `tests/conftest.py`. Mutation floors are a
+periodic-review ratchet (the configured floors and recorded baseline are
+checked, but the mutant run is not per-PR), and **diff coverage is a staged
+local gate not yet wired into CI or `tools/verify.py`** (see
+[Diff coverage](#diff-coverage)); the docs do not claim CI enforcement for it
+yet.
 
 ## Baseline (fixed commit)
 
@@ -40,7 +45,7 @@ a quiet CI runner to refresh the numbers before changing a budget.
 
 | Layer | Command | Suite size | Runtime / budget |
 | --- | --- | --- | --- |
-| `tests/static` | `uv run pytest tests/static -q --durations=25` | 2140 collected (1568 test functions) | 573.15s wall, 160.29s user under contention; **runtime budget 900s** |
+| `tests/static` | `uv run pytest tests/static -q --durations=25` | 2140 collected (1568 test functions) | 573.15s pytest-reported, 594.5s outer wall, 160.29s user under contention; **runtime budget 900s** |
 | `tests/e2e` PR gate | `uv run pytest -q <gating suites>` (CI `e2e` matrix: auth, security, rbac, hitl, ha, audit, catalog) | 284 test functions overall | CI `timeout-minutes: 40` per suite |
 | `tests/e2e` nightly | `uv run pytest tests/e2e -q --ignore=tests/e2e/test_backup.py` | remaining e2e tree | CI `e2e-full`, `timeout-minutes: 120`, schedule 03:17 UTC + manual |
 | `clients/python` | `cd clients/python && uv run pytest -q` | 158 test functions | CI `python-client` job, 20 minute timeout |
@@ -70,9 +75,14 @@ import/boundary checks, not sleeps):
 
 The subprocess-based tests carry their own hard timeouts in source (for
 example the import smoke test's 60s subprocess timeout and 20s wall sanity
-bound); on a quiet runner they complete in a few seconds. No test in the
-repository is currently marked `slow`; the nightly `e2e-full` job is the slow
-lane.
+bound); on a quiet runner they complete in a few seconds. Because these three
+over-30s entries were contention-inflated, they are listed as explicit
+`slow_lane.baseline_exemptions` in the JSON register (not marked `slow`) with
+a refresh rule: re-run `uv run pytest tests/static -q --durations=25` on a quiet
+CI runner when refreshing the baseline; any test still over the 30s threshold
+then either moves to the nightly lane with `@pytest.mark.slow` or keeps a
+documented exemption with a fresh reason. No test in the repository is
+currently marked `slow`; the nightly `e2e-full` job is the slow lane.
 
 ### Flake history
 
@@ -133,7 +143,10 @@ The baseline run produced 280 mutants: 147 killed, 75 survived and 58
 `no tests` (all 58 in the SSRF `resolve_webhook_host` paths not exercised by
 the selected static tests, excluded from the score denominator;
 `mutants/mutmut-cicd-stats.json` recorded `killed: 147, survived: 75,
-no_tests: 58, suspicious: 0, timeout: 0`). Mutation is a periodic-review
+no_tests: 58, suspicious: 0, timeout: 0`). Measured run phases were 65.5s
+mutant generation, 11.1s stats collection and 65.0s mutant execution (4.31
+mutations/second; 141.6s phase sum, excluding process overhead). Mutation is a
+periodic-review
 ratchet (not a per-PR gate because a full mutant run is expensive);
 `tests/static/test_suite_health.py` enforces that 3-5 critical modules are
 recorded, each map to existing tests, each has a floor, and recorded mutation
@@ -145,8 +158,9 @@ evidence) whenever a floor changes.
 
 Thresholds are set from this baseline and recorded in
 [`docs/development/suite-health.json`](suite-health.json); CI and
-`tools/verify.py` enforce the machine-checkable ones through
-`tests/static/test_suite_health.py`.
+`tools/verify.py` enforce the service-free checks through
+`tests/static/test_suite_health.py` (runtime hook in `tests/conftest.py`).
+Diff coverage is a staged local gate, not a CI/verify step yet.
 
 - **Runtime budget:** the PR static suite (`tests/static`) must finish within
   900 seconds (baseline 573s under contention). The hook in
@@ -154,28 +168,37 @@ Thresholds are set from this baseline and recorded in
   prints elapsed vs budget; a run that is already red keeps its failure. The
   e2e PR gating matrix keeps its per-job 40-minute timeout; the nightly
   `e2e-full` lane has a 120-minute timeout.
-- **Slow lane:** tests that take longer than 30 seconds or whose cost belongs
-  to the nightly schedule are marked `@pytest.mark.slow` and listed in
-  `ratchets.slow_lane.nightly_tests` with the `e2e-full` nightly job. The
-  checker fails if a slow-marked test is still in the PR gate (static suite or
-  e2e gating matrix) or if a marked test is missing from `nightly_tests`.
+- **Slow lane:** tests that take longer than 30 seconds (on a quiet runner) or
+  whose cost belongs to the nightly schedule are marked `@pytest.mark.slow` and
+  listed in `ratchets.slow_lane.nightly_tests` with the `e2e-full` nightly job.
+  The checker fails if a slow-marked test is still in the PR gate (static suite
+  or e2e gating matrix) or if a marked test is missing from `nightly_tests`.
+  Contention-inflated baseline entries stay in
+  `ratchets.slow_lane.baseline_exemptions` with a reason until a quiet-runner
+  refresh reclassifies them; the checker validates every exemption names a real
+  unmarked test with a reason.
 - **Flake budget:** zero new flaky tests. Any quarantine entry in the
   `quarantine` register must name a real test, an owner (no `tbd`/`unassigned`),
   a reason and an ISO expiry date no more than 90 days ahead. Expired entries
   fail `scripts/check_suite_health.py --check`. High-risk tests are fixed or
   quarantined with an owner/expiry, never silently deleted (ADR 0023 keep list).
-- **Diff coverage:** at least 80% of changed executable lines under `app/`,
-  `clients/python/src/`, `mcp/gateway-admin-mcp/src/` and `web/src/` must be
-  covered by the matching layer tests. Run the gate with a coverage.py JSON
-  report:
+- **Diff coverage (staged, not yet wired into CI/verify):** at least 80% of
+  changed executable lines under `app/`, `clients/python/src/`,
+  `mcp/gateway-admin-mcp/src/` and `web/src/` must be covered by the matching
+  layer tests. This ratchet currently lands as a local gate with a reproducible
+  command; per-layer coverage collection/merge across the backend static/e2e
+  and frontend jobs is follow-up work. Run it with a coverage JSON report
+  (`coverage.py --json` shape: `{"files": {...}}`):
 
   ```bash
   uv run python scripts/check_suite_health.py --diff-coverage origin/main coverage.json
   ```
 
-  The command fails closed if a changed Python file is missing from the
-  coverage data. Frontend changes use the equivalent Vitest coverage data when
-  enabled; the threshold is the same 80%.
+  The command fails closed: every changed included file, including non-Python
+  files under `web/src/`, must be present in the coverage input (or be covered
+  by an equivalent report entry); missing coverage files or entries count as
+  uncovered and fail the threshold. There is deliberately no `.py`-only filter,
+  so web changes cannot pass unmeasured.
 - **Mutation-score floor:** 65% on `app/mcps/filtering.py`, 50% on
   `app/security/ssrf.py` and 55% on `app/api/public_contract.py`, reviewed
   periodically with `mutmut` and enforced against the recorded baseline in the

@@ -2,15 +2,18 @@
 
 The policy and baseline live in ``docs/development/suite-health.md``; the
 machine-readable thresholds and registers live in
-``docs/development/suite-health.json``. Every validation helper has a failing
-path exercised here with synthetic inputs, so a register check that cannot fail
-is not a gate.
+``docs/development/suite-health.json``. Every validation helper has a red-path
+synthetic test here: config invariants, invariant/quarantine/slow-lane rules,
+contract-surface mapping, new-test justification, diff-coverage fail-closed
+paths (including non-Python files) and the CLI/resource failure paths.
 """
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -18,6 +21,17 @@ import yaml
 from scripts import check_suite_health as suite_health
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _git(root: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return completed.stdout.strip()
 
 
 def test_repository_suite_health_ratchets_pass() -> None:
@@ -82,6 +96,16 @@ def test_quarantine_requires_owner_and_bounded_expiry() -> None:
     assert any(
         "missing test" in message
         for message in suite_health.validate_quarantine([missing_test], today=today)
+    )
+    absent_test_key = {key: value for key, value in valid.items() if key != "test"}
+    assert any(
+        "names no test node" in message
+        for message in suite_health.validate_quarantine([absent_test_key], today=today)
+    )
+    empty_test_key = {**valid, "test": "   "}
+    assert any(
+        "names no test node" in message
+        for message in suite_health.validate_quarantine([empty_test_key], today=today)
     )
 
 
@@ -310,3 +334,290 @@ def test_soft_test_count_report_lists_current_counts() -> None:
     joined = "\n".join(report)
     for suite in ("tests/static", "tests/e2e", "clients/python", "mcp/gateway-admin-mcp", "web"):
         assert f"{suite}:" in joined
+
+
+def test_validate_config_rejects_missing_or_inconsistent_thresholds(monkeypatch) -> None:
+    """Config validation fails closed on missing, non-numeric or inconsistent fields."""
+    config = copy.deepcopy(suite_health.load_config())
+    assert suite_health.validate_config(config) == []
+
+    missing_pytest = copy.deepcopy(config)
+    del missing_pytest["baseline"]["measurements"]["tests/static"]["pytest_duration_seconds"]
+    assert any(
+        "pytest_duration_seconds" in message
+        for message in suite_health.validate_config(missing_pytest)
+    )
+
+    bad_outer = copy.deepcopy(config)
+    bad_outer["baseline"]["measurements"]["tests/static"]["outer_wall_seconds"] = "slow"
+    assert any(
+        "outer_wall_seconds" in message for message in suite_health.validate_config(bad_outer)
+    )
+
+    low_budget = copy.deepcopy(config)
+    low_budget["ratchets"]["runtime_budget_seconds"]["tests/static"] = 10
+    assert any(
+        "below the recorded baseline" in message
+        for message in suite_health.validate_config(low_budget)
+    )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(suite_health, "_yaml_workflow", lambda root, name: {"jobs": {"static": {}}})
+        assert any("timeout-minutes" in message for message in suite_health.validate_config(config))
+        patch.setattr(
+            suite_health,
+            "_yaml_workflow",
+            lambda root, name: {"jobs": {"static": {"timeout-minutes": 5}}},
+        )
+        assert any(
+            "below the static job timeout" in message
+            for message in suite_health.validate_config(config)
+        )
+
+    zero_floor = copy.deepcopy(config)
+    zero_floor["ratchets"]["mutation_floor_percent"]["app/mcps/filtering.py"] = 0
+    assert any("1..100" in message for message in suite_health.validate_config(zero_floor))
+
+    zero_evaluated = copy.deepcopy(config)
+    entry = next(
+        item
+        for item in zero_evaluated["critical_modules"]
+        if item["path"] == "app/mcps/filtering.py"
+    )
+    entry["mutation_evaluated"] = 0
+    assert any(
+        "mutation_evaluated must be a positive int" in message
+        for message in suite_health.validate_config(zero_evaluated)
+    )
+
+    inconsistent_percent = copy.deepcopy(config)
+    entry = next(
+        item
+        for item in inconsistent_percent["critical_modules"]
+        if item["path"] == "app/mcps/filtering.py"
+    )
+    entry["mutation_percent"] = 99.0
+    assert any(
+        "does not match mutation_killed/mutation_evaluated" in message
+        for message in suite_health.validate_config(inconsistent_percent)
+    )
+
+    killed_over = copy.deepcopy(config)
+    entry = next(
+        item for item in killed_over["critical_modules"] if item["path"] == "app/mcps/filtering.py"
+    )
+    entry["mutation_killed"] = entry["mutation_evaluated"] + 1
+    assert any(
+        "exceeds mutation_evaluated" in message
+        for message in suite_health.validate_config(killed_over)
+    )
+
+    missing_killed = copy.deepcopy(config)
+    entry = next(
+        item
+        for item in missing_killed["critical_modules"]
+        if item["path"] == "app/mcps/filtering.py"
+    )
+    del entry["mutation_killed"]
+    assert any(
+        "mutation_killed must be a non-negative int" in message
+        for message in suite_health.validate_config(missing_killed)
+    )
+
+
+def test_invariant_register_rejects_module_class_and_body_skips(tmp_path: Path) -> None:
+    """Skip detection covers module pytestmark, class decorators and body skips."""
+    module_file = tmp_path / "tests" / "static" / "test_module_skip.py"
+    module_file.parent.mkdir(parents=True)
+    module_file.write_text(
+        "import pytest\n\n"
+        "pytestmark = pytest.mark.skipif(True, reason='host skip')\n\n"
+        "def test_good() -> None:\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    class_file = tmp_path / "tests" / "static" / "test_class_skip.py"
+    class_file.write_text(
+        "import pytest\n\n"
+        "@pytest.mark.skip(reason='class skip')\n"
+        "class TestSkipped:\n"
+        "    def test_method(self) -> None:\n"
+        "        assert False\n",
+        encoding="utf-8",
+    )
+    body_file = tmp_path / "tests" / "static" / "test_body_skip.py"
+    body_file.write_text(
+        "import pytest\n\n"
+        "def test_body_skip() -> None:\n"
+        "    pytest.skip('skip')\n\n"
+        "def test_body_importorskip() -> None:\n"
+        "    pytest.importorskip('missing_dep')\n\n"
+        "def test_body_xfail() -> None:\n"
+        "    pytest.xfail('expected failure')\n",
+        encoding="utf-8",
+    )
+    entries = [
+        {
+            "id": "module-skip",
+            "property": "property",
+            "test": "tests/static/test_module_skip.py::test_good",
+        },
+        {
+            "id": "class-skip",
+            "property": "property",
+            "test": "tests/static/test_class_skip.py::TestSkipped::test_method",
+        },
+        {
+            "id": "body-skip",
+            "property": "property",
+            "test": "tests/static/test_body_skip.py::test_body_skip",
+        },
+        {
+            "id": "body-importorskip",
+            "property": "property",
+            "test": "tests/static/test_body_skip.py::test_body_importorskip",
+        },
+        {
+            "id": "body-xfail",
+            "property": "property",
+            "test": "tests/static/test_body_skip.py::test_body_xfail",
+        },
+    ]
+    violations = suite_health.validate_invariants(entries, root=tmp_path)
+    for entry in entries:
+        assert any(entry["id"] in message and "skipped" in message for message in violations)
+
+
+def test_non_python_nodeid_with_symbol_is_rejected(tmp_path: Path) -> None:
+    """Non-Python surfaces accept file paths only; symbol suffixes fail validation."""
+    web_file = tmp_path / "web" / "src" / "sample.ts"
+    web_file.parent.mkdir(parents=True)
+    web_file.write_text("export const x = 1;\n", encoding="utf-8")
+    assert suite_health.test_node_exists("web/src/sample.ts", root=tmp_path)
+    assert not suite_health.test_node_exists("web/src/sample.ts::test_symbol", root=tmp_path)
+
+
+def test_slow_lane_validates_baseline_exemptions() -> None:
+    """Baseline slow exemptions need real unmarked tests and a reason; fail if stale."""
+    config = copy.deepcopy(suite_health.load_config())
+    assert suite_health.validate_slow_lane(config) == []
+    missing_test = copy.deepcopy(config)
+    missing_test["ratchets"]["slow_lane"]["baseline_exemptions"] = [
+        {"test": "tests/static/test_missing.py::test_missing", "reason": "stale"}
+    ]
+    assert any(
+        "missing test" in message for message in suite_health.validate_slow_lane(missing_test)
+    )
+    missing_reason = copy.deepcopy(config)
+    missing_reason["ratchets"]["slow_lane"]["baseline_exemptions"] = [
+        {
+            "test": (
+                "tests/static/test_suite_health.py::test_repository_suite_health_ratchets_pass"
+            ),
+            "reason": " ",
+        }
+    ]
+    assert any(
+        "has no reason" in message for message in suite_health.validate_slow_lane(missing_reason)
+    )
+
+
+def test_new_test_gate_rejects_unresolvable_explicit_base() -> None:
+    """An explicit new-test base ref must resolve; fails instead of falling back."""
+    violations = suite_health.validate_new_tests("refs/heads/definitely-missing-ref", root=ROOT)
+    assert any("explicit new-test base ref" in message for message in violations)
+
+
+def test_diff_coverage_gate_fails_closed_and_checks_non_python(tmp_path: Path) -> None:
+    """Diff coverage rejects missing/invalid reports and unmeasured non-Python files."""
+    docs = tmp_path / "docs" / "development"
+    docs.mkdir(parents=True)
+    (docs / "suite-health.json").write_text(
+        json.dumps(
+            {"ratchets": {"diff_coverage": {"percent": 80, "include": ["app/", "web/src/"]}}}
+        ),
+        encoding="utf-8",
+    )
+    app_file = tmp_path / "app" / "a.py"
+    app_file.parent.mkdir(parents=True)
+    app_file.write_text("x = 1\ny = 2\n", encoding="utf-8")
+    web_file = tmp_path / "web" / "src" / "a.ts"
+    web_file.parent.mkdir(parents=True)
+    web_file.write_text("export const a = 1;\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    app_file.write_text("x = 1\ny = 2\nz = 3\n", encoding="utf-8")
+    web_file.write_text("export const a = 1;\nexport const b = 2;\n", encoding="utf-8")
+
+    missing_report = tmp_path / "missing-coverage.json"
+    assert any(
+        "cannot read coverage report" in message
+        for message in suite_health.diff_coverage_violations(base, missing_report, root=tmp_path)
+    )
+    invalid_shape = tmp_path / "bad-shape.json"
+    invalid_shape.write_text(json.dumps({"files": []}), encoding="utf-8")
+    assert any(
+        "no files mapping" in message
+        for message in suite_health.diff_coverage_violations(base, invalid_shape, root=tmp_path)
+    )
+    app_only = tmp_path / "app-only.json"
+    app_only.write_text(
+        json.dumps({"files": {"app/a.py": {"executed_lines": [1, 2, 3], "missing_lines": []}}}),
+        encoding="utf-8",
+    )
+    non_python_violations = suite_health.diff_coverage_violations(base, app_only, root=tmp_path)
+    assert any("web/src/a.ts" in message for message in non_python_violations)
+    below_threshold = tmp_path / "below.json"
+    below_threshold.write_text(
+        json.dumps(
+            {
+                "files": {
+                    "app/a.py": {"executed_lines": [1, 2], "missing_lines": [3]},
+                    "web/src/a.ts": {"executed_lines": [1, 2], "missing_lines": []},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    threshold_violations = suite_health.diff_coverage_violations(
+        base, below_threshold, root=tmp_path
+    )
+    assert any("app/a.py" in message for message in threshold_violations)
+    covered = tmp_path / "covered.json"
+    covered.write_text(
+        json.dumps(
+            {
+                "files": {
+                    "app/a.py": {"executed_lines": [1, 2, 3], "missing_lines": []},
+                    "web/src/a.ts": {"executed_lines": [1, 2], "missing_lines": []},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert suite_health.diff_coverage_violations(base, covered, root=tmp_path) == []
+
+
+def test_check_all_reports_missing_policy_and_config(tmp_path: Path) -> None:
+    """Aggregate checks report missing policy and unreadable config; fail closed."""
+    violations = suite_health.check_all(root=tmp_path)
+    assert any("missing suite-health policy document" in message for message in violations)
+    assert any("cannot load" in message for message in violations)
+
+
+def test_cli_main_failure_paths(monkeypatch, capsys) -> None:
+    """The CLI returns 1 when diff-coverage, new-test or check paths fail."""
+    monkeypatch.setattr(suite_health, "diff_coverage_violations", lambda *args, **kwargs: ["boom"])
+    assert suite_health.main(["--diff-coverage", "HEAD", "ignored.json"]) == 1
+    assert "diff coverage failed" in capsys.readouterr().err
+    assert suite_health.main(["--new-test-base", "refs/heads/definitely-missing-ref"]) == 1
+    assert "new-test gate failed" in capsys.readouterr().err
+    monkeypatch.setattr(suite_health, "check_all", lambda *args, **kwargs: ["boom"])
+    monkeypatch.setattr(suite_health, "load_config", lambda: {})
+    monkeypatch.setattr(suite_health, "test_count_report", lambda config=None: [])
+    assert suite_health.main(["--check"]) == 1
+    assert "suite-health checks failed" in capsys.readouterr().err

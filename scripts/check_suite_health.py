@@ -15,11 +15,13 @@ Usage::
 (and therefore by CI and ``tools/verify.py``).  It validates:
 
 * the policy document references hub ADR 0023 and every ratchet section;
-* thresholds are positive and the static runtime budget is below the CI job
-  timeout while covering the recorded baseline;
-* the invariants register points at real, non-skipped tests;
-* the quarantine register carries an owner, a reason and an expiry within the
-  configured window, with no expired entries;
+* thresholds are positive and numeric, the static runtime budget is below the
+  CI job timeout while covering both recorded baseline durations, mutation
+  counts are internally consistent and floors are positive;
+* the invariants register points at real tests that are not skipped/xfailed at
+  module, class or function scope;
+* the quarantine register carries a test node, an owner, a reason and an expiry
+  within the configured window, with no expired entries;
 * the contract-surface map covers every public API operation, admin MCP tool,
   client public export and web/admin API surface, so new surface cannot ship
   without a mapped test;
@@ -28,8 +30,12 @@ Usage::
 * tests added since the base commit carry a behaviour/failure docstring and an
   observable assertion (the new-test gate).
 
-Every check has a failing path; ``tests/static/test_suite_health.py`` exercises
-those paths with synthetic inputs.
+``--diff-coverage`` is the staged changed-line coverage gate (documented as
+not yet wired into CI/verify); it fails closed for every changed file under the
+configured include roots, including non-Python files missing from the coverage
+report.  Every validation helper has a red-path synthetic test in
+``tests/static/test_suite_health.py``, including the config, diff-coverage and
+CLI failure paths.
 """
 
 from __future__ import annotations
@@ -112,8 +118,34 @@ def _find_function(
     return target
 
 
+def _find_function_context(
+    tree: ast.Module, parts: list[str]
+) -> tuple[ast.ClassDef | None, ast.FunctionDef | ast.AsyncFunctionDef | None]:
+    body: list[ast.stmt] = tree.body
+    owner: ast.ClassDef | None = None
+    for index, name in enumerate(parts):
+        if index < len(parts) - 1:
+            found = next(
+                (node for node in body if isinstance(node, ast.ClassDef) and node.name == name),
+                None,
+            )
+            if found is None:
+                return None, None
+            owner = found
+            body = found.body
+        else:
+            for node in body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                    return owner, node
+    return owner, None
+
+
 def test_node_exists(nodeid: str, root: Path = ROOT) -> bool:
-    """True when ``path`` or ``path::func`` / ``path::Class::method`` exists."""
+    """True when ``path`` or ``path::func`` / ``path::Class::method`` exists.
+
+    Non-Python surfaces are validated by file path only; a symbol suffix on a
+    non-Python path is rejected instead of silently accepted.
+    """
     file_part, parts = _node_parts(nodeid)
     path = root / file_part
     if not path.is_file():
@@ -121,17 +153,103 @@ def test_node_exists(nodeid: str, root: Path = ROOT) -> bool:
     if not parts:
         return True
     if path.suffix != ".py":
-        return True
+        return False
     tree = ast.parse(_read(path), filename=str(path))
     return _find_function(tree, parts) is not None
 
 
-def _skip_reason(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
-    for decorator in node.decorator_list:
+def _decorator_skip_reason(decorators: Sequence[ast.expr]) -> str | None:
+    for decorator in decorators:
         text = ast.unparse(decorator)
-        if "skip" in text or "xfail" in text:
+        if re.search(r"\b(skip|skipif|xfail)\b", text):
             return text
     return None
+
+
+def _pytestmark_skip_reason(statements: Sequence[ast.stmt]) -> str | None:
+    for node in statements:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "pytestmark" for target in targets
+        ):
+            continue
+        value = node.value
+        if value is not None:
+            text = ast.unparse(value)
+            if re.search(r"\b(skip|skipif|xfail)\b", text):
+                return f"pytestmark: {text}"
+    return None
+
+
+def _pytest_aliases(tree: ast.Module) -> tuple[set[str], set[str]]:
+    modules: set[str] = set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "pytest":
+                    modules.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("pytest"):
+            for alias in node.names:
+                if alias.name in {"skip", "xfail", "importorskip"}:
+                    names.add(alias.asname or alias.name)
+    return modules, names
+
+
+def _call_skip_reason(
+    nodes: Iterable[ast.AST], pytest_modules: set[str], pytest_skip_names: set[str]
+) -> str | None:
+    for root in nodes:
+        for node in ast.walk(root):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in pytest_skip_names:
+                return ast.unparse(node)
+            if isinstance(func, ast.Attribute):
+                if func.attr in {"importorskip", "skipTest"}:
+                    return ast.unparse(node)
+                if func.attr in {"skip", "xfail"}:
+                    base = func.value
+                    if isinstance(base, ast.Name) and (
+                        base.id in pytest_modules or base.id == "pytest"
+                    ):
+                        return ast.unparse(node)
+            if isinstance(func, ast.Name) and func.id == "SkipTest":
+                return ast.unparse(node)
+            if isinstance(func, ast.Attribute) and func.attr == "SkipTest":
+                return ast.unparse(node)
+    return None
+
+
+def _module_level_statements(statements: Sequence[ast.stmt]) -> list[ast.stmt]:
+    return [
+        statement
+        for statement in statements
+        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+
+
+def _scope_skip_reason(
+    tree: ast.Module,
+    *,
+    decorators: Sequence[ast.expr],
+    statements: Sequence[ast.stmt],
+    call_statements: Sequence[ast.stmt],
+) -> str | None:
+    reason = _decorator_skip_reason(decorators)
+    if reason is not None:
+        return reason
+    reason = _pytestmark_skip_reason(statements)
+    if reason is not None:
+        return reason
+    modules, names = _pytest_aliases(tree)
+    return _call_skip_reason(call_statements, modules, names)
 
 
 def test_node_skipped(nodeid: str, root: Path = ROOT) -> str | None:
@@ -140,10 +258,32 @@ def test_node_skipped(nodeid: str, root: Path = ROOT) -> str | None:
     if not path.is_file() or path.suffix != ".py" or not parts:
         return None
     tree = ast.parse(_read(path), filename=str(path))
-    node = _find_function(tree, parts)
+    owner, node = _find_function_context(tree, parts)
     if node is None:
         return None
-    return _skip_reason(node)
+    module_reason = _scope_skip_reason(
+        tree,
+        decorators=(),
+        statements=tree.body,
+        call_statements=_module_level_statements(tree.body),
+    )
+    if module_reason is not None:
+        return module_reason
+    if owner is not None:
+        class_reason = _scope_skip_reason(
+            tree,
+            decorators=owner.decorator_list,
+            statements=owner.body,
+            call_statements=_module_level_statements(owner.body),
+        )
+        if class_reason is not None:
+            return class_reason
+    return _scope_skip_reason(
+        tree,
+        decorators=node.decorator_list,
+        statements=node.body,
+        call_statements=node.body,
+    )
 
 
 def _iter_test_functions(
@@ -184,6 +324,14 @@ def check_policy_document(root: Path = ROOT) -> list[str]:
     return violations
 
 
+def _numeric(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def validate_config(config: dict[str, Any], root: Path = ROOT) -> list[str]:
     violations: list[str] = []
     ratchets = config.get("ratchets") or {}
@@ -195,38 +343,54 @@ def validate_config(config: dict[str, Any], root: Path = ROOT) -> list[str]:
 
     runtime = ratchets.get("runtime_budget_seconds") or {}
     static_budget = runtime.get("tests/static")
-    if not isinstance(static_budget, int) or static_budget <= 0:
+    if not _is_int(static_budget) or static_budget <= 0:
         violations.append("ratchets.runtime_budget_seconds['tests/static'] must be a positive int")
-    else:
-        recorded = (baseline.get("measurements") or {}).get("tests/static") or {}
-        recorded_seconds = recorded.get("wall_seconds")
-        if isinstance(recorded_seconds, (int, float)) and static_budget < recorded_seconds:
+        static_budget = None
+    recorded = (baseline.get("measurements") or {}).get("tests/static") or {}
+    baseline_seconds: list[tuple[str, float]] = []
+    for key in ("pytest_duration_seconds", "outer_wall_seconds"):
+        value = recorded.get(key)
+        if not _numeric(value) or value <= 0:
+            violations.append(f"baseline tests/static {key} must be a positive number")
+        else:
+            baseline_seconds.append((key, float(value)))
+    if static_budget is not None and baseline_seconds:
+        slowest_key, slowest_value = max(baseline_seconds, key=lambda item: item[1])
+        if static_budget < slowest_value:
             violations.append(
                 f"static runtime budget {static_budget}s is below the recorded baseline "
-                f"{recorded_seconds}s"
+                f"{slowest_key} {slowest_value}s"
             )
+    try:
         workflow = _yaml_workflow(root, "backend.yml")
-        job_timeout = workflow["jobs"]["static"].get("timeout-minutes")
-        if isinstance(job_timeout, int) and static_budget >= job_timeout * 60:
+        static_job = workflow["jobs"]["static"]
+    except OSError, KeyError, TypeError, yaml.YAMLError, IndexError:
+        violations.append("cannot read backend.yml jobs.static timeout-minutes")
+        static_job = None
+    if static_job is not None:
+        job_timeout = static_job.get("timeout-minutes")
+        if not _is_int(job_timeout) or job_timeout <= 0:
+            violations.append("backend.yml jobs.static timeout-minutes must be a positive int")
+        elif static_budget is not None and static_budget >= job_timeout * 60:
             violations.append(
                 f"static runtime budget {static_budget}s must stay below the static job "
                 f"timeout ({job_timeout * 60}s)"
             )
 
     slow_threshold = ratchets.get("slow_test_threshold_seconds")
-    if not isinstance(slow_threshold, int) or slow_threshold <= 0:
+    if not _is_int(slow_threshold) or slow_threshold <= 0:
         violations.append("ratchets.slow_test_threshold_seconds must be a positive int")
 
     flake = ratchets.get("flake_budget") or {}
     if flake.get("new_flakes_allowed") != 0:
         violations.append("ratchets.flake_budget.new_flakes_allowed must be 0")
     max_days = flake.get("quarantine_max_days")
-    if not isinstance(max_days, int) or max_days <= 0:
+    if not _is_int(max_days) or max_days <= 0:
         violations.append("ratchets.flake_budget.quarantine_max_days must be a positive int")
 
     diff_cov = ratchets.get("diff_coverage") or {}
     percent = diff_cov.get("percent")
-    if not isinstance(percent, int) or not 1 <= percent <= 100:
+    if not _is_int(percent) or not 1 <= percent <= 100:
         violations.append("ratchets.diff_coverage.percent must be an int in 1..100")
     include = diff_cov.get("include") or []
     if not include:
@@ -241,8 +405,8 @@ def validate_config(config: dict[str, Any], root: Path = ROOT) -> list[str]:
     for module, floor in floors.items():
         if not (root / module).is_file():
             violations.append(f"mutation floor names a missing module: {module}")
-        if not isinstance(floor, int) or not 0 <= floor <= 100:
-            violations.append(f"mutation floor for {module} must be an int in 0..100")
+        if not _is_int(floor) or not 1 <= floor <= 100:
+            violations.append(f"mutation floor for {module} must be an int in 1..100")
 
     critical = config.get("critical_modules") or []
     if not 3 <= len(critical) <= 5:
@@ -267,22 +431,60 @@ def validate_config(config: dict[str, Any], root: Path = ROOT) -> list[str]:
         for nodeid in tests:
             if not test_node_exists(nodeid, root):
                 violations.append(f"critical module {module} maps a missing test: {nodeid}")
-        for measured in ("coverage_percent", "mutation_percent"):
-            value = entry.get(measured)
-            if not isinstance(value, (int, float)) or not 0 <= value <= 100:
-                violations.append(f"critical module {module} has invalid {measured}: {value!r}")
-        floor = floors.get(module)
-        mutation = entry.get("mutation_percent")
-        if isinstance(floor, int) and isinstance(mutation, (int, float)) and mutation < floor:
+        coverage_value = entry.get("coverage_percent")
+        if not _numeric(coverage_value) or not 0 <= coverage_value <= 100:
             violations.append(
-                f"critical module {module} mutation {mutation}% is below its floor {floor}%"
+                f"critical module {module} has invalid coverage_percent: {coverage_value!r}"
+            )
+        mutation_value = entry.get("mutation_percent")
+        if not _numeric(mutation_value) or not 0 <= mutation_value <= 100:
+            violations.append(
+                f"critical module {module} has invalid mutation_percent: {mutation_value!r}"
+            )
+            mutation_value = None
+        killed = entry.get("mutation_killed")
+        evaluated = entry.get("mutation_evaluated")
+        if not _is_int(killed) or killed < 0:
+            violations.append(
+                f"critical module {module} mutation_killed must be a non-negative int"
+            )
+        if not _is_int(evaluated) or evaluated <= 0:
+            violations.append(f"critical module {module} mutation_evaluated must be a positive int")
+        if _is_int(killed) and _is_int(evaluated):
+            if killed > evaluated:
+                violations.append(
+                    f"critical module {module} mutation_killed {killed} exceeds "
+                    f"mutation_evaluated {evaluated}"
+                )
+            elif mutation_value is not None:
+                expected = killed / evaluated * 100
+                if abs(float(mutation_value) - expected) > 0.1:
+                    violations.append(
+                        f"critical module {module} mutation_percent {mutation_value} does not "
+                        f"match mutation_killed/mutation_evaluated ({killed}/{evaluated} = "
+                        f"{expected:.1f}%)"
+                    )
+        no_tests = entry.get("mutation_no_tests", 0)
+        if not _is_int(no_tests) or no_tests < 0:
+            violations.append(
+                f"critical module {module} mutation_no_tests must be a non-negative int"
+            )
+        floor = floors.get(module)
+        if (
+            _is_int(floor)
+            and mutation_value is not None
+            and _numeric(mutation_value)
+            and mutation_value < floor
+        ):
+            violations.append(
+                f"critical module {module} mutation {mutation_value}% is below its floor {floor}%"
             )
 
     ceilings = ratchets.get("soft_test_count_ceiling") or {}
     if not ceilings:
         violations.append("ratchets.soft_test_count_ceiling must be documented")
     for suite, ceiling in ceilings.items():
-        if not isinstance(ceiling, int) or ceiling <= 0:
+        if not _is_int(ceiling) or ceiling <= 0:
             violations.append(f"soft_test_count_ceiling[{suite!r}] must be a positive int")
 
     return violations
@@ -352,7 +554,9 @@ def validate_quarantine(
                 "window"
             )
         nodeid = entry.get("test")
-        if nodeid and not test_node_exists(str(nodeid), root):
+        if not isinstance(nodeid, str) or not nodeid.strip():
+            violations.append(f"quarantine {entry_id!r} names no test node")
+        elif not test_node_exists(nodeid, root):
             violations.append(f"quarantine {entry_id!r} names a missing test: {nodeid}")
     return violations
 
@@ -390,6 +594,23 @@ def validate_slow_lane(config: dict[str, Any], root: Path = ROOT) -> list[str]:
         violations.append(f"test marked slow is not listed in ratchets.slow_lane: {nodeid}")
     for nodeid in sorted(configured - marked):
         violations.append(f"slow_lane entry is not marked @pytest.mark.slow: {nodeid}")
+    exemptions = slow_lane.get("baseline_exemptions") or []
+    if not isinstance(exemptions, list):
+        violations.append("ratchets.slow_lane.baseline_exemptions must be a list")
+        exemptions = []
+    for exemption in exemptions:
+        if not isinstance(exemption, dict):
+            violations.append("slow_lane baseline exemption must be an object with test/reason")
+            continue
+        nodeid = exemption.get("test")
+        if not isinstance(nodeid, str) or not nodeid.strip():
+            violations.append("slow_lane baseline exemption has no test node")
+        elif not test_node_exists(nodeid, root):
+            violations.append(f"slow_lane baseline exemption names a missing test: {nodeid}")
+        elif nodeid in marked:
+            violations.append(f"slow_lane baseline exemption is already marked slow: {nodeid}")
+        if not str(exemption.get("reason", "")).strip():
+            violations.append(f"slow_lane baseline exemption {nodeid!r} has no reason")
 
     workflow = _yaml_workflow(root, "backend.yml")
     job_name = slow_lane.get("nightly_job")
@@ -626,11 +847,12 @@ def validate_added_test_functions(source: str, added_lines: set[int], label: str
 
 
 def _resolve_base(base: str | None, root: Path) -> str | None:
-    refs = [base] if base else []
-    env_base = os.environ.get("SUITE_HEALTH_BASE")
-    if env_base:
-        refs.append(env_base)
-    refs.append("origin/main")
+    if base is not None:
+        refs = [base]
+    else:
+        env_base = os.environ.get("SUITE_HEALTH_BASE")
+        refs = [env_base] if env_base else []
+        refs.append("origin/main")
     for ref in refs:
         completed = subprocess.run(
             ["git", "merge-base", ref, "HEAD"],
@@ -647,6 +869,8 @@ def _resolve_base(base: str | None, root: Path) -> str | None:
 def validate_new_tests(base: str | None = None, root: Path = ROOT) -> list[str]:
     resolved = _resolve_base(base, root)
     if resolved is None:
+        if base is not None:
+            return [f"cannot resolve explicit new-test base ref: {base}"]
         return [
             "cannot resolve the new-test gate base ref; fetch origin/main or pass "
             "--new-test-base <ref>"
@@ -733,9 +957,15 @@ def diff_coverage_violations(
     )
     if completed.returncode != 0:
         return [f"diff coverage git diff failed: {completed.stderr.strip()}"]
-    changed = _added_lines_from_diff(completed.stdout)
-    changed = {path: lines for path, lines in changed.items() if path.endswith(".py") and lines}
-    coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+    changed = {
+        path: lines for path, lines in _added_lines_from_diff(completed.stdout).items() if lines
+    }
+    try:
+        coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return [f"cannot read coverage report {coverage_path}: {error}"]
+    if not isinstance(coverage, dict) or not isinstance(coverage.get("files"), dict):
+        return [f"coverage report {coverage_path} has no files mapping"]
     percent, per_file = compute_diff_coverage(changed, coverage)
     violations: list[str] = []
     if percent < threshold:

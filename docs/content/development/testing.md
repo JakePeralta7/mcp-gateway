@@ -132,12 +132,13 @@ merge-base). The static suite runtime is additionally enforced by a
 
 Mutation floors for the 3-5 critical modules are configured in
 `pyproject.toml` `[tool.mutmut]`; mutate with
-`uv run --with mutmut mutmut run`. Diff coverage can be checked from a
-coverage.py JSON report with
+`uv run --with mutmut mutmut run`. Diff coverage is a staged local gate (not
+yet wired into CI/verify) checked from a coverage JSON report with
 `uv run python scripts/check_suite_health.py --diff-coverage origin/main coverage.json`
-(80% of changed executable lines). Existing gates (public API contract,
-pins, CI parity/integrity, version trains, golden MCP snapshots, migration and
-backup-restore jobs) are unchanged.
+(80% of changed executable lines; fails closed for any included changed file
+missing from the report, including non-Python web files). Existing gates
+(public API contract, pins, CI parity/integrity, version trains, golden MCP
+snapshots, migration and backup-restore jobs) are unchanged.
 
 ## Prerequisites
 
