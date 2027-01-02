@@ -669,6 +669,13 @@ def _extract_surface_items(surface_id: str, root: Path = ROOT) -> dict[str, list
     if surface_id == "web_api_operations":
         ids = json.loads(_read(root / "web" / "src" / "api" / "operation-ids.json"))
         return {item: [item] for item in ids}
+    if surface_id == "browser_critical_journeys":
+        manifest = json.loads(_read(root / "web" / "e2e" / "journeys.json"))
+        return {
+            str(journey["id"]): [str(journey["id"])]
+            for journey in manifest.get("journeys", [])
+            if isinstance(journey, dict) and journey.get("id")
+        }
     if surface_id == "internal_openapi":
         document = json.loads(_read(root / "web" / "src" / "api" / "openapi.json"))
         items = {}
@@ -748,6 +755,7 @@ def validate_contract_map(config: dict[str, Any], root: Path = ROOT) -> list[str
         "client_public_exports",
         "web_api_operations",
         "agent_mcp_protocol",
+        "browser_critical_journeys",
     }
     present = {str(surface.get("id")) for surface in surfaces}
     violations = [

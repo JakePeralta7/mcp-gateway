@@ -71,9 +71,15 @@ def test_contract_check_delegates_generic_helpers_to_shared_package() -> None:
 
 
 def test_check_wheel_delegates_generic_inspection_to_shared_package() -> None:
+    """Wheel checks delegate generic inspection to the shared package; fails if duplicated."""
     source = (SCRIPTS / "check_wheel.py").read_text(encoding="utf-8")
     assert "from quoin_devtools.client import" in source
-    assert check_wheel.DIST_SPEC.package == "mcp_gateway_client"
+    spec = check_wheel.DIST_SPEC
+    assert check_wheel.DISTRIBUTION == spec.distribution == "mcp-gateway-client"
+    assert check_wheel.VERSION == spec.version == "0.1.0"
+    assert spec.package == "mcp_gateway_client"
+    assert spec.expected_python == ">=3.14"
+    assert set(spec.required_dependencies) == {"httpx", "pydantic", "quoin-client"}
     assert check_wheel.PROJECT_DIR == PROJECT
     for duplicate in ("import tarfile", "import zipfile", "class DistributionSpec"):
         assert duplicate not in source, duplicate

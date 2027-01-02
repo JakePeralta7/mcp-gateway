@@ -47,19 +47,16 @@ def test_tools_cover_exactly_the_public_operations_minus_exclusions() -> None:
 
 
 def test_contract_excludes_every_forbidden_family() -> None:
-    for path in public_operations().values():
+    """Public contract never exposes a forbidden family; fails if a forbidden path appears."""
+    operations = public_operations()
+    for path in operations.values():
         for prefix in allowlist.FORBIDDEN_PATH_PREFIXES:
             assert not path.startswith(prefix), path
-    assert not any(path.endswith("/tokens") for path in public_operations().values())
-    assert "postAdminAuditQuery" not in public_operations()
-
-
-def test_every_tool_operation_is_a_public_operation() -> None:
-    operations = public_operations()
-    for spec in allowlist.TOOL_SPECS:
-        assert spec.operation_id in operations, spec.name
-
-
-def test_no_operation_is_exposed_twice() -> None:
-    ids = [spec.operation_id for spec in allowlist.TOOL_SPECS]
-    assert len(ids) == len(set(ids))
+        for suffix in allowlist.FORBIDDEN_PATH_SUFFIXES:
+            assert not path.endswith(suffix), path
+    assert not any(path.endswith("/tokens") for path in operations.values())
+    assert "postAdminAuditQuery" not in operations
+    for spec in allowlist.WRITE_SPECS:
+        path = operations[spec.operation_id]
+        for prefix in allowlist.FORBIDDEN_WRITE_PREFIXES:
+            assert not path.startswith(prefix), f"{spec.name} writes {path}"

@@ -57,6 +57,18 @@ throwaway digest-pinned Postgres for that step unless
 
 ### CI e2e gating
 
+Browser E2E critical journeys live in `web/e2e/` (Playwright, pinned
+`@playwright/test` in `web/pnpm-lock.yaml`), with the journey/operation manifest
+in `web/e2e/journeys.json` mapped by the suite-health contract-surface gate.
+They run in the visible `.github/workflows/browser-e2e.yml` job against a real
+gateway serving the built SPA (`pnpm build` + `uvicorn app.main:app`, fresh
+Postgres/ClickHouse service containers, boot-minted setup token exported as
+`E2E_SETUP_TOKEN`). Run locally with the same env vars:
+`E2E_SETUP_TOKEN=... E2E_BASE_URL=http://127.0.0.1:8001 pnpm -C web exec playwright test`.
+The upstream Playwright MCP surface test (`tests/e2e/test_playwright_mcp.py`)
+is marked `@pytest.mark.slow` and runs only in the scheduled `e2e-full` lane
+because it depends on the external `mcp/playwright:latest` image.
+
 The `Backend` workflow provisions digest-pinned Postgres and ClickHouse service
 containers (the same images as `compose.yaml`, with
 `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1` so the passwordless default user

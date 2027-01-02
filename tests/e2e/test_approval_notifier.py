@@ -55,56 +55,72 @@ async def test_health_probe_ends_its_transaction(fresh_db) -> None:
     assert db_session.session_factory is not None
 
     notifier = ApprovalNotifier(health_interval=0.1)
+    probed = asyncio.Event()
+    sleeps = 0
+
+    async def _fake_sleep(_delay: float) -> None:
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps == 1:
+            return  # let the first health probe run immediately
+        probed.set()
+        await asyncio.Event().wait()
+
+    notifier._listen._sleep = _fake_sleep
     await notifier.start(db_session.engine)
     try:
         driver = notifier._listen.raw_driver
         assert driver is not None
         pid = driver.get_server_pid()
-        # Let at least one health probe run before checking.
-        await asyncio.sleep(0.4)
+        # The second sleep only starts after the health probe and its
+        # rollback have completed, so this barrier is deterministic.
+        await asyncio.wait_for(probed.wait(), timeout=5)
 
-        async def _wait_no_open_transaction() -> None:
-            while True:  # noqa: ASYNC110 - polling the backend transaction state
-                async with db_session.session_factory() as db:
-                    row = (
-                        await db.execute(
-                            text("SELECT state, xact_start FROM pg_stat_activity WHERE pid = :pid"),
-                            {"pid": pid},
-                        )
-                    ).one()
-                if row.xact_start is None:
-                    assert row.state == "idle"
-                    return
-                await asyncio.sleep(0.05)
-
-        await asyncio.wait_for(_wait_no_open_transaction(), timeout=5)
+        async with db_session.session_factory() as db:
+            row = (
+                await db.execute(
+                    text("SELECT state, xact_start FROM pg_stat_activity WHERE pid = :pid"),
+                    {"pid": pid},
+                )
+            ).one()
+        assert row.xact_start is None
+        assert row.state == "idle"
     finally:
         await notifier.stop()
 
 
 @pytest.mark.asyncio
 async def test_listener_reconnects_after_connection_drop(fresh_db) -> None:
+    """Dropping the LISTEN connection reconnects instead of degrading; fails if reconnect stalls."""
     # The reconnect loop (mirroring ResourceNotifier) must re-establish a
     # dropped LISTEN connection instead of silently degrading to polling.
     assert db_session.engine is not None
     assert db_session.session_factory is not None
 
     notifier = ApprovalNotifier(health_interval=0.2)
+    reconnected = asyncio.Event()
+    original_open = notifier._listen.open
+
+    async def _observed_open() -> None:
+        await original_open()
+        reconnected.set()
+
+    notifier._listen.open = _observed_open  # type: ignore[method-assign]
+
+    async def _yield_sleep(_delay: float) -> None:
+        await asyncio.sleep(0)
+
     await notifier.start(db_session.engine)
     event = notifier.subscribe(987655)
     try:
         dropped = notifier._connection
         assert dropped is not None
+        reconnected.clear()
         await dropped.close()  # simulate a dropped LISTEN connection
 
-        # The health ping detects the drop and the loop reconnects.
-        async def _wait_reconnected() -> None:
-            while (  # noqa: ASYNC110 - polling reconnect state in a test
-                notifier._connection is None or notifier._connection is dropped
-            ):
-                await asyncio.sleep(0.1)
-
-        await asyncio.wait_for(_wait_reconnected(), timeout=15)
+        # The health loop reconnects after the dropped connection fails.
+        notifier._listen._sleep = _yield_sleep
+        await asyncio.wait_for(reconnected.wait(), timeout=15)
 
         async with db_session.session_factory() as db:
             await db.execute(

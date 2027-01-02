@@ -20,7 +20,7 @@ from app.auth.sessions import (
     _USER_SPEC,
     purge_expired_sessions,
 )
-from app.db.models import AdminUser, User
+from app.db.models import AdminSession, AdminUser, User, UserSession
 
 _NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 _TTL_HOURS = 12
@@ -35,26 +35,39 @@ class _Result:
 
 
 class _FakeSession:
-    def __init__(self, *, found: object = None, owner: object = None) -> None:
-        self.found = found
-        self.owner = owner
-        self.added: list[Any] = []
-        self.statements: list[Any] = []
-        self.gets: list[tuple[object, object]] = []
-        self.commits = 0
+    """In-memory session store: commit persists staged rows, delete clears tables."""
 
-    def add(self, obj: object) -> None:
-        self.added.append(obj)
+    def __init__(self, *, found: object = None, owner: object = None) -> None:
+        self.owner = owner
+        self._staged: list[Any] = []
+        self._rows: dict[str, list[Any]] = {}
+        if found is not None:
+            self.seed(found)
+
+    def seed(self, *rows: Any) -> None:
+        for row in rows:
+            self._rows.setdefault(type(row).__tablename__, []).append(row)
+
+    def stored(self, model: type[Any]) -> list[Any]:
+        return list(self._rows.get(model.__tablename__, []))
+
+    def add(self, obj: Any) -> None:
+        self._staged.append(obj)
 
     async def commit(self) -> None:
-        self.commits += 1
+        for obj in self._staged:
+            self._rows.setdefault(type(obj).__tablename__, []).append(obj)
+        self._staged.clear()
 
-    async def execute(self, stmt: object) -> _Result:
-        self.statements.append(stmt)
-        return _Result(self.found)
+    async def execute(self, stmt: Any) -> _Result:
+        if getattr(stmt, "is_delete", False):
+            self._rows[stmt.table.name] = []
+            return _Result(None)
+        entity = stmt.column_descriptions[0]["entity"]
+        rows = self._rows.get(entity.__tablename__, [])
+        return _Result(rows[0] if rows else None)
 
     async def get(self, model: object, pk: object) -> object:
-        self.gets.append((model, pk))
         return self.owner
 
 
@@ -101,60 +114,54 @@ def kind(request: pytest.FixtureRequest) -> _Kind:
 @pytest.fixture
 def fixed_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
     monkeypatch.setattr(sessions, "_utcnow", lambda: _NOW)
+    monkeypatch.setattr(sessions, "_last_purge_monotonic", None)
     return _NOW
 
 
-@pytest.fixture
-def purge_mock(monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    calls: list[object] = []
-
-    async def _purge(db: object) -> None:
-        calls.append(db)
-
-    monkeypatch.setattr(sessions, "_maybe_purge_expired", _purge)
-    return calls
-
-
 async def test_create_hashes_the_token_and_commits_once(kind: _Kind, fixed_now: datetime) -> None:
+    """Creation stores a hashed token and authenticates; fails if persistence leaks/breaks."""
     db = _FakeSession()
     owner = SimpleNamespace(id=7)
+    db.owner = owner
 
     raw = await kind.create(db, owner, "203.0.113.9", "unit-agent", ttl_hours=_TTL_HOURS)
 
     assert raw
-    assert db.commits == 1
-    assert len(db.added) == 1
-    stored = db.added[0]
-    assert isinstance(stored, kind.spec.model)
+    stored_rows = db.stored(kind.spec.model)
+    assert len(stored_rows) == 1
+    stored = stored_rows[0]
     assert stored.token_hash == hash_token(raw)
     assert stored.token_hash != raw
     assert getattr(stored, kind.owner_attr) == 7
     assert stored.ip == "203.0.113.9"
     assert stored.expires_at == fixed_now + timedelta(hours=_TTL_HOURS)
+    # The committed token authenticates through the public verify path.
+    assert await kind.verify(db, raw) is owner
 
 
 async def test_create_truncates_user_agent(kind: _Kind) -> None:
+    """User agent is bounded to 255 chars; fails if an oversized agent is stored verbatim."""
     owner = SimpleNamespace(id=1)
 
     truncated = _FakeSession()
     await kind.create(truncated, owner, None, "a" * 300, ttl_hours=_TTL_HOURS)
-    assert truncated.added[0].user_agent == "a" * 255
+    assert truncated.stored(kind.spec.model)[0].user_agent == "a" * 255
 
     empty = _FakeSession()
     await kind.create(empty, owner, None, "", ttl_hours=_TTL_HOURS)
-    assert empty.added[0].user_agent is None
+    assert empty.stored(kind.spec.model)[0].user_agent is None
 
 
 async def test_verify_rejects_empty_token_without_querying(kind: _Kind) -> None:
-    db = _FakeSession()
+    """Empty tokens fail closed without consuming stored sessions; fails if empty auth succeeds."""
+    db = _FakeSession(found=kind.spec.model(**{kind.owner_attr: 5}))
 
     assert await kind.verify(db, "") is None
-    assert db.statements == []
+    assert db.stored(kind.spec.model)  # the stored session was never consumed
 
 
-async def test_verify_rejects_missing_revoked_and_expired(
-    kind: _Kind, fixed_now: datetime, purge_mock: list[object]
-) -> None:
+async def test_verify_rejects_missing_revoked_and_expired(kind: _Kind, fixed_now: datetime) -> None:
+    """Missing, revoked and expired sessions reject; fails if any invalid state authenticates."""
     missing = _FakeSession(found=None)
     assert await kind.verify(missing, "raw") is None
 
@@ -173,13 +180,13 @@ async def test_verify_rejects_missing_revoked_and_expired(
     expired = _FakeSession(found=expired_row)
     assert await kind.verify(expired, "raw") is None
 
-    assert missing.gets == revoked.gets == expired.gets == []
-    assert purge_mock == []
+    assert missing.stored(kind.spec.model) == []
+    assert revoked.stored(kind.spec.model) == [revoked_row]
+    assert expired.stored(kind.spec.model) == [expired_row]
 
 
-async def test_verify_returns_the_owner_and_purges(
-    kind: _Kind, fixed_now: datetime, purge_mock: list[object]
-) -> None:
+async def test_verify_returns_the_owner_and_purges(kind: _Kind, fixed_now: datetime) -> None:
+    """Valid verify resolves the owner and triggers lazy purge; fails if purge is skipped."""
     session_row = kind.spec.model(
         expires_at=fixed_now + timedelta(hours=1),
         **{kind.owner_attr: 5},
@@ -189,39 +196,42 @@ async def test_verify_returns_the_owner_and_purges(
 
     assert await kind.verify(db, "raw-token") is owner
 
-    assert db.gets == [(kind.owner_model, 5)]
-    assert purge_mock == [db]
-    assert len(db.statements) == 1
-    assert kind.table in str(db.statements[0])
+    # Valid access sweeps the table lazily after resolving the owner.
+    assert db.stored(kind.spec.model) == []
 
 
 async def test_revoke_marks_only_an_active_session(kind: _Kind, fixed_now: datetime) -> None:
+    """Revoke only marks active sessions; fails if already-revoked or missing rows change."""
     active_row = kind.spec.model(**{kind.owner_attr: 9})
     active = _FakeSession(found=active_row)
     assert await kind.revoke(active, "raw") == 9
     assert active_row.revoked_at == fixed_now
-    assert active.commits == 1
+    assert active.stored(kind.spec.model) == [active_row]
 
     already_row = kind.spec.model(revoked_at=fixed_now, **{kind.owner_attr: 9})
     already = _FakeSession(found=already_row)
     assert await kind.revoke(already, "raw") is None
-    assert already.commits == 0
+    assert already_row.revoked_at == fixed_now
+    assert already.stored(kind.spec.model) == [already_row]
 
     missing = _FakeSession(found=None)
     assert await kind.revoke(missing, "raw") is None
-    assert missing.commits == 0
+    assert missing.stored(kind.spec.model) == []
 
 
 async def test_purge_deletes_both_tables_and_commits_once() -> None:
+    """Purge clears both admin and user session tables; fails if either table retains rows."""
     db = _FakeSession()
+    db.seed(
+        AdminSession(admin_user_id=1, token_hash="a" * 64),
+        UserSession(user_id=2, token_hash="u" * 64),
+    )
+    assert db.stored(AdminSession) and db.stored(UserSession)
 
     await purge_expired_sessions(db)
 
-    assert db.commits == 1
-    assert len(db.statements) == 2
-    rendered = " ".join(str(stmt) for stmt in db.statements)
-    assert "admin_sessions" in rendered
-    assert "user_sessions" in rendered
+    assert db.stored(AdminSession) == []
+    assert db.stored(UserSession) == []
 
 
 def test_no_duplicated_session_bodies() -> None:

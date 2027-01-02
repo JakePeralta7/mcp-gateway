@@ -579,13 +579,17 @@ async def test_dead_session_send_failure_drops_and_releases(
 
 
 async def test_dead_session_ttl_sweep_releases_downstream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TTL sweep releases downstream refcounts for dead sessions; fails if subscriptions leak."""
     handle = _handle(resources=[_resource(_ORIGINAL)])
     server, manager = _gateway(monkeypatch, [handle], grants={5: _grant(5, [1])})
-    server._resource_subscriptions = ResourceSubscriptionRegistry(entry_ttl_seconds=0.05)
+    clock = [100.0]
+    server._resource_subscriptions = ResourceSubscriptionRegistry(
+        entry_ttl_seconds=0.05, clock=lambda: clock[0]
+    )
     session = _AgentSession("s1")
     await _subscribe(server, _PRINCIPAL_A, session, _NS)
     assert manager.downstream_subscribes == [(1, _ORIGINAL)]
-    await asyncio.sleep(0.07)
+    clock[0] += 0.07
     await server._sweep_resource_subscriptions()
     assert manager.downstream_unsubscribes == [(1, _ORIGINAL)]
     assert server._resource_subscriptions.session_count == 0

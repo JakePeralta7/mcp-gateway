@@ -48,19 +48,6 @@ def test_the_lockfile_is_committed_independently() -> None:
     assert not (PROJECT / ".." / ".." / "pyproject.toml").samefile(PROJECT / "pyproject.toml")
 
 
-def test_wheel_check_delegates_generic_inspection_to_shared_package() -> None:
-    source = (PROJECT / "scripts" / "check_wheel.py").read_text(encoding="utf-8")
-    assert "from quoin_devtools.client import" in source
-    assert "import tarfile" not in source
-    assert "import zipfile" not in source
-    spec = check_wheel.DIST_SPEC
-    assert check_wheel.DISTRIBUTION == spec.distribution == "mcp-gateway-client"
-    assert check_wheel.VERSION == spec.version == _pyproject()["project"]["version"]
-    assert spec.package == "mcp_gateway_client"
-    assert spec.expected_python == ">=3.14"
-    assert set(spec.required_dependencies) == {"httpx", "pydantic", "quoin-client"}
-
-
 def _sdist(tmp_path: Path, relative_names: list[str]) -> Path:
     archive = tmp_path / "mcp_gateway_client-0.1.0.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:

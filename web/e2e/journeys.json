@@ -1,0 +1,19 @@
+{
+  "journeys": [
+    {
+      "id": "first-run-setup",
+      "route": "/setup",
+      "operations": ["getSetupStatus", "postAdminBootstrap", "putAdminConfig", "postSetupComplete"]
+    },
+    {
+      "id": "session-login",
+      "route": "/login",
+      "operations": ["postAuthLogout", "postAuthLogin", "getMe"]
+    },
+    {
+      "id": "admin-navigation",
+      "route": "/",
+      "operations": ["getAdminConfig", "listMcps", "listPolicies", "listAuditEntries"]
+    }
+  ]
+}

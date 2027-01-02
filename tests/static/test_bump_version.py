@@ -10,11 +10,11 @@ codes, dry-run and the integration still rolls back on a write failure.
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
-from quoin_devtools import versioning as shared_versioning
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -136,6 +136,7 @@ def test_bump_updates_every_location(
     expected: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Bump updates every version source without temp leftovers; fails on partial updates."""
     bump_version.bump(argument)
 
     assert set(_versions(version_tree).values()) == {expected}
@@ -144,6 +145,7 @@ def test_bump_updates_every_location(
     assert f"Bumping version 1.2.3 -> {expected}" in out
     assert "Verifying..." in out
     assert "Done." in out
+    assert not list(version_tree.rglob("*.tmp"))
 
 
 def test_bump_to_current_version_is_a_noop(
@@ -240,28 +242,6 @@ def test_bump_only_updates_root_package_json_version(version_tree: Path) -> None
     assert '"nested": {"version": "9.9.9"}' in text
 
 
-def test_writes_three_unique_files_atomically(
-    version_tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real_write = shared_versioning._write_text_atomic
-    written: list[Path] = []
-
-    def spy_write(path: Path, text: str) -> None:
-        written.append(Path(path))
-        real_write(path, text)
-
-    monkeypatch.setattr(shared_versioning, "_write_text_atomic", spy_write)
-    bump_version.bump("2.0.0")
-
-    assert len(written) == 3
-    assert len(set(written)) == 3
-    assert set(written) == {
-        version_tree / "pyproject.toml",
-        version_tree / "app" / "__init__.py",
-        version_tree / "web" / "package.json",
-    }
-
-
 def test_main_preserves_cli_output_and_exit_codes(
     version_tree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -290,26 +270,30 @@ def test_failed_write_rolls_back_everything(
     version_tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Partial-write safety: a failure at any write leaves no split versions."""
-    real_write = shared_versioning._write_text_atomic
-
-    def flaky_writer(fail_at: int) -> Any:
-        calls = {"count": 0}
-
-        def flaky_write(path: Path, text: str) -> None:
-            calls["count"] += 1
-            if calls["count"] == fail_at:
-                raise OSError("simulated disk failure")
-            real_write(path, text)
-
-        return flaky_write
-
-    # Three unique files are written; fail at each write position.
+    target_paths = {
+        version_tree / "pyproject.toml",
+        version_tree / "app" / "__init__.py",
+        version_tree / "web" / "package.json",
+    }
+    real_replace = os.replace
+    # Fail the real atomic rename at each target write position in turn.
     for fail_at in range(1, 4):
-        monkeypatch.setattr(shared_versioning, "_write_text_atomic", flaky_writer(fail_at))
+        calls = [0]
 
+        def flaky_replace(
+            src: object, dst: object, _fail: int = fail_at, _calls: list[int] = calls
+        ) -> None:
+            if Path(dst) in target_paths:
+                _calls[0] += 1
+                if _calls[0] == _fail:
+                    raise OSError("simulated disk failure")
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", flaky_replace)
         with pytest.raises(OSError, match="simulated disk failure"):
             bump_version.bump("2.0.0")
 
         assert set(_versions(version_tree).values()) == {"1.2.3"}, fail_at
         assert bump_version.read_current("pyproject.toml") == "1.2.3"
         assert not list(version_tree.rglob("*.tmp"))
+        monkeypatch.setattr(os, "replace", real_replace)

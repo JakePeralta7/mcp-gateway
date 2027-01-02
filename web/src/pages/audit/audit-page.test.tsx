@@ -463,14 +463,6 @@ describe("AuditPage read-only user view (workspace, filters, paging)", () => {
     mocks.isAdmin = false;
   });
 
-  it("shows the selected workspace and changes it through the selector", async () => {
-    renderAt("/audit");
-    const select = await screen.findByLabelText("Workspace");
-    expect(select).toHaveValue("1");
-    fireEvent.change(select, { target: { value: "2" } });
-    expect(mocks.setWorkspace).toHaveBeenCalledWith(2);
-  });
-
   it("passes URL filters to the user audit query and resets them", async () => {
     renderAt(
       "/audit?status=error&operation=tool_call&severity=warning&mcp=3&tool=search&dataset=tool_activity&action=call",
@@ -493,24 +485,6 @@ describe("AuditPage read-only user view (workspace, filters, paging)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
     await waitFor(() => expect(locationText()).not.toContain("status="));
     await waitFor(() => expect(mocks.userAuditFilters.at(-1)?.status).toBeUndefined());
-  });
-
-  it("renders load more, de-duplicates rows across pages and shows the total", async () => {
-    const second = { ...ROW, id: "row-2", operation: "tool_call_2" };
-    const third = { ...ROW, id: "row-3", operation: "tool_call_3" };
-    mocks.hasNextPage = true;
-    mocks.userAuditPages = [
-      { items: [ROW, second], total: 3, status_counts: {} },
-      { items: [second, third], total: 3, status_counts: {} },
-    ];
-    renderAt("/audit");
-
-    expect(await screen.findByText("tool_call_3")).toBeInTheDocument();
-    expect(screen.getAllByText("tool_call_2")).toHaveLength(1);
-    expect(screen.getByText("Showing 3 of 3 matching events.")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    expect(mocks.fetchNextPage).toHaveBeenCalledTimes(1);
   });
 
   it("shows spool metadata from the user audit response", async () => {

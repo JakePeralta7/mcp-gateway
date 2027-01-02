@@ -17,6 +17,8 @@ import re
 import time
 from pathlib import Path
 
+import pytest
+
 from app.audit.clickhouse import ClickHouseAuditWriter
 from app.audit.clickhouse_schema import _COLUMN_DDL, _column_type
 from app.metrics import registry
@@ -41,6 +43,7 @@ class _FakeClient:
         self.insert_calls = 0
         self.insert_error: Exception | None = None
         self.insert_gate: asyncio.Event | None = None
+        self.insert_started: asyncio.Event | None = None
         self.close_hangs = False
 
     async def command(self, sql: str, **_kwargs: object) -> None:
@@ -59,6 +62,8 @@ class _FakeClient:
 
     async def insert(self, table: str, data: list, column_names: list | None = None) -> None:
         self.insert_calls += 1
+        if self.insert_started is not None:
+            self.insert_started.set()
         if self.insert_gate is not None:
             await self.insert_gate.wait()
         if self.insert_error is not None:
@@ -67,7 +72,7 @@ class _FakeClient:
 
     async def close(self) -> None:
         if self.close_hangs:
-            await asyncio.sleep(60)
+            await asyncio.Event().wait()
 
 
 def _writer(
@@ -245,6 +250,7 @@ def test_failed_probe_reopens_breaker(tmp_path: Path) -> None:
 
 
 def test_half_open_allows_only_one_probe(tmp_path: Path) -> None:
+    """Half-open admits one probe; fails if concurrent inserts bypass the probe lock."""
     clock = [1000.0]
     fake = _FakeClient()
     fake.insert_error = TimeoutError("down")
@@ -257,11 +263,9 @@ def test_half_open_allows_only_one_probe(tmp_path: Path) -> None:
         clock[0] += 31
         fake.insert_error = None
         fake.insert_gate = asyncio.Event()  # probe blocks inside insert
+        fake.insert_started = asyncio.Event()
         probe = asyncio.create_task(_insert(writer))
-        for _ in range(100):  # let the probe reach the fake client
-            if fake.insert_calls == 2:
-                break
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(fake.insert_started.wait(), timeout=2)
         assert fake.insert_calls == 2
 
         # Concurrent caller: probe in flight -> spool, no second attempt.
@@ -278,16 +282,15 @@ def test_half_open_allows_only_one_probe(tmp_path: Path) -> None:
 
 
 def test_cancellation_does_not_stamp_breaker(tmp_path: Path) -> None:
+    """Caller cancellation is not a ClickHouse failure; fails if it opens the breaker."""
     fake = _FakeClient()
     fake.insert_gate = asyncio.Event()  # insert blocks until released
+    fake.insert_started = asyncio.Event()
     writer = _writer(tmp_path, fake, clock=[1000.0])
 
     async def main() -> None:
         task = asyncio.create_task(_insert(writer))
-        for _ in range(100):  # let the insert reach the fake client
-            if fake.insert_calls == 1:
-                break
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(fake.insert_started.wait(), timeout=2)
         assert fake.insert_calls == 1
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -318,15 +321,6 @@ def test_close_is_bounded_when_client_hangs(tmp_path: Path) -> None:
 # -- coalescing insert (Task 15b) -------------------------------------------------
 
 
-async def _wait_until(predicate, timeout_s: float = 2.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("condition not met within timeout")
-
-
 def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
     import app.audit.flusher as flusher_module
 
@@ -344,13 +338,16 @@ def test_coalescing_respects_batch_cap(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_cancellation_does_not_strand_row(tmp_path: Path) -> None:
+    """Cancelling a caller never strands the queued row; fails if the row is lost."""
     fake = _FakeClient()
     fake.insert_gate = asyncio.Event()  # batch attempt blocks at the gate
+    fake.insert_started = asyncio.Event()
     writer = _writer(tmp_path, fake)
 
     async def main() -> None:
         task = asyncio.create_task(_insert(writer))
-        await _wait_until(lambda: fake.insert_calls == 1)
+        await asyncio.wait_for(fake.insert_started.wait(), timeout=2)
+        assert fake.insert_calls == 1
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -358,7 +355,10 @@ def test_cancellation_does_not_strand_row(tmp_path: Path) -> None:
         # the gate and it lands in ClickHouse, not stranded in the queue.
         assert fake.insert_gate is not None
         fake.insert_gate.set()
-        await _wait_until(lambda: len(fake.inserts) == 1)
+        idle = writer._flusher._idle_event
+        assert idle is not None
+        await asyncio.wait_for(idle.wait(), timeout=2)
+        assert len(fake.inserts) == 1
         assert len(fake.inserts[0][1]) == 1
         assert writer._spool.size() == 0
 
@@ -366,15 +366,18 @@ def test_cancellation_does_not_strand_row(tmp_path: Path) -> None:
 
 
 def test_close_flushes_pending_rows(tmp_path: Path) -> None:
+    """Close flushes pending rows instead of dropping them; fails if the row is left unresolved."""
     fake = _FakeClient()
     fake.insert_gate = asyncio.Event()
+    fake.insert_started = asyncio.Event()
     writer = _writer(tmp_path, fake)
 
     async def main() -> None:
         task = asyncio.create_task(_insert(writer))
-        await _wait_until(lambda: fake.insert_calls == 1)
+        await asyncio.wait_for(fake.insert_started.wait(), timeout=2)
+        assert fake.insert_calls == 1
         close_task = asyncio.create_task(writer.close())
-        await asyncio.sleep(0.05)  # close is now draining the pending batch
+        await asyncio.sleep(0)  # close enters its drain wait before release
         assert fake.insert_gate is not None
         fake.insert_gate.set()
         await close_task
@@ -424,6 +427,7 @@ def test_partial_batch_spool_failure_never_double_spools(tmp_path: Path, monkeyp
 
 
 def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
+    """Close tolerates a dead flusher and spools leftovers; fails on shutdown errors/loss."""
     fake = _FakeClient()
     writer = _writer(tmp_path, fake)
     writer._flush_timeout = 0.3
@@ -458,7 +462,8 @@ def test_close_completes_with_dead_flusher(tmp_path: Path) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await real
         boom = asyncio.create_task(_boom())
-        await asyncio.sleep(0.02)
+        with pytest.raises(RuntimeError, match="flusher died"):
+            await boom
         assert boom.done()
         writer._flusher._flusher_task = boom
         # close() must not raise: the idle wait times out, the stored

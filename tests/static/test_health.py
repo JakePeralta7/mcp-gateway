@@ -44,7 +44,7 @@ class _FakeConnection:
         if self._behaviour == "fail":
             raise RuntimeError("database is down")
         if self._behaviour == "hang":
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
 
 
 class _FakeConnect:

@@ -112,8 +112,10 @@
     "slow_lane": {
       "pytest_marker": "slow",
       "nightly_job": "e2e-full",
-      "nightly_tests": [],
-      "policy": "The PR gate runs tests/static and the security-critical e2e matrix only; the full tests/e2e tree runs in the nightly e2e-full job. A test slower than 30s or marked @pytest.mark.slow moves to the nightly lane and is listed in nightly_tests with an owner.",
+      "nightly_tests": [
+        "tests/e2e/test_playwright_mcp.py::test_playwright_tools_list_is_namespaced"
+      ],
+      "policy": "The PR gate runs tests/static and the security-critical e2e matrix only; the full tests/e2e tree runs in the nightly e2e-full job. A test slower than 30s, marked @pytest.mark.slow, or dependent on an external-internet/upstream Playwright image moves to the nightly lane and is listed in nightly_tests (owner: gateway-team); the browser E2E critical journeys run in the visible browser-e2e workflow.",
       "baseline_exemptions": [
         {
           "test": "tests/static/test_quoin_devtools_adoption.py::test_e2e_live_database_name_guard_rejects_non_disposable_names",
@@ -411,6 +413,18 @@
         "tests/static/test_fastmcp_contract.py::test_mcp_server_swap_actually_serves_gateway_handlers",
         "tests/static/test_tools_list.py::test_cursor_invalidated_by_catalog_change"
       ]
+    },
+    {
+      "id": "browser_critical_journeys",
+      "source": "web/e2e/journeys.json",
+      "require_item_mention": true,
+      "test_roots": [
+        "web/e2e"
+      ],
+      "tests": [
+        "web/e2e/critical-journeys.spec.ts"
+      ],
+      "gate": "web/playwright.config.ts"
     }
   ]
 }

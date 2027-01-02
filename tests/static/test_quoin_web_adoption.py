@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import json
 import tomllib
-from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -76,18 +75,17 @@ def _version_tuple(value: str) -> tuple[int, ...]:
 
 
 def test_quoin_web_pin_lock_and_fastapi_floor() -> None:
+    """quoin-web keeps its fastapi extra and FastAPI floor; fails on pin/floor drift."""
+    # Exact pin/lock/install identity is owned by test_quoin_pins.py; this
+    # test covers the quoin-web-specific fastapi extra and dependency floor.
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = project["project"]["dependencies"]
     assert "quoin-web[fastapi]==0.1.0" in dependencies
     assert "fastapi>=0.168.1,<1" in dependencies
-    assert version("quoin-web") == "0.1.0"
 
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     packages = {package["name"]: package for package in lock["package"]}
     web = packages["quoin-web"]
-    assert web["version"] == "0.1.0"
-    assert web["source"] == {"registry": "https://pypi.org/simple"}
-    assert web["wheels"], "uv.lock carries no hashed wheel for quoin-web"
     assert web["optional-dependencies"]["fastapi"] == [{"name": "fastapi"}]
 
     fastapi_package = packages["fastapi"]

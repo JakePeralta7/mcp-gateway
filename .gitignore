@@ -187,6 +187,8 @@ web/node_modules/
 web/gen-api/node_modules/
 web/dist/
 web/*.tsbuildinfo
+web/test-results/
+web/playwright-report/
 
 # Runtime data, generated exports and tool caches (never tracked)
 /data/

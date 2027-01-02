@@ -1,10 +1,19 @@
-"""E2E: Playwright MCP upstream surface loads through the gateway."""
+"""E2E: Playwright MCP upstream surface loads through the gateway.
+
+Requires the external ``mcp/playwright:latest`` image and a working upstream
+browser MCP surface, so it runs only in the scheduled ``e2e-full`` lane (marked
+slow and registered in docs/development/suite-health.json) rather than the
+on-demand PR gating matrix.
+"""
 
 from __future__ import annotations
 
+import pytest
 
+
+@pytest.mark.slow
 def test_playwright_tools_list_is_namespaced(make_agent_stack) -> None:
-    """Playwright's upstream tools surface via /mcp, properly namespaced."""
+    """Playwright's tools surface via /mcp namespaced; fails on upstream discovery regressions."""
     # Playwright tools mutate browser state, so grant all tools (None).
     stack = make_agent_stack(
         catalog_key="playwright",

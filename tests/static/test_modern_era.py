@@ -392,14 +392,6 @@ def _model() -> Mcp:
     )
 
 
-async def _wait_connected(handle: McpHandle) -> None:
-    for _ in range(200):
-        if handle.status == "connected":
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"handle never connected (status={handle.status}, error={handle.error})")
-
-
 async def _connect_until_connected(manager: McpManager, handle: McpHandle) -> asyncio.Task[None]:
     """Start one production-shaped connect attempt and wait until it is live.
 
@@ -410,9 +402,22 @@ async def _connect_until_connected(manager: McpManager, handle: McpHandle) -> as
     handle needs. Without it a second ``_run`` on the same handle sees the
     previous cycle's already-set ``_stop`` and stops right after connecting.
     """
+    from app.mcps.handle import McpStatus
+
+    connected = asyncio.Event()
+    original_transition = handle.transition
+
+    def observe(state: McpStatus, **kwargs: Any) -> None:
+        original_transition(state, **kwargs)
+        if state is McpStatus.CONNECTED:
+            connected.set()
+
+    handle.transition = observe  # type: ignore[method-assign]
     await manager._connect(handle)
-    await _wait_connected(handle)
+    await asyncio.wait_for(connected.wait(), timeout=10)
+    assert handle.status == "connected"
     assert handle._task is not None
+    handle.transition = original_transition  # type: ignore[method-assign]
     return handle._task
 
 
@@ -495,9 +500,11 @@ class _ProbeSession:
         self._fail = fail
         self.discover_calls: list[str] = []
         self.requests: list[Any] = []
+        self.discover_event = asyncio.Event()
 
     async def send_discover(self, version: str) -> dict[str, Any]:
         self.discover_calls.append(version)
+        self.discover_event.set()
         if self._fail:
             raise RuntimeError("connection lost")
         return {"supportedVersions": [MODERN]}
@@ -525,6 +532,7 @@ def _watch_handle(manager: McpManager, era: str) -> McpHandle:
 async def test_watchdog_modern_uses_discover_not_ping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Modern watchdog probes with server/discover, not ping; fails on legacy probe drift."""
     from mcp.types import PingRequest
 
     monkeypatch.setattr(settings, "mcp_heartbeat_interval_seconds", 0.01)
@@ -538,7 +546,7 @@ async def test_watchdog_modern_uses_discover_not_ping(
 
     healthy = _ProbeSession(fail=False)
     task = asyncio.create_task(manager._lifecycle.watch_connection(handle, healthy))  # type: ignore[arg-type]
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(healthy.discover_event.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

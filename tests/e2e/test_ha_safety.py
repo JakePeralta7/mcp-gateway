@@ -506,6 +506,7 @@ async def test_notifier_converges_on_remote_update(fresh_db, resource_name: str)
 
 
 async def test_notifier_dispatches_notifications_and_polls(fresh_db) -> None:
+    """Notifier dispatches changes and poll fallback converges; fails if revisions are missed."""
     from app.db.session import engine
 
     assert engine is not None
@@ -516,8 +517,16 @@ async def test_notifier_dispatches_notifications_and_polls(fresh_db) -> None:
         seen.append(revision)
         event.set()
 
+    async def _yield_poll(_delay: float) -> None:
+        await asyncio.sleep(0)
+
     notifier = ResourceNotifier(
-        "mcp_gateway_ha_test", "test", "SELECT 42", poll_interval=0.1, health_interval=0.1
+        "mcp_gateway_ha_test",
+        "test",
+        "SELECT 42",
+        poll_interval=0.1,
+        health_interval=5.0,
+        sleep=_yield_poll,
     )
     notifier.subscribe(callback)
     await notifier.start(engine)

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -297,7 +296,7 @@ def _setup_hitl_stack(
     }
 
 
-def _poll_pending_approval_id(tool_name: str, timeout: float = 60.0) -> int | None:
+def _pending_approval_id(tool_name: str) -> int | None:
     from sqlalchemy import select
 
     from app.db.enums import ApprovalStatus
@@ -307,24 +306,17 @@ def _poll_pending_approval_id(tool_name: str, timeout: float = 60.0) -> int | No
     assert session_factory is not None
 
     async def _run() -> int | None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        while loop.time() < deadline:
-            async with session_factory() as db:
-                stmt = (
-                    select(ToolApproval.id)
-                    .where(
-                        ToolApproval.tool_name == tool_name,
-                        ToolApproval.status == ApprovalStatus.PENDING,
-                    )
-                    .order_by(ToolApproval.id.desc())
-                    .limit(1)
+        async with session_factory() as db:
+            stmt = (
+                select(ToolApproval.id)
+                .where(
+                    ToolApproval.tool_name == tool_name,
+                    ToolApproval.status == ApprovalStatus.PENDING,
                 )
-                found = (await db.execute(stmt)).scalar_one_or_none()
-            if found is not None:
-                return found
-            await asyncio.sleep(0.25)
-        return None
+                .order_by(ToolApproval.id.desc())
+                .limit(1)
+            )
+            return (await db.execute(stmt)).scalar_one_or_none()
 
     return asyncio.run(_run())
 
@@ -391,13 +383,26 @@ def _audit_operations_for_reason(reason: str) -> list[str]:
 
 
 def test_wildcard_hitl_grant_requires_approval_before_execution(
-    client: TestClient,
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Wildcard (whole-MCP) HITL permission must route through approval.
 
     The gatekeeper membership test previously missed ``(mcp_id, "*")``
     entries, so the tool executed immediately with no approval at all.
     """
+    from app.proxy import hitl_approvals as hitl_module
+
+    requested = threading.Event()
+    original_record_audit = hitl_module.record_audit
+
+    async def _observed_record_audit(*args: object, **kwargs: object) -> object:
+        result = await original_record_audit(*args, **kwargs)
+        if kwargs.get("operation") == "tool_approval_requested":
+            requested.set()
+        return result
+
+    monkeypatch.setattr(hitl_module, "record_audit", _observed_record_audit)
+
     stack = _setup_hitl_stack(client, "hitl-wild", [(None, True)], webhook_url=WEBHOOK_URL)
     mcp_client: McpClient = stack["mcp_client"]
     outcome: dict = {}
@@ -417,11 +422,11 @@ def test_wildcard_hitl_grant_requires_approval_before_execution(
     thread = threading.Thread(target=_call, daemon=True)
     thread.start()
 
-    approval_id = _poll_pending_approval_id("echo", timeout=60)
-    assert approval_id is not None, "no HITL approval was requested for wildcard grant"
+    assert requested.wait(timeout=60), "no HITL approval was requested for wildcard grant"
+    approval_id = _pending_approval_id("echo")
+    assert approval_id is not None, "no pending HITL approval row exists"
 
     # No execution without a decision: the call stays blocked in the gatekeeper.
-    time.sleep(2)
     assert thread.is_alive()
     assert "result" not in outcome
 

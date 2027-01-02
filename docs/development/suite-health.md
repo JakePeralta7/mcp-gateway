@@ -81,8 +81,10 @@ over-30s entries were contention-inflated, they are listed as explicit
 a refresh rule: re-run `uv run pytest tests/static -q --durations=25` on a quiet
 CI runner when refreshing the baseline; any test still over the 30s threshold
 then either moves to the nightly lane with `@pytest.mark.slow` or keeps a
-documented exemption with a fresh reason. No test in the repository is
-currently marked `slow`; the nightly `e2e-full` job is the slow lane.
+documented exemption with a fresh reason. The external-image Playwright MCP
+upstream test (`tests/e2e/test_playwright_mcp.py`) is marked `slow` and listed
+in `nightly_tests` (nightly `e2e-full` lane); the static suite and the PR e2e
+matrix carry no slow-marked tests.
 
 ### Flake history
 
@@ -171,9 +173,12 @@ Diff coverage is a staged local gate, not a CI/verify step yet.
   prints elapsed vs budget; a run that is already red keeps its failure. The
   e2e PR gating matrix keeps its per-job 40-minute timeout; the nightly
   `e2e-full` lane has a 120-minute timeout.
-- **Slow lane:** tests that take longer than 30 seconds (on a quiet runner) or
-  whose cost belongs to the nightly schedule are marked `@pytest.mark.slow` and
-  listed in `ratchets.slow_lane.nightly_tests` with the `e2e-full` nightly job.
+- **Slow lane:** tests that take longer than 30 seconds (on a quiet runner),
+  whose cost belongs to the nightly schedule, or that depend on external-internet/
+  upstream images (such as `tests/e2e/test_playwright_mcp.py`, which needs the
+  movable `mcp/playwright:latest` upstream browser image; owner `gateway-team`)
+  are marked `@pytest.mark.slow` and listed in
+  `ratchets.slow_lane.nightly_tests` with the `e2e-full` nightly job.
   The checker fails if a slow-marked test is still in the PR gate (static suite
   or e2e gating matrix) or if a marked test is missing from `nightly_tests`.
   Contention-inflated baseline entries stay in
@@ -228,6 +233,7 @@ inventory so new routes and tools cannot ship untested:
 | Web admin API surface | `web/src/api/operation-ids.json` | `web/src/api/paths.test.ts`, `web/src/architecture.test.ts` and `web/scripts/check-api.mjs` (`pnpm check:api`) |
 | Internal OpenAPI snapshot | `web/src/api/openapi.json` | architecture `--api` stale-snapshot probe and public-contract freshness test |
 | Agent MCP protocol | `app/proxy/gateway_server.py` | e2e endpoint tests plus `test_fastmcp_contract.py` and `test_tools_list.py` |
+| Browser critical journeys | `web/e2e/journeys.json` | every journey id must appear in `web/e2e/critical-journeys.spec.ts`; the visible `browser-e2e` workflow runs them against the built SPA and real gateway |
 
 The checker fails when a surface source gains an item with no mapped test
 mention (or when a mapped test/override disappears), and reports stale
@@ -275,4 +281,7 @@ uv run python scripts/check_suite_health.py --diff-coverage origin/main coverage
 # Baseline suite runtimes and slowest tests
 uv run pytest tests/static -q --durations=25
 uv run pytest tests/e2e/test_migrations.py -q   # needs GATEWAY_TEST_DATABASE_URL or Docker
+
+# Browser E2E critical journeys (CI job: .github/workflows/browser-e2e.yml)
+cd web && pnpm exec playwright test
 ```

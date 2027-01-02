@@ -454,12 +454,19 @@ async def test_grant_revocation_notifies_without_handle_churn(
 
 
 async def test_stale_session_entries_are_evicted() -> None:
+    """Stale session entries are evicted after the TTL; fails if dead entries accumulate."""
     from app.proxy.list_changed import ListChangedNotifier
 
     async def _provider(principal: AgentPrincipal) -> list[str]:
         return ["one"]
 
-    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0, entry_ttl_seconds=0.05)
+    clock = [100.0]
+    notifier = ListChangedNotifier(
+        _provider,
+        coalesce_window_seconds=0,
+        entry_ttl_seconds=0.05,
+        clock=lambda: clock[0],
+    )
     sends: list[int] = []
 
     async def _sender() -> None:
@@ -467,7 +474,7 @@ async def test_stale_session_entries_are_evicted() -> None:
 
     notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
     assert notifier.session_count == 1
-    await asyncio.sleep(0.06)
+    clock[0] += 0.06
     notifier.schedule_check()
     await notifier.flush()
     assert notifier.session_count == 0
@@ -737,14 +744,18 @@ async def test_visibility_recompute_concurrency_is_bounded() -> None:
     active = 0
     peak = 0
     calls = 0
+    entered = asyncio.Event()
+    release = asyncio.Event()
 
     async def _provider(principal: AgentPrincipal) -> list[str]:
         nonlocal active, peak, calls
         calls += 1
         active += 1
         peak = max(peak, active)
+        if active == 2:
+            entered.set()
         try:
-            await asyncio.sleep(0.01)
+            await release.wait()
             return ["one"]
         finally:
             active -= 1
@@ -757,9 +768,12 @@ async def test_visibility_recompute_concurrency_is_bounded() -> None:
         principal = AgentPrincipal(agent_id=100 + index, agent_name="a", workspace_id=1)
         notifier.register(f"s{index}", principal, _sender, visible=["one"])
     notifier.schedule_check()
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    assert peak == 2
+    release.set()
     await notifier.flush()
     assert calls == 10
-    assert peak <= 2
+    assert peak == 2
 
 
 async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
@@ -767,6 +781,8 @@ async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
     from app.proxy.list_changed import ListChangedNotifier
 
     calls = 0
+    sleeping = asyncio.Event()
+    release = asyncio.Event()
 
     async def _provider(principal: AgentPrincipal) -> list[str]:
         nonlocal calls
@@ -776,38 +792,49 @@ async def test_visibility_provider_not_called_during_coalesce_sleep() -> None:
     async def _sender() -> None:
         return None
 
-    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05)
+    async def _sleep(_delay: float) -> None:
+        sleeping.set()
+        await release.wait()
+
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05, sleep=_sleep)
     notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
     notifier.schedule_check()
-    await asyncio.sleep(0.01)
+    await asyncio.wait_for(sleeping.wait(), timeout=2)
     assert calls == 0
+    release.set()
     await notifier.flush()
     assert calls == 1
 
 
 async def test_tick_during_coalesce_sleep_does_not_duplicate_check() -> None:
-    """A tick inside the sleep is absorbed: the wake already reads latest state."""
+    """A tick inside the sleep is absorbed and fails to trigger a duplicate recompute."""
     from app.proxy.list_changed import ListChangedNotifier
 
     state = ["one"]
     calls = 0
+    sleeping = asyncio.Event()
+    release = asyncio.Event()
 
     async def _provider(principal: AgentPrincipal) -> list[str]:
         nonlocal calls
         calls += 1
         return list(state)
 
-    sends: list[int] = []
-
     async def _sender() -> None:
         sends.append(1)
 
-    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05)
+    async def _sleep(_delay: float) -> None:
+        sleeping.set()
+        await release.wait()
+
+    sends: list[int] = []
+    notifier = ListChangedNotifier(_provider, coalesce_window_seconds=0.05, sleep=_sleep)
     notifier.register("s1", _PRINCIPAL_A, _sender, visible=["one"])
     state.append("two")
     notifier.schedule_check()
-    await asyncio.sleep(0.01)
+    await asyncio.wait_for(sleeping.wait(), timeout=2)
     notifier.schedule_check()
+    release.set()
     await notifier.flush()
     assert calls == 1
     assert sends == [1]

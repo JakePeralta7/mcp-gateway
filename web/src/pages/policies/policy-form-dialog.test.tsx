@@ -783,7 +783,7 @@ describe("PolicyFormDialog (RHF pilot)", () => {
   });
 });
 
-describe("buildPolicySchema (rule parity with validateDraft)", () => {
+describe("buildPolicySchema (rule parity with the draft form)", () => {
   const schema = buildPolicySchema((id) => (id === 5 ? "filesystem" : `MCP #${id}`));
   const valid = {
     name: "P",

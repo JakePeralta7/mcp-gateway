@@ -129,7 +129,7 @@ class _SessionEntry:
     # flight; honoured in _check_entry's finally, which schedules exactly one
     # follow-up check.
     dirty: bool = False
-    last_seen: float = field(default_factory=time.monotonic)
+    last_seen: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -175,11 +175,17 @@ class ListChangedNotifier:
         entry_ttl_seconds: float = LIST_CHANGED_ENTRY_TTL_SECONDS,
         max_concurrent_checks: int = LIST_CHANGED_MAX_CONCURRENT_CHECKS,
         label: str = "unknown",
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._visible_provider = visible_provider
         self._window = max(0.0, coalesce_window_seconds)
         self._entry_ttl = max(0.0, entry_ttl_seconds)
         self._label = label
+        # Injectable event-loop seams so tests drive coalescing and TTL
+        # eviction deterministically instead of sleeping on wall time.
+        self._sleep = sleep or asyncio.sleep
+        self._clock = clock or time.monotonic
         self._entries: dict[str, _SessionEntry] = {}
         # One generation per schedule_check tick: a cached visible set is
         # only reused for the same generation, so every hook re-reads.
@@ -218,11 +224,16 @@ class ListChangedNotifier:
         entry = self._entries.get(key)
         names = frozenset(visible) if visible is not None else None
         if entry is None:
-            self._entries[key] = _SessionEntry(principal=principal, sender=sender, visible=names)
+            self._entries[key] = _SessionEntry(
+                principal=principal,
+                sender=sender,
+                visible=names,
+                last_seen=self._clock(),
+            )
         else:
             entry.principal = principal
             entry.sender = sender
-            entry.last_seen = time.monotonic()
+            entry.last_seen = self._clock()
             if names is not None:
                 entry.visible = names
         if names is not None:
@@ -267,7 +278,7 @@ class ListChangedNotifier:
     def _evict_stale(self) -> None:
         if self._entry_ttl <= 0:
             return
-        now = time.monotonic()
+        now = self._clock()
         stale = [
             key for key, entry in self._entries.items() if now - entry.last_seen > self._entry_ttl
         ]
@@ -378,7 +389,7 @@ class ListChangedNotifier:
         current = asyncio.current_task()
         try:
             if self._window > 0:
-                await asyncio.sleep(self._window)
+                await self._sleep(self._window)
             entry = self._entries.get(key)
             if entry is None:
                 return

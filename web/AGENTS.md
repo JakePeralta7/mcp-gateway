@@ -14,6 +14,10 @@ same commands in `.github/workflows/frontend.yml`, mirrored in
 - Dev server: `pnpm dev` (`:5173`; the backend proxies non-API routes in dev).
 - Typecheck: `pnpm typecheck`; lint: `pnpm lint`; format: `pnpm format`; unit tests: `pnpm test`.
 - Build: `pnpm build` → `web/dist`; bundle budget: `pnpm check:bundle`.
+- Browser E2E critical journeys: `pnpm exec playwright test` (config
+  `playwright.config.ts`, specs under `e2e/`, manifest `e2e/journeys.json`);
+  requires a running gateway (`E2E_BASE_URL`) and a boot-minted `E2E_SETUP_TOKEN`.
+  CI runs the visible `browser-e2e` workflow against the built SPA.
 - Registry gates (all blocking in CI): `pnpm check:api`, `pnpm check:docs`,
   `pnpm check:icons`, `pnpm check:icons:canonical`, `pnpm check:icons:coverage`,
   `pnpm check:resources`, `pnpm check:routes`, `pnpm check:tokens`,

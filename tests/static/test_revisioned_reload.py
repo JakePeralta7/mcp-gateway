@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 import pytest
@@ -30,21 +29,16 @@ from app.proxy.rbac import (
 from app.skills.catalog_store import reload_on_skill_catalog_notification
 
 
-async def _wait_for(predicate: Callable[[], bool]) -> None:
-    for _ in range(200):
-        if predicate():
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("condition not met in time")
-
-
 async def test_notifier_coalesces_revisions_while_callback_in_flight() -> None:
+    """Dispatch coalesces revisions under an in-flight callback; fails if a revision is dropped."""
     notifier = ResourceNotifier("test-channel", "test", "SELECT 1")
     # start() would wire the loop from a real engine; dispatch only needs it set.
     notifier._loop = asyncio.get_running_loop()
     calls: list[int] = []
     entered = asyncio.Event()
     release = asyncio.Event()
+    saw_3 = asyncio.Event()
+    saw_4 = asyncio.Event()
     active = 0
     max_active = 0
 
@@ -53,9 +47,15 @@ async def test_notifier_coalesces_revisions_while_callback_in_flight() -> None:
         calls.append(revision)
         active += 1
         max_active = max(max_active, active)
-        entered.set()
+        if revision == 1:
+            entered.set()
+        elif revision == 3:
+            saw_3.set()
+        elif revision == 4:
+            saw_4.set()
         try:
-            await release.wait()
+            if revision == 1:
+                await release.wait()
         finally:
             active -= 1
 
@@ -68,12 +68,14 @@ async def test_notifier_coalesces_revisions_while_callback_in_flight() -> None:
     notifier._dispatch_revision(3)
     notifier._dispatch_revision(2)
     release.set()
-    await _wait_for(lambda: calls == [1, 3])
+    await asyncio.wait_for(saw_3.wait(), timeout=5)
+    assert calls == [1, 3]
     assert max_active == 1
 
     # Once idle, the next revision dispatches immediately again.
     notifier._dispatch_revision(4)
-    await _wait_for(lambda: calls == [1, 3, 4])
+    await asyncio.wait_for(saw_4.wait(), timeout=5)
+    assert calls == [1, 3, 4]
     assert max_active == 1
 
 

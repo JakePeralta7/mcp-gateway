@@ -36,11 +36,13 @@ class ResourceNotifier:
         *,
         poll_interval: float = 30.0,
         health_interval: float = 5.0,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self._channel = channel
         self._label = label
         self._revision_sql = revision_sql
         self._poll_interval = poll_interval
+        self._sleep = sleep or asyncio.sleep
         self._listen = ListenConnection(
             channel=channel,
             label=f"{label} changes",
@@ -140,7 +142,7 @@ class ResourceNotifier:
 
     async def _poll_loop(self) -> None:
         while not self._stopping:
-            await asyncio.sleep(self._poll_interval)
+            await self._sleep(self._poll_interval)
             try:
                 await self._poll_once()
             except asyncio.CancelledError:

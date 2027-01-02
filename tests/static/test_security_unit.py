@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import time
-from unittest.mock import AsyncMock, patch
-
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -167,36 +163,27 @@ class TestEnvFileValidation:
         validate_env_vars(env_vars)
 
 
-def _assert_resource_limits(argv: list[str], *, memory_mb: int, cpus: float, pids: int) -> None:
-    assert "--memory" in argv
-    assert argv[argv.index("--memory") + 1] == f"{memory_mb}m"
-    assert "--cpus" in argv
-    assert argv[argv.index("--cpus") + 1] == str(cpus)
-    assert "--pids-limit" in argv
-    assert argv[argv.index("--pids-limit") + 1] == str(pids)
-
-
-def _set_resource_limits(
-    monkeypatch: pytest.MonkeyPatch, *, memory_mb: int, cpus: float, pids: int
-) -> None:
+def test_container_resource_limits_in_docker_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Configured resource limits are included in docker run; fails if a limit flag is dropped."""
     from app.config import settings
 
-    monkeypatch.setattr(settings, "mcp_memory_limit_mb", memory_mb)
-    monkeypatch.setattr(settings, "mcp_cpus_limit", cpus)
-    monkeypatch.setattr(settings, "mcp_pids_limit", pids)
-
-
-def test_container_resource_limits_in_docker_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify configured resource limits are always included in docker run."""
-    _set_resource_limits(monkeypatch, memory_mb=512, cpus=1.5, pids=256)
+    monkeypatch.setattr(settings, "mcp_memory_limit_mb", 512)
+    monkeypatch.setattr(settings, "mcp_cpus_limit", 1.5)
+    monkeypatch.setattr(settings, "mcp_pids_limit", 256)
 
     argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
-    _assert_resource_limits(argv, memory_mb=512, cpus=1.5, pids=256)
+    assert argv[argv.index("--memory") + 1] == "512m"
+    assert argv[argv.index("--cpus") + 1] == "1.5"
+    assert argv[argv.index("--pids-limit") + 1] == "256"
 
 
 def test_container_resource_limits_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Negative case: zero limits omit the corresponding docker flags."""
-    _set_resource_limits(monkeypatch, memory_mb=0, cpus=0, pids=0)
+    """Zero limits omit docker flags; fails if disabled limits still cap the container."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mcp_memory_limit_mb", 0)
+    monkeypatch.setattr(settings, "mcp_cpus_limit", 0)
+    monkeypatch.setattr(settings, "mcp_pids_limit", 0)
 
     argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
     assert "--memory" not in argv
@@ -204,53 +191,46 @@ def test_container_resource_limits_can_be_disabled(monkeypatch: pytest.MonkeyPat
     assert "--pids-limit" not in argv
 
 
-@pytest.mark.parametrize("flag", ["--memory", "--cpus", "--pids-limit"])
-def test_resource_limit_assertions_are_non_vacuous(
-    flag: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Break probe: a missing limit flag is rejected by the assertions."""
-    _set_resource_limits(monkeypatch, memory_mb=512, cpus=1.5, pids=256)
-
-    argv = DockerContainerRuntime().run_argv(ContainerConfig(image="test:latest"), "test")
-    _assert_resource_limits(argv, memory_mb=512, cpus=1.5, pids=256)
-    broken = list(argv)
-    index = broken.index(flag)
-    del broken[index : index + 2]
-    with pytest.raises(AssertionError, match=flag):
-        _assert_resource_limits(broken, memory_mb=512, cpus=1.5, pids=256)
-
-
 class TestSessionPurgeOnAccess:
     """M3: Expired sessions purged lazily on access, throttled to ~5min intervals."""
 
     @pytest.mark.asyncio
-    async def test_maybe_purge_expired_throttled(self) -> None:
-        """_maybe_purge_expired throttles calls to interval window."""
+    async def test_maybe_purge_expired_throttled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Purge sweeps both session tables once per interval; fails if throttling is lost."""
         import app.auth.sessions as sessions_module
 
-        original = sessions_module._last_purge_monotonic
-        try:
-            sessions_module._last_purge_monotonic = None
-            mock_db = AsyncMock(spec=AsyncSession)
-            with patch(
-                "app.auth.sessions.purge_expired_sessions",
-                new_callable=AsyncMock,
-            ) as mock_purge:
-                await _maybe_purge_expired(mock_db)
-                assert mock_purge.call_count == 1
+        clock = [1000.0]
+        monkeypatch.setattr(sessions_module, "_monotonic", lambda: clock[0])
+        monkeypatch.setattr(sessions_module, "_last_purge_monotonic", None)
+        deleted: list[str] = []
 
-                # Second call immediately after: within throttle window.
-                await _maybe_purge_expired(mock_db)
-                assert mock_purge.call_count == 1
+        class _PurgeSession:
+            async def execute(self, stmt: object) -> object:
+                table = getattr(stmt, "table", None)
+                if table is not None:
+                    deleted.append(table.name)
+                return None
 
-                # Advance past the interval: purge runs again.
-                sessions_module._last_purge_monotonic = time.monotonic() - (
-                    _PURGE_INTERVAL_SECONDS + 1
-                )
-                await _maybe_purge_expired(mock_db)
-                assert mock_purge.call_count == 2
-        finally:
-            sessions_module._last_purge_monotonic = original
+            async def commit(self) -> None:
+                return None
+
+        db = _PurgeSession()
+        await _maybe_purge_expired(db)  # type: ignore[arg-type]
+        assert deleted == ["admin_sessions", "user_sessions"]
+
+        # Second access inside the window leaves both tables untouched.
+        await _maybe_purge_expired(db)  # type: ignore[arg-type]
+        assert deleted == ["admin_sessions", "user_sessions"]
+
+        # Once the interval passes, the next access sweeps again.
+        clock[0] += _PURGE_INTERVAL_SECONDS + 1
+        await _maybe_purge_expired(db)  # type: ignore[arg-type]
+        assert deleted == [
+            "admin_sessions",
+            "user_sessions",
+            "admin_sessions",
+            "user_sessions",
+        ]
 
 
 class TestTransportHostParsing:

@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import tempfile
-import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -462,16 +461,41 @@ def create_mcp(
 
 
 def wait_mcp_status(client: TestClient, mcp_id: int, status: str, timeout: float = 60.0) -> dict:
-    deadline = time.time() + timeout
-    data: dict = {}
-    while time.time() < deadline:
-        resp = client.get(f"/api/admin/mcps/{mcp_id}")
-        assert resp.status_code == 200
-        data = resp.json()
-        if data["status"] == status:
-            return data
-        time.sleep(0.5)
-    raise AssertionError(f"mcp {mcp_id} never reached status {status!r}: {data}")
+    """Wait on the handle's real status transition instead of polling.
+
+    The manager mutates ``McpHandle.transition`` on the app event-loop thread;
+    wrap that single method with a ``threading.Event`` barrier so the sync
+    test returns the moment the target state lands (and never accepts an
+    intermediate state or fixed sleep).
+    """
+    import threading
+
+    manager = getattr(client.app.state, "manager", None)
+    handle = None if manager is None else manager._handles.get(mcp_id)
+    if handle is not None and str(handle.status) != status:
+        reached = threading.Event()
+        original = handle.transition
+
+        def observed(state: object, **kwargs: Any) -> None:
+            original(state, **kwargs)  # type: ignore[arg-type]
+            if str(state) == status:
+                reached.set()
+
+        handle.transition = observed  # type: ignore[method-assign]
+        try:
+            if str(handle.status) != status and not reached.wait(timeout):
+                resp = client.get(f"/api/admin/mcps/{mcp_id}")
+                data = resp.json() if resp.status_code == 200 else {}
+                raise AssertionError(f"mcp {mcp_id} never reached status {status!r}: {data}")
+        finally:
+            handle.transition = original  # type: ignore[method-assign]
+    resp = client.get(f"/api/admin/mcps/{mcp_id}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == status, (
+        f"mcp {mcp_id} status is {data['status']!r}, expected {status!r}"
+    )
+    return data
 
 
 def create_policy(

@@ -59,6 +59,7 @@ def test_required_contract_surfaces_are_configured() -> None:
         "client_public_exports",
         "web_api_operations",
         "agent_mcp_protocol",
+        "browser_critical_journeys",
     } <= ids
 
 
@@ -196,6 +197,30 @@ def test_contract_map_detects_unmapped_public_operation(tmp_path: Path) -> None:
         "item_overrides": {"getNewThing": ["tests/static/test_surface.py"]},
     }
     assert suite_health.contract_surface_violations(surface_with_override, root=tmp_path) == []
+
+
+def test_browser_journey_contract_map_requires_mentions_and_reports_unmapped(
+    tmp_path: Path,
+) -> None:
+    """Browser journey ids must be mentioned in e2e specs; fails on unmapped journeys."""
+    e2e = tmp_path / "web" / "e2e"
+    e2e.mkdir(parents=True)
+    (e2e / "journeys.json").write_text(
+        json.dumps({"journeys": [{"id": "first-run-setup"}]}), encoding="utf-8"
+    )
+    spec = e2e / "critical-journeys.spec.ts"
+    spec.write_text('test("smoke", () => {});\n', encoding="utf-8")
+    surface = {
+        "id": "browser_critical_journeys",
+        "source": "web/e2e/journeys.json",
+        "require_item_mention": True,
+        "test_roots": ["web/e2e"],
+        "tests": ["web/e2e/critical-journeys.spec.ts"],
+    }
+    violations = suite_health.contract_surface_violations(surface, root=tmp_path)
+    assert any("first-run-setup" in message for message in violations)
+    spec.write_text('test("first-run-setup", () => {});\n', encoding="utf-8")
+    assert suite_health.contract_surface_violations(surface, root=tmp_path) == []
 
 
 def test_slow_lane_flags_slow_test_left_in_pr_gate(tmp_path: Path) -> None:

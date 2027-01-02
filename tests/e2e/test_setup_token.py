@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -294,6 +293,7 @@ def test_mint_re_mints_after_exhaustion_and_never_after_admin(fresh_db) -> None:
 
 
 def test_cli_create_admin_and_refusal(fresh_db) -> None:
+    """CLI creates the first admin and refuses a second; fails if bootstrap guard is bypassed."""
     from app.cli import main
 
     rc = main(["create-admin", "--username", "cli-admin", "--password", STRONG_PASSWORD])
@@ -320,14 +320,9 @@ def test_cli_create_admin_and_refusal(fresh_db) -> None:
     rc = main(["create-admin", "--username", "second-admin", "--password", STRONG_PASSWORD])
     assert rc == 1
 
-    # The creation was audited as a system bootstrap with method=cli.
-    deadline = time.time() + 10
-    operations: list[str] = []
-    while time.time() < deadline:
-        operations = [op for op, _, _ in audit_rows_from_clickhouse()]
-        if "admin_bootstrapped" in operations:
-            break
-        time.sleep(0.5)
+    # The creation was audited as a system bootstrap with method=cli; the CLI
+    # closes its owned writer after the awaited insert.
+    operations = [op for op, _, _ in audit_rows_from_clickhouse()]
     assert "admin_bootstrapped" in operations
 
 

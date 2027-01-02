@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PolicyOut } from "../../api/types";
-import { isValidCidr, type PolicyDraft, toDraft, toPolicyInput } from "./policy-draft";
+import { type PolicyDraft, toDraft, toPolicyInput } from "./policy-draft";
 
 function policy(partial: Partial<PolicyOut>): PolicyOut {
   return {
@@ -28,28 +28,6 @@ function draft(partial: Partial<PolicyDraft>): PolicyDraft {
     agentIds: [],
     ...partial,
   };
-}
-
-// Test-only fixture: the form validates through its RHF+zod schema, so this
-// helper is kept here instead of shipping an unused validator from the module.
-function validateDraft(draft: PolicyDraft, mcpNames?: Map<number, string>): string | null {
-  if (!draft.name.trim()) return "Name is required.";
-  for (const perm of draft.perms) {
-    if (perm.mcpId === 0) continue;
-    if (!perm.allTools && perm.toolNames.length === 0 && !(perm.toolClassGrants?.length ?? 0)) {
-      const name = mcpNames?.get(perm.mcpId) ?? `MCP #${perm.mcpId}`;
-      return `${name}: select at least one tool or choose "All tools".`;
-    }
-  }
-  if (!draft.useIpRestriction) return null;
-  for (const ip of draft.allowedIps) {
-    if (!ip.label.trim()) return "IP range label is required.";
-    if (!ip.cidr.trim()) return "CIDR is required for IP range.";
-    if (!isValidCidr(ip.cidr.trim())) {
-      return `Invalid CIDR (or too broad /0): ${ip.cidr}`;
-    }
-  }
-  return null;
 }
 
 describe("toDraft", () => {
@@ -223,7 +201,7 @@ describe("toDraft", () => {
     ]);
     // A routine edit (e.g. rename) must not change the grants.
     expect(
-      validateDraft(
+      toPolicyInput(
         toDraft(
           policy({
             name: "Renamed",
@@ -239,8 +217,9 @@ describe("toDraft", () => {
             ],
           }),
         ),
-      ),
-    ).toBeNull();
+        7,
+      ).permissions,
+    ).toEqual([{ mcp_id: 5, tool_name: null, tool_class: "destructive", requires_hitl: true }]);
   });
 
   it("merges duplicate class rows for one class without weakening HITL", () => {
@@ -295,93 +274,6 @@ describe("toDraft", () => {
       { mcp_id: 5, tool_name: null, requires_hitl: false },
       { mcp_id: 5, tool_name: "a", requires_hitl: true },
     ]);
-  });
-});
-
-describe("validateDraft", () => {
-  it("requires a name", () => {
-    expect(validateDraft(draft({ name: "  " }))).toBe("Name is required.");
-  });
-
-  it("requires tools (or all-tools) per selected MCP, named via the map when provided", () => {
-    const names = new Map([[5, "filesystem"]]);
-    expect(
-      validateDraft(
-        draft({
-          perms: [
-            { mcpId: 5, toolNames: [], allTools: false, requiresHitl: false, hitlOverrides: {} },
-          ],
-        }),
-        names,
-      ),
-    ).toBe('filesystem: select at least one tool or choose "All tools".');
-    expect(
-      validateDraft(
-        draft({
-          perms: [
-            { mcpId: 42, toolNames: [], allTools: false, requiresHitl: false, hitlOverrides: {} },
-          ],
-        }),
-      ),
-    ).toBe('MCP #42: select at least one tool or choose "All tools".');
-    // The placeholder MCP (id 0) is ignored.
-    expect(
-      validateDraft(
-        draft({
-          perms: [
-            { mcpId: 0, toolNames: [], allTools: false, requiresHitl: false, hitlOverrides: {} },
-          ],
-        }),
-      ),
-    ).toBeNull();
-  });
-
-  it("validates IP ranges only when the restriction is on", () => {
-    const badIp = { label: "", cidr: "bogus", enabled: true };
-    expect(validateDraft(draft({ useIpRestriction: false, allowedIps: [badIp] }))).toBeNull();
-    expect(validateDraft(draft({ useIpRestriction: true, allowedIps: [badIp] }))).toBe(
-      "IP range label is required.",
-    );
-    expect(
-      validateDraft(
-        draft({ useIpRestriction: true, allowedIps: [{ label: "x", cidr: "", enabled: true }] }),
-      ),
-    ).toBe("CIDR is required for IP range.");
-    expect(
-      validateDraft(
-        draft({
-          useIpRestriction: true,
-          allowedIps: [{ label: "x", cidr: "10.0.0.0/0", enabled: true }],
-        }),
-      ),
-    ).toBe("Invalid CIDR (or too broad /0): 10.0.0.0/0");
-    expect(
-      validateDraft(
-        draft({
-          useIpRestriction: true,
-          allowedIps: [{ label: "x", cidr: "999.0.0.0/8", enabled: true }],
-        }),
-      ),
-    ).toBe("Invalid CIDR (or too broad /0): 999.0.0.0/8");
-    expect(
-      validateDraft(
-        draft({
-          useIpRestriction: true,
-          allowedIps: [{ label: "x", cidr: "2001:db8::/129", enabled: true }],
-        }),
-      ),
-    ).toBe("Invalid CIDR (or too broad /0): 2001:db8::/129");
-    expect(
-      validateDraft(
-        draft({
-          useIpRestriction: true,
-          allowedIps: [
-            { label: "v4", cidr: "192.168.0.0/24", enabled: true },
-            { label: "v6", cidr: "2001:db8::/32", enabled: true },
-          ],
-        }),
-      ),
-    ).toBeNull();
   });
 });
 

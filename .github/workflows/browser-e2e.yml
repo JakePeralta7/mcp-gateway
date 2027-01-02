@@ -1,0 +1,104 @@
+name: Browser E2E
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-browser-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser-e2e:
+    name: Browser E2E critical journeys (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: gateway
+          POSTGRES_DB: gateway_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gateway -d gateway_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.11.18.10@sha256:4ad0a49e59049a6a1782b8ab586f3e90597f4b2c20386a3bb62c6e9b9b484aea
+        env:
+          CLICKHOUSE_DB: gateway
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+          CLICKHOUSE_PASSWORD: ""
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      MCP_GATEWAY_DATABASE_URL: postgresql+asyncpg://gateway:gateway@127.0.0.1:5432/gateway_test
+      # Fixed test-only bootstrap key (same literal used by tests/e2e/conftest.py).
+      MCP_GATEWAY_MASTER_KEY: RzD6XYYH0BvBjQQcgsXJnUtRkQ3hYw1pwR2B2fKeKg4=
+      E2E_BASE_URL: http://127.0.0.1:8001
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+          run_install: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - run: uv sync --frozen
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+
+      - name: Point default clickhouse hostname at the CI service
+        run: echo "127.0.0.1 clickhouse" | sudo tee -a /etc/hosts
+
+      - name: Start gateway and capture setup token
+        run: |
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 > gateway.log 2>&1 &
+          echo $! > gateway.pid
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8001/api/setup/status > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8001/api/setup/status
+          token=$(grep -o 'setup_token=[A-Za-z0-9_-]*' gateway.log | tail -1 | cut -d= -f2)
+          test -n "$token"
+          echo "E2E_SETUP_TOKEN=$token" >> "$GITHUB_ENV"
+
+      - name: Run browser E2E critical journeys
+        run: pnpm exec playwright test --reporter=line
+        working-directory: web

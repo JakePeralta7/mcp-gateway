@@ -30,7 +30,7 @@ const TOKEN: ApiTokenOut = {
   prefix: "mcp_ab",
   scopes: ["read", "write"],
   owner_type: "admin",
-  expires_at: "2027-01-02T03:04:05Z",
+  expires_at: "2099-01-02T03:04:05Z",
   created_at: "2026-01-02T03:04:05Z",
   last_used_at: null,
   revoked_at: null,
@@ -38,7 +38,7 @@ const TOKEN: ApiTokenOut = {
   rotation_reasons: [],
   updated_at: "2026-01-02T03:04:05Z",
   age_days: 1,
-  days_until_expiry: 300,
+  days_until_expiry: 30000,
 };
 
 beforeEach(() => {

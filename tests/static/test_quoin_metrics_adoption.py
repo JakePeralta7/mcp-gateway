@@ -245,6 +245,9 @@ async def test_recording_is_fail_open(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_latency_stops_at_response_start(monkeypatch) -> None:
+    """Latency stops at response start; fails if slow body time leaks into the histogram."""
+    import quoin_metrics.middleware as shared_middleware
+
     import app.middleware.metrics as middleware_module
     from app.middleware.metrics import MetricsMiddleware
 
@@ -257,10 +260,13 @@ async def test_latency_stops_at_response_start(monkeypatch) -> None:
 
     capture = _Capture()
     monkeypatch.setattr(middleware_module, "http_metrics", capture)
+    clock = [10.0]
+    monkeypatch.setattr(shared_middleware.time, "perf_counter", lambda: clock[0])
 
     async def slow_body(scope, receive, send) -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        await asyncio.sleep(0.05)
+        clock[0] += 1.0  # a slow body after response start must not count
+        await asyncio.sleep(0)
         await send({"type": "http.response.body", "body": b"streamed"})
 
     async def receive() -> dict:
@@ -273,7 +279,7 @@ async def test_latency_stops_at_response_start(monkeypatch) -> None:
 
     await MetricsMiddleware(slow_body)(_scope(), receive, send)
     assert len(capture.durations) == 1
-    assert capture.durations[0] < 0.05
+    assert capture.durations[0] == 0.0
     assert len(sent) == 2
 
 

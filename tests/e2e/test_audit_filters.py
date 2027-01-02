@@ -262,6 +262,7 @@ def test_filter_workspace_scope_isolates_rows(seeded) -> None:
 
 
 def test_filter_timestamps_with_inserted_rows(seeded) -> None:
+    """Timestamp filters bound inserted rows; fails if an old row leaks into a newer window."""
     # Deterministic windows over directly inserted old/new ClickHouse rows.
     # Anchor within the audit TTL (90 days) so the table does not drop them.
     base = int(time.time()) - 7200
@@ -272,14 +273,8 @@ def test_filter_timestamps_with_inserted_rows(seeded) -> None:
         data = _audit(seeded.client, workspace_id=seeded.workspace_id, limit=500, **params)
         return {item["id"] for item in data["items"]}
 
-    # ClickHouse inserts can lag visibility briefly; poll the wide window.
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        if {old_id, new_id} <= _window_ids(ts_from=base - 10, ts_to=base + 3610):
-            break
-        time.sleep(0.25)
-    else:
-        raise AssertionError("inserted audit rows never became visible through the API")
+    # The direct ClickHouse insert is synchronous, so both rows are visible.
+    assert {old_id, new_id} <= _window_ids(ts_from=base - 10, ts_to=base + 3610)
 
     from_ids = _window_ids(ts_from=base + 1800)
     assert new_id in from_ids

@@ -29,6 +29,7 @@ def _utcnow() -> datetime:
 # gateway still only sweeps every few minutes (M3).
 _PURGE_INTERVAL_SECONDS = 300.0
 _last_purge_monotonic: float | None = None
+_monotonic = time.monotonic
 
 
 def issue_session_token() -> str:
@@ -181,7 +182,7 @@ async def purge_expired_sessions(db: AsyncSession) -> None:
 async def _maybe_purge_expired(db: AsyncSession) -> None:
     """Purge expired sessions at most once per ``_PURGE_INTERVAL_SECONDS``."""
     global _last_purge_monotonic
-    now = time.monotonic()
+    now = _monotonic()
     if _last_purge_monotonic is not None and now - _last_purge_monotonic < _PURGE_INTERVAL_SECONDS:
         return
     _last_purge_monotonic = now

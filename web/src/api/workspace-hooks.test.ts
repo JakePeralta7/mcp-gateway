@@ -82,13 +82,13 @@ describe("hooks.ts signature ratchet", () => {
     "useRotateAgentKey",
   ];
 
-  for (const name of workspaceScopedHooks) {
-    it(`${name} declares workspaceId: number | undefined`, () => {
+  it("declares workspaceId: number | undefined for every workspace-scoped hook", () => {
+    for (const name of workspaceScopedHooks) {
       const declaration = source.match(new RegExp(`export function ${name}\\(([^)]*)\\)`));
       expect(declaration, `${name} is declared in hooks.ts`).not.toBeNull();
-      expect(declaration?.[1]).toMatch(/workspaceId: number \| undefined/);
-    });
-  }
+      expect(declaration?.[1], name).toMatch(/workspaceId: number \| undefined/);
+    }
+  });
 });
 
 describe("workspace-scoped hooks take an explicit workspaceId", () => {
@@ -122,18 +122,6 @@ describe("workspace-scoped hooks take an explicit workspaceId", () => {
     expect(api.listUserMcpCatalog).not.toHaveBeenCalled();
   });
 
-  it("useCreateMcp(7) invalidates the workspace key", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useCreateMcp(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(undefined as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
-  });
-
   it("useCreateMcp(undefined) invalidates nothing", async () => {
     const client = createClient();
     const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -146,123 +134,101 @@ describe("workspace-scoped hooks take an explicit workspaceId", () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 
-  it("useUpdateMcp(7) invalidates mcps(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useUpdateMcp(7), { wrapper: Wrapper });
+  it("workspace-scoped mutations invalidate their scoped query key", async () => {
+    const cases = [
+      {
+        name: "useCreateMcp",
+        render: () => renderHook(() => useCreateMcp(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(undefined as never),
+        key: QUERY_KEYS.mcps(7),
+      },
+      {
+        name: "useUpdateMcp",
+        render: () => renderHook(() => useUpdateMcp(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync({ id: 3, body: {} } as never),
+        key: QUERY_KEYS.mcps(7),
+      },
+      {
+        name: "useDeleteMcp",
+        render: () => renderHook(() => useDeleteMcp(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(3 as never),
+        key: QUERY_KEYS.mcps(7),
+      },
+      {
+        name: "useCreatePolicy",
+        render: () => renderHook(() => useCreatePolicy(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(undefined as never),
+        key: QUERY_KEYS.policies(7),
+      },
+      {
+        name: "useUpdatePolicy",
+        render: () => renderHook(() => useUpdatePolicy(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync({ id: 3, body: {} } as never),
+        key: QUERY_KEYS.policies(7),
+      },
+      {
+        name: "useDeletePolicy",
+        render: () => renderHook(() => useDeletePolicy(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(3 as never),
+        key: QUERY_KEYS.policies(7),
+      },
+      {
+        name: "useCreateAgent",
+        render: () => renderHook(() => useCreateAgent(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(undefined as never),
+        key: QUERY_KEYS.agents(7),
+      },
+      {
+        name: "useUpdateAgent",
+        render: () => renderHook(() => useUpdateAgent(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync({ id: 3, body: {} } as never),
+        key: QUERY_KEYS.agents(7),
+      },
+      {
+        name: "useDeleteAgent",
+        render: () => renderHook(() => useDeleteAgent(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(3 as never),
+        key: QUERY_KEYS.agents(7),
+      },
+      {
+        name: "useRotateAgentKey",
+        render: () => renderHook(() => useRotateAgentKey(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(3 as never),
+        key: QUERY_KEYS.agents(7),
+      },
+      {
+        name: "useReconnectMcp",
+        render: () => renderHook(() => useReconnectMcp(7), { wrapper: Wrapper }),
+        mutate: (result: { current: { mutateAsync: (v: never) => Promise<unknown> } }) =>
+          result.current.mutateAsync(5 as never),
+        key: QUERY_KEYS.mcps(7),
+      },
+    ] as const;
 
-    await act(async () => {
-      await result.current.mutateAsync({ id: 3, body: {} } as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
-  });
-
-  it("useDeleteMcp(7) invalidates mcps(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useDeleteMcp(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(3);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
-  });
-
-  it("useCreatePolicy(7) invalidates policies(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useCreatePolicy(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(undefined as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
-  });
-
-  it("useUpdatePolicy(7) invalidates policies(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useUpdatePolicy(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync({ id: 3, body: {} } as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
-  });
-
-  it("useDeletePolicy(7) invalidates policies(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useDeletePolicy(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(3);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.policies(7) });
-  });
-
-  it("useCreateAgent(7) invalidates agents(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useCreateAgent(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(undefined as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
-  });
-
-  it("useUpdateAgent(7) invalidates agents(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useUpdateAgent(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync({ id: 3, body: {} } as never);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
-  });
-
-  it("useDeleteAgent(7) invalidates agents(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useDeleteAgent(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(3);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
-  });
-
-  it("useRotateAgentKey(7) invalidates agents(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useRotateAgentKey(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(3);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.agents(7) });
-  });
-
-  it("useReconnectMcp(7) invalidates mcps(7)", async () => {
-    const client = createClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useReconnectMcp(7), { wrapper: Wrapper });
-
-    await act(async () => {
-      await result.current.mutateAsync(5);
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.mcps(7) });
+    for (const entry of cases) {
+      const client = createClient();
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      const { result } = entry.render();
+      await act(async () => {
+        await entry.mutate(result);
+      });
+      const invalidated = invalidate.mock.calls.some(
+        ([options]) =>
+          JSON.stringify((options as { queryKey?: unknown } | undefined)?.queryKey) ===
+          JSON.stringify(entry.key),
+      );
+      expect(invalidated, entry.name).toBe(true);
+      invalidate.mockRestore();
+    }
   });
 });

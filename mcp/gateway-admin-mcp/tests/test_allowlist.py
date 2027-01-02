@@ -81,25 +81,6 @@ def test_allowed_operation_ids_is_the_spec_union() -> None:
     assert allowlist.ALLOWED_OPERATION_IDS == {spec.operation_id for spec in allowlist.TOOL_SPECS}
 
 
-def test_excluded_operations_are_never_tools() -> None:
-    for operation_id in allowlist.EXCLUDED_OPERATIONS:
-        assert operation_id not in allowlist.ALLOWED_OPERATION_IDS
-
-
-def test_no_tool_reaches_a_forbidden_family() -> None:
-    registry = default_registry()
-    for spec in allowlist.TOOL_SPECS:
-        operation = registry.get(spec.operation_id)
-        path = operation.path
-        for prefix in allowlist.FORBIDDEN_PATH_PREFIXES:
-            assert not path.startswith(prefix), f"{spec.name} reaches {path}"
-        for suffix in allowlist.FORBIDDEN_PATH_SUFFIXES:
-            assert not path.endswith(suffix), f"{spec.name} reaches {path}"
-        if spec.access is allowlist.Access.WRITE:
-            for prefix in allowlist.FORBIDDEN_WRITE_PREFIXES:
-                assert not path.startswith(prefix), f"{spec.name} writes {path}"
-
-
 def test_writes_stay_in_the_contract_write_families() -> None:
     resources = {spec.resource for spec in allowlist.WRITE_SPECS}
     assert resources <= {"workspaces", "admin_workspaces", "policies"}

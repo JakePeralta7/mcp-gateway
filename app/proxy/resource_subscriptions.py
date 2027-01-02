@@ -59,16 +59,21 @@ class _SessionSubs:
     principal: AgentPrincipal
     sender: Sender
     uris: set[str] = field(default_factory=set)
-    last_seen: float = field(default_factory=time.monotonic)
+    last_seen: float = 0.0
 
 
 class ResourceSubscriptionRegistry:
     """Per-session subscriptions + downstream refcounts (one replica/process)."""
 
     def __init__(
-        self, *, entry_ttl_seconds: float = RESOURCE_SUBSCRIPTION_ENTRY_TTL_SECONDS
+        self,
+        *,
+        entry_ttl_seconds: float = RESOURCE_SUBSCRIPTION_ENTRY_TTL_SECONDS,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._entry_ttl = max(0.0, entry_ttl_seconds)
+        # Injectable clock seam: tests advance TTL eviction without sleeping.
+        self._clock = clock or time.monotonic
         self._sessions: dict[str, _SessionSubs] = {}
         # namespaced uri -> downstream key, recorded at acquire time so
         # releases work even after the owner handle has gone away.
@@ -88,7 +93,7 @@ class ResourceSubscriptionRegistry:
     def _evict_stale(self, *, except_key: str | None = None) -> list[DownstreamKey]:
         if self._entry_ttl <= 0:
             return []
-        now = time.monotonic()
+        now = self._clock()
         stale = [
             key
             for key, entry in self._sessions.items()
@@ -145,11 +150,11 @@ class ResourceSubscriptionRegistry:
         """
         entry = self._sessions.get(session_key)
         if entry is None:
-            entry = _SessionSubs(principal=principal, sender=sender)
+            entry = _SessionSubs(principal=principal, sender=sender, last_seen=self._clock())
             self._sessions[session_key] = entry
         entry.principal = principal
         entry.sender = sender
-        entry.last_seen = time.monotonic()
+        entry.last_seen = self._clock()
         if namespaced_uri in entry.uris:
             return False
         key = (mcp_id, original_uri)
@@ -179,7 +184,7 @@ class ResourceSubscriptionRegistry:
         entry = self._sessions.get(session_key)
         if entry is None:
             return []
-        entry.last_seen = time.monotonic()
+        entry.last_seen = self._clock()
         return self._release_locked(session_key, namespaced_uri=namespaced_uri)
 
     def drop_session(self, session_key: str) -> list[DownstreamKey]:
@@ -190,7 +195,7 @@ class ResourceSubscriptionRegistry:
         """Refresh one entry liveness stamp (list/read traffic)."""
         entry = self._sessions.get(session_key)
         if entry is not None:
-            entry.last_seen = time.monotonic()
+            entry.last_seen = self._clock()
 
     async def notify_updated(
         self,

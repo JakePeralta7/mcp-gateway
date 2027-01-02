@@ -157,6 +157,7 @@ describe("AuditPage read-only user view over MSW", () => {
     renderAudit();
     expect(await screen.findByText("Read-only audit events for WS One")).toBeInTheDocument();
     expect(await screen.findByText("op_one")).toBeInTheDocument();
+    expect(screen.getByLabelText("Workspace")).toHaveValue("1");
 
     fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "2" } });
 

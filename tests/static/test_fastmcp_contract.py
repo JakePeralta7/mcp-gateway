@@ -409,6 +409,7 @@ async def test_listen_handler_delivers_per_principal() -> None:
 
     captured: list[Any] = []
     acked = asyncio.Event()
+    delivered = asyncio.Event()
 
     class _Session:
         async def send_notification(
@@ -417,6 +418,8 @@ async def test_listen_handler_delivers_per_principal() -> None:
             captured.append((notification, related_request_id))
             if isinstance(notification, types.SubscriptionsAcknowledgedNotification):
                 acked.set()
+            elif isinstance(notification, types.ToolListChangedNotification):
+                delivered.set()
 
     ctx = SimpleNamespace(request_id=7, session=_Session())
     params = types.SubscriptionsListenRequestParams(
@@ -431,16 +434,14 @@ async def test_listen_handler_delivers_per_principal() -> None:
         assert bus.listener_count == 1
 
         await bus.publish_for((other.agent_id, other.workspace_id), ToolsListChanged())
-        await asyncio.sleep(0.05)
+        for _ in range(3):
+            await asyncio.sleep(0)
         assert not any(isinstance(n, types.ToolListChangedNotification) for n, _ in captured)
 
         await bus.publish_for((principal.agent_id, principal.workspace_id), ToolsListChanged())
-        for _ in range(100):
-            if any(isinstance(n, types.ToolListChangedNotification) for n, _ in captured):
-                break
-            await asyncio.sleep(0.01)
-        delivered = [n for n, _ in captured if isinstance(n, types.ToolListChangedNotification)]
-        assert len(delivered) == 1
+        await asyncio.wait_for(delivered.wait(), timeout=2)
+        notifications = [n for n, _ in captured if isinstance(n, types.ToolListChangedNotification)]
+        assert len(notifications) == 1
         # Delivered on the listen request's own stream (request-scoped).
         assert [rid for n, rid in captured if isinstance(n, types.ToolListChangedNotification)] == [
             7
